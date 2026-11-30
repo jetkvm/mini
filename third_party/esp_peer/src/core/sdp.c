@@ -291,8 +291,29 @@ void sdp_append_video_codecs(sdp_t *sdp, int mid, esp_peer_media_dir_t dir,
     sdp_append_video_common(sdp, mid, dir, ssrc_codec);
 }
 
+/* RFC 8843: a rejected m-section must not stay in the answer's BUNDLE group,
+ * and Firefox refuses an answer that keeps one. */
+static void sdp_bundle_drop(sdp_t *sdp, int mid)
+{
+    char *line = strstr(sdp->content, "a=group:BUNDLE");
+    if (line == NULL) {
+        return;
+    }
+    char *end = strstr(line, "\r\n");
+    char token[8];
+    int len = snprintf(token, sizeof(token), " %d", mid);
+    for (char *p = strstr(line, token); p && p < end; p = strstr(p + len, token)) {
+        if (p[len] == ' ' || p[len] == '\r') {
+            memmove(p, p + len, sdp->filled - (p + len - sdp->content) + 1);
+            sdp->filled -= len;
+            return;
+        }
+    }
+}
+
 void sdp_append_media_rejected(sdp_t *sdp, const char *media, int mid, int pt)
 {
+    sdp_bundle_drop(sdp, mid);
     sdp_append(sdp, "m=%s 0 UDP/TLS/RTP/SAVPF %d", media, pt);
     sdp_append(sdp, "c=IN IP4 0.0.0.0");
     sdp_append(sdp, "a=mid:%d", mid);
@@ -313,6 +334,7 @@ void sdp_append_datachannel(sdp_t *sdp, int mid, bool active)
 
 void sdp_append_datachannel_rejected(sdp_t *sdp, int mid)
 {
+    sdp_bundle_drop(sdp, mid);
     sdp_append(sdp, "m=application 0 UDP/DTLS/SCTP webrtc-datachannel");
     sdp_append(sdp, "a=mid:%d", mid);
 }
