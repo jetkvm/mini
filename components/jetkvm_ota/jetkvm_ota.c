@@ -618,6 +618,7 @@ static esp_err_t install_system(const char *url, const char *expected_hash,
         http_guard_done(&guard);
         return err;
     }
+    (void)jetkvm_memory_policy_download_connected(&guard.memory);
     esp_err_t result = ESP_OK;
     int status = esp_http_client_get_status_code(client);
     int64_t content_length = esp_http_client_get_content_length(client);

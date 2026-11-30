@@ -373,16 +373,30 @@ bool jetkvm_memory_policy_wait_reserve_tls(
     const char *owner, jetkvm_memory_policy_reservation_t *reservation);
 
 /**
- * Reserve for a connection that downloads a file, for as long as the
- * download runs: JETKVM_MEMORY_TLS_CONNECTION_RESERVE_BYTES for the
- * connection and JETKVM_MEMORY_DOWNLOAD_LINK_RESERVE_BYTES for the Wi-Fi
- * link's queue, which has the 3 blocks of a connection in it. A download
+ * Reserve for a connection that downloads a file:
+ * JETKVM_MEMORY_TLS_CONNECTION_RESERVE_BYTES for the connection and
+ * JETKVM_MEMORY_DOWNLOAD_LINK_RESERVE_BYTES for the Wi-Fi link's queue,
+ * which has the 3 blocks of a connection in it. The queue's part is
+ * reserved for as long as the download runs. The connection's part is
+ * for a connect: a download that can connect again, as one that resumes
+ * with a range request, keeps it to its end, and one that cannot gives it
+ * back with download_connected() when its connection is open. A download
  * over plain HTTP reserves the same: its HTTP client, its socket and the
  * link take what they take with TLS. It waits as wait_reserve_tls() does,
  * and its admissions are in the owner's TLS record.
  */
 bool jetkvm_memory_policy_wait_reserve_download(
     const char *owner, jetkvm_memory_policy_reservation_t *reservation);
+
+/**
+ * Shrink the reservation of a download that does not connect again, when
+ * its connection is open: the handshake is over and what the connection
+ * keeps is allocated, so only
+ * JETKVM_MEMORY_DOWNLOAD_LINK_RESERVE_BYTES for the Wi-Fi link's queue
+ * stays reserved until the download ends.
+ */
+bool jetkvm_memory_policy_download_connected(
+    jetkvm_memory_policy_reservation_t *reservation);
 
 /**
  * Reserve for a session's open, the peer's objects and its DTLS handshake:
