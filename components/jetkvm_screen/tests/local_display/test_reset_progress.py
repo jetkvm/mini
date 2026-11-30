@@ -60,6 +60,14 @@ int main(void) {
  current=JETKVM_SCREEN_PAGE_HOME;apply_page(&starting);
  assert(current==JETKVM_SCREEN_PAGE_NO_NETWORK);
  apply_page(&runs);assert(current==JETKVM_SCREEN_PAGE_HOME);
+ /* The station still has its address when the mode turns on: the screen
+  * says that the hotspot starts, and does not show the network it leaves. */
+ const jetkvm_screen_state_t leaving={.page=JETKVM_SCREEN_PAGE_AUTO,.wifi_ap=true,.network_connected=true};
+ current=JETKVM_SCREEN_PAGE_HOME;apply_page(&leaving);
+ assert(current==JETKVM_SCREEN_PAGE_NO_NETWORK);
+ current=JETKVM_SCREEN_PAGE_MENU;s_wifi_access_point_turned_on=true;apply_page(&leaving);
+ assert(current==JETKVM_SCREEN_PAGE_NO_NETWORK);
+ apply_page(&runs);assert(current==JETKVM_SCREEN_PAGE_HOME);
  /* A running access point that is not wanted any more is no network. */
  const jetkvm_screen_state_t left_over={.page=JETKVM_SCREEN_PAGE_AUTO,.wifi_ap_active=true};
  apply_page(&left_over);assert(current==JETKVM_SCREEN_PAGE_NO_NETWORK);

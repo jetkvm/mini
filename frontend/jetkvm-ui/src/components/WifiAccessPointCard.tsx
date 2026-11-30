@@ -47,6 +47,8 @@ export default function WifiAccessPointCard() {
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
+    // A request of the channel before this one gets no answer any more.
+    setPending(false);
     if (channel?.readyState !== "open") return;
     let active = true;
     const refresh = () =>
@@ -66,7 +68,7 @@ export default function WifiAccessPointCard() {
   const { enabled } = accessPoint;
   const change = () => {
     setPending(true);
-    send("setWifiAccessPoint", { enabled: !enabled }, response => {
+    const sent = send("setWifiAccessPoint", { enabled: !enabled }, response => {
       setPending(false);
       setConfirming(false);
       if ("error" in response) {
@@ -82,6 +84,10 @@ export default function WifiAccessPointCard() {
       // Complete the WebSocket close handshake while the network is still up
       // (see WifiBandCard).
       window.dispatchEvent(new Event("jetkvm-network-reconnect"));
+    });
+    // A request that was not sent has no answer that ends the wait.
+    void sent.then(isSent => {
+      if (!isSent) setPending(false);
     });
   };
 

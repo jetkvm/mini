@@ -274,6 +274,10 @@ static bool s_ap_active;
 /* The mode is in NVS and returns after a restart. */
 static bool s_ap_stored;
 static uint8_t s_ap_stations;
+/* A device has joined since the mode started. The event handler sets it, so
+ * a device that joins and leaves again before the connection task looks
+ * still counts. */
+static bool s_ap_joined;
 static uint8_t s_ap_channel;
 /* When an access point that is not stored ends (tick count); 0 for none. */
 static TickType_t s_ap_ends_at;
@@ -1315,6 +1319,7 @@ static void c5_wifi_event_handler(void *argument, esp_event_base_t event_base,
             /* The count is for the display and the web UI. A device that
              * joined proves that the access point can be used. */
             if (event_id == WIFI_EVENT_AP_STACONNECTED) {
+                __atomic_store_n(&s_ap_joined, true, __ATOMIC_RELEASE);
                 (void)__atomic_add_fetch(&s_ap_stations, 1U, __ATOMIC_ACQ_REL);
             } else if (__atomic_load_n(&s_ap_stations, __ATOMIC_ACQUIRE) > 0U) {
                 (void)__atomic_sub_fetch(&s_ap_stations, 1U, __ATOMIC_ACQ_REL);
@@ -2975,21 +2980,26 @@ static c5_conn_state_t c5_conn_access_point(void)
     c5_conn_disconnect();
     jetkvm_board_network_set_wifi_joining(NULL);
 
+    __atomic_store_n(&s_ap_joined, false, __ATOMIC_RELEASE);
     const uint8_t channel = c5_ap_survey();
-    esp_err_t error = c5_ap_radio_start(channel, true);
+    /* The mode may have been turned off again meanwhile: the station then
+     * keeps the radio, and the device looks for its networks at once. */
+    portENTER_CRITICAL(&s_settings_lock);
+    const bool still_wanted = s_ap_wanted;
+    portEXIT_CRITICAL(&s_settings_lock);
+    esp_err_t error = still_wanted ? c5_ap_radio_start(channel, true) : ESP_OK;
     bool failed = error != ESP_OK;
     if (failed) {
         ESP_LOGE(TAG, "Access point start failed: %s", esp_err_to_name(error));
         __atomic_store_n(&s_ap_error, "The hotspot did not start", __ATOMIC_RELEASE);
         c5_ap_cancel();
-    } else {
+    } else if (still_wanted) {
         __atomic_store_n(&s_ap_channel, channel, __ATOMIC_RELEASE);
         ESP_LOGI(TAG, "Access point %s runs on channel %u", s_ap_ssid, channel);
     }
 
     const TickType_t started = xTaskGetTickCount();
     const TickType_t limit = pdMS_TO_TICKS(C5_AP_UNJOINED_LIMIT_MS);
-    bool joined = false;
     /* From here on: an RPC turned the mode off. */
     notice = false;
     for (;;) {
@@ -2998,7 +3008,9 @@ static c5_conn_state_t c5_conn_access_point(void)
         if (!wanted) notice = s_ap_notice;
         s_ap_notice = false;
         portEXIT_CRITICAL(&s_settings_lock);
-        if (!wanted) break;
+        /* Also when it was turned off before the start and on again since:
+         * the station still runs, and the mode starts again from the top. */
+        if (!wanted || !still_wanted) break;
         if (!__atomic_load_n(&s_ap_active, __ATOMIC_ACQUIRE)) {
             /* Nobody here stopped it. A restart of the device does: the
              * shutdown handler of esp_wifi stops the radio first, and the
@@ -3015,7 +3027,7 @@ static c5_conn_state_t c5_conn_access_point(void)
             }
             continue;
         }
-        joined = joined || __atomic_load_n(&s_ap_stations, __ATOMIC_ACQUIRE) > 0U;
+        const bool joined = __atomic_load_n(&s_ap_joined, __ATOMIC_ACQUIRE);
         uint32_t wait_ms = UINT32_MAX;
         if (keep || joined) {
             c5_ap_store(true);
@@ -3048,7 +3060,16 @@ static c5_conn_state_t c5_conn_access_point(void)
         vTaskDelay(pdMS_TO_TICKS(C5_CONNECT_ACK_MS));
     }
     if (!failed) c5_ap_store(false);
-    c5_ap_radio_stop();
+    if (still_wanted) {
+        c5_ap_radio_stop();
+    } else {
+        /* The station never stopped; only its band setting returns. */
+        s_ap_band_auto = false;
+        error = c5_apply_band();
+        if (error != ESP_OK) {
+            ESP_LOGE(TAG, "Wi-Fi band after the access point: %s", esp_err_to_name(error));
+        }
+    }
     __atomic_store_n(&s_ap_ends_at, 0U, __ATOMIC_RELEASE);
     __atomic_store_n(&s_ap_stations, 0U, __ATOMIC_RELEASE);
     __atomic_store_n(&s_ap_channel, 0U, __ATOMIC_RELEASE);
@@ -3068,7 +3089,12 @@ static void c5_conn_task(void *argument)
     /* A band request whose first search on the new band is still to come. */
     uint32_t band_search = 0;
     for (;;) {
-        c5_conn_collect(0);
+        /* The notifications of the mode are cleared before its request is
+         * read: a start that comes after the read keeps its notification,
+         * which ends the wait of the state below, and one that came before
+         * is in the request. Cleared after the read, a start in between
+         * would be lost and the state would wait with the request set. */
+        c5_conn_clear(C5_NOTIFY_AP_START | C5_NOTIFY_AP_STOP | C5_NOTIFY_AP_EVENT);
         portENTER_CRITICAL(&s_settings_lock);
         const bool access_point = s_ap_wanted;
         portEXIT_CRITICAL(&s_settings_lock);
@@ -3078,8 +3104,6 @@ static void c5_conn_task(void *argument)
             band_search = 0;
             continue;
         }
-        /* A request that was turned off again before the mode started. */
-        c5_conn_clear(C5_NOTIFY_AP_START | C5_NOTIFY_AP_STOP | C5_NOTIFY_AP_EVENT);
         if ((s_conn_pending & C5_NOTIFY_BAND) != 0U) {
             c5_conn_clear(C5_NOTIFY_BAND);
             uint32_t request = __atomic_load_n(&s_band_requested, __ATOMIC_ACQUIRE);

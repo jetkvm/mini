@@ -1035,9 +1035,13 @@ static void apply_page(const jetkvm_screen_state_t *state)
     jetkvm_screen_page_t page = state->page;
     jetkvm_screen_page_t rendered = rendered_page();
     /* Menu setup shows its page even before the device leaves the network. */
-    /* A running access point is a network as a joined one is. */
-    bool home = (state->network_connected || access_point_runs(state)) &&
-                !state->wifi_setup_menu && !s_wifi_setup_requested;
+    /* A running access point is a network as a joined one is. While the
+     * mode is on, only its own network counts: the station still has its
+     * address for a moment after the mode turned on, and the screen must
+     * say that the hotspot starts, not show the network that it leaves. */
+    bool network = JETKVM_BOARD_WIFI && state->wifi_ap ? access_point_runs(state) :
+                                                         state->network_connected;
+    bool home = network && !state->wifi_setup_menu && !s_wifi_setup_requested;
     set_var_main_screen(home ? "home_screen" : "no_network_screen");
     bool turned_on = state->wifi_ap && s_wifi_access_point_turned_on;
     s_wifi_access_point_turned_on = false;

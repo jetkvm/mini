@@ -40,14 +40,16 @@ typedef enum { C5_CONN_SCAN, C5_CONN_CONNECTED, C5_CONN_OFFLINE } c5_conn_state_
 static bool s_ap_wanted, s_ap_keep, s_ap_notice, s_ap_active, s_ap_band_auto, s_menu_setup;
 static bool s_station_connected;
 static uint8_t s_ap_stations, s_ap_channel;
+static bool s_ap_joined;
 static TickType_t s_ap_ends_at;
 static const char *s_ap_error;
 static uint32_t s_conn_pending;
 
 /* The test's radio, NVS and clock. */
 static TickType_t now;
-static int nvs_mode, nvs_writes, radio_starts, radio_stops, start_fails_at;
-static bool last_from_station, restart_in_pause;
+static int nvs_mode, nvs_writes, radio_starts, radio_stops, start_fails_at, band_applies;
+static bool last_from_station, restart_in_pause, off_during_survey;
+static esp_err_t c5_apply_band(void) { ++band_applies; return ESP_OK; }
 static char calls[128];
 static jmp_buf restarted;
 static void note(const char *what) { strcat(calls, what); strcat(calls, " "); }
@@ -67,7 +69,13 @@ static void c5_prov_stop(void) { note("prov_stop"); }
 static void c5_menu_setup_end(bool joined) { assert(!joined); s_menu_setup = false; note("setup_end"); }
 static void c5_conn_disconnect(void) { s_station_connected = false; note("disconnect"); }
 static void jetkvm_board_network_set_wifi_joining(const char *ssid) { assert(ssid == NULL); }
-static uint8_t c5_ap_survey(void) { note("survey"); return 6; }
+static uint8_t c5_ap_survey(void)
+{
+    note("survey");
+    /* The user turns the mode off while the survey scans. */
+    if (off_during_survey) s_ap_wanted = false;
+    return 6;
+}
 static esp_err_t c5_ap_radio_start(uint8_t channel, bool from_station)
 {
     assert(channel == 6);
@@ -91,7 +99,7 @@ static void c5_ap_store(bool on)
 typedef struct {
     uint32_t bits;
     TickType_t after;
-    int stations, active, wanted, notice, menu;
+    int stations, joined, active, wanted, notice, menu;
     uint32_t expect_timeout;
     int expect_stored, expect_end_time;
 } step_t;
@@ -110,7 +118,12 @@ static uint32_t c5_conn_wait(uint32_t wake, uint32_t timeout_ms)
         return 0;
     }
     now += s->after;
-    if (s->stations) s_ap_stations = (uint8_t)(s->stations - 1);
+    /* The event handler counts a device that joins and remembers it. */
+    if (s->stations) {
+        s_ap_stations = (uint8_t)(s->stations - 1);
+        if (s_ap_stations > 0U) s_ap_joined = true;
+    }
+    if (s->joined) s_ap_joined = s->joined - 1;
     if (s->active) s_ap_active = s->active - 1;
     if (s->wanted) s_ap_wanted = s->wanted - 1;
     if (s->notice) s_ap_notice = s->notice - 1;
@@ -127,12 +140,13 @@ static void reset(bool keep)
     s_ap_keep = keep;
     s_ap_notice = s_ap_active = s_ap_band_auto = s_menu_setup = s_station_connected = false;
     s_ap_stations = s_ap_channel = 0;
+    s_ap_joined = false;
     s_ap_ends_at = 0;
     s_ap_error = NULL;
     s_conn_pending = 0;
     now = 5000;
-    nvs_mode = nvs_writes = radio_starts = radio_stops = start_fails_at = 0;
-    last_from_station = restart_in_pause = false;
+    nvs_mode = nvs_writes = radio_starts = radio_stops = start_fails_at = band_applies = 0;
+    last_from_station = restart_in_pause = off_during_survey = false;
     calls[0] = '\0';
 }
 /* True when the mode ended; false when the device restarted in it. */
@@ -191,6 +205,31 @@ int main(void)
     assert(RUN(joined));
     assert(nvs_mode == 0 && radio_stops == 1);
     assert(strcmp(calls, "prov_stop disconnect survey ack ") == 0);
+
+    /* A device joined and left again before the connection task looked: the
+     * mode is stored all the same. */
+    reset(false);
+    const step_t brief[] = {
+        {.bits = C5_NOTIFY_AP_EVENT, .after = 1000, .joined = SET(1),
+         .expect_timeout = C5_AP_UNJOINED_LIMIT_MS, .expect_stored = SET(0)},
+        {.bits = C5_NOTIFY_AP_STOP, .wanted = SET(0), .expect_timeout = UINT32_MAX,
+         .expect_stored = SET(1), .expect_end_time = SET(0)},
+    };
+    assert(RUN(brief));
+
+    /* A device of an earlier mode does not count for the next one. */
+    reset(false);
+    s_ap_joined = true;
+    assert(RUN(nobody));
+    assert(nvs_writes == 0);
+
+    /* The mode is turned off while the survey scans: the access point does
+     * not start, the station keeps the radio, and only its band returns. */
+    reset(true);
+    off_during_survey = true;
+    assert(run(NULL, 0));
+    assert(radio_starts == 0 && radio_stops == 0 && band_applies == 1 && nvs_writes == 0);
+    assert(s_ap_error == NULL && !s_ap_active);
 
     /* A restart stops the radio before the device goes down. The mode that
      * the display stored must still be stored at the next boot. */
@@ -253,6 +292,14 @@ int main(void)
     return 0;
 }
 '''
+# The task loop clears the mode's notifications before it reads the request.
+# In the other order a start between the two is lost, and the state that runs
+# next waits although the request is set.
+loop = source[source.index('static void c5_conn_task('):]
+loop = loop[:loop.index('if (access_point) {')]
+assert loop.index('c5_conn_clear(C5_NOTIFY_AP_START') < loop.index('const bool access_point = s_ap_wanted;')
+assert loop.count('C5_NOTIFY_AP_START') == 1
+
 with tempfile.TemporaryDirectory() as directory:
     p = Path(directory)
     (p / 'test.c').write_text(stub + cancel + mode + test)
