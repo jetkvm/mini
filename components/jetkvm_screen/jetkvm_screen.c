@@ -211,7 +211,7 @@ static lv_obj_t *s_wifi_status_row;
 static jetkvm_screen_wifi_setup_handler_t s_wifi_setup_handler;
 static jetkvm_screen_wifi_access_point_handler_t s_wifi_access_point_handler;
 /* Screen task only: access point mode turned on with the last state, so the
- * next page is its page, also from a menu page. */
+ * next page is the home screen of the state, also from a menu page. */
 static bool s_wifi_access_point_turned_on;
 /* Screen task only. Setup was started here and no state since reports the
  * start (wifi_setup_menu_starts unchanged): keep the setup page up
@@ -895,9 +895,6 @@ static jetkvm_screen_page_t rendered_page(void)
     if (active == jetkvm_screen_regulatory_screen()) {
         return JETKVM_SCREEN_PAGE_REGULATORY;
     }
-    if (active == jetkvm_screen_access_point_screen()) {
-        return JETKVM_SCREEN_PAGE_ACCESS_POINT;
-    }
 #endif
     return JETKVM_SCREEN_PAGE_BOOT;
 }
@@ -936,6 +933,14 @@ static void note_wifi_failure_shown(void)
 static void apply_wifi_setup(const jetkvm_screen_state_t *state)
 {
 #if JETKVM_BOARD_WIFI
+    /* Access point mode until its access point runs; the home screen takes
+     * over then. A failed join from before the mode is not its concern. */
+    if (state->wifi_ap && !state->wifi_setup_menu && !s_wifi_setup_requested) {
+        set_label_text(objects.no_network_title, "Access Point");
+        set_label_text(objects.home_info_ipv6_addr_1, "Starting");
+        apply_wifi_failure(NULL);
+        return;
+    }
     /* The reason stays hidden while a join runs and on the setup code page.
      * A setup device that connects over BLE clears it, so after the code the
      * reason is the failed join of the network that device sent, and it
@@ -1018,21 +1023,23 @@ static bool apply_reset_status(void)
     return pending;
 }
 
+/* The Wi-Fi board's own network is up: the home screen shows it. */
+static bool access_point_runs(const jetkvm_screen_state_t *state)
+{
+    return JETKVM_BOARD_WIFI && state->wifi_ap && state->wifi_ap_active;
+}
+
 static void apply_page(const jetkvm_screen_state_t *state)
 {
     if (apply_reset_status()) return;
     jetkvm_screen_page_t page = state->page;
     jetkvm_screen_page_t rendered = rendered_page();
     /* Menu setup shows its page even before the device leaves the network. */
-    bool home = state->network_connected && !state->wifi_setup_menu && !s_wifi_setup_requested;
-    /* Access point mode has its own home screen, except while Wi-Fi setup
-     * from the menu takes the radio from it. */
-    bool access_point = JETKVM_BOARD_WIFI && state->wifi_ap && !state->wifi_setup_menu &&
-                        !s_wifi_setup_requested;
-    set_var_main_screen(access_point ? "access_point_screen" :
-                        home         ? "home_screen" :
-                                       "no_network_screen");
-    bool turned_on = access_point && s_wifi_access_point_turned_on;
+    /* A running access point is a network as a joined one is. */
+    bool home = (state->network_connected || access_point_runs(state)) &&
+                !state->wifi_setup_menu && !s_wifi_setup_requested;
+    set_var_main_screen(home ? "home_screen" : "no_network_screen");
+    bool turned_on = state->wifi_ap && s_wifi_access_point_turned_on;
     s_wifi_access_point_turned_on = false;
 
     if (page == JETKVM_SCREEN_PAGE_AUTO) {
@@ -1040,30 +1047,21 @@ static void apply_page(const jetkvm_screen_state_t *state)
          * Match display.go's SwitchToScreenIf behavior: a network transition
          * may replace only boot/home/no-network.  Menu, status, about, and
          * confirmation pages remain where the user or controller put them.
-         * The Access Point page is one of the home screens. When the mode
-         * turns on, its page also replaces a menu page: the user who turned
-         * it on needs the name and the password next.
+         * One exception: when access point mode turns on, the menu that
+         * turned it on gives way, because the user needs the name and the
+         * password of the access point next.
          */
         if (rendered != JETKVM_SCREEN_PAGE_BOOT &&
             rendered != JETKVM_SCREEN_PAGE_HOME &&
-            rendered != JETKVM_SCREEN_PAGE_NO_NETWORK &&
-            rendered != JETKVM_SCREEN_PAGE_ACCESS_POINT && !turned_on) {
+            rendered != JETKVM_SCREEN_PAGE_NO_NETWORK && !turned_on) {
             return;
         }
-        page = access_point ? JETKVM_SCREEN_PAGE_ACCESS_POINT :
-               home         ? JETKVM_SCREEN_PAGE_HOME :
-                              JETKVM_SCREEN_PAGE_NO_NETWORK;
+        page = home ? JETKVM_SCREEN_PAGE_HOME : JETKVM_SCREEN_PAGE_NO_NETWORK;
     }
 
-    if (page == rendered) {
-        return;
+    if (page != rendered) {
+        loadScreen((enum ScreensEnum)page);
     }
-    if (page == JETKVM_SCREEN_PAGE_ACCESS_POINT) {
-        /* Not a generated screen, so it has no screen ID. */
-        if (access_point) lv_screen_load(jetkvm_screen_access_point_screen());
-        return;
-    }
-    loadScreen((enum ScreensEnum)page);
 }
 
 static void apply_state(const jetkvm_screen_state_t *state)
@@ -1071,8 +1069,15 @@ static void apply_state(const jetkvm_screen_state_t *state)
     set_var_app_version(state->app_version);
     set_var_system_version(state->system_version);
 
-    jetkvm_screen_home_address_set(state->ipv4[0] != '\0' ? state->ipv4 : "0.0.0.0");
-    if (state->wifi_connection) {
+    const bool access_point = access_point_runs(state);
+    const char *address = access_point ? state->wifi_ap_address : state->ipv4;
+    jetkvm_screen_home_address_set(address[0] != '\0' ? address : "0.0.0.0");
+    if (access_point) {
+        /* The access point's name in the Wi-Fi row. It has no signal
+         * strength: the icon is green while a device has joined, and gray
+         * while none has. */
+        set_wifi_status(true, state->wifi_ap_ssid, state->wifi_ap_stations > 0U, 0);
+    } else if (state->wifi_connection) {
         set_wifi_status(true, state->wifi_ssid, state->wifi_signal_valid,
                         state->wifi_rssi);
     } else {
@@ -1092,9 +1097,8 @@ static void apply_state(const jetkvm_screen_state_t *state)
     apply_wifi_setup(state);
     jetkvm_screen_buttons_set_wifi_setup(state->wifi_setup_menu || s_wifi_setup_requested,
                                          state->wifi_setup_stoppable);
-    if (jetkvm_screen_access_point_apply(state->wifi_ap, state->wifi_ap_active,
-                                         state->wifi_ap_ssid, state->wifi_ap_password,
-                                         state->wifi_ap_address, state->wifi_ap_stations)) {
+    if (jetkvm_screen_access_point_apply(state->wifi_ap,
+                                         access_point ? state->wifi_ap_password : NULL)) {
         s_wifi_access_point_turned_on = true;
     }
 

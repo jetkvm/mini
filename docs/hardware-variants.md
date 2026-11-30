@@ -18,14 +18,14 @@ On the Wi-Fi board the TF card and the C5 share the P4's SDMMC controller on two
 
 ## Access point mode (Wi-Fi board)
 
-Where there is no Wi-Fi network to join, the Wi-Fi board runs its own. Hold Menu > Access Point on the display. The display then shows the Wi-Fi name (`JetKVM_XXXXXX`), the password and the address `192.168.4.1`. Join that network from a computer and open the address in a browser. The web UI works as on any network, without JetKVM Cloud.
+Where there is no Wi-Fi network to join, the Wi-Fi board hosts its own. Hold Menu > Access Point on the display. The home screen then shows the address `192.168.4.1`, the network name (`JetKVM_XXXXXX`) and the password. Join the network from a computer and open the address in a browser.
 
-- The network uses WPA2 on a 2.4 GHz channel (1, 6 or 11, the one with the least traffic at the start). The firmware sets no country, and 2.4 GHz channels 1 to 11 are the only ones that every country permits for an access point.
-- The password is made on the first boot and stays until a factory reset.
-- The mode stays on over a restart until Menu > Access Point turns it off. Menu > Set up Wi-Fi also ends it.
-- While the mode is on, the device joins no network and BLE setup is off, so JetKVM Cloud, Tailscale and updates are not available.
-- Settings > Network in the web UI shows the name and the password, and turns the mode on and off. A start from the web UI ends after 5 minutes unless a device joins the access point, because the start takes the browser's own connection away.
-- A network saved in the web UI during the mode is joined after the mode ends.
+- The network uses WPA2 on 2.4 GHz channel 1, 6 or 11, whichever has the least traffic at the start. The firmware sets no country, and these are channels that every country permits for an access point.
+- The password is made at the first boot and stays until a factory reset.
+- The mode stays on over a restart. Menu > Access Point turns it off, and Menu > Set up Wi-Fi ends it.
+- The device joins no network during the mode, so JetKVM Cloud, Tailscale and updates are not available.
+- Settings > Network in the web UI shows the name and the password and turns the mode on and off. A start from the web UI takes the browser's own connection away, so it ends after 5 minutes unless a device joins.
+- A network that is saved in the web UI during the mode is joined when the mode ends.
 
 ### ESP32-C5 connector (FPC1, Wi-Fi board)
 

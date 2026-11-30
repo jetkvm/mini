@@ -43,9 +43,6 @@ typedef enum {
     /* Menu > Regulatory, built beside the generated screens. Only the menu
      * opens it; the state's page cannot request it. */
     JETKVM_SCREEN_PAGE_REGULATORY = 13,
-    /* The Wi-Fi board's home screen while access point mode is on. AUTO
-     * selects it; the state's page cannot request it. */
-    JETKVM_SCREEN_PAGE_ACCESS_POINT = 14,
 } jetkvm_screen_page_t;
 
 typedef enum {
@@ -98,9 +95,11 @@ typedef struct {
     /* Counts menu setup starts, so the screen learns that a start it asked
      * for happened even when the setup ended before a state showed it. */
     uint32_t wifi_setup_menu_starts;
-    /* Access point mode is on: the Access Point page is the home screen. It
-     * shows the name, the password and, once the access point runs
-     * (wifi_ap_active), the address and the number of devices that joined. */
+    /* Access point mode is on. Until the access point runs
+     * (wifi_ap_active) the no-network screen says that it starts. From then
+     * on the home screen shows it as it shows a joined network, with its
+     * address and its name, and with its password in one more row. The
+     * Wi-Fi icon is green while a device has joined (wifi_ap_stations). */
     bool wifi_ap;
     bool wifi_ap_active;
     uint8_t wifi_ap_stations;

@@ -28,7 +28,9 @@ function status(accessPoint: AccessPoint) {
   if (accessPoint.ends_in_seconds > 0) {
     return m.wifi_ap_status_waiting({ minutes: Math.ceil(accessPoint.ends_in_seconds / 60) });
   }
-  return m.wifi_ap_status_devices({ count: accessPoint.stations });
+  if (accessPoint.stations === 0) return m.wifi_ap_status_none();
+  if (accessPoint.stations === 1) return m.wifi_ap_status_one();
+  return m.wifi_ap_status_many({ count: accessPoint.stations });
 }
 
 /*
@@ -128,7 +130,7 @@ export default function WifiAccessPointCard() {
         description={
           enabled
             ? m.wifi_ap_off_description()
-            : m.wifi_ap_on_description({ ssid: accessPoint.ssid, password: accessPoint.password })
+            : m.wifi_ap_on_description({ ssid: accessPoint.ssid })
         }
         confirmText={enabled ? m.wifi_ap_turn_off() : m.wifi_ap_turn_on()}
         isConfirming={pending}

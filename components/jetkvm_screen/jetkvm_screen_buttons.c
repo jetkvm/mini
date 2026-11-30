@@ -114,9 +114,8 @@ static uint32_t s_changed;
 
 static lv_obj_t *strip, *top_icon, *bottom_icon, *hold_hint, *track, *fill;
 static lv_obj_t *home_marks, *top_dot, *bottom_dot, *menu_label;
-/* The Wi-Fi board has two screens more: Menu > Regulatory and the Access
- * Point page. */
-static lv_obj_t *screens[12 + 2 * JETKVM_BOARD_WIFI];
+/* The Wi-Fi board has one screen more: Menu > Regulatory. */
+static lv_obj_t *screens[12 + JETKVM_BOARD_WIFI];
 /* The clockwise turn of the picture on the panel. */
 static uint16_t s_degrees;
 /* The hold bar serves SW2 (else SW3) and shows this many pixels. */
@@ -159,11 +158,8 @@ static bool wifi_setup_hold(void)
 static bool home(void)
 {
     lv_obj_t *screen = lv_screen_active();
-    /* The Access Point page is the home screen while that mode is on (NULL
-     * on the Ethernet board, which no active screen is). */
     return !wifi_setup_page() &&
-           (screen == objects.home_screen || screen == objects.no_network_screen ||
-            screen == jetkvm_screen_access_point_screen());
+           (screen == objects.home_screen || screen == objects.no_network_screen);
 }
 
 static lv_obj_t *plain(lv_obj_t *parent, int x, int y, int w, int h, unsigned color)
@@ -427,7 +423,6 @@ static void buttons_fit(void)
         objects.reboot_screen, objects.rebooting_screen, objects.switch_dhcp_client_screen,
 #if JETKVM_BOARD_WIFI
         jetkvm_screen_regulatory_screen(),
-        jetkvm_screen_access_point_screen(),
 #endif
     };
     _Static_assert(sizeof(all) == sizeof(screens), "screens holds every screen");
@@ -506,14 +501,9 @@ static void buttons_press(unsigned side, unsigned button)
 static void back(void)
 {
     if (lv_screen_active() == objects.menu_screen) {
-        const char *main_screen = get_var_main_screen();
-        if (strcmp(main_screen, "access_point_screen") == 0 &&
-            jetkvm_screen_access_point_screen() != NULL) {
-            lv_screen_load(jetkvm_screen_access_point_screen());
-            return;
-        }
-        loadScreen(strcmp(main_screen, "home_screen") == 0 ? SCREEN_ID_HOME_SCREEN
-                                                           : SCREEN_ID_NO_NETWORK_SCREEN);
+        loadScreen(strcmp(get_var_main_screen(), "home_screen") == 0
+                       ? SCREEN_ID_HOME_SCREEN
+                       : SCREEN_ID_NO_NETWORK_SCREEN);
     } else {
         action_switch_to_menu(NULL);
     }

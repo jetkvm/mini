@@ -1,7 +1,6 @@
 #include "jetkvm_screen_access_point.h"
 
 #include <stddef.h>
-#include <stdio.h>
 #include <string.h>
 
 #include "jetkvm_board_config.h"
@@ -11,14 +10,12 @@
 #include "ui/styles.h"
 #include "ui/ui.h"
 
-static lv_obj_t *s_entry, *s_screen;
+static lv_obj_t *s_entry, *s_row;
 
 #if JETKVM_BOARD_WIFI
-LV_FONT_DECLARE(ui_font_font_bold20);
-
-static lv_obj_t *s_entry_label, *s_ssid, *s_password, *s_address, *s_status;
+static lv_obj_t *s_entry_label, *s_password;
 static bool s_enabled;
-#define COLOR_DIM 0x94a3b8
+#define COLOR_ICON 0x808080
 
 static void clicked(lv_event_t *event)
 {
@@ -45,89 +42,67 @@ static void entry_init(void)
     lv_obj_move_to_index(s_entry, lv_obj_get_index(jetkvm_screen_regulatory_entry()) + 1);
 }
 
-/* A transparent container without padding, as the generated pages use. */
-static lv_obj_t *box(lv_obj_t *parent)
+static lv_obj_t *plain(lv_obj_t *parent, int x, int y, int w, int h)
 {
     lv_obj_t *obj = lv_obj_create(parent);
-    lv_obj_set_style_pad_left(obj, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_top(obj, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_right(obj, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_bottom(obj, 0, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(obj, 0, LV_PART_MAIN);
-    lv_obj_set_style_border_width(obj, 0, LV_PART_MAIN);
-    lv_obj_set_style_radius(obj, 0, LV_PART_MAIN);
-    lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_style_all(obj);
+    lv_obj_set_pos(obj, x, y);
+    lv_obj_set_size(obj, w, h);
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     return obj;
 }
 
-static lv_obj_t *dim_line(lv_obj_t *parent, const char *text)
+/* The home screen's Wi-Fi row again, with a padlock in the place of the
+ * Wi-Fi icon and the password in the place of the network name. The symbol
+ * font has no padlock, so two shapes draw it: a shackle and a body. */
+static void row_init(void)
 {
-    lv_obj_t *label = lv_label_create(parent);
-    add_style_label_font16(label);
-    lv_obj_set_style_text_color(label, lv_color_hex(COLOR_DIM), LV_PART_MAIN);
-    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
-    lv_obj_set_width(label, LV_PCT(100));
-    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-    lv_label_set_text(label, text);
-    return label;
-}
+    s_row = plain(lv_obj_get_parent(objects.home_info_mac_addr), 0, 0, 0, 0);
+    lv_obj_set_size(s_row, LV_PCT(98), 17);
+    lv_obj_set_flex_flow(s_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    /* The Wi-Fi icon is wider than the padlock, so the padlock is set in and
+     * its gap is wider: the password starts below the network name. */
+    lv_obj_set_style_pad_column(s_row, 8, LV_PART_MAIN);
+    lv_obj_set_style_pad_left(s_row, 3, LV_PART_MAIN);
+    lv_obj_add_flag(s_row, LV_OBJ_FLAG_HIDDEN);
 
-/* A dim title and, below it, its value in bold on one line. */
-static lv_obj_t *field(lv_obj_t *parent, const char *title)
-{
-    lv_obj_t *group = box(parent);
-    lv_obj_set_size(group, LV_PCT(100), LV_SIZE_CONTENT);
-    add_style_flex_column_start(group);
-    lv_obj_set_style_pad_row(group, 0, LV_PART_MAIN);
-    (void)dim_line(group, title);
-    lv_obj_t *value = lv_label_create(group);
-    add_style_info_content_label(value);
-    lv_obj_set_style_text_font(value, &ui_font_font_bold20, LV_PART_MAIN);
-    lv_obj_set_width(value, LV_PCT(100));
-    lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
-    lv_label_set_text(value, "");
-    return value;
-}
+    lv_obj_t *padlock = plain(s_row, 0, 0, 12, 14);
+    lv_obj_t *shackle = plain(padlock, 2, 0, 8, 10);
+    lv_obj_set_style_radius(shackle, 4, LV_PART_MAIN);
+    lv_obj_set_style_border_width(shackle, 2, LV_PART_MAIN);
+    lv_obj_set_style_border_color(shackle, lv_color_hex(COLOR_ICON), LV_PART_MAIN);
+    lv_obj_t *body = plain(padlock, 0, 6, 12, 8);
+    lv_obj_set_style_radius(body, 2, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(body, lv_color_hex(COLOR_ICON), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(body, LV_OPA_COVER, LV_PART_MAIN);
 
-static void screen_init(void)
-{
-    s_screen = lv_obj_create(NULL);
-    lv_obj_set_size(s_screen, 240, 240);
-    add_style_flex_screen_menu(s_screen);
-
-    lv_obj_t *page = box(s_screen);
-    lv_obj_set_size(page, LV_PCT(100), LV_PCT(100));
-    add_style_flex_start(page);
-    lv_obj_set_style_pad_row(page, 4, LV_PART_MAIN);
-
-    lv_obj_t *title = lv_label_create(page);
-    add_style_header_link(title);
-    lv_label_set_text(title, "Access Point");
-
-    s_ssid = field(page, "Wi-Fi name");
-    s_password = field(page, "Password");
-    s_address = field(page, "Open in a browser");
-    s_status = dim_line(page, "");
+    s_password = lv_label_create(s_row);
+    lv_obj_set_width(s_password, 0);
+    lv_obj_set_height(s_password, 17);
+    lv_obj_set_flex_grow(s_password, 1);
+    lv_label_set_long_mode(s_password, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_font(s_password, &ui_font_font_book16, LV_PART_MAIN);
+    lv_obj_set_style_text_color(s_password, lv_color_hex(0xffffff), LV_PART_MAIN);
+    lv_label_set_text(s_password, "");
 }
 #endif /* JETKVM_BOARD_WIFI */
 
 void jetkvm_screen_access_point_init(void)
 {
 #if JETKVM_BOARD_WIFI
-    if (s_screen != NULL) {
+    if (s_entry != NULL) {
         return;
     }
-    screen_init();
+    row_init();
     entry_init();
 #endif
 }
 
-bool jetkvm_screen_access_point_apply(bool enabled, bool active, const char *ssid,
-                                      const char *password, const char *address,
-                                      unsigned stations)
+bool jetkvm_screen_access_point_apply(bool enabled, const char *password)
 {
 #if JETKVM_BOARD_WIFI
-    if (s_screen == NULL) {
+    if (s_entry == NULL) {
         return false;
     }
     const bool turned_on = enabled && !s_enabled;
@@ -135,41 +110,21 @@ bool jetkvm_screen_access_point_apply(bool enabled, bool active, const char *ssi
         s_enabled = enabled;
         lv_label_set_text(s_entry_label, enabled ? "Access Point: On" : "Access Point: Off");
     }
-    if (!enabled) {
-        return false;
+    const bool shown = enabled && password != NULL && password[0] != '\0';
+    if (shown && strcmp(lv_label_get_text(s_password), password) != 0) {
+        lv_label_set_text(s_password, password);
     }
-    char status[32];
-    if (!active) {
-        (void)snprintf(status, sizeof(status), "Starting...");
-    } else if (stations == 0U) {
-        (void)snprintf(status, sizeof(status), "No device connected");
-    } else {
-        (void)snprintf(status, sizeof(status), "%u device%s connected", stations,
-                       stations == 1U ? "" : "s");
-    }
-    const struct {
-        lv_obj_t *label;
-        const char *text;
-    } lines[] = {
-        {s_ssid, ssid != NULL ? ssid : ""},
-        {s_password, password != NULL ? password : ""},
-        /* The address exists once the access point runs. */
-        {s_address, address != NULL && address[0] != '\0' ? address : "-"},
-        {s_status, status},
-    };
-    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
-        if (strcmp(lv_label_get_text(lines[i].label), lines[i].text) != 0) {
-            lv_label_set_text(lines[i].label, lines[i].text);
+    if (shown == lv_obj_has_flag(s_row, LV_OBJ_FLAG_HIDDEN)) {
+        if (shown) {
+            lv_obj_remove_flag(s_row, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_row, LV_OBJ_FLAG_HIDDEN);
         }
     }
     return turned_on;
 #else
     (void)enabled;
-    (void)active;
-    (void)ssid;
     (void)password;
-    (void)address;
-    (void)stations;
     return false;
 #endif
 }
@@ -179,7 +134,7 @@ lv_obj_t *jetkvm_screen_access_point_entry(void)
     return s_entry;
 }
 
-lv_obj_t *jetkvm_screen_access_point_screen(void)
+lv_obj_t *jetkvm_screen_access_point_password_row(void)
 {
-    return s_screen;
+    return s_row;
 }

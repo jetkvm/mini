@@ -13,6 +13,8 @@
 #include "jetkvm_screen_tailscale_only.h"
 #include "jetkvm_screen_usb_debugging.h"
 #include "local_display_settings.h"
+#include "fonts.h"
+#include "screens.h"
 #include "ui.h"
 #include "vars.h"
 
@@ -109,6 +111,42 @@ bool host_ui_start(void)
     jetkvm_screen_regulatory_init();
     jetkvm_screen_access_point_init();
     return true;
+}
+
+lv_obj_t *host_ui_wifi_row(const char *ssid, uint32_t color)
+{
+    static lv_obj_t *row, *icon, *name;
+    if (row == NULL) {
+        lv_obj_add_flag(objects.home_info_ipv6_addr, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(objects.home_info_mac_addr, LV_OBJ_FLAG_HIDDEN);
+        row = lv_obj_create(lv_obj_get_parent(objects.home_info_mac_addr));
+        lv_obj_remove_style_all(row);
+        lv_obj_set_size(row, LV_PCT(98), 17);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
+                              LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(row, 6, LV_PART_MAIN);
+
+        icon = lv_label_create(row);
+        lv_obj_set_style_text_font(icon, &lv_font_montserrat_14, LV_PART_MAIN);
+        lv_label_set_text(icon, LV_SYMBOL_WIFI);
+
+        name = lv_label_create(row);
+        lv_obj_set_width(name, 0);
+        lv_obj_set_height(name, 17);
+        lv_obj_set_flex_grow(name, 1);
+        lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_font(name, &ui_font_font_book16, LV_PART_MAIN);
+        lv_obj_set_style_text_color(name, lv_color_hex(0xffffff), LV_PART_MAIN);
+        /* The screen task makes the Wi-Fi row before the row of the access
+         * point's password, which is therefore the lower one. */
+        if (jetkvm_screen_access_point_password_row() != NULL) {
+            lv_obj_move_foreground(jetkvm_screen_access_point_password_row());
+        }
+    }
+    lv_obj_set_style_text_color(icon, lv_color_hex(color), LV_PART_MAIN);
+    lv_label_set_text(name, ssid);
+    return row;
 }
 
 void host_ui_start_buttons(void)

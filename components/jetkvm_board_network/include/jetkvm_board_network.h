@@ -44,8 +44,8 @@ void jetkvm_board_network_set_wifi_setup_stoppable(bool stoppable);
 
 /* Report access point mode: `enabled` while the mode is on, `active` once
  * the access point runs, with its address and the number of devices that
- * joined. The display shows the Access Point page and the video keeps its
- * network mode while the mode is on. */
+ * joined. The home screen then shows the access point as it shows a joined
+ * network, and the video keeps its network mode while the mode is on. */
 void jetkvm_board_network_set_wifi_access_point(bool enabled, bool active, const char *ssid,
                                                 const char *password,
                                                 const esp_ip4_addr_t *ipv4, uint8_t stations);

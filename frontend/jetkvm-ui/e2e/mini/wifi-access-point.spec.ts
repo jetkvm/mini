@@ -44,11 +44,10 @@ test("the Network settings page shows the access point and asks before it turns 
   await expect(card.getByTestId("wifi-access-point-status")).toHaveText("Off");
 
   // The dialog tells the user what to join and where to go, because the
-  // page cannot say it after the device has left the network.
+  // page loses the device with the answer.
   await card.getByRole("button", { name: "Turn on" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText(device.ssid);
-  await expect(dialog).toContainText(device.password);
   await expect(dialog).toContainText("http://192.168.4.1");
   await expect(dialog).toContainText("5 minutes");
 

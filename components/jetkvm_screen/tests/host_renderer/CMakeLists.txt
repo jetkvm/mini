@@ -101,5 +101,5 @@ target_link_libraries(jetkvm_home_address_fit_test PRIVATE jetkvm_ui)
 add_executable(jetkvm_tailscale_only_menu_test test_tailscale_only_menu.c)
 target_link_libraries(jetkvm_tailscale_only_menu_test PRIVATE jetkvm_ui)
 
-add_executable(jetkvm_access_point_page_test test_access_point_page.c)
-target_link_libraries(jetkvm_access_point_page_test PRIVATE jetkvm_ui)
+add_executable(jetkvm_access_point_screen_test test_access_point_screen.c)
+target_link_libraries(jetkvm_access_point_screen_test PRIVATE jetkvm_ui)

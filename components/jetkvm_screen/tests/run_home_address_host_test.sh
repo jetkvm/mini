@@ -8,8 +8,8 @@
 #   a hold on it asks to turn the setting off
 #   (host_renderer/test_tailscale_only_menu.c);
 # - Menu > Access Point on the Wi-Fi board asks for the other state on a hold,
-#   and its page is a home screen whose lines fit beside the strip at each
-#   edge (host_renderer/test_access_point_page.c).
+#   and the home screen's row with the access point's password fits beside
+#   the strip at each edge (host_renderer/test_access_point_screen.c).
 # Needs cmake, ninja and managed_components/lvgl__lvgl (idf.py reconfigure).
 set -euo pipefail
 
@@ -23,9 +23,9 @@ for variant in wifi ethernet; do
     cmake -S "$component_dir/tests/host_renderer" -B "$build_dir" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DJETKVM_BOARD_VARIANT="$variant" >/dev/null
     cmake --build "$build_dir" --target jetkvm_home_address_fit_test \
-        jetkvm_tailscale_only_menu_test jetkvm_access_point_page_test >/dev/null
+        jetkvm_tailscale_only_menu_test jetkvm_access_point_screen_test >/dev/null
     echo "$variant board:"
     "$build_dir/jetkvm_home_address_fit_test"
     "$build_dir/jetkvm_tailscale_only_menu_test"
-    "$build_dir/jetkvm_access_point_page_test"
+    "$build_dir/jetkvm_access_point_screen_test"
 done

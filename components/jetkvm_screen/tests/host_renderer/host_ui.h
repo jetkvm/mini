@@ -20,6 +20,11 @@ extern uint16_t host_ui_framebuffer[JETKVM_SCREEN_SOURCE_WIDTH * JETKVM_SCREEN_S
  * them. False when LVGL gave no display. */
 bool host_ui_start(void);
 
+/* The Wi-Fi row of the home screen, as jetkvm_screen.c builds it (that file
+ * needs the hardware), in the place of the MAC and IPv6 lines: the Wi-Fi icon
+ * in `color` and `ssid`. The first call makes the row. Returns the row. */
+lv_obj_t *host_ui_wifi_row(const char *ssid, uint32_t color);
+
 /* Starts the button code, as the screen task does after ui_init(). */
 void host_ui_start_buttons(void);
 
