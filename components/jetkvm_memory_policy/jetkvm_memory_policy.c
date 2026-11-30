@@ -974,6 +974,16 @@ bool jetkvm_memory_policy_wait_reserve_download(
         JETKVM_MEMORY_DOWNLOAD_LINK_RESERVE_BYTES, reservation);
 }
 
+bool jetkvm_memory_policy_download_connected(
+    jetkvm_memory_policy_reservation_t *reservation)
+{
+    const jetkvm_memory_policy_request_t queue = {
+        .internal_bytes = JETKVM_MEMORY_DOWNLOAD_LINK_RESERVE_BYTES,
+        .dma_bytes = JETKVM_MEMORY_DOWNLOAD_LINK_RESERVE_BYTES,
+    };
+    return jetkvm_memory_policy_shrink(reservation, &queue);
+}
+
 bool jetkvm_memory_policy_reserve_tls_session(
     const char *owner, bool ice_servers,
     jetkvm_memory_policy_reservation_t *reservation)

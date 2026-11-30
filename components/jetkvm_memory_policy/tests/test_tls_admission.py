@@ -32,6 +32,7 @@ logic = '\n'.join(function(name) for name in (
     'jetkvm_memory_policy_reserve_tls',
     'jetkvm_memory_policy_wait_reserve_tls',
     'jetkvm_memory_policy_wait_reserve_download',
+    'jetkvm_memory_policy_shrink', 'jetkvm_memory_policy_download_connected',
     'jetkvm_memory_policy_reserve_tls_session',
     'jetkvm_memory_policy_wait_reserve_tls_open_connection',
     'jetkvm_memory_policy_release', 'jetkvm_memory_policy_get_tls_admissions',
@@ -401,6 +402,25 @@ static void admitted_at_once(void) {
         /* What the queue's reservation is for: with the queue full and the
          * download at its peak, free memory is above the admission floor. */
         assert(memory.dma_free >= DMA_FLOOR + CONN);
+    }
+    {   /* A firmware update with the page over HTTPS, as measured: the
+         * download is admitted, its open connection keeps 3,952 B, and the
+         * mounted HTTPS image connects again with the link's queue empty.
+         * Beside the download's whole reservation the connect is refused. */
+        reservation_t download = {0}, image = {0};
+        reset(); heap(136235, 105219);
+        assert(jetkvm_memory_policy_wait_reserve_download("ota-download", &download));
+        allocate(3952);
+        assert(!jetkvm_memory_policy_reserve_tls("https-media-connect", &image));
+        /* The handshake is over: the download keeps the link's queue only,
+         * and the connect fits. */
+        assert(jetkvm_memory_policy_download_connected(&download));
+        expect_shape(&download, QUEUE, 0);
+        assert(jetkvm_memory_policy_reserve_tls("https-media-connect", &image));
+        /* The queue full and the image's handshake at its peak: free memory
+         * is above the admission floor. */
+        allocate(QUEUE + HANDSHAKE_PEAK + TLS_LINK);
+        assert(memory.dma_free >= DMA_FLOOR);
     }
 #else
     {   /* Session, cloud socket and MQTT over TLS, at the least free memory
