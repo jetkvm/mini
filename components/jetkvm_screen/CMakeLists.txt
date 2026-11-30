@@ -11,6 +11,7 @@ idf_component_register(
         "jetkvm_screen_usb_debugging.c"
         "jetkvm_screen_tailscale_only.c"
         "jetkvm_screen_regulatory.c"
+        "jetkvm_screen_access_point.c"
         "regulatory.c"
         "ui/actions.c"
         "ui/images.c"

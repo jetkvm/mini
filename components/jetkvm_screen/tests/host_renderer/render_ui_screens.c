@@ -13,6 +13,7 @@
 #include "jetkvm_screen_fit.h"
 #include "jetkvm_screen_home_address.h"
 #include "jetkvm_screen_regulatory.h"
+#include "jetkvm_screen_access_point.h"
 #include "jetkvm_screen_tailscale_only.h"
 #include "jetkvm_screen_usb_debugging.h"
 #include "fonts.h"
@@ -232,6 +233,34 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+
+    /* Access point mode: the menu entry below Regulatory (two taps down) in
+     * both states, then the page while the access point starts and with a
+     * device joined. */
+    lv_obj_t *access_point_entry = jetkvm_screen_access_point_entry();
+    lv_obj_t *access_point = jetkvm_screen_access_point_screen();
+    loadScreen(SCREEN_ID_MENU_SCREEN);
+    host_ui_tap(BUTTON_DOWN);
+    host_ui_tap(BUTTON_DOWN);
+    if (!lv_obj_has_state(access_point_entry, LV_STATE_FOCUSED) ||
+        render_active(argv[1], SCREEN_ID_MENU_SCREEN, "menu-access-point-off") != 0) {
+        return 1;
+    }
+    if (!jetkvm_screen_access_point_apply(true, false, "JetKVM_A1B2C3", "kq7n-x4pd-9hue", "", 0) ||
+        render_active(argv[1], SCREEN_ID_MENU_SCREEN, "menu-access-point-on") != 0) {
+        return 1;
+    }
+    lv_screen_load(access_point);
+    if (render_active(argv[1], 14, "access-point-starting") != 0) {
+        return 1;
+    }
+    /* The mode was on already, so this call reports no turn-on. */
+    if (jetkvm_screen_access_point_apply(true, true, "JetKVM_A1B2C3", "kq7n-x4pd-9hue",
+                                         "192.168.4.1", 1) ||
+        render_active(argv[1], 14, "access-point") != 0) {
+        return 1;
+    }
+    (void)jetkvm_screen_access_point_apply(false, false, "", "", "", 0);
 #else
     /* The Ethernet board has no Regulatory entry and no such page: the menu
      * holds Advanced, Status and About, in that order, beside the hidden
@@ -279,6 +308,24 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+
+#if JETKVM_BOARD_WIFI
+    /* The Access Point page with the strip at each canvas edge.
+     * test_access_point_page.c checks that its lines fit. */
+    (void)jetkvm_screen_access_point_apply(true, true, "JetKVM_A1B2C3", "kq7n-x4pd-9hue",
+                                           "192.168.4.1", 1);
+    lv_screen_load(access_point);
+    for (size_t i = 0; i < sizeof(turns) / sizeof(turns[0]); ++i) {
+        char name[32];
+        snprintf(name, sizeof(name), "access-point-%u", (unsigned)turns[i]);
+        jetkvm_screen_buttons_set_rotation(turns[i]);
+        if (render_active(argv[1], 14, name) != 0) {
+            return 1;
+        }
+    }
+    jetkvm_screen_buttons_set_rotation(0);
+    (void)jetkvm_screen_access_point_apply(false, false, "", "", "", 0);
+#endif
 
     printf("rendered %zu screens at %ux%u from a %ux%u LVGL canvas\n",
            sizeof(screen_names) / sizeof(screen_names[0]), (unsigned)PANEL_WIDTH,

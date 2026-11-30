@@ -492,6 +492,7 @@ bool rpc_get_wifi_settings(const jetkvm_control_context_t *context,
         !cJSON_AddStringToObject(result, "connect_error", settings.connect_error) ||
         !cJSON_AddBoolToObject(result, "provisioning", settings.provisioning) ||
         !cJSON_AddBoolToObject(result, "switching", settings.switching) ||
+        !cJSON_AddBoolToObject(result, "access_point", settings.access_point) ||
         !cJSON_AddStringToObject(result, "static_ssid", settings.static_ssid) ||
         !cJSON_AddNumberToObject(result, "max_networks", JETKVM_WIFI_MAX_NETWORKS)) {
         cJSON_Delete(result);
@@ -696,6 +697,56 @@ bool rpc_connect_wifi_network(const jetkvm_control_context_t *context,
 {
     return rpc_saved_network_call(params, dispatch, context->connect_wifi_network,
                                   context->network_ctx);
+}
+
+/* The password is in the answer: a session that controls the computer may
+ * also read how to reach the device through its own network. */
+bool rpc_get_wifi_access_point(const jetkvm_control_context_t *context,
+                               const cJSON *params, rpc_dispatch_result_t *dispatch)
+{
+    (void)params;
+    jetkvm_wifi_access_point_t access_point = {0};
+    if (context->get_wifi_access_point &&
+        !context->get_wifi_access_point(&access_point, context->network_ctx)) return false;
+    cJSON *result = cJSON_CreateObject();
+    bool ok = result &&
+        cJSON_AddBoolToObject(result, "available", access_point.available) &&
+        cJSON_AddBoolToObject(result, "enabled", access_point.enabled) &&
+        cJSON_AddBoolToObject(result, "active", access_point.active) &&
+        cJSON_AddBoolToObject(result, "stored", access_point.stored) &&
+        cJSON_AddNumberToObject(result, "channel", access_point.channel) &&
+        cJSON_AddNumberToObject(result, "stations", access_point.stations) &&
+        cJSON_AddNumberToObject(result, "ends_in_seconds", access_point.ends_in_seconds) &&
+        cJSON_AddStringToObject(result, "ssid", access_point.ssid) &&
+        cJSON_AddStringToObject(result, "password", access_point.password) &&
+        cJSON_AddStringToObject(result, "address", access_point.address) &&
+        cJSON_AddStringToObject(result, "error", access_point.error);
+    memset(&access_point, 0, sizeof(access_point));
+    if (!ok) {
+        cJSON_Delete(result);
+        return false;
+    }
+    dispatch->result = result;
+    return true;
+}
+
+bool rpc_set_wifi_access_point(const jetkvm_control_context_t *context,
+                               const cJSON *params, rpc_dispatch_result_t *dispatch)
+{
+    const cJSON *enabled = cJSON_GetObjectItemCaseSensitive(params, "enabled");
+    if (!cJSON_IsBool(enabled)) {
+        wifi_error(dispatch, -32602, "enabled must be a boolean");
+        return true;
+    }
+    const char *error = context->set_wifi_access_point ?
+        context->set_wifi_access_point(cJSON_IsTrue(enabled), context->network_ctx) :
+        "Wi-Fi settings unavailable";
+    if (error) {
+        wifi_error(dispatch, -32000, error);
+        return true;
+    }
+    dispatch->result = cJSON_CreateBool(true);
+    return dispatch->result != NULL;
 }
 
 bool rpc_set_wifi_band(const jetkvm_control_context_t *context,

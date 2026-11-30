@@ -9,7 +9,7 @@ endif()
 
 if(JETKVM_BOARD_VARIANT STREQUAL "wifi")
     idf_component_register(
-        SRCS "jetkvm_c5_wifi.c" "wifi_network_list.c" "wifi_join_failure.c"
+        SRCS "jetkvm_c5_wifi.c" "wifi_network_list.c" "wifi_join_failure.c" "wifi_access_point.c"
         INCLUDE_DIRS "include"
         REQUIRES esp_hosted esp_wifi esp_wifi_remote jetkvm_board_config
             jetkvm_board_network jetkvm_network_settings nvs_flash
@@ -34,7 +34,7 @@ if(JETKVM_BOARD_VARIANT STREQUAL "wifi")
         JETKVM_WIFI_SETUP_LOG_CODE=${JETKVM_WIFI_SETUP_LOG_CODE})
 else()
     idf_component_register(
-        SRCS "jetkvm_c5_wifi.c" "wifi_network_list.c" "wifi_join_failure.c"
+        SRCS "jetkvm_c5_wifi.c" "wifi_network_list.c" "wifi_join_failure.c" "wifi_access_point.c"
         INCLUDE_DIRS "include"
         # The initial minimal-build dependency scan does not receive the
         # project-specific board-variant cache value. Keep common IDF

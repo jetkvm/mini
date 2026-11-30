@@ -59,6 +59,12 @@ typedef struct {
     bool wifi_setup_menu;
     bool wifi_setup_stoppable;
     uint32_t wifi_setup_menu_starts;
+    bool wifi_ap;
+    bool wifi_ap_active;
+    uint8_t wifi_ap_stations;
+    char wifi_ap_ssid[JETKVM_SCREEN_WIFI_SSID_CAPACITY];
+    char wifi_ap_password[JETKVM_SCREEN_WIFI_AP_PASSWORD_CAPACITY];
+    char wifi_ap_address[JETKVM_SCREEN_IPV4_CAPACITY];
 } screen_network_runtime_t;
 
 static portMUX_TYPE s_screen_network_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -212,12 +218,39 @@ void jetkvm_board_network_set_wifi_details(const uint8_t *ssid,
 static void wifi_update_display_mode(void)
 {
     portENTER_CRITICAL(&s_screen_network_mux);
+    /* In access point mode the browser comes over the device's own network. */
     const bool available = (s_screen_network.link_up && s_screen_network.ipv4_valid) ||
+                           s_screen_network.wifi_ap ||
                            s_screen_network.wifi_joining_active ||
                            s_screen_network.wifi_setup_menu ||
                            s_screen_network.wifi_setup != JETKVM_SCREEN_WIFI_SETUP_CONNECTING;
     portEXIT_CRITICAL(&s_screen_network_mux);
     jetkvm_video_set_network_available(available);
+}
+
+void jetkvm_board_network_set_wifi_access_point(bool enabled, bool active, const char *ssid,
+                                                const char *password,
+                                                const esp_ip4_addr_t *ipv4, uint8_t stations)
+{
+    char address[JETKVM_SCREEN_IPV4_CAPACITY] = {0};
+    char ssid_text[JETKVM_SCREEN_WIFI_SSID_CAPACITY] = {0};
+    char password_text[JETKVM_SCREEN_WIFI_AP_PASSWORD_CAPACITY] = {0};
+    if (enabled) {
+        screen_copy_text(ssid_text, sizeof(ssid_text), ssid);
+        screen_copy_text(password_text, sizeof(password_text), password);
+        if (active && ipv4 != NULL && ipv4->addr != 0U) {
+            (void)snprintf(address, sizeof(address), IPSTR, IP2STR(ipv4));
+        }
+    }
+    portENTER_CRITICAL(&s_screen_network_mux);
+    s_screen_network.wifi_ap = enabled;
+    s_screen_network.wifi_ap_active = enabled && active;
+    s_screen_network.wifi_ap_stations = enabled && active ? stations : 0U;
+    memcpy(s_screen_network.wifi_ap_ssid, ssid_text, sizeof(ssid_text));
+    memcpy(s_screen_network.wifi_ap_password, password_text, sizeof(password_text));
+    memcpy(s_screen_network.wifi_ap_address, address, sizeof(address));
+    portEXIT_CRITICAL(&s_screen_network_mux);
+    wifi_update_display_mode();
 }
 
 void jetkvm_board_network_set_wifi_joining(const char *ssid)
@@ -337,6 +370,14 @@ static void screen_network_apply(jetkvm_screen_state_t *state)
                      runtime.wifi_setup == JETKVM_SCREEN_WIFI_SETUP_JOINING ?
                          runtime.wifi_setup_network : runtime.wifi_joining);
     screen_copy_text(state->wifi_failure, sizeof(state->wifi_failure), runtime.wifi_failure);
+    state->wifi_ap = runtime.wifi_ap;
+    state->wifi_ap_active = runtime.wifi_ap_active;
+    state->wifi_ap_stations = runtime.wifi_ap_stations;
+    screen_copy_text(state->wifi_ap_ssid, sizeof(state->wifi_ap_ssid), runtime.wifi_ap_ssid);
+    screen_copy_text(state->wifi_ap_password, sizeof(state->wifi_ap_password),
+                     runtime.wifi_ap_password);
+    screen_copy_text(state->wifi_ap_address, sizeof(state->wifi_ap_address),
+                     runtime.wifi_ap_address);
     /* The code reaches the screen only while it asks for it. */
     screen_copy_text(state->wifi_setup_code, sizeof(state->wifi_setup_code),
                      runtime.wifi_setup == JETKVM_SCREEN_WIFI_SETUP_CODE ?

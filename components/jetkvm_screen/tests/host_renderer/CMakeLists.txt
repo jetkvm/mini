@@ -28,6 +28,7 @@ add_library(jetkvm_ui STATIC
     "${COMPONENT_DIR}/jetkvm_screen_usb_debugging.c"
     "${COMPONENT_DIR}/jetkvm_screen_tailscale_only.c"
     "${COMPONENT_DIR}/jetkvm_screen_regulatory.c"
+    "${COMPONENT_DIR}/jetkvm_screen_access_point.c"
     "${COMPONENT_DIR}/regulatory.c"
     "${UI_DIR}/actions.c"
     "${UI_DIR}/images.c"
@@ -54,6 +55,7 @@ add_library(jetkvm_ui STATIC
     "${UI_DIR}/images/ui_image_logo.c"
     "${COMPONENT_DIR}/assets/setup_browser.c"
     "${COMPONENT_DIR}/assets/font_home_address_small.c"
+    "${COMPONENT_DIR}/assets/font_bold20.c"
     "${UI_DIR}/images/ui_image_usb.c"
     "${UI_DIR}/images/ui_image_x_icon.c"
 )
@@ -98,3 +100,6 @@ target_link_libraries(jetkvm_home_address_fit_test PRIVATE jetkvm_ui)
 
 add_executable(jetkvm_tailscale_only_menu_test test_tailscale_only_menu.c)
 target_link_libraries(jetkvm_tailscale_only_menu_test PRIVATE jetkvm_ui)
+
+add_executable(jetkvm_access_point_page_test test_access_point_page.c)
+target_link_libraries(jetkvm_access_point_page_test PRIVATE jetkvm_ui)

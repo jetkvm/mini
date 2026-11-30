@@ -947,6 +947,8 @@ typedef struct {
     bool provisioning;
     /** A connect request is about to leave the current network. */
     bool switching;
+    /** Access point mode is on: the device joins no network. */
+    bool access_point;
     /** The saved network the static IPv4 settings apply to ("" for DHCP). */
     char static_ssid[JETKVM_WIFI_SSID_CAPACITY];
     jetkvm_wifi_band_t band;
@@ -980,6 +982,33 @@ typedef struct {
     /** Switch to the network now; the device returns to the previous one on failure. */
     bool connect;
 } jetkvm_wifi_network_request_t;
+
+#define JETKVM_WIFI_AP_PASSWORD_CAPACITY 16U
+#define JETKVM_WIFI_AP_ADDRESS_CAPACITY 16U
+
+/** Access point mode of a Wi-Fi board: the device runs its own network. */
+typedef struct {
+    /** The board has the mode. */
+    bool available;
+    /** The mode is on: the access point runs or starts. */
+    bool enabled;
+    /** The access point runs and takes devices. */
+    bool active;
+    /** The mode stays on over a restart. */
+    bool stored;
+    uint8_t channel;
+    /** Devices that have joined the access point. */
+    uint8_t stations;
+    /** Seconds until an access point that an RPC started ends because no
+     *  device joined it; 0 when it has no such end. */
+    uint16_t ends_in_seconds;
+    char ssid[JETKVM_WIFI_SSID_CAPACITY];
+    char password[JETKVM_WIFI_AP_PASSWORD_CAPACITY];
+    /** The device's address on its network; empty until the access point runs. */
+    char address[JETKVM_WIFI_AP_ADDRESS_CAPACITY];
+    /** Why the last start failed; empty after a start that worked. */
+    char error[JETKVM_WIFI_ERROR_CAPACITY];
+} jetkvm_wifi_access_point_t;
 
 #define JETKVM_NETWORK_HOSTNAME_CAPACITY 64U
 #define JETKVM_NETWORK_MAC_CAPACITY 18U
@@ -1290,6 +1319,10 @@ typedef struct {
     const char *(*remove_wifi_network)(const char *ssid, void *ctx);
     /** Join a saved network now; the device returns to a saved network on failure. */
     const char *(*connect_wifi_network)(const char *ssid, void *ctx);
+    bool (*get_wifi_access_point)(jetkvm_wifi_access_point_t *access_point, void *ctx);
+    /** Turn access point mode on or off. Turning it on takes the device off
+     *  its network, so the reply is the last message of the session. */
+    const char *(*set_wifi_access_point)(bool enabled, void *ctx);
     bool (*get_network_settings)(jetkvm_network_settings_t *settings, void *ctx);
     const char *(*set_network_settings)(const jetkvm_network_settings_t *settings, void *ctx);
     /** The interface takes an ipv6_mode other than "disabled". Without it the

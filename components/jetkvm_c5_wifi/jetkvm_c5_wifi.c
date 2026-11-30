@@ -37,6 +37,7 @@
 #include "network_provisioning/scheme_ble.h"
 #include "nvs.h"
 #include "protocomm_security.h"
+#include "wifi_access_point.h"
 #include "wifi_join_failure.h"
 #include "wifi_network_list.h"
 
@@ -89,6 +90,17 @@
 /* Single-network record of older firmware, moved into the list on boot. */
 #define C5_PROV_NVS_STA_KEY "sta_cfg"
 #define C5_PROV_NVS_C5_CLEARED_KEY "c5_clean"
+/* Access point mode: 1 while the mode stays on over a restart, and the
+ * password of the access point. A factory reset erases both. */
+#define C5_AP_NVS_MODE_KEY "ap_mode"
+#define C5_AP_NVS_PASSWORD_KEY "ap_pass"
+#define C5_AP_MAX_STATIONS 4U
+#define C5_AP_START_TIMEOUT_MS 10000U
+/* An access point that an RPC started ends after this long unless a device
+ * joins it: the caller of the RPC lost its connection to the device at the
+ * start, so a start that nobody can use must not keep the device off its
+ * network. A start from the display has no such limit. */
+#define C5_AP_UNJOINED_LIMIT_MS (5U * 60U * 1000U)
 
 static const char *TAG = "c5_wifi";
 
@@ -208,8 +220,13 @@ static wifi_saved_network_t s_connect_request;
 #define C5_NOTIFY_BLE_CENTRAL (1U << 9)
 #define C5_NOTIFY_SETUP_START (1U << 10)
 #define C5_NOTIFY_SETUP_STOP (1U << 11)
+#define C5_NOTIFY_AP_START (1U << 12)
+#define C5_NOTIFY_AP_STOP (1U << 13)
+/* The radio's access point started or stopped, or a device joined or left. */
+#define C5_NOTIFY_AP_EVENT (1U << 14)
 /* Requests that end a join, a wait on the current network or a scan. */
-#define C5_NOTIFY_COMMANDS (C5_NOTIFY_BAND | C5_NOTIFY_CONNECT_NOW | C5_NOTIFY_SETUP_START)
+#define C5_NOTIFY_COMMANDS \
+    (C5_NOTIFY_BAND | C5_NOTIFY_CONNECT_NOW | C5_NOTIFY_SETUP_START | C5_NOTIFY_AP_START)
 static TaskHandle_t s_conn_task;
 /* Band restarts requested by the band worker and completed by the
  * connection task; the worker's connection check counts only after its own
@@ -242,6 +259,33 @@ static bool s_menu_setup_band_changed;
 /* The Auto band is selected but the radio has not switched yet. */
 static bool s_menu_setup_band_pending;
 static jetkvm_wifi_band_t s_menu_setup_band;
+/* Access point mode: the device runs its own network (WPA2, 2.4 GHz) in
+ * place of joining one, with no station, no scan and no BLE setup, so the
+ * radio stays on the channel of the devices that joined. s_ap_wanted is the
+ * request and s_ap_keep says that it came from the display; both change with
+ * s_settings_lock held, as s_menu_setup does. The connection task owns the
+ * radio and the rest. */
+static bool s_ap_wanted;
+static bool s_ap_keep;
+/* An RPC asked for the start: its reply must leave before the network does. */
+static bool s_ap_notice;
+/* The radio's access point runs (WIFI_EVENT_AP_START to AP_STOP). */
+static bool s_ap_active;
+/* The mode is in NVS and returns after a restart. */
+static bool s_ap_stored;
+static uint8_t s_ap_stations;
+static uint8_t s_ap_channel;
+/* When an access point that is not stored ends (tick count); 0 for none. */
+static TickType_t s_ap_ends_at;
+/* Connection task only: the radio uses both bands while the mode is on. */
+static bool s_ap_band_auto;
+static esp_netif_t *s_ap_netif;
+/* The name and the password, fixed at start-up; the name follows the
+ * station MAC, as the BLE name does. */
+static char s_ap_ssid[WIFI_NETWORK_SSID_MAX + 1U];
+static char s_ap_password[WIFI_ACCESS_POINT_PASSWORD_CAPACITY];
+/* Why the last start failed (a string constant), or NULL. */
+static const char *s_ap_error;
 /* True while the connection task scans. ESP-Hosted mismatches replies when
  * a request to the C5 times out, so nothing else queries the C5 then. */
 static bool s_scan_active;
@@ -369,6 +413,8 @@ static void c5_set_connect_result(const char *error)
 
 static wifi_band_mode_t c5_selected_band(void)
 {
+    /* The access point is on 2.4 GHz whatever band the station is set to. */
+    if (s_ap_band_auto) return WIFI_BAND_MODE_AUTO;
     portENTER_CRITICAL(&s_settings_lock);
     jetkvm_wifi_band_t band = s_wifi_settings.band;
     portEXIT_CRITICAL(&s_settings_lock);
@@ -449,6 +495,7 @@ bool jetkvm_c5_wifi_get_settings(jetkvm_wifi_settings_t *settings, void *ctx)
     portEXIT_CRITICAL(&s_settings_lock);
     settings->connected = __atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE);
     settings->provisioning = __atomic_load_n(&s_provisioning_active, __ATOMIC_ACQUIRE);
+    settings->access_point = __atomic_load_n(&s_ap_wanted, __ATOMIC_ACQUIRE);
     if (!settings->connected) {settings->channel = 0; settings->rssi = 0;}
     /* The link refresh fills ssid every 2 s; right after a join it can still
      * name the previous network. The connection task knows the network it
@@ -550,6 +597,10 @@ const char *jetkvm_c5_wifi_set_band(jetkvm_wifi_band_t band, void *ctx)
     if (s_menu_setup) {
         portEXIT_CRITICAL(&s_settings_lock);
         return "Wi-Fi setup is running";
+    }
+    if (s_ap_wanted) {
+        portEXIT_CRITICAL(&s_settings_lock);
+        return "Access point mode is on";
     }
     if (s_wifi_settings.band == band && !s_wifi_settings.apply_failed) {
         portEXIT_CRITICAL(&s_settings_lock);
@@ -1252,6 +1303,26 @@ static void c5_wifi_event_handler(void *argument, esp_event_base_t event_base,
                      done != NULL ? done->scan_id : 0U);
             return;
         }
+        if (event_id == WIFI_EVENT_AP_START || event_id == WIFI_EVENT_AP_STOP) {
+            __atomic_store_n(&s_ap_active, event_id == WIFI_EVENT_AP_START, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_ap_stations, 0U, __ATOMIC_RELEASE);
+            c5_conn_notify(C5_NOTIFY_AP_EVENT);
+            return;
+        }
+        if (event_id == WIFI_EVENT_AP_STACONNECTED || event_id == WIFI_EVENT_AP_STADISCONNECTED) {
+            /* The count is for the display and the web UI. A device that
+             * joined proves that the access point can be used. */
+            if (event_id == WIFI_EVENT_AP_STACONNECTED) {
+                (void)__atomic_add_fetch(&s_ap_stations, 1U, __ATOMIC_ACQ_REL);
+            } else if (__atomic_load_n(&s_ap_stations, __ATOMIC_ACQUIRE) > 0U) {
+                (void)__atomic_sub_fetch(&s_ap_stations, 1U, __ATOMIC_ACQ_REL);
+            }
+            ESP_LOGI(TAG, "Access point: a device %s (%u now)",
+                     event_id == WIFI_EVENT_AP_STACONNECTED ? "joined" : "left",
+                     (unsigned)__atomic_load_n(&s_ap_stations, __ATOMIC_ACQUIRE));
+            c5_conn_notify(C5_NOTIFY_AP_EVENT);
+            return;
+        }
         if (event_id == WIFI_EVENT_STA_CONNECTED) {
             __atomic_store_n(&s_station_associated, true, __ATOMIC_RELEASE);
             /* The station interface starts with lwIP's own choice for IPv6;
@@ -1858,13 +1929,15 @@ static wifi_network_security_t c5_security(wifi_auth_mode_t authmode)
  * (ESP_ERR_NOT_FINISHED): the radio runs one scan at a time, so the setup
  * page's scans would fail until this one ended, and the page's first scan
  * result would end this wait with a partial list. Setup started from the
- * menu also stops it, so the device leaves for setup at once. */
-static esp_err_t c5_scan_start_and_wait(bool stop_for_phone)
+ * menu also stops it, so the device leaves for setup at once, and so does a
+ * start of access point mode. `config` selects what to scan (NULL: every
+ * channel of the selected band). */
+static esp_err_t c5_scan_start_and_wait(const wifi_scan_config_t *config, bool stop_for_phone)
 {
     esp_err_t error = ESP_FAIL;
     c5_conn_clear(C5_NOTIFY_SCAN_DONE | C5_NOTIFY_BLE_CENTRAL);
     for (unsigned attempt = 1; attempt <= C5_SCAN_RETRY_COUNT; ++attempt) {
-        error = esp_wifi_scan_start(NULL, false);
+        error = esp_wifi_scan_start(config, false);
         if (error != ESP_ERR_WIFI_STATE || attempt == C5_SCAN_RETRY_COUNT) {
             break;
         }
@@ -1874,7 +1947,7 @@ static esp_err_t c5_scan_start_and_wait(bool stop_for_phone)
     if (error != ESP_OK) {
         return error;
     }
-    uint32_t wake = C5_NOTIFY_SCAN_DONE | C5_NOTIFY_SETUP_START |
+    uint32_t wake = C5_NOTIFY_SCAN_DONE | C5_NOTIFY_SETUP_START | C5_NOTIFY_AP_START |
                     (stop_for_phone ? C5_NOTIFY_BLE_CENTRAL : 0U);
     /* The GAP handler sets the flag before it notifies; a phone that
      * connected before the clear above is seen here. */
@@ -1888,6 +1961,7 @@ static esp_err_t c5_scan_start_and_wait(bool stop_for_phone)
             error = ESP_ERR_TIMEOUT;
         } else {
             ESP_LOGI(TAG, "Wi-Fi scan stopped: %s",
+                     (bits & C5_NOTIFY_AP_START) != 0U    ? "access point mode starts" :
                      (bits & C5_NOTIFY_SETUP_START) != 0U ? "setup started from the menu" :
                                                             "a phone connected for setup");
             /* Leave the radio idle before the page's first scan. */
@@ -1919,7 +1993,7 @@ static size_t c5_scan(wifi_network_list_t *snapshot, wifi_network_candidate_t *c
     xSemaphoreGive(s_networks_lock);
 
     __atomic_store_n(&s_scan_active, true, __ATOMIC_RELEASE);
-    esp_err_t error = cache ? c5_scan_start_and_wait(stop_for_phone) : ESP_ERR_NO_MEM;
+    esp_err_t error = cache ? c5_scan_start_and_wait(NULL, stop_for_phone) : ESP_ERR_NO_MEM;
     if (error == ESP_OK) {
         error = esp_wifi_scan_get_ap_num(&count);
     }
@@ -2658,6 +2732,332 @@ static c5_conn_state_t c5_conn_connect_now(wifi_saved_network_t *current)
     return result == C5_JOIN_OK ? C5_CONN_CONNECTED : C5_CONN_SCAN;
 }
 
+/* ---- Access point mode ------------------------------------------------ */
+
+/* Give the display and the web UI the state of the mode. */
+static void c5_ap_show(void)
+{
+    portENTER_CRITICAL(&s_settings_lock);
+    const bool wanted = s_ap_wanted;
+    portEXIT_CRITICAL(&s_settings_lock);
+    const bool active = wanted && __atomic_load_n(&s_ap_active, __ATOMIC_ACQUIRE);
+    esp_netif_ip_info_t ip = {0};
+    esp_netif_t *netif = __atomic_load_n(&s_ap_netif, __ATOMIC_ACQUIRE);
+    const bool address = active && netif != NULL && esp_netif_get_ip_info(netif, &ip) == ESP_OK;
+    jetkvm_board_network_set_wifi_access_point(
+        wanted, active, s_ap_ssid, s_ap_password, address ? &ip.ip : NULL,
+        __atomic_load_n(&s_ap_stations, __ATOMIC_ACQUIRE));
+}
+
+static void c5_ap_cancel(void)
+{
+    portENTER_CRITICAL(&s_settings_lock);
+    s_ap_wanted = false;
+    portEXIT_CRITICAL(&s_settings_lock);
+}
+
+/* Keep the mode over a restart, or not. */
+static void c5_ap_store(bool on)
+{
+    if (__atomic_load_n(&s_ap_stored, __ATOMIC_ACQUIRE) == on) return;
+    nvs_handle_t handle;
+    esp_err_t error = nvs_open(C5_PROV_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (error == ESP_OK) {
+        error = nvs_set_u8(handle, C5_AP_NVS_MODE_KEY, on ? 1U : 0U);
+        if (error == ESP_OK) error = nvs_commit(handle);
+        nvs_close(handle);
+    }
+    if (error != ESP_OK) {
+        ESP_LOGE(TAG, "Access point mode not stored: %s", esp_err_to_name(error));
+        return;
+    }
+    __atomic_store_n(&s_ap_stored, on, __ATOMIC_RELEASE);
+}
+
+/* The name, the password and the stored mode, once at start-up. The password
+ * is made on the first start and stays until a factory reset, so a computer
+ * that joined once joins again without a new password. */
+static void c5_ap_load(void)
+{
+    uint8_t mac[6] = {0};
+    (void)esp_wifi_get_mac(WIFI_IF_STA, mac);
+    (void)snprintf(s_ap_ssid, sizeof(s_ap_ssid), "JetKVM_%02X%02X%02X", mac[3], mac[4], mac[5]);
+
+    uint8_t mode = 0;
+    nvs_handle_t handle;
+    esp_err_t error = nvs_open(C5_PROV_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    const bool opened = error == ESP_OK;
+    size_t size = sizeof(s_ap_password);
+    if (!opened ||
+        nvs_get_str(handle, C5_AP_NVS_PASSWORD_KEY, s_ap_password, &size) != ESP_OK ||
+        !wifi_access_point_password_valid(s_ap_password)) {
+        uint8_t random[WIFI_ACCESS_POINT_PASSWORD_RANDOM];
+        esp_fill_random(random, sizeof(random));
+        wifi_access_point_password(random, s_ap_password);
+        memset(random, 0, sizeof(random));
+        if (opened) {
+            error = nvs_set_str(handle, C5_AP_NVS_PASSWORD_KEY, s_ap_password);
+            if (error == ESP_OK) error = nvs_commit(handle);
+        }
+        if (error != ESP_OK) {
+            /* The password of this boot still works; the next boot makes
+             * another one. */
+            ESP_LOGE(TAG, "Access point password not stored: %s", esp_err_to_name(error));
+        }
+    }
+    if (opened) {
+        (void)nvs_get_u8(handle, C5_AP_NVS_MODE_KEY, &mode);
+        nvs_close(handle);
+    }
+    if (mode == 1U) {
+        s_ap_stored = true;
+        s_ap_wanted = true;
+        s_ap_keep = true;
+    }
+}
+
+/* A band change or a connect-now request that was in flight when the mode
+ * started, or whose worker asks again: end it as failed, without the radio. */
+static void c5_ap_refuse_commands(void)
+{
+    c5_conn_collect(0);
+    if ((s_conn_pending & C5_NOTIFY_BAND) != 0U) {
+        c5_conn_clear(C5_NOTIFY_BAND);
+        /* The band worker reads this as a search that found no network and
+         * puts the previous band back; that request comes here as well. */
+        __atomic_store_n(&s_band_searched,
+                         __atomic_load_n(&s_band_requested, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
+    }
+    if ((s_conn_pending & C5_NOTIFY_CONNECT_NOW) != 0U) {
+        c5_conn_clear(C5_NOTIFY_CONNECT_NOW);
+        xSemaphoreTake(s_networks_lock, portMAX_DELAY);
+        memset(&s_connect_request, 0, sizeof(s_connect_request));
+        xSemaphoreGive(s_networks_lock);
+        c5_set_connect_result("Access point mode is on");
+    }
+}
+
+/* Look at 2.4 GHz channels 1 to 11, which every country permits for an
+ * access point, and choose the channel with the least traffic. The station
+ * is started and not connected. */
+static uint8_t c5_ap_survey(void)
+{
+    wifi_scan_config_t config = {0};
+    config.channel_bitmap.ghz_2_channels = 0x0ffeU;
+    wifi_ap_record_t *records = NULL;
+    wifi_access_point_neighbor_t *neighbors = NULL;
+    uint16_t count = 0;
+
+    __atomic_store_n(&s_scan_active, true, __ATOMIC_RELEASE);
+    esp_err_t error = c5_scan_start_and_wait(&config, false);
+    if (error == ESP_OK) error = esp_wifi_scan_get_ap_num(&count);
+    if (error == ESP_OK) {
+        count = count < C5_SCAN_RECORDS_MAX ? count : C5_SCAN_RECORDS_MAX;
+        records = count ? calloc(count, sizeof(*records)) : NULL;
+        neighbors = count ? calloc(count, sizeof(*neighbors)) : NULL;
+        if (count && (!records || !neighbors)) error = ESP_ERR_NO_MEM;
+    }
+    if (error == ESP_OK && count) error = esp_wifi_scan_get_ap_records(&count, records);
+    if (error != ESP_OK || count == 0U) {
+        (void)esp_wifi_clear_ap_list();
+        count = 0;
+    }
+    __atomic_store_n(&s_scan_active, false, __ATOMIC_RELEASE);
+    for (uint16_t i = 0; i < count; ++i) {
+        neighbors[i] = (wifi_access_point_neighbor_t){.channel = records[i].primary,
+                                                      .rssi = records[i].rssi};
+    }
+    const uint8_t channel = wifi_access_point_channel(neighbors, count);
+    ESP_LOGI(TAG, "Access point: %u neighbors on 2.4 GHz%s, channel %u", count,
+             error != ESP_OK ? " (the scan failed)" : "", channel);
+    free(records);
+    free(neighbors);
+    return channel;
+}
+
+/* Wait until the radio's access point runs (or has stopped). */
+static esp_err_t c5_ap_wait_active(bool active, uint32_t timeout_ms)
+{
+    const TickType_t start = xTaskGetTickCount();
+    while (__atomic_load_n(&s_ap_active, __ATOMIC_ACQUIRE) != active) {
+        if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(timeout_ms)) return ESP_ERR_TIMEOUT;
+        (void)c5_conn_wait(C5_NOTIFY_AP_EVENT, 100U);
+        c5_conn_clear(C5_NOTIFY_AP_EVENT);
+    }
+    return ESP_OK;
+}
+
+/* Start the access point on `channel`. With `from_station` the radio runs
+ * the station, which stops first; without it the radio is stopped already
+ * and in access point mode. */
+static esp_err_t c5_ap_radio_start(uint8_t channel, bool from_station)
+{
+    if (s_ap_netif == NULL) {
+        /* With its DHCP server, at 192.168.4.1. */
+        esp_netif_t *netif = esp_netif_create_default_wifi_ap();
+        if (netif == NULL) return ESP_ERR_NO_MEM;
+        __atomic_store_n(&s_ap_netif, netif, __ATOMIC_RELEASE);
+    }
+    esp_err_t error = ESP_OK;
+    if (from_station) {
+        /* The channel is valid only while the radio may use 2.4 GHz. */
+        s_ap_band_auto = true;
+        error = c5_apply_band();
+        __atomic_store_n(&s_station_connected, false, __ATOMIC_RELEASE);
+        __atomic_store_n(&s_station_stopped, false, __ATOMIC_RELEASE);
+        if (error == ESP_OK) error = esp_wifi_stop();
+        if (error == ESP_OK) error = c5_wait_station_stopped();
+    }
+    if (error == ESP_OK) error = esp_wifi_set_mode(WIFI_MODE_AP);
+    wifi_config_t config = {0};
+    const size_t ssid_len = strlen(s_ap_ssid);
+    memcpy(config.ap.ssid, s_ap_ssid, ssid_len);
+    config.ap.ssid_len = (uint8_t)ssid_len;
+    memcpy(config.ap.password, s_ap_password, strlen(s_ap_password));
+    config.ap.channel = channel;
+    config.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    config.ap.max_connection = C5_AP_MAX_STATIONS;
+    if (error == ESP_OK) error = esp_wifi_set_config(WIFI_IF_AP, &config);
+    memset(&config, 0, sizeof(config));
+    c5_conn_clear(C5_NOTIFY_AP_EVENT);
+    if (error == ESP_OK) error = esp_wifi_start();
+    if (error == ESP_OK) error = c5_ap_wait_active(true, C5_AP_START_TIMEOUT_MS);
+    return error;
+}
+
+/* Give the radio back to the station, on the band of the setting. Also after
+ * a start that failed part of the way. */
+static void c5_ap_radio_stop(void)
+{
+    (void)esp_wifi_stop();
+    (void)c5_ap_wait_active(false, 2000U);
+    __atomic_store_n(&s_ap_active, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_station_stopped, false, __ATOMIC_RELEASE);
+    esp_err_t error = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (error == ESP_OK) error = c5_station_start();
+    s_ap_band_auto = false;
+    if (error == ESP_OK) error = c5_apply_band();
+    if (error != ESP_OK) {
+        ESP_LOGE(TAG, "Station mode after the access point: %s", esp_err_to_name(error));
+    }
+}
+
+/* Access point mode, from its start to its end. It takes the radio from any
+ * other state: it ends BLE setup (also setup from the menu) and leaves the
+ * current network. It ends when the display or an RPC turns it off, when
+ * setup starts from the menu, or after C5_AP_UNJOINED_LIMIT_MS for a start
+ * by RPC that no device joined. Only such an end takes the mode out of NVS:
+ * after a failure of the radio the device joins its saved networks for this
+ * boot, and the next boot starts the access point again. */
+static c5_conn_state_t c5_conn_access_point(void)
+{
+    c5_conn_clear(C5_NOTIFY_AP_START | C5_NOTIFY_AP_STOP | C5_NOTIFY_AP_EVENT |
+                  C5_NOTIFY_SETUP_START | C5_NOTIFY_SETUP_STOP);
+    portENTER_CRITICAL(&s_settings_lock);
+    bool notice = s_ap_notice;
+    s_ap_notice = false;
+    portEXIT_CRITICAL(&s_settings_lock);
+    __atomic_store_n(&s_ap_error, NULL, __ATOMIC_RELEASE);
+    ESP_LOGI(TAG, "Access point mode starts");
+    c5_ap_show();
+    if (notice && __atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE)) {
+        /* Deliver the RPC acknowledgement before the device leaves the
+         * network (see c5_conn_connect_now). */
+        vTaskDelay(pdMS_TO_TICKS(C5_CONNECT_ACK_MS));
+    }
+    c5_ap_refuse_commands();
+    const bool menu = __atomic_load_n(&s_menu_setup, __ATOMIC_ACQUIRE);
+    c5_prov_stop();
+    s_ap_band_auto = true;
+    if (menu) c5_menu_setup_end(false);
+    c5_conn_disconnect();
+    jetkvm_board_network_set_wifi_joining(NULL);
+
+    const uint8_t channel = c5_ap_survey();
+    esp_err_t error = c5_ap_radio_start(channel, true);
+    bool failed = error != ESP_OK;
+    if (failed) {
+        ESP_LOGE(TAG, "Access point start failed: %s", esp_err_to_name(error));
+        __atomic_store_n(&s_ap_error, "The access point did not start", __ATOMIC_RELEASE);
+        c5_ap_cancel();
+    } else {
+        __atomic_store_n(&s_ap_channel, channel, __ATOMIC_RELEASE);
+        ESP_LOGI(TAG, "Access point %s runs on channel %u", s_ap_ssid, channel);
+    }
+
+    const TickType_t started = xTaskGetTickCount();
+    const TickType_t limit = pdMS_TO_TICKS(C5_AP_UNJOINED_LIMIT_MS);
+    bool joined = false;
+    /* From here on: an RPC turned the mode off. */
+    notice = false;
+    for (;;) {
+        portENTER_CRITICAL(&s_settings_lock);
+        const bool wanted = s_ap_wanted, keep = s_ap_keep;
+        if (!wanted) notice = s_ap_notice;
+        s_ap_notice = false;
+        portEXIT_CRITICAL(&s_settings_lock);
+        if (!wanted) break;
+        if (!__atomic_load_n(&s_ap_active, __ATOMIC_ACQUIRE)) {
+            /* Nobody here stopped it. A restart of the device does: the
+             * shutdown handler of esp_wifi stops the radio first, and the
+             * device is gone before the pause ends. Else start it again. */
+            ESP_LOGW(TAG, "The radio's access point stopped; starting it again");
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            error = c5_ap_radio_start(channel, false);
+            if (error != ESP_OK) {
+                ESP_LOGE(TAG, "Access point restart failed: %s", esp_err_to_name(error));
+                __atomic_store_n(&s_ap_error, "The access point stopped", __ATOMIC_RELEASE);
+                c5_ap_cancel();
+                failed = true;
+                break;
+            }
+            continue;
+        }
+        joined = joined || __atomic_load_n(&s_ap_stations, __ATOMIC_ACQUIRE) > 0U;
+        uint32_t wait_ms = UINT32_MAX;
+        if (keep || joined) {
+            c5_ap_store(true);
+            __atomic_store_n(&s_ap_ends_at, 0U, __ATOMIC_RELEASE);
+        } else {
+            const TickType_t elapsed = xTaskGetTickCount() - started;
+            if (elapsed >= limit) {
+                ESP_LOGW(TAG, "Access point mode ends: no device joined in %u minutes",
+                         (unsigned)(C5_AP_UNJOINED_LIMIT_MS / 60000U));
+                c5_ap_cancel();
+                break;
+            }
+            wait_ms = pdTICKS_TO_MS(limit - elapsed);
+            /* 0 means no end, so an end at tick 0 reads as tick 1. */
+            const TickType_t ends_at = started + limit;
+            __atomic_store_n(&s_ap_ends_at, ends_at != 0U ? ends_at : 1U, __ATOMIC_RELEASE);
+        }
+        c5_ap_show();
+        const uint32_t bits = c5_conn_wait(
+            C5_NOTIFY_AP_START | C5_NOTIFY_AP_STOP | C5_NOTIFY_AP_EVENT | C5_NOTIFY_BAND |
+                C5_NOTIFY_CONNECT_NOW | C5_NOTIFY_SETUP_START, wait_ms);
+        c5_conn_clear(C5_NOTIFY_AP_START | C5_NOTIFY_AP_STOP | C5_NOTIFY_AP_EVENT);
+        c5_ap_refuse_commands();
+        /* Setup from the menu takes the radio; its start stays pending. */
+        if ((bits & C5_NOTIFY_SETUP_START) != 0U) c5_ap_cancel();
+    }
+
+    if (notice && __atomic_load_n(&s_ap_stations, __ATOMIC_ACQUIRE) > 0U) {
+        /* An RPC over the access point turned the mode off: its reply first. */
+        vTaskDelay(pdMS_TO_TICKS(C5_CONNECT_ACK_MS));
+    }
+    if (!failed) c5_ap_store(false);
+    c5_ap_radio_stop();
+    __atomic_store_n(&s_ap_ends_at, 0U, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_ap_stations, 0U, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_ap_channel, 0U, __ATOMIC_RELEASE);
+    c5_ap_show();
+    ESP_LOGI(TAG, "Access point mode ended");
+    c5_conn_clear(C5_NOTIFY_AP_STOP | C5_NOTIFY_AP_EVENT);
+    /* A setup start whose notification the start of the mode cleared. */
+    if (__atomic_load_n(&s_menu_setup, __ATOMIC_ACQUIRE)) s_conn_pending |= C5_NOTIFY_SETUP_START;
+    return C5_CONN_SCAN;
+}
+
 static void c5_conn_task(void *argument)
 {
     (void)argument;
@@ -2667,6 +3067,17 @@ static void c5_conn_task(void *argument)
     uint32_t band_search = 0;
     for (;;) {
         c5_conn_collect(0);
+        portENTER_CRITICAL(&s_settings_lock);
+        const bool access_point = s_ap_wanted;
+        portEXIT_CRITICAL(&s_settings_lock);
+        if (access_point) {
+            /* Before the other requests: the mode refuses them. */
+            state = c5_conn_access_point();
+            band_search = 0;
+            continue;
+        }
+        /* A request that was turned off again before the mode started. */
+        c5_conn_clear(C5_NOTIFY_AP_START | C5_NOTIFY_AP_STOP | C5_NOTIFY_AP_EVENT);
         if ((s_conn_pending & C5_NOTIFY_BAND) != 0U) {
             c5_conn_clear(C5_NOTIFY_BAND);
             uint32_t request = __atomic_load_n(&s_band_requested, __ATOMIC_ACQUIRE);
@@ -2812,6 +3223,13 @@ static esp_err_t c5_wifi_start_impl(void)
         goto cleanup;
     }
 
+    /* The station stays the default interface, also while it is down in
+     * access point mode: the cloud client and Tailscale dial only while the
+     * default interface has an address, and the access point's network leads
+     * nowhere. */
+    error = esp_netif_set_default_netif(s_station);
+    if (error != ESP_OK) goto cleanup;
+
     /* IDF's connect action preserves the STOPPED DHCP state for static mode. */
     error = jetkvm_network_settings_init(s_station);
     if (error != ESP_OK) goto cleanup;
@@ -2900,6 +3318,7 @@ static esp_err_t c5_wifi_start_impl(void)
 
     /* Before the start: STA_START gives the P4's netif the station MAC. */
     c5_apply_factory_mac();
+    c5_ap_load();
 
     error = esp_wifi_start();
     if (error != ESP_OK) {
@@ -2997,7 +3416,10 @@ bool jetkvm_c5_wifi_scan_networks(bool refresh, jetkvm_wifi_scan_t *scan, void *
     if (!s_c5_wifi_ready) return true;
     if (xSemaphoreTake(s_networks_lock, pdMS_TO_TICKS(100)) != pdTRUE) return false;
     /* No scan during BLE setup: the web UI cannot reach the device then. */
-    bool start = refresh && !__atomic_load_n(&s_provisioning_active, __ATOMIC_ACQUIRE);
+    /* Nor in access point mode: a scan leaves the channel of the devices
+     * that joined, and the radio has no station then. */
+    bool start = refresh && !__atomic_load_n(&s_provisioning_active, __ATOMIC_ACQUIRE) &&
+                 !__atomic_load_n(&s_ap_wanted, __ATOMIC_ACQUIRE);
     if (start) s_scan_cache.scanning = true;
     *scan = s_scan_cache;
     xSemaphoreGive(s_networks_lock);
@@ -3028,7 +3450,10 @@ const char *jetkvm_c5_wifi_save_network(const jetkvm_wifi_network_request_t *req
     portENTER_CRITICAL(&s_settings_lock);
     bool current = strcmp(s_current_ssid, request->ssid) == 0;
     portEXIT_CRITICAL(&s_settings_lock);
-    bool connect = request->connect || current;
+    /* In access point mode the network is only saved; the device joins it
+     * when the mode ends. */
+    bool connect = (request->connect || current) &&
+                   !__atomic_load_n(&s_ap_wanted, __ATOMIC_ACQUIRE);
 
     if (!connect) {
         esp_err_t save_error;
@@ -3071,6 +3496,8 @@ static const char *c5_begin_connect_locked(const wifi_saved_network_t *network)
         error = "Wi-Fi settings are still being applied";
     } else if (s_menu_setup) {
         error = "Wi-Fi setup is running";
+    } else if (s_ap_wanted) {
+        error = "Access point mode is on";
     } else {
         s_wifi_settings.applying = true;
         s_wifi_settings.connect_error[0] = '\0';
@@ -3152,6 +3579,8 @@ const char *jetkvm_c5_wifi_start_setup(void)
     } else {
         __atomic_store_n(&s_menu_setup, true, __ATOMIC_RELEASE);
         __atomic_add_fetch(&s_menu_setup_generation, 1U, __ATOMIC_ACQ_REL);
+        /* Setup takes the radio from access point mode. */
+        s_ap_wanted = false;
     }
     portEXIT_CRITICAL(&s_settings_lock);
     if (error != NULL) return error;
@@ -3173,6 +3602,63 @@ const char *jetkvm_c5_wifi_stop_setup(void)
                      __atomic_load_n(&s_menu_setup_generation, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
     c5_conn_notify(C5_NOTIFY_SETUP_STOP);
     return NULL;
+}
+
+const char *jetkvm_c5_wifi_set_access_point(bool enabled, bool from_display)
+{
+    if (!s_c5_wifi_ready) return "Wi-Fi is not ready";
+    portENTER_CRITICAL(&s_settings_lock);
+    const bool was = s_ap_wanted;
+    s_ap_wanted = enabled;
+    if (enabled) s_ap_keep = from_display || (was && s_ap_keep);
+    /* The caller of an RPC gets its reply before the network changes. */
+    if (was != enabled) s_ap_notice = !from_display;
+    portEXIT_CRITICAL(&s_settings_lock);
+    /* Before this returns, so the display shows the mode at once. */
+    c5_ap_show();
+    c5_conn_notify(enabled ? C5_NOTIFY_AP_START : C5_NOTIFY_AP_STOP);
+    return NULL;
+}
+
+const char *jetkvm_c5_wifi_set_access_point_rpc(bool enabled, void *ctx)
+{
+    (void)ctx;
+    return jetkvm_c5_wifi_set_access_point(enabled, false);
+}
+
+bool jetkvm_c5_wifi_get_access_point(jetkvm_wifi_access_point_t *access_point, void *ctx)
+{
+    (void)ctx;
+    if (access_point == NULL) return false;
+    *access_point = (jetkvm_wifi_access_point_t){0};
+    if (!s_c5_wifi_ready) return true;
+    access_point->available = true;
+    portENTER_CRITICAL(&s_settings_lock);
+    access_point->enabled = s_ap_wanted;
+    portEXIT_CRITICAL(&s_settings_lock);
+    access_point->active = access_point->enabled &&
+                           __atomic_load_n(&s_ap_active, __ATOMIC_ACQUIRE);
+    access_point->stored = __atomic_load_n(&s_ap_stored, __ATOMIC_ACQUIRE);
+    access_point->stations = __atomic_load_n(&s_ap_stations, __ATOMIC_ACQUIRE);
+    access_point->channel = __atomic_load_n(&s_ap_channel, __ATOMIC_ACQUIRE);
+    /* Both are fixed after start-up. */
+    (void)snprintf(access_point->ssid, sizeof(access_point->ssid), "%s", s_ap_ssid);
+    (void)snprintf(access_point->password, sizeof(access_point->password), "%s", s_ap_password);
+    const TickType_t ends_at = __atomic_load_n(&s_ap_ends_at, __ATOMIC_ACQUIRE);
+    if (access_point->enabled && ends_at != 0U) {
+        const int32_t left = (int32_t)(ends_at - xTaskGetTickCount());
+        access_point->ends_in_seconds = left > 0 ? (uint16_t)(pdTICKS_TO_MS(left) / 1000U) : 0U;
+    }
+    esp_netif_ip_info_t ip = {0};
+    esp_netif_t *netif = __atomic_load_n(&s_ap_netif, __ATOMIC_ACQUIRE);
+    if (access_point->active && netif != NULL && esp_netif_get_ip_info(netif, &ip) == ESP_OK) {
+        (void)snprintf(access_point->address, sizeof(access_point->address), IPSTR,
+                       IP2STR(&ip.ip));
+    }
+    const char *error = __atomic_load_n(&s_ap_error, __ATOMIC_ACQUIRE);
+    (void)snprintf(access_point->error, sizeof(access_point->error), "%s",
+                   error != NULL ? error : "");
+    return true;
 }
 #else
 bool jetkvm_c5_wifi_get_settings(jetkvm_wifi_settings_t *settings, void *ctx)
@@ -3214,6 +3700,23 @@ const char *jetkvm_c5_wifi_connect_network(const char *ssid, void *ctx)
 {
     (void)ssid; (void)ctx;
     return "This board has no Wi-Fi";
+}
+const char *jetkvm_c5_wifi_set_access_point(bool enabled, bool from_display)
+{
+    (void)enabled; (void)from_display;
+    return "This board has no Wi-Fi";
+}
+const char *jetkvm_c5_wifi_set_access_point_rpc(bool enabled, void *ctx)
+{
+    (void)enabled; (void)ctx;
+    return "This board has no Wi-Fi";
+}
+bool jetkvm_c5_wifi_get_access_point(jetkvm_wifi_access_point_t *access_point, void *ctx)
+{
+    (void)ctx;
+    if (!access_point) return false;
+    *access_point = (jetkvm_wifi_access_point_t){0};
+    return true;
 }
 const char *jetkvm_c5_wifi_start_setup(void)
 {

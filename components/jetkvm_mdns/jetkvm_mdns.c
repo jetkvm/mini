@@ -62,6 +62,9 @@ static esp_err_t apply_families(bool ipv4_only)
     if (!ipv4_only) return ESP_OK;
     esp_err_t err = keep_ipv6_out(esp_netif_get_handle_from_ifkey("ETH_DEF"));
     if (err == ESP_OK) err = keep_ipv6_out(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"));
+    /* The Wi-Fi board's own network; the interface exists after the first
+     * start of access point mode. */
+    if (err == ESP_OK) err = keep_ipv6_out(esp_netif_get_handle_from_ifkey("WIFI_AP_DEF"));
     return err;
 }
 

@@ -31,6 +31,7 @@
 #include "jetkvm_screen_home_address.h"
 #include "jetkvm_screen_orientation.h"
 #include "jetkvm_screen_regulatory.h"
+#include "jetkvm_screen_access_point.h"
 #include "jetkvm_screen_usb_debugging.h"
 #include "jetkvm_screen_tailscale_only.h"
 #include "jetkvm_board_config.h"
@@ -208,6 +209,10 @@ static uint32_t s_cloud_blink_started_ms;
 static lv_opa_t s_cloud_blink_last_opacity = LV_OPA_COVER;
 static lv_obj_t *s_wifi_status_row;
 static jetkvm_screen_wifi_setup_handler_t s_wifi_setup_handler;
+static jetkvm_screen_wifi_access_point_handler_t s_wifi_access_point_handler;
+/* Screen task only: access point mode turned on with the last state, so the
+ * next page is its page, also from a menu page. */
+static bool s_wifi_access_point_turned_on;
 /* Screen task only. Setup was started here and no state since reports the
  * start (wifi_setup_menu_starts unchanged): keep the setup page up
  * meanwhile. */
@@ -648,6 +653,18 @@ static void screen_rpc_handler(const char *method, const char *params)
         wifi_setup_request(false);
         return;
     }
+    /* Menu > Access Point. The radio's task does the work; the page comes
+     * with the state that reports the mode. */
+    if (strcmp(method, "setWifiAccessPoint") == 0) {
+        const bool enable = params != NULL && strstr(params, "true") != NULL;
+        jetkvm_screen_wifi_access_point_handler_t handler =
+            __atomic_load_n(&s_wifi_access_point_handler, __ATOMIC_ACQUIRE);
+        const char *error = handler != NULL ? handler(enable) : "The access point is not available";
+        if (error != NULL) {
+            ESP_LOGW(TAG, "Access point from the display: %s", error);
+        }
+        return;
+    }
 #endif
     static const char *const supported[] = {"reboot", "resetConfig", "setUsbDebuggingState",
                                             "setTailscaleOnlyAccess"};
@@ -878,6 +895,9 @@ static jetkvm_screen_page_t rendered_page(void)
     if (active == jetkvm_screen_regulatory_screen()) {
         return JETKVM_SCREEN_PAGE_REGULATORY;
     }
+    if (active == jetkvm_screen_access_point_screen()) {
+        return JETKVM_SCREEN_PAGE_ACCESS_POINT;
+    }
 #endif
     return JETKVM_SCREEN_PAGE_BOOT;
 }
@@ -1005,25 +1025,45 @@ static void apply_page(const jetkvm_screen_state_t *state)
     jetkvm_screen_page_t rendered = rendered_page();
     /* Menu setup shows its page even before the device leaves the network. */
     bool home = state->network_connected && !state->wifi_setup_menu && !s_wifi_setup_requested;
-    set_var_main_screen(home ? "home_screen" : "no_network_screen");
+    /* Access point mode has its own home screen, except while Wi-Fi setup
+     * from the menu takes the radio from it. */
+    bool access_point = JETKVM_BOARD_WIFI && state->wifi_ap && !state->wifi_setup_menu &&
+                        !s_wifi_setup_requested;
+    set_var_main_screen(access_point ? "access_point_screen" :
+                        home         ? "home_screen" :
+                                       "no_network_screen");
+    bool turned_on = access_point && s_wifi_access_point_turned_on;
+    s_wifi_access_point_turned_on = false;
 
     if (page == JETKVM_SCREEN_PAGE_AUTO) {
         /*
          * Match display.go's SwitchToScreenIf behavior: a network transition
          * may replace only boot/home/no-network.  Menu, status, about, and
          * confirmation pages remain where the user or controller put them.
+         * The Access Point page is one of the home screens. When the mode
+         * turns on, its page also replaces a menu page: the user who turned
+         * it on needs the name and the password next.
          */
         if (rendered != JETKVM_SCREEN_PAGE_BOOT &&
             rendered != JETKVM_SCREEN_PAGE_HOME &&
-            rendered != JETKVM_SCREEN_PAGE_NO_NETWORK) {
+            rendered != JETKVM_SCREEN_PAGE_NO_NETWORK &&
+            rendered != JETKVM_SCREEN_PAGE_ACCESS_POINT && !turned_on) {
             return;
         }
-        page = home ? JETKVM_SCREEN_PAGE_HOME : JETKVM_SCREEN_PAGE_NO_NETWORK;
+        page = access_point ? JETKVM_SCREEN_PAGE_ACCESS_POINT :
+               home         ? JETKVM_SCREEN_PAGE_HOME :
+                              JETKVM_SCREEN_PAGE_NO_NETWORK;
     }
 
-    if (page != rendered) {
-        loadScreen((enum ScreensEnum)page);
+    if (page == rendered) {
+        return;
     }
+    if (page == JETKVM_SCREEN_PAGE_ACCESS_POINT) {
+        /* Not a generated screen, so it has no screen ID. */
+        if (access_point) lv_screen_load(jetkvm_screen_access_point_screen());
+        return;
+    }
+    loadScreen((enum ScreensEnum)page);
 }
 
 static void apply_state(const jetkvm_screen_state_t *state)
@@ -1052,6 +1092,11 @@ static void apply_state(const jetkvm_screen_state_t *state)
     apply_wifi_setup(state);
     jetkvm_screen_buttons_set_wifi_setup(state->wifi_setup_menu || s_wifi_setup_requested,
                                          state->wifi_setup_stoppable);
+    if (jetkvm_screen_access_point_apply(state->wifi_ap, state->wifi_ap_active,
+                                         state->wifi_ap_ssid, state->wifi_ap_password,
+                                         state->wifi_ap_address, state->wifi_ap_stations)) {
+        s_wifi_access_point_turned_on = true;
+    }
 
     /* Match JetKVM display.go: the unfinished Access menu stays hidden. The
      * Network entry is Set up Wi-Fi on the Wi-Fi board. */
@@ -1407,6 +1452,7 @@ static esp_err_t screen_hardware_init(screen_context_t *screen)
     jetkvm_screen_usb_debugging_init();
     jetkvm_screen_tailscale_only_init();
     jetkvm_screen_regulatory_init();
+    jetkvm_screen_access_point_init();
     jetkvm_screen_state_t initial_state = {
         .cloud_state = JETKVM_SCREEN_CLOUD_NOT_CONFIGURED,
         .usb_connected = false,
@@ -1654,6 +1700,12 @@ esp_err_t jetkvm_screen_stop(void)
 void jetkvm_screen_set_wifi_setup_handler(jetkvm_screen_wifi_setup_handler_t handler)
 {
     __atomic_store_n(&s_wifi_setup_handler, handler, __ATOMIC_RELEASE);
+}
+
+void jetkvm_screen_set_wifi_access_point_handler(
+    jetkvm_screen_wifi_access_point_handler_t handler)
+{
+    __atomic_store_n(&s_wifi_access_point_handler, handler, __ATOMIC_RELEASE);
 }
 
 esp_err_t jetkvm_screen_update(const jetkvm_screen_state_t *state)

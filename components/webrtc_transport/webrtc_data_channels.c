@@ -1410,6 +1410,8 @@ int peer_on_data(esp_peer_data_frame_t *frame, void *arg)
         control_context.save_wifi_network = jetkvm_c5_wifi_save_network;
         control_context.remove_wifi_network = jetkvm_c5_wifi_remove_network;
         control_context.connect_wifi_network = jetkvm_c5_wifi_connect_network;
+        control_context.get_wifi_access_point = jetkvm_c5_wifi_get_access_point;
+        control_context.set_wifi_access_point = jetkvm_c5_wifi_set_access_point_rpc;
         control_context.renew_dhcp_lease = jetkvm_network_renew_dhcp;
         control_context.get_mac_address_settings = jetkvm_mac_address_settings_get;
         control_context.set_mac_address_settings = jetkvm_mac_address_settings_set;

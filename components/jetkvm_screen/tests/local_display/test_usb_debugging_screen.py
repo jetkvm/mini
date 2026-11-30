@@ -107,6 +107,8 @@ static lv_obj_t *top_icon = &icon_top, *bottom_icon = &icon_bottom, *top_dot = &
     *bottom_dot = &dot_bottom, *track = &track_obj, *fill = &fill_obj;
 static lv_obj_t *items[5];
 static lv_obj_t *jetkvm_screen_regulatory_screen(void) { return NULL; }
+static lv_obj_t *jetkvm_screen_access_point_screen(void) { return NULL; }
+static void lv_screen_load(lv_obj_t *screen) { (void)screen; }
 /* Advanced > Tailscale Only, which is on the page while its setting is on. */
 static bool s_tailscale_only;
 static lv_obj_t tailscale_btn;

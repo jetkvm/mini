@@ -1005,6 +1005,11 @@ static const char *wifi_setup_from_display(bool start)
 {
     return start ? jetkvm_c5_wifi_start_setup() : jetkvm_c5_wifi_stop_setup();
 }
+
+static const char *wifi_access_point_from_display(bool enable)
+{
+    return jetkvm_c5_wifi_set_access_point(enable, true);
+}
 #endif
 
 static void show_reset_progress(void)
@@ -1092,6 +1097,7 @@ void app_main(void)
     } else {
         ESP_LOGI(TAG, "ESP32-C5 Wi-Fi startup passed");
         jetkvm_screen_set_wifi_setup_handler(wifi_setup_from_display);
+        jetkvm_screen_set_wifi_access_point_handler(wifi_access_point_from_display);
     }
 #endif
 

@@ -255,6 +255,8 @@ static const rpc_method_t s_rpc_methods[] = {
     { "saveWifiNetwork", rpc_save_wifi_network },
     { "removeWifiNetwork", rpc_remove_wifi_network },
     { "connectWifiNetwork", rpc_connect_wifi_network },
+    { "getWifiAccessPoint", rpc_get_wifi_access_point },
+    { "setWifiAccessPoint", rpc_set_wifi_access_point },
     { "getNetworkSettings", rpc_get_network_settings },
     { "getTailscaleStatus", rpc_get_tailscale_status },
     { "getTailscaleControlURL", rpc_get_tailscale_control_url },

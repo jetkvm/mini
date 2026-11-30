@@ -71,7 +71,11 @@ static bool home(void) { return active_screen == &home_screen; }
 static void focus(void) {}
 static void action_switch_to_menu(void *event) { (void)event; menu_opens++; }
 static void loadScreen(int id) { (void)id; back_loads++; }
-static const char *get_var_main_screen(void) { return "home_screen"; }
+static const char *main_screen = "home_screen";
+static const char *get_var_main_screen(void) { return main_screen; }
+static lv_obj_t access_point_screen, *loaded_screen;
+static lv_obj_t *jetkvm_screen_access_point_screen(void) { return &access_point_screen; }
+static void lv_screen_load(lv_obj_t *screen) { loaded_screen = screen; }
 static void ui_call_rpc_handler(const char *method, void *params) { (void)method; (void)params; rpcs++; }
 static void lv_obj_send_event(lv_obj_t *obj, lv_event_code_t code, void *param)
 { (void)obj; (void)code; (void)param; events++; }
@@ -190,6 +194,18 @@ int main(void)
     assert(scrolled == &regulatory_list);
     press(BUTTON_TOP, 50);
     assert(menu_opens == 1);
+
+    /* Back on the menu goes to the home screen of the state: the generated
+     * one, or the Access Point page while that mode is on. */
+    show(&menu_screen, &status_btn, &about_btn);
+    reset_counts();
+    backlight = LIT;
+    press(BUTTON_TOP, 50);
+    assert(back_loads == 1 && loaded_screen == NULL);
+    main_screen = "access_point_screen";
+    press(BUTTON_TOP, 50);
+    assert(back_loads == 1 && loaded_screen == &access_point_screen);
+    main_screen = "home_screen";
 
     /* HDMI preview: a press only wakes the display, and a press that started
      * on the UI before the preview does not act on its release. */

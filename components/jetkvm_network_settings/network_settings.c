@@ -52,6 +52,18 @@ static esp_netif_t *active_netif(void)
     esp_netif_t *netif = esp_netif_get_handle_from_ifkey("ETH_DEF");
     return netif ? netif : esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
 }
+/* The interface whose address the device is reached at: the access point's
+ * while the Wi-Fi board runs its own network, else the active one. */
+static esp_netif_t *reported_netif(void)
+{
+    esp_netif_t *netif = active_netif();
+    esp_netif_t *access_point = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+    if (access_point && esp_netif_is_netif_up(access_point) &&
+        !(netif && esp_netif_is_netif_up(netif))) {
+        return access_point;
+    }
+    return netif;
+}
 static esp_err_t save_static_ssid(void)
 {
     nvs_handle_t nvs;
@@ -559,13 +571,16 @@ void jetkvm_network_snapshot(jetkvm_network_state_t *state)
     memset(state, 0, sizeof(*state));
     if (!s_lock) return;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    esp_netif_t *netif = active_netif();
+    esp_netif_t *netif = reported_netif();
     strcpy(state->hostname, s_settings.hostname);
     if (!netif) goto done;
     snprintf(state->interface_name, sizeof(state->interface_name), "%s",
              strcmp(esp_netif_get_ifkey(netif), "ETH_DEF") == 0 ? "eth0" : "wlan0");
+    /* The access point's interface has no host name of its own, no gateway
+     * and no DNS server: its network ends at the device. */
+    const bool access_point = strcmp(esp_netif_get_ifkey(netif), "WIFI_AP_DEF") == 0;
     const char *hostname = NULL;
-    if (esp_netif_get_hostname(netif, &hostname) == ESP_OK && hostname) {
+    if (!access_point && esp_netif_get_hostname(netif, &hostname) == ESP_OK && hostname) {
         snprintf(state->hostname, sizeof(state->hostname), "%s", hostname);
     }
     esp_netif_dhcp_status_t status;
@@ -581,10 +596,12 @@ void jetkvm_network_snapshot(jetkvm_network_state_t *state)
         state->ipv4_ready = state->online = true;
         snprintf(state->ipv4_address, sizeof(state->ipv4_address), IPSTR, IP2STR(&ip.ip));
         snprintf(state->netmask, sizeof(state->netmask), IPSTR, IP2STR(&ip.netmask));
-        if (ip.gw.addr) snprintf(state->gateway, sizeof(state->gateway), IPSTR, IP2STR(&ip.gw));
+        if (ip.gw.addr && !access_point) {
+            snprintf(state->gateway, sizeof(state->gateway), IPSTR, IP2STR(&ip.gw));
+        }
     }
     char *dns_values[] = {state->dns_main, state->dns_backup, state->dns_fallback};
-    for (unsigned i = 0; i < 3; ++i) {
+    for (unsigned i = 0; i < 3 && !access_point; ++i) {
         esp_netif_dns_info_t dns;
         if (esp_netif_get_dns_info(netif, (esp_netif_dns_type_t)i, &dns) == ESP_OK &&
             dns.ip.type == ESP_IPADDR_TYPE_V4 && dns.ip.u_addr.ip4.addr) {

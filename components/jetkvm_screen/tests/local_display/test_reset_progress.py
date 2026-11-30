@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Exercise the production reset-page gate and completion versus queued AUTO."""
+"""Exercise the production reset-page gate, completion versus queued AUTO, and
+the Access Point page as a home screen."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -14,12 +15,15 @@ prefix=r'''
 #include <string.h>
 typedef enum { JETKVM_SCREEN_PAGE_AUTO, JETKVM_SCREEN_PAGE_BOOT,
  JETKVM_SCREEN_PAGE_NO_NETWORK, JETKVM_SCREEN_PAGE_HOME,
- JETKVM_SCREEN_PAGE_MENU, JETKVM_SCREEN_PAGE_REBOOTING } jetkvm_screen_page_t;
+ JETKVM_SCREEN_PAGE_MENU, JETKVM_SCREEN_PAGE_REBOOTING,
+ JETKVM_SCREEN_PAGE_ACCESS_POINT } jetkvm_screen_page_t;
+#define JETKVM_BOARD_WIFI 1
 enum ScreensEnum { SCREEN_ID_BOOT_SCREEN=JETKVM_SCREEN_PAGE_BOOT,
  SCREEN_ID_REBOOTING_SCREEN=JETKVM_SCREEN_PAGE_REBOOTING };
-typedef struct { jetkvm_screen_page_t page;bool network_connected;bool wifi_setup_menu; } jetkvm_screen_state_t;
+typedef struct { jetkvm_screen_page_t page;bool network_connected;bool wifi_setup_menu;bool wifi_ap; } jetkvm_screen_state_t;
 static struct { int reboot_in_progress_label; } objects;
 static bool s_wifi_setup_requested;
+static bool s_wifi_access_point_turned_on;
 static bool pending, failed;
 static jetkvm_screen_page_t current;
 static char label[128]="Original reboot label";
@@ -30,6 +34,9 @@ static void set_label_text(int obj,const char *text) { (void)obj;strcpy(label,te
 static jetkvm_screen_page_t rendered_page(void) { return current; }
 static void loadScreen(enum ScreensEnum page) { current=(jetkvm_screen_page_t)page; }
 static void set_var_main_screen(const char *text) { (void)text; }
+static int access_point_screen;
+static int *jetkvm_screen_access_point_screen(void) { return &access_point_screen; }
+static void lv_screen_load(int *screen) { assert(screen==&access_point_screen);current=JETKVM_SCREEN_PAGE_ACCESS_POINT; }
 '''
 suffix=r'''
 int main(void) {
@@ -50,7 +57,28 @@ int main(void) {
  current=JETKVM_SCREEN_PAGE_MENU;apply_page(&setup);assert(current==JETKVM_SCREEN_PAGE_MENU);
  current=JETKVM_SCREEN_PAGE_REBOOTING;assert(!apply_reset_status());
  assert(current==JETKVM_SCREEN_PAGE_REBOOTING); /* ordinary reboot unchanged */
- puts("Reset display: first-frame priority, error without network updates, completion/AUTO ordering: PASS");
+ /* Access point mode: its page is the home screen while the mode is on. */
+ const jetkvm_screen_state_t ap={.page=JETKVM_SCREEN_PAGE_AUTO,.wifi_ap=true};
+ current=JETKVM_SCREEN_PAGE_NO_NETWORK;apply_page(&ap);
+ assert(current==JETKVM_SCREEN_PAGE_ACCESS_POINT);
+ /* A menu page stays, except when the mode turned on with this state. */
+ current=JETKVM_SCREEN_PAGE_MENU;apply_page(&ap);assert(current==JETKVM_SCREEN_PAGE_MENU);
+ s_wifi_access_point_turned_on=true;apply_page(&ap);
+ assert(current==JETKVM_SCREEN_PAGE_ACCESS_POINT&&!s_wifi_access_point_turned_on);
+ /* Setup from the menu takes the screen from the mode. */
+ const jetkvm_screen_state_t ap_setup={.page=JETKVM_SCREEN_PAGE_AUTO,.wifi_ap=true,.wifi_setup_menu=true};
+ apply_page(&ap_setup);assert(current==JETKVM_SCREEN_PAGE_NO_NETWORK);
+ /* Mode off: the page of the network state. */
+ current=JETKVM_SCREEN_PAGE_ACCESS_POINT;apply_page(&setup);
+ assert(current==JETKVM_SCREEN_PAGE_NO_NETWORK);
+ /* A turn-on that a state without the mode followed does not move a later
+  * menu page. */
+ s_wifi_access_point_turned_on=true;apply_page(&setup);
+ current=JETKVM_SCREEN_PAGE_MENU;apply_page(&ap);assert(current==JETKVM_SCREEN_PAGE_MENU);
+ /* A reset in progress keeps its page. */
+ pending=true;current=JETKVM_SCREEN_PAGE_ACCESS_POINT;apply_page(&ap);
+ assert(current==JETKVM_SCREEN_PAGE_REBOOTING);pending=false;
+ puts("Reset display: first-frame priority, error without network updates, completion/AUTO ordering; Access Point page as home screen: PASS");
 }
 '''
 # The initial reset gate runs before the first refresh and READY acknowledgement.

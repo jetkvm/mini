@@ -24,3 +24,15 @@ const char *jetkvm_c5_wifi_connect_network(const char *ssid, void *ctx);
  * to the saved networks. Both return at once (NULL or an error message). */
 const char *jetkvm_c5_wifi_start_setup(void);
 const char *jetkvm_c5_wifi_stop_setup(void);
+
+/* Access point mode: the device runs its own Wi-Fi network (WPA2, 2.4 GHz,
+ * 192.168.4.1) in place of joining one, for use where there is no network to
+ * join. A start takes the radio from every other state, also from BLE setup,
+ * and Wi-Fi setup from the menu ends the mode. A start from the display
+ * (`from_display`) stays on, also over a restart, until it is turned off. A
+ * start by RPC takes the caller's own connection away, so it ends after 5
+ * minutes unless a device joins the access point; from the first device on
+ * it stays on in the same way. Both calls return at once. */
+const char *jetkvm_c5_wifi_set_access_point(bool enabled, bool from_display);
+const char *jetkvm_c5_wifi_set_access_point_rpc(bool enabled, void *ctx);
+bool jetkvm_c5_wifi_get_access_point(jetkvm_wifi_access_point_t *access_point, void *ctx);

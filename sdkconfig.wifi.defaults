@@ -41,6 +41,12 @@ CONFIG_NETWORK_PROV_WIFI_STA_FAST_SCAN=y
 
 CONFIG_WEBRTC_TRANSPORT_TASK_STACK=16384
 
+# Access point mode: <hostname>.local also answers on the device's own
+# network. The board has no Ethernet, so the two mDNS interfaces are the
+# station and the access point.
+CONFIG_MDNS_PREDEF_NETIF_AP=y
+CONFIG_MDNS_PREDEF_NETIF_ETH=n
+
 # The Wi-Fi board carries SW2/SW3 beside the panel; they drive the local UI
 # and the 16 px Montserrat face supplies its icons.
 CONFIG_JETKVM_SCREEN_BUTTONS=y

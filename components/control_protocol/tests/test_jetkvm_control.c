@@ -1785,7 +1785,7 @@ static void test_wifi_band_rpc(void)
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32000,\"message\":\"Wi-Fi settings unavailable\"}}");
     expect_rpc_context(&context,
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getWifiSettings\"}",
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"available\":false,\"connected\":false,\"applying\":false,\"apply_failed\":false,\"band\":\"auto\",\"ssid\":\"\",\"channel\":0,\"rssi\":0,\"connect_error\":\"\",\"provisioning\":false,\"switching\":false,\"static_ssid\":\"\",\"max_networks\":8,\"networks\":[]}}");
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"available\":false,\"connected\":false,\"applying\":false,\"apply_failed\":false,\"band\":\"auto\",\"ssid\":\"\",\"channel\":0,\"rssi\":0,\"connect_error\":\"\",\"provisioning\":false,\"switching\":false,\"access_point\":false,\"static_ssid\":\"\",\"max_networks\":8,\"networks\":[]}}");
 }
 
 static int public_ip_refreshes = -1;
@@ -1881,6 +1881,77 @@ static void expect_wifi_rpc(const jetkvm_control_context_t *context, const char 
     snprintf(expected, sizeof(expected), "{\"jsonrpc\":\"2.0\",\"id\":1,%s}", expected_body);
     expect_rpc_context(context, request, expected);
 }
+static bool wifi_access_point_joined(jetkvm_wifi_access_point_t *access_point, void *ctx)
+{
+    (void)ctx;
+    *access_point = (jetkvm_wifi_access_point_t){
+        .available = true, .enabled = true, .active = true, .stored = true,
+        .channel = 6, .stations = 1,
+        .ssid = "JetKVM_A1B2C3", .password = "abcd-efgh-jknp", .address = "192.168.4.1",
+    };
+    return true;
+}
+static bool wifi_access_point_waiting(jetkvm_wifi_access_point_t *access_point, void *ctx)
+{
+    (void)ctx;
+    *access_point = (jetkvm_wifi_access_point_t){
+        .available = true, .enabled = true, .active = true,
+        .channel = 11, .ends_in_seconds = 287,
+        .ssid = "JetKVM_A1B2C3", .password = "abcd-efgh-jknp", .address = "192.168.4.1",
+    };
+    return true;
+}
+static unsigned wifi_access_point_calls;
+static bool wifi_access_point_enabled;
+static const char *observe_wifi_access_point(bool enabled, void *ctx)
+{
+    (void)ctx;
+    wifi_access_point_calls++;
+    wifi_access_point_enabled = enabled;
+    return wifi_next_error;
+}
+static void test_wifi_access_point_rpc(void)
+{
+    jetkvm_control_context_t context = {
+        .get_wifi_access_point = wifi_access_point_joined,
+        .set_wifi_access_point = observe_wifi_access_point,
+    };
+    expect_wifi_rpc(&context, "getWifiAccessPoint", "{}",
+        "\"result\":{\"available\":true,\"enabled\":true,\"active\":true,\"stored\":true,"
+        "\"channel\":6,\"stations\":1,\"ends_in_seconds\":0,\"ssid\":\"JetKVM_A1B2C3\","
+        "\"password\":\"abcd-efgh-jknp\",\"address\":\"192.168.4.1\",\"error\":\"\"}");
+    context.get_wifi_access_point = wifi_access_point_waiting;
+    expect_wifi_rpc(&context, "getWifiAccessPoint", "{}",
+        "\"result\":{\"available\":true,\"enabled\":true,\"active\":true,\"stored\":false,"
+        "\"channel\":11,\"stations\":0,\"ends_in_seconds\":287,\"ssid\":\"JetKVM_A1B2C3\","
+        "\"password\":\"abcd-efgh-jknp\",\"address\":\"192.168.4.1\",\"error\":\"\"}");
+    /* A board without the mode (Ethernet) answers with nothing available. */
+    context.get_wifi_access_point = NULL;
+    expect_wifi_rpc(&context, "getWifiAccessPoint", "{}",
+        "\"result\":{\"available\":false,\"enabled\":false,\"active\":false,\"stored\":false,"
+        "\"channel\":0,\"stations\":0,\"ends_in_seconds\":0,\"ssid\":\"\","
+        "\"password\":\"\",\"address\":\"\",\"error\":\"\"}");
+
+    wifi_access_point_calls = 0;
+    expect_wifi_rpc(&context, "setWifiAccessPoint", "{\"enabled\":true}", "\"result\":true");
+    assert(wifi_access_point_calls == 1 && wifi_access_point_enabled);
+    expect_wifi_rpc(&context, "setWifiAccessPoint", "{\"enabled\":false}", "\"result\":true");
+    assert(wifi_access_point_calls == 2 && !wifi_access_point_enabled);
+    /* A value that is not a boolean must not reach the radio as "off". */
+    const char *invalid[] = {"{}", "{\"enabled\":1}", "{\"enabled\":\"true\"}", "{\"enabled\":null}"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        expect_wifi_rpc(&context, "setWifiAccessPoint", invalid[i],
+            "\"error\":{\"code\":-32602,\"message\":\"enabled must be a boolean\"}");
+    }
+    assert(wifi_access_point_calls == 2);
+    wifi_next_error = "Wi-Fi is not ready";
+    expect_wifi_rpc(&context, "setWifiAccessPoint", "{\"enabled\":true}",
+        "\"error\":{\"code\":-32000,\"message\":\"Wi-Fi is not ready\"}");
+    wifi_next_error = NULL;
+    context.set_wifi_access_point = NULL;
+    expect_wifi_rpc(&context, "setWifiAccessPoint", "{\"enabled\":true}",
+        "\"error\":{\"code\":-32000,\"message\":\"Wi-Fi settings unavailable\"}");
+}
 static void test_wifi_networks_rpc(void)
 {
     jetkvm_control_context_t context = {
@@ -1891,7 +1962,7 @@ static void test_wifi_networks_rpc(void)
         .connect_wifi_network = observe_wifi_connect,
     };
     expect_wifi_rpc(&context, "getWifiSettings", "{}",
-        "\"result\":{\"available\":true,\"connected\":true,\"applying\":false,\"apply_failed\":false,\"band\":\"auto\",\"ssid\":\"Home\",\"channel\":36,\"rssi\":-52,\"connect_error\":\"\",\"provisioning\":false,\"switching\":false,\"static_ssid\":\"\",\"max_networks\":8,"
+        "\"result\":{\"available\":true,\"connected\":true,\"applying\":false,\"apply_failed\":false,\"band\":\"auto\",\"ssid\":\"Home\",\"channel\":36,\"rssi\":-52,\"connect_error\":\"\",\"provisioning\":false,\"switching\":false,\"access_point\":false,\"static_ssid\":\"\",\"max_networks\":8,"
         "\"networks\":[{\"ssid\":\"Home\",\"connected\":true,\"secure\":true},"
         "{\"ssid\":\"Closet\",\"connected\":false,\"secure\":false}]}");
 
@@ -2244,6 +2315,7 @@ int main(void)
     test_wifi_band_rpc();
     test_public_ip_rpc();
     test_wifi_networks_rpc();
+    test_wifi_access_point_rpc();
     test_hidrpc();
     test_tls_contract();
     test_extra_hostnames_contract();

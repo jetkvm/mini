@@ -40,7 +40,7 @@ static int jetkvm_board_network_screen_start(void) {
     return screen_error;
 }
 #if JETKVM_BOARD_WIFI
-static int radio_error, wifi_setup_handlers;
+static int radio_error, wifi_setup_handlers, wifi_access_point_handlers;
 static int jetkvm_c5_wifi_start(void) {
     assert(screen_calls > 0);
     /* A normal boot turns the port off before the radio start can wait; a
@@ -53,6 +53,11 @@ static const char *wifi_setup_from_display(bool start) { (void)start; return NUL
 static void jetkvm_screen_set_wifi_setup_handler(const char *(*handler)(bool)) {
     assert(handler == wifi_setup_from_display);
     ++wifi_setup_handlers;
+}
+static const char *wifi_access_point_from_display(bool enable) { (void)enable; return NULL; }
+static void jetkvm_screen_set_wifi_access_point_handler(const char *(*handler)(bool)) {
+    assert(handler == wifi_access_point_from_display);
+    ++wifi_access_point_handlers;
 }
 #endif
 static void boot(void) {
@@ -68,13 +73,16 @@ int main(void) {
     reset_error=0;
 #if JETKVM_BOARD_WIFI
     radio_error=1;boot();assert(radio_calls==1&&!continued&&pending&&!wifi_setup_handlers);
+    assert(!wifi_access_point_handlers);
     radio_error=0;
 #endif
     commit_error=1;boot();assert(!continued&&pending);
     commit_error=0;boot();assert(continued==1&&!pending);
 #if JETKVM_BOARD_WIFI
-    /* The local "Set up Wi-Fi" entry exists only once the radio has started. */
+    /* The local "Set up Wi-Fi" and "Access Point" entries act only once the
+     * radio has started. */
     assert(wifi_setup_handlers==1);
+    assert(wifi_access_point_handlers==1);
 #endif
     /* Normal boots show the logo too; display failure must not stop boot. */
     int previous_screen_calls=screen_calls;
