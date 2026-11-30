@@ -29,8 +29,10 @@ export async function tailnetPath(address) {
 
 /**
  * The switch of tailscale. page: the tool's page. url: the Mini's LAN
- * address. rpc(method, params, timeoutMs): the Mini's JSON-RPC through the
- * page. keyFile: the file with the auth key.
+ * address, or a function that returns it: it is https:// while the page's
+ * session is on the Mini's HTTPS port, and the page then loads the tailnet
+ * address from that port too. rpc(method, params, timeoutMs): the Mini's
+ * JSON-RPC through the page. keyFile: the file with the auth key.
  *
  * On: the Mini gets Tailscale enabled with the key (setTailscaleConfig, as the
  * settings page's "Connect with Auth Key"), and when it reports its tailnet
@@ -43,6 +45,7 @@ export function tailscaleSwitch({ page, url, rpc, keyFile, path = tailnetPath })
   let address = null;
   let pathNow = null;
   let pathAt = 0;
+  const lan = () => (typeof url === 'function' ? url() : url);
   const onTailnet = () => {
     try {
       return address !== null && new URL(page.url()).hostname === address;
@@ -74,10 +77,10 @@ export function tailscaleSwitch({ page, url, rpc, keyFile, path = tailnetPath })
         if (Date.now() >= end) throw new Error(`this machine's Tailscale does not have ${address} 60 s after the Mini joined`);
         await new Promise(resolve => setTimeout(resolve, 250));
       }
-      await page.goto(`http://${address}/`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${lan().startsWith('https:') ? 'https' : 'http'}://${address}/`, { waitUntil: 'domcontentloaded' });
     },
     off: async () => {
-      if (onTailnet()) await page.goto(url, { waitUntil: 'domcontentloaded' });
+      if (onTailnet()) await page.goto(lan(), { waitUntil: 'domcontentloaded' });
       address = null;
       pathNow = null;
       // A firmware without Tailscale answers that the method does not exist.

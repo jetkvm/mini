@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { benchFile, readBench } from '../../combined_load/runner/build.mjs';
-import { launchBrowser, pageRpc, readDiagnostics } from '../../combined_load/runner/page.mjs';
+import { launchBrowser, pageRpc, readDiagnostics, trustCertificateOf } from '../../combined_load/runner/page.mjs';
 import { STORED_SETTINGS, setDefaults } from '../../combined_load/runner/settings.mjs';
 import { readFirmware } from '../../combined_load/runner/switches.mjs';
 
@@ -87,9 +87,14 @@ export async function connect() {
   const url = settings.JETKVM_URL;
   const remoteHost = settings.JETKVM_COMBINED_LOAD_HOST || settings.JETKVM_REMOTE_HOST;
   const image = readFirmware(imageFile);
-  const browser = await launchBrowser(root);
+  // A bench with the Mini's HTTPS address: the tool's own requests check the
+  // Mini's self-signed certificate against the one it presents now, and the
+  // browser's pages, also those that a test opens, take it without a check.
+  const secure = await trustCertificateOf(url);
+  const browser = await launchBrowser(root, { anyCertificate: secure });
   try {
-    const page = await browser.newPage();
+    // The page's own requests (page.request) are not the browser's.
+    const page = await browser.newPage({ ignoreHTTPSErrors: secure });
     await page.addInitScript(keepChannels);
     const rpc = pageRpc(page);
     const origin = new URL(url).origin;
@@ -163,7 +168,7 @@ export async function connect() {
       }
     };
     const session = async () => {
-      const other = await browser.newPage();
+      const other = await browser.newPage({ ignoreHTTPSErrors: secure });
       await other.addInitScript(keepChannels);
       const call = pageRpc(other);
       await until(() => other.goto(url, { waitUntil: 'domcontentloaded', timeout: 10_000 }), () => true, 60);

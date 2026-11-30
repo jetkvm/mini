@@ -155,6 +155,10 @@ test("every settings page loads without browser, request or RPC errors", async (
           "/settings/advanced": [...REQUIRED_RPCS["/settings/advanced"], "getUsbDebuggingState"],
         }
       : {}),
+    // Only a device that reports tls shows the HTTPS mode on the Access page.
+    ...(capabilities.includes("tls")
+      ? { "/settings/access": [...REQUIRED_RPCS["/settings/access"], "getTLSState"] }
+      : {}),
   };
   // The navigation shows OS Services and Tailscale once the
   // deviceCapabilities event has arrived, which can be after WebRTC is ready.

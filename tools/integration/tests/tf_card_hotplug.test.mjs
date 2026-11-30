@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import https from 'node:https';
 import { test } from 'node:test';
 import { seededBytes } from '../../combined_load/runner/content.mjs';
 import { addressTowards } from '../../combined_load/runner/switches.mjs';
@@ -140,7 +141,8 @@ test('taking the card out ends an upload to it with an error, and the next uploa
   let removal = null;
   // The page's POST has a Content-Length, which the Mini needs.
   const outcome = await new Promise(resolve => {
-    const request = http.request(new URL(`/storage/upload?uploadId=${encodeURIComponent(dataChannel)}`, mini.url), {
+    const target = new URL(`/storage/upload?uploadId=${encodeURIComponent(dataChannel)}`, mini.url);
+    const request = (target.protocol === 'https:' ? https : http).request(target, {
       method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': SIZE }, timeout: 120_000,
     }, response => {
       response.resume();

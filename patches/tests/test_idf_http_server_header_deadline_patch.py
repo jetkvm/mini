@@ -25,8 +25,7 @@ HTTPS = 'components/esp_https_server/src/https_server.c'
 PATCH = ROOT / 'patches/esp-idf-6.0.2-http-server-header-deadline.patch'
 CMAKE = (ROOT / 'CMakeLists.txt').read_text()
 EARLIER = re.findall(r'apply_idf_patch\((patches/esp-idf-6\.0\.2-http-server-[\w-]+\.patch)\)', CMAKE)
-assert EARLIER[-1] == f'patches/{PATCH.name}', EARLIER
-EARLIER = EARLIER[:-1]
+EARLIER = EARLIER[:EARLIER.index(f'patches/{PATCH.name}')]
 
 
 def function(text, signature):

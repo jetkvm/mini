@@ -19,8 +19,9 @@
 //             facts about the bench for the recording's first row.
 //
 // VARIABLES is in dependency order: the driver turns variables on in this
-// order and off in reverse. video is first because RPC rides its data
-// channel. osServices, its parts and audio come before the mounts, which
+// order and off in reverse. https is first: it decides from which port the
+// page loads the Mini, and its switch has a page of its own for its calls.
+// video is next because RPC rides its data channel. osServices, its parts and audio come before the mounts, which
 // take the Mini off USB. Disturbances (packetLoss, usbEmulation,
 // senderRestart, takeover) come after the loads they disturb. ota is last:
 // it restarts the Mini.
@@ -30,6 +31,7 @@ import dgram from 'node:dgram';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
 import { promisify } from 'node:util';
 import { beepClock, hearScript, levelBetween, pageSound } from './audio.mjs';
 import { blockChecksums, imageBytes } from './content.mjs';
@@ -37,17 +39,18 @@ import { sleep, until } from './driver.mjs';
 import { serverCertificate, startFakeCloud } from './fake_cloud.mjs';
 import { keyAnswers, moveHand, parseReport, watchKeyStates } from './hid_times.mjs';
 import { HID_KEYS, hostFor, quote } from './hosts.mjs';
+import { httpsCalls, httpsSwitch } from './https.mjs';
 import { KEY_PERIOD_MS } from './judge.mjs';
 import { mqttSwitch } from './mqtt.mjs';
 import { osServicesParts } from './os_services.mjs';
 import { packetLossSwitch } from './packet_loss.mjs';
-import { diagnostics as readDiagnostics, pageCall, pageRpc } from './page.mjs';
+import { diagnostics as readDiagnostics, pageCall, pageRpc, trustCertificateOf } from './page.mjs';
 import { signDetached, testReleaseKey } from './release_signature.mjs';
 import { cdromDrive, setDefaults } from './settings.mjs';
 import { SOCKET_EVENTS, firstFrame, peerConnections, signalingSockets, takeoverSwitch } from './takeover.mjs';
 import { tailscaleSwitch } from './tailscale.mjs';
 
-export const VARIABLES = ['video', 'tailscale', 'mqtt', 'cloud', 'osServices', 'osVideo', 'osTerminal', 'osTerminalLight', 'osFiles', 'osFilesSmall', 'osClipboard', 'hid',
+export const VARIABLES = ['https', 'video', 'tailscale', 'mqtt', 'cloud', 'osServices', 'osVideo', 'osTerminal', 'osTerminalLight', 'osFiles', 'osFilesSmall', 'osClipboard', 'hid',
   'slowKeys', 'qualityChange', 'audio', 'noisePicture', 'httpMountCdrom', 'httpMountDisk', 'httpsMountDisk', 'tfMountCdrom', 'tfMountDisk', 'updateCheck',
   'upload', 'hostModeChange', 'usbEmulation', 'senderRestart', 'packetLoss', 'takeover', 'ota'];
 /** The variables that mount an image. */
@@ -647,6 +650,12 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
   const sound = pageSound({ want: image.wantSound, playing: () => pageNow()?.sound ?? null });
 
   const rpc = pageRpc(page);
+  // From where the tool's page loads the Mini, and where the upload goes:
+  // the Mini's HTTPS port while https is on (https.mjs), else `url`. The
+  // tool's own requests for the Mini's stats stay on `url`.
+  let secure = false;
+  const httpsUrl = Object.assign(new URL(url), { protocol: 'https:', port: '' }).href;
+  const miniUrl = () => (secure ? httpsUrl : url);
   // The page keeps the Mini's messages of the keys that are down, for hid
   // and slowKeys, from each load on, and holds each key until the Mini
   // lists it.
@@ -868,7 +877,7 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
 
   const switches = {
     video: {
-      on: () => page.goto(url, { waitUntil: 'domcontentloaded' }),
+      on: () => page.goto(miniUrl(), { waitUntil: 'domcontentloaded' }),
       off: () => page.goto('about:blank'),
       isOn: () => page.evaluate(() => Boolean(window.__kvmTestHooks?.isWebRTCConnected?.() &&
         window.__kvmTestHooks?.isVideoStreamActive?.())).catch(() => false),
@@ -1029,7 +1038,11 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
   // those of `content`, or without it a text again and again. onRequest gets
   // the request, so that the caller can stop it.
   const postUpload = (uploadId, bytes, onRequest = () => {}, content = null) => new Promise((resolve, reject) => {
-    const request = http.request(new URL(`/storage/upload?uploadId=${encodeURIComponent(uploadId)}`, url), {
+    // With https on, and on a bench with the Mini's HTTPS address, the upload
+    // goes over TLS, as the upload of a page of that address does. The
+    // Mini's certificate is trusted by then (trustCertificateOf).
+    const target = new URL(`/storage/upload?uploadId=${encodeURIComponent(uploadId)}`, miniUrl());
+    const request = (target.protocol === 'https:' ? https : http).request(target, {
       method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': bytes },
     });
     onRequest(request);
@@ -1384,7 +1397,7 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
       const tab = await page.context().newPage();
       const signaling = await watchSockets(tab);
       return {
-        load: () => tab.goto(url, { waitUntil: 'commit', timeout: 30_000 }),
+        load: () => tab.goto(miniUrl(), { waitUntil: 'commit', timeout: 30_000 }),
         sockets: signaling.sockets,
         peers: () => tab.evaluate(peerConnections).catch(() => null),
         firstFrame: timeoutMs => tab.evaluate(firstFrame, timeoutMs),
@@ -1489,7 +1502,7 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
       if (!update.reloaded) {
         // The page can start a load of its own when the Mini is back, which
         // interrupts this one; the next round loads it again.
-        update.reloaded = await page.goto(url, { waitUntil: 'domcontentloaded' }).then(() => true, () => false);
+        update.reloaded = await page.goto(miniUrl(), { waitUntil: 'domcontentloaded' }).then(() => true, () => false);
         return false;
       }
       if (!(await switches.video.isOn())) return 'the page has no video after the restart';
@@ -1637,7 +1650,7 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
       // while tailscale is on, else the LAN address.
       returnUrl = new URL(new URL(url).pathname, page.url()).href;
       try {
-        adoption = { ...await adopt(page, fakeCloud.signInPage(deviceId, url), fakeCloud.isNamePage), socketAt: null };
+        adoption = { ...await adopt(page, fakeCloud.signInPage(deviceId, miniUrl()), fakeCloud.isNamePage), socketAt: null };
       } catch (e) {
         throw new Error(e.message + (fakeCloud.problem() ? ` (${fakeCloud.problem()}; run.sh installs a build for this cloud)` : ''));
       }
@@ -1691,7 +1704,39 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
 
   // tailscale: the Mini on a tailnet with the auth key of tailscaleKeyFile,
   // and the page's session over it (tailscale.mjs).
-  switches.tailscale = tailscaleSwitch({ page, url, rpc, keyFile: tailscaleKeyFile });
+  switches.tailscale = tailscaleSwitch({ page, url: miniUrl, rpc, keyFile: tailscaleKeyFile });
+
+  // https: the Mini's HTTPS port open, and the page's session on it
+  // (https.mjs). Its calls go through the tool's page while that shows the
+  // Mini; before video is on, a page of their own carries them.
+  switches.https = httpsSwitch({
+    withRpc: httpsCalls({
+      page, rpc,
+      hasSession: () => switches.video.isOn(),
+      ownRpc: async use => {
+        const context = await page.context().browser().newContext();
+        try {
+          const own = await context.newPage();
+          await own.goto(url, { waitUntil: 'domcontentloaded' });
+          return await use(pageRpc(own));
+        } finally {
+          await context.close();
+        }
+      },
+    }),
+    portOpen: () => new Promise(resolve => {
+      const socket = net.connect({ host: new URL(httpsUrl).hostname, port: 443 });
+      socket.setTimeout(2000, () => { socket.destroy(); resolve(false); });
+      socket.once('connect', () => { socket.destroy(); resolve(true); });
+      socket.once('error', () => resolve(false));
+    }),
+    trust: () => trustCertificateOf(httpsUrl),
+    setSecure: on => { secure = on; },
+    // A page that shows the Mini gets its session from the other port.
+    reload: async () => {
+      if (page.url().startsWith('http')) await page.goto(miniUrl(), { waitUntil: 'domcontentloaded' });
+    },
+  });
 
   // In the order of VARIABLES, which is the order the driver uses.
   const ordered = Object.fromEntries(VARIABLES.map(name => [name, switches[name]]));

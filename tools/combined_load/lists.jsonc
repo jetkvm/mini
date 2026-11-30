@@ -114,5 +114,57 @@
       "holdSeconds": 5 },
     { "state": { "video": true, "mqtt": true, "cloud": true, "osServices": true, "osTerminalLight": true, "httpsMountDisk": true, "ota": true },
       "holdSeconds": 0 }
+  ],
+
+  // For a user who has turned the Mini's HTTPS mode on and opens the device
+  // page from https://: https is on in every state. The Mini's HTTPS port is
+  // open, and the page, its signaling socket, the second tab of takeover,
+  // the page over the tailnet and the upload go through TLS, in the task
+  // that also serves the HTTP port. The rules are those of the walk.
+  //
+  // The list is short: a Mini that carries the walk's heaviest states over
+  // HTTPS carries the lighter ones. Each state is a state of the walk, and
+  // is here for the memory it leaves or for a path that HTTPS itself has:
+  // - The return from the cloud's adoption to the HTTPS page, beside update
+  //   checks and a host reading an HTTPS disk with MQTT on: the session
+  //   that starts there has the least room of all session starts.
+  // - The walk's series of update checks beside video alone, between two
+  //   states of video alone. It is not a heavy state. It is here because
+  //   the rules tlsReserveMin and memoryLostBytes have their values from
+  //   it only: tlsReserveMin has no value while an HTTPS image is mounted,
+  //   as it is in the other states with update checks, and memoryLostBytes
+  //   needs the settled level before and after the series. With the series
+  //   both are judged with the HTTPS port open and the page on it.
+  // - A takeover: the second tab loads the page over HTTPS and takes the
+  //   session, and the first takes it back.
+  // - An upload over TLS while service video runs.
+  // - The page over the tailnet from the HTTPS port, with keys, an HTTPS
+  //   disk and update checks: the least free internal RAM of the walk.
+  // - The busiest session over the tailnet: service video, terminal, files
+  //   and clipboard beside a mount.
+  // - The update beside an HTTPS disk the host reads, with the cloud and
+  //   MQTT on: the least room that an update check leaves above the
+  //   floors, and the page loads again from the HTTPS port after the
+  //   restart.
+  // A Mini whose firmware has no HTTPS port leaves this list out.
+  "walkHttps": [
+    { "state": { "https": true, "video": true, "mqtt": true, "cloud": true, "httpsMountDisk": true, "updateCheck": true },
+      "holdSeconds": 25 },
+    { "state": { "https": true, "video": true },
+      "holdSeconds": 12 },
+    { "state": { "https": true, "video": true, "updateCheck": true },
+      "holdSeconds": 40 },
+    { "state": { "https": true, "video": true },
+      "holdSeconds": 15 },
+    { "state": { "https": true, "video": true, "audio": true, "takeover": true },
+      "holdSeconds": 10 },
+    { "state": { "https": true, "video": true, "osServices": true, "osVideo": true, "upload": true },
+      "holdSeconds": 10 },
+    { "state": { "https": true, "video": true, "tailscale": true, "hid": true, "httpsMountDisk": true, "updateCheck": true },
+      "holdSeconds": 20 },
+    { "state": { "https": true, "video": true, "tailscale": true, "hid": true, "osServices": true, "osVideo": true, "osTerminal": true, "osFiles": true, "osClipboard": true, "httpMountDisk": true },
+      "holdSeconds": 10 },
+    { "state": { "https": true, "video": true, "mqtt": true, "cloud": true, "osServices": true, "osTerminalLight": true, "httpsMountDisk": true, "ota": true },
+      "holdSeconds": 0 }
   ]
 }

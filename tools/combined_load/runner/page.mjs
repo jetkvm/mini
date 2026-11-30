@@ -3,15 +3,18 @@
 // and the integration tests (tools/integration) use the same page.
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import tls from 'node:tls';
 import { inflateRawSync } from 'node:zlib';
 
 /**
  * Starts the browser: Google Chrome (H.264 decoding), headless, with
  * playwright-core from frontend/jetkvm-ui/node_modules of the checkout at
  * root. Set PLAYWRIGHT_CHROMIUM_EXECUTABLE to use another Chromium build
- * with proprietary codecs.
+ * with proprietary codecs. With anyCertificate, every page of the browser
+ * takes a certificate without a check: for a bench whose address is the
+ * Mini's HTTPS port, whose certificate is self-signed.
  */
-export function launchBrowser(root) {
+export function launchBrowser(root, { anyCertificate = false } = {}) {
   const require = createRequire(path.join(root, 'frontend', 'jetkvm-ui', 'node_modules') + path.sep);
   const { chromium } = require('playwright-core');
   return chromium.launch({
@@ -32,7 +35,8 @@ export function launchBrowser(root) {
     // Video is decoded in software: a hardware decoder can show a picture
     // from a stream with missing reference pictures, which a software
     // decoder reports as dropped frames and requests for a keyframe.
-    args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output', '--disable-accelerated-video-decode'],
+    args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output', '--disable-accelerated-video-decode',
+      ...(anyCertificate ? ['--ignore-certificate-errors'] : [])],
   });
 }
 
@@ -99,4 +103,32 @@ export function readDiagnostics(zip) {
 export async function diagnostics(url) {
   const response = await fetch(new URL('/diagnostics', url), { signal: AbortSignal.timeout(10_000) });
   return readDiagnostics(Buffer.from(await response.arrayBuffer()));
+}
+
+/**
+ * For a bench whose JETKVM_URL is the Mini's HTTPS port (https://...): makes
+ * this process accept the certificate that the Mini presents now, so that
+ * fetch and https requests to the Mini pass their certificate check. The
+ * Mini's certificate is self-signed, and its check stays on: the name or
+ * address in the URL must be one that the certificate names, and no other
+ * self-signed certificate is accepted. A page of the tool's browser needs a
+ * context with ignoreHTTPSErrors. Does nothing for an http address, and
+ * returns whether it added a certificate.
+ */
+export async function trustCertificateOf(url) {
+  const { protocol, hostname, port } = new URL(url);
+  if (protocol !== 'https:') return false;
+  if (typeof tls.setDefaultCACertificates !== 'function') {
+    throw new Error('an https address of the Mini needs Node.js 22.19 or newer (tls.setDefaultCACertificates)');
+  }
+  const certificate = await new Promise((resolve, reject) => {
+    const socket = tls.connect({ host: hostname, port: Number(port) || 443, rejectUnauthorized: false, timeout: 10_000 }, () => {
+      resolve(socket.getPeerX509Certificate().toString());
+      socket.destroy();
+    });
+    socket.on('timeout', () => socket.destroy(new Error(`${hostname} did not complete a TLS handshake in 10 s`)));
+    socket.on('error', reject);
+  });
+  tls.setDefaultCACertificates([...tls.getCACertificates('default'), certificate]);
+  return true;
 }

@@ -199,6 +199,13 @@
     // The page reloads from the Mini's tailnet address and back.
     { "change": { "tailscale": true }, "max": 15, "pauses": ["tailscaleRunning", "framesPerSecond", "keyframesPerSecond", "browserFramesDropped", "keyframeRequests", "framesDecodedShare", "freezeMs"] },
     { "change": { "tailscale": false }, "max": 2, "pauses": ["framesPerSecond", "keyframesPerSecond", "browserFramesDropped", "keyframeRequests", "framesDecodedShare", "freezeMs"] },
+    // Over HTTPS with the self-signed certificate, the browser keeps the
+    // page's files only while that page is open. After the page at the
+    // tailnet address it takes all 15 files (1.49 MB) from the Mini again,
+    // and the first call comes after 1.6 s, against 0.55 to 0.74 s with the
+    // cache. Measured for this change: 0.77 to 0.81 s over HTTP (7 walks)
+    // and 1.69, 1.85, 1.97 and 2.23 s over HTTPS (4 walks).
+    { "change": { "tailscale": false }, "while": { "https": true }, "max": 3, "pauses": ["framesPerSecond", "keyframesPerSecond", "browserFramesDropped", "keyframeRequests", "framesDecodedShare", "freezeMs"] },
     // Download, install, restart and video again. Session rates are not
     // checked, but lost terminal lines and closed transfers are.
     { "change": { "ota": true }, "max": 166.5,

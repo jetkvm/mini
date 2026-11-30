@@ -210,6 +210,12 @@ static esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *req, const char *name,
 static int httpd_req_recv(httpd_req_t *req, char *buffer, size_t n) { memcpy(buffer, req->body, n); return n; }
 static const char *client_ip = "192.0.2.1";
 static int httpd_req_to_sockfd(httpd_req_t *req) { (void)req; return 1; }
+/* A connection of the HTTPS port has its TLS session as transport context. */
+static bool tls_connection;
+static void *httpd_sess_get_transport_ctx(void *server, int fd) {
+    assert(server == (void *)1 && fd == 1);
+    return tls_connection ? &tls_connection : NULL;
+}
 static int test_getpeername(int fd, struct sockaddr *peer, socklen_t *size) {
     (void)fd; (void)size;
     struct sockaddr_in6 *v6 = (struct sockaddr_in6 *)peer;
@@ -295,7 +301,7 @@ static void start_access(void) {
     jetkvm_access_set_host_names(own_names);
     jetkvm_access_set_setup_listener(setup_noticed);
     assert(jetkvm_access_init(NULL) == ESP_OK);
-    assert(jetkvm_access_attach((void *)1, false) == ESP_OK);
+    assert(jetkvm_access_attach((void *)1) == ESP_OK);
 }
 static int request(const char *uri, int method, const char *body, const char *origin, const char *cookie) {
     strcpy(response_status, "200 OK"); response[0] = response_cookie[0] = response_type[0] = 0; response_close = false;
@@ -399,7 +405,7 @@ static void restart_with_revocation_counter(void) {
     const httpd_uri_t device = {.uri = "/device", .method = HTTP_GET, .handler = answer_ok};
     reboot_runtime(); jetkvm_access_set_host_names(own_names);
     assert(jetkvm_access_init(count_revocation) == ESP_OK);
-    assert(jetkvm_access_attach((void *)1, false) == ESP_OK);
+    assert(jetkvm_access_attach((void *)1) == ESP_OK);
     assert(jetkvm_access_register((void *)1, &device) == ESP_OK);
 }
 #define MINUTE_TICKS (60U * configTICK_RATE_HZ)
@@ -660,6 +666,15 @@ int main(void) {
     check_host("[2001:db8::10]", true); check_host("[2001:db8::10]:80", true);
     check_host("2001:db8::10", false); check_host("[2001:db8::11]", false);
     check_host("[2001:db8::10", false); check_host("192.0.2.10", false);
+    /* One server has the HTTP and the HTTPS port. The Origin of a page is
+     * https:// on a connection of the HTTPS port and http:// on the other,
+     * and each connection refuses the other scheme. */
+    assert(request("/device", HTTP_GET, "", "http://mini.local", NULL) == 200);
+    assert(request("/device", HTTP_GET, "", "https://mini.local", NULL) == 403);
+    tls_connection = true;
+    assert(request("/device", HTTP_GET, "", "https://mini.local", NULL) == 200);
+    assert(request("/device", HTTP_GET, "", "http://mini.local", NULL) == 403);
+    tls_connection = false;
     server_ip = "192.0.2.10"; check_refusal();
     /* With a password after setup the Host is not checked: a page under
      * another name has no login cookie. A Mini without a password, and one
@@ -682,6 +697,35 @@ int main(void) {
         .method = HTTP_GET, .origin = "http://evil.example", .cookie = password_cookie};
     assert(jetkvm_access_check_request(&foreign_socket, true) == ESP_OK);
     host_header = "mini.local";
+    /* The cookie of a login over HTTP is upstream's, with no Secure flag, and
+     * both ports take it. A login over HTTPS gets a cookie of another name
+     * with the flag, and only the HTTPS port takes that name. */
+    assert(!strncmp(password_cookie, "authToken=", 10) && !strstr(password_cookie, "Secure"));
+    assert(request("/device", HTTP_GET, "", NULL, password_cookie) == 200);
+    tls_connection = true;
+    assert(request("/device", HTTP_GET, "", NULL, password_cookie) == 200);
+    assert(request("/auth/login-local", HTTP_POST, "{\"password\":\"12345678\"}", NULL, NULL) == 200);
+    char secure_cookie[192]; strcpy(secure_cookie, response_cookie);
+    assert(!strncmp(secure_cookie, "__Secure-authToken=", 19) && strstr(secure_cookie, "; Secure"));
+    assert(strstr(secure_cookie, "HttpOnly") && strstr(secure_cookie, "SameSite=Strict"));
+    assert(request("/device", HTTP_GET, "", NULL, secure_cookie) == 200);
+    /* The HTTP port refuses that name, also with the token of the login. */
+    tls_connection = false;
+    assert(request("/device", HTTP_GET, "", NULL, secure_cookie) == 401);
+    /* After the login over HTTPS, the login over HTTP stores a cookie of its
+     * own name, which no Secure cookie stands in the way of. */
+    assert(request("/auth/login-local", HTTP_POST, "{\"password\":\"12345678\"}", NULL, NULL) == 200);
+    strcpy(password_cookie, response_cookie);
+    assert(!strncmp(password_cookie, "authToken=", 10) && !strstr(password_cookie, "Secure"));
+    /* A logout over HTTPS clears the cookie of that port. */
+    tls_connection = true;
+    assert(request("/auth/logout", HTTP_POST, "", NULL, password_cookie) == 200);
+    assert(!strncmp(response_cookie, "__Secure-authToken=;", 20) && strstr(response_cookie, "Max-Age=0") &&
+           strstr(response_cookie, "; Secure"));
+    tls_connection = false;
+    assert(request("/device", HTTP_GET, "", NULL, password_cookie) == 401);
+    assert(request("/auth/login-local", HTTP_POST, "{\"password\":\"12345678\"}", NULL, NULL) == 200);
+    strcpy(password_cookie, response_cookie);
     assert(request("/auth/local-password", HTTP_DELETE, "{\"password\":\"12345678\"}", NULL, password_cookie) == 200);
     check_host("evil.example", false);
     /* Other names for the Mini: valid DNS host names, compared without case

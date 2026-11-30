@@ -38,8 +38,8 @@ static int httpd_start(void **server, const httpd_config_t *config) {
     if (!http_error) *server = (void *)1;
     return http_error;
 }
-static int register_routes(void *server, bool secure) {
-    assert(server == s_server && !secure);
+static int register_routes(void *server) {
+    assert(server == s_server);
     if (!routes_error) authenticated_routes = true;
     return routes_error;
 }

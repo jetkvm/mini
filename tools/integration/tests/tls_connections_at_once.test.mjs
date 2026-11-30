@@ -117,22 +117,24 @@ test('beside MQTT over TLS and a mounted HTTPS image, a cloud registration durin
   let updateApi;
   // Registered before the first check that can fail: the browser of
   // connect() closes also then, or the test's process does not end.
+  // Each step runs also when one before it fails: a broker that stays open
+  // keeps this file's process alive, and a Mini that stays adopted fails the
+  // next test.
   t.after(async () => {
-    try {
-      await mini.open();
-      if (mounted) {
-        await mini.rpc('unmountImage', {}, 30_000).catch(() => undefined);
-        await closeDiskDialogs(mini);
-      }
-      await mqtt?.restore();
-      if (updateApi !== undefined) await mini.rpc('setUpdateApiUrl', { url: updateApi });
-      await visit?.leave();
-    } finally {
-      await mini.close().finally(() => {
-        server?.close();
-        slowBroker?.close();
-      });
+    const errors = [];
+    const step = action => action().catch(error => errors.push(error));
+    await step(() => mini.open());
+    if (mounted) {
+      await mini.rpc('unmountImage', {}, 30_000).catch(() => undefined);
+      await step(() => closeDiskDialogs(mini));
     }
+    await step(async () => mqtt?.restore());
+    await step(async () => { if (updateApi !== undefined) await mini.rpc('setUpdateApiUrl', { url: updateApi }); });
+    await step(async () => visit?.leave());
+    await step(() => mini.close());
+    server?.close();
+    slowBroker?.close();
+    if (errors.length) throw new AggregateError(errors, `not as found: ${errors.map(error => error.message).join('; ')}`);
   });
   cloud ??= standInCloud();
   visit = await adoption(mini, cloud);
@@ -273,14 +275,15 @@ test('a cloud registration beside the MQTT connect after a restart is taken, 10 
   let mqtt;
   // Registered before the first check that can fail: the browser of
   // connect() closes also then, or the test's process does not end.
+  // Each step runs also when one before it fails, as in the test above.
   t.after(async () => {
-    try {
-      await mini.open();
-      await mqtt?.restore();
-      await visit?.leave();
-    } finally {
-      await mini.close();
-    }
+    const errors = [];
+    const step = action => action().catch(error => errors.push(error));
+    await step(() => mini.open());
+    await step(async () => mqtt?.restore());
+    await step(async () => visit?.leave());
+    await step(() => mini.close());
+    if (errors.length) throw new AggregateError(errors, `not as found: ${errors.map(error => error.message).join('; ')}`);
   });
   cloud ??= standInCloud();
   visit = await adoption(mini, cloud);

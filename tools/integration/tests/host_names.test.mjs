@@ -71,7 +71,8 @@ test('without a password the Mini answers only its own names and the other names
 
   password = true;
   assert.equal(await mini.http('/auth/password-local', { method: 'POST', body: { password: PASSWORD } }), 201);
-  const cookie = (await mini.page.context().cookies(mini.url)).find(entry => entry.name === 'authToken');
+  // A bench with the Mini's HTTPS address logs in over HTTPS, whose cookie has another name.
+  const cookie = (await mini.page.context().cookies(mini.url)).find(entry => ['authToken', '__Secure-authToken'].includes(entry.name));
   assert.ok(cookie, 'the browser that set the password has the login cookie');
   assert.equal(await asked('other.bench.example'), 401, 'with a password a foreign name gets the login question');
   assert.equal(await asked('other.bench.example', { cookie: `authToken=${cookie.value}` }), 200, 'and the login is answered under any name');

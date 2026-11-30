@@ -1,10 +1,13 @@
 #define MBEDTLS_ALLOW_PRIVATE_ACCESS
 #include "jetkvm_tls.h"
 #include "jetkvm_control.h"
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
+#include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -27,7 +30,11 @@ static jetkvm_tls_config_t *s_config;
 static jetkvm_tls_config_t *s_previous;
 static bool s_pending;
 static bool s_stopping;
+/* The listener has what s_config says: its last change was applied. */
+static bool s_applied;
 static esp_err_t (*s_apply)(const jetkvm_tls_config_t *);
+static void refresh_names(void);
+static void address_event(void *arg, esp_event_base_t base, int32_t id, void *data);
 
 static void destroy(jetkvm_tls_config_t *config)
 {
@@ -70,10 +77,78 @@ static bool valid_pair(const jetkvm_tls_config_t *config)
     mbedtls_x509_crt_free(&chain);
     return err == 0;
 }
+/* What a browser opens: the Mini's host name, and its IPv4 address in network
+ * byte order, 0 without one. */
+static void current_names(char *host, size_t capacity, uint32_t *address)
+{
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("ETH_DEF");
+    if (!netif) netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    const char *name = NULL;
+    esp_netif_ip_info_t ip = {0};
+    if (netif) {
+        (void)esp_netif_get_hostname(netif, &name);
+        (void)esp_netif_get_ip_info(netif, &ip);
+    }
+    snprintf(host, capacity, "%s", name && name[0] ? name : "jetkvm");
+    *address = ip.ip.addr;
+}
+/* The value of a subjectAltName extension with the host name, the host name
+ * with .local (its mDNS name), and the address if there is one. Returns its
+ * size, or 0 for a host name that is no DNS label or a value that does not
+ * fit. */
+static size_t san_value(uint8_t *out, size_t capacity, const char *host, uint32_t address)
+{
+    size_t host_size = strlen(host);
+    size_t content = 2 + host_size + 2 + host_size + 6 + (address ? 6 : 0);
+    size_t header = content < 128 ? 2 : 3;
+    if (!host_size || host_size > 63 || header + content > capacity) return 0;
+    uint8_t *p = out;
+    *p++ = 0x30;
+    if (content >= 128) *p++ = 0x81;
+    *p++ = (uint8_t)content;
+    *p++ = 0x82; *p++ = (uint8_t)host_size;
+    memcpy(p, host, host_size); p += host_size;
+    *p++ = 0x82; *p++ = (uint8_t)(host_size + 6);
+    memcpy(p, host, host_size); p += host_size;
+    memcpy(p, ".local", 6); p += 6;
+    if (address) {
+        *p++ = 0x87; *p++ = 4;
+        memcpy(p, &address, 4); p += 4;
+    }
+    return (size_t)(p - out);
+}
+/* One entry of a certificate's subjectAltName, by its tag: notes the Mini's
+ * .local name and its address. */
+static void san_entry(unsigned tag, const uint8_t *bytes, size_t size, const char *host, uint32_t address,
+                      bool *names_host, bool *names_address)
+{
+    size_t host_size = strlen(host);
+    if (tag == 0x82 && size == host_size + 6 && !strncasecmp((const char *)bytes, host, host_size) &&
+        !strncasecmp((const char *)bytes + host_size, ".local", 6)) *names_host = true;
+    if (tag == 0x87 && size == 4 && !memcmp(bytes, &address, 4)) *names_address = true;
+}
+/* The self-signed certificate names the host name and the address that the
+ * Mini has now. A Mini without an address has none to name. */
+static bool names_current(const jetkvm_tls_config_t *config)
+{
+    char host[64];
+    uint32_t address;
+    current_names(host, sizeof(host), &address);
+    bool names_host = false, names_address = address == 0;
+    mbedtls_x509_crt crt;
+    mbedtls_x509_crt_init(&crt);
+    if (!mbedtls_x509_crt_parse(&crt, (const unsigned char *)config->certificate, strlen(config->certificate) + 1)) {
+        for (const mbedtls_x509_sequence *entry = &crt.subject_alt_names; entry && entry->buf.p; entry = entry->next)
+            san_entry((unsigned)entry->buf.tag, entry->buf.p, entry->buf.len, host, address, &names_host, &names_address);
+    }
+    mbedtls_x509_crt_free(&crt);
+    return names_host && names_address;
+}
 static bool self_signed(jetkvm_tls_config_t *config)
 {
-    /* Include both the stable device name and the current local IPv4 address.
-     * A self-signed certificate still requires the browser's trust decision. */
+    /* The certificate names what a browser opens: the Mini's host name, its
+     * mDNS name and its IPv4 address. A self-signed certificate still
+     * requires the browser's trust decision, but not for a wrong name too. */
     time_t now = time(NULL);
     if (now < 1704067200) return false;
     char before[16], after[16];
@@ -102,21 +177,18 @@ static bool self_signed(jetkvm_tls_config_t *config)
     mbedtls_x509write_crt_set_subject_key(&cert, &key);
     mbedtls_x509write_crt_set_issuer_key(&cert, &key);
     if (!err) err = mbedtls_x509write_crt_set_serial_raw(&cert, serial, sizeof(serial));
-    if (!err) err = mbedtls_x509write_crt_set_subject_name(&cert, "CN=jetkvm.local,O=JetKVM");
-    if (!err) err = mbedtls_x509write_crt_set_issuer_name(&cert, "CN=jetkvm.local,O=JetKVM");
+    char host[64], subject[96];
+    uint32_t address;
+    current_names(host, sizeof(host), &address);
+    snprintf(subject, sizeof(subject), "CN=%s.local,O=JetKVM", host);
+    if (!err) err = mbedtls_x509write_crt_set_subject_name(&cert, subject);
+    if (!err) err = mbedtls_x509write_crt_set_issuer_name(&cert, subject);
     if (!err) err = mbedtls_x509write_crt_set_validity(&cert, before, after);
     if (!err) err = mbedtls_x509write_crt_set_basic_constraints(&cert, 0, -1);
     if (!err) err = mbedtls_x509write_crt_set_key_usage(&cert, MBEDTLS_X509_KU_DIGITAL_SIGNATURE);
-    uint8_t san[32] = {0x30, 14, 0x82, 12, 'j','e','t','k','v','m','.','l','o','c','a','l'};
-    size_t san_size = 16;
-    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("ETH_DEF");
-    if (!netif) netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-    esp_netif_ip_info_t ip;
-    if (netif && esp_netif_get_ip_info(netif, &ip) == ESP_OK && ip.ip.addr) {
-        san[san_size++] = 0x87; san[san_size++] = 4;
-        memcpy(san + san_size, &ip.ip.addr, 4); san_size += 4;
-        san[1] = san_size - 2;
-    }
+    uint8_t san[160];
+    size_t san_size = san_value(san, sizeof(san), host, address);
+    if (!err && !san_size) err = MBEDTLS_ERR_X509_BAD_INPUT_DATA;
     if (!err) err = mbedtls_x509write_crt_set_extension(&cert, MBEDTLS_OID_SUBJECT_ALT_NAME,
         MBEDTLS_OID_SIZE(MBEDTLS_OID_SUBJECT_ALT_NAME), 0, san, san_size);
     if (!err) err = mbedtls_pk_write_key_pem(&key, (unsigned char *)config->private_key, sizeof(config->private_key));
@@ -140,10 +212,12 @@ static void apply_worker(void *arg)
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     vTaskDelay(pdMS_TO_TICKS(1000)); /* Allow the setting RPC reply to leave. */
     esp_err_t err = s_apply(s_config);
+    bool in_use = err == ESP_OK;
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "TLS listener change failed: %s; restoring previous configuration", esp_err_to_name(err));
         bool restored = save(s_previous);
         esp_err_t applied = s_apply(s_previous);
+        in_use = applied == ESP_OK;
         xSemaphoreTake(s_mutex, portMAX_DELAY);
         jetkvm_tls_config_t *failed = s_config;
         s_config = s_previous;
@@ -153,20 +227,36 @@ static void apply_worker(void *arg)
     }
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     destroy(s_previous); s_previous = NULL;
+    s_applied = in_use;
     s_pending = false;
     xSemaphoreGive(s_mutex);
     vTaskDeleteWithCaps(NULL);
 }
+/* As ctx of set_state(): make the self-signed certificate again if its names
+ * are not the Mini's any more, and change nothing else. */
+static const char REFRESH_NAMES = 0;
 static bool set_state(const char *mode, const char *certificate, const char *key,
                        char *error, size_t capacity, void *ctx)
 {
-    (void)ctx;
     const char *failure = NULL;
     if (strcmp(mode, "disabled") && strcmp(mode, "self-signed") && strcmp(mode, "custom")) failure = "Invalid TLS mode";
     if (strlen(certificate) > JETKVM_TLS_CERT_MAX || strlen(key) > JETKVM_TLS_KEY_MAX) failure = "Certificate or key too large";
     if (failure) { snprintf(error, capacity, "%s", failure); return false; }
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     if (s_pending || s_stopping) { xSemaphoreGive(s_mutex); snprintf(error, capacity, "TLS service busy"); return false; }
+    /* As upstream: "self-signed" changes nothing on a Mini that has its
+     * self-signed certificate. A new certificate would close the HTTPS
+     * sessions, the one of the page that asks too, and end the exception
+     * that a browser has stored for the old one. "disabled" and then
+     * "self-signed" makes a new certificate. So does a certificate that
+     * does not name the Mini's host name and address any more, and one
+     * that the port does not have: its last change failed. */
+    bool has_self_signed = !strcmp(s_config->mode, "self-signed");
+    if ((ctx == &REFRESH_NAMES && !has_self_signed) ||
+        (!strcmp(mode, "self-signed") && has_self_signed && s_applied && names_current(s_config))) {
+        xSemaphoreGive(s_mutex);
+        return true;
+    }
     jetkvm_tls_config_t *next = allocate_config();
     if (!next) failure = "TLS memory unavailable";
     else {
@@ -237,8 +327,13 @@ esp_err_t jetkvm_tls_start(void)
     xSemaphoreGive(s_mutex);
     esp_err_t err = s_apply(s_config);
     xSemaphoreTake(s_mutex, portMAX_DELAY);
+    s_applied = err == ESP_OK;
     s_pending = false;
     xSemaphoreGive(s_mutex);
+    static bool s_watching;
+    if (!s_watching) s_watching = esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, address_event, NULL) == ESP_OK;
+    /* The address can be there already. */
+    refresh_names();
     return err;
 }
 void jetkvm_tls_stop(void)
@@ -252,4 +347,35 @@ void jetkvm_tls_stop(void)
         if (!pending) return;
         vTaskDelay(1);
     }
+}
+/* A browser checks the certificate's names against the address that it
+ * opens. The self-signed certificate has the names of the moment when it
+ * was made; with another address or host name every connection would fail
+ * the name check. The worker makes the certificate again then. */
+static atomic_bool s_refreshing;
+static void refresh_worker(void *arg)
+{
+    (void)arg;
+    char error[64] = "";
+    if (!set_state("self-signed", "", "", error, sizeof(error), (void *)&REFRESH_NAMES))
+        ESP_LOGW(TAG, "The self-signed certificate was not made again: %s", error);
+    atomic_store(&s_refreshing, false);
+    vTaskDeleteWithCaps(NULL);
+}
+static void refresh_names(void)
+{
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    bool wanted = !s_stopping && !strcmp(s_config->mode, "self-signed");
+    xSemaphoreGive(s_mutex);
+    if (!wanted || atomic_exchange(&s_refreshing, true)) return;
+    /* The stack is internal: the worker stores the new record in flash. */
+    if (xTaskCreateWithCaps(refresh_worker, "local_tls_names", 8192, NULL, 4, NULL,
+        MALLOC_CAP_RTCRAM | MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) != pdPASS) atomic_store(&s_refreshing, false);
+}
+/* A new host name comes with a new DHCP exchange, so the address event is
+ * the one for both. */
+static void address_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    (void)arg; (void)base; (void)data;
+    if (id == IP_EVENT_STA_GOT_IP || id == IP_EVENT_ETH_GOT_IP) refresh_names();
 }

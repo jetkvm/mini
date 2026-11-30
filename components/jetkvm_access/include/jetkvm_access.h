@@ -16,7 +16,9 @@ void jetkvm_access_set_setup_listener(void (*listener)(void));
 bool jetkvm_access_epoch_valid(uint32_t epoch);
 bool jetkvm_access_lock_epoch(uint32_t epoch);
 void jetkvm_access_unlock(void);
-esp_err_t jetkvm_access_attach(httpd_handle_t server, bool secure);
+/* The server's requests of both ports: a request is of the HTTPS port, and
+ * its Origin must be https://, when its connection has a transport context. */
+esp_err_t jetkvm_access_attach(httpd_handle_t server);
 void jetkvm_access_detach(httpd_handle_t server);
 esp_err_t jetkvm_access_register(httpd_handle_t server, const httpd_uri_t *uri);
 #define JETKVM_ACCESS_HOST_NAME_CAPACITY 128U

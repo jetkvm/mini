@@ -48,12 +48,13 @@ _Static_assert(sizeof(void *) == JETKVM_MEMORY_LWIP_MBOX_POINTER_BYTES,
                "lwIP mailbox memory budget requires 32-bit pointers");
 
 static const char *TAG = "webrtc_http";
+/* One server: its task also accepts the HTTPS port (httpd_ssl_listen()). */
 static httpd_handle_t s_server;
-static httpd_handle_t s_secure_server;
-static webrtc_http_candidate_policy_t s_candidate_policies[2];
+static webrtc_http_candidate_policy_t s_candidate_policy;
 static webrtc_http_candidate_policy_t *candidate_policy(httpd_req_t *req)
 {
-    return &s_candidate_policies[req->handle == s_server ? 0 : 1];
+    (void)req;
+    return &s_candidate_policy;
 }
 
 extern const unsigned char acceptance_page_html_start[]
@@ -676,10 +677,10 @@ static esp_err_t register_uri(httpd_handle_t server, const char *uri, httpd_meth
         jetkvm_access_register(server, &config);
 }
 
-static esp_err_t register_routes(httpd_handle_t server, bool secure)
+static esp_err_t register_routes(httpd_handle_t server)
 {
     esp_err_t err;
-    if ((err = jetkvm_access_attach(server, secure)) != ESP_OK ||
+    if ((err = jetkvm_access_attach(server)) != ESP_OK ||
         (err = register_uri(server, "/", HTTP_GET, page_handler)) != ESP_OK ||
         (err = register_uri(server, "/webrtc", HTTP_GET, page_handler)) != ESP_OK ||
         (err = register_uri(server, "/webrtc/session", HTTP_POST, session_handler)) != ESP_OK ||
@@ -704,24 +705,21 @@ static esp_err_t register_routes(httpd_handle_t server, bool secure)
  * once more in httpd_accept_conn(). The second close could reach a socket
  * that another task opened in between under the same number, so the close
  * hook leaves the refused connection to httpd_accept_conn(). Both hooks run
- * on the plain listener's task only. */
+ * on the server's task only, for the connections of both ports. */
 static int s_refused_fd = -1;
-static esp_err_t https_session_opened(httpd_handle_t server, int fd)
-{
-    (void)server;
-    int one = 1;
-    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-    return ESP_OK;
-}
 static esp_err_t http_session_opened(httpd_handle_t server, int fd)
 {
+    (void)server;
     /* "Web interface through Tailscale only": a connection that did not
-     * arrive on the Tailscale address ends here, before any HTTP exchange. */
+     * arrive on the Tailscale address ends here, before any HTTP exchange
+     * and, on the HTTPS port, before its TLS session is made. */
     if (!jetkvm_access_admits_socket(fd)) {
         s_refused_fd = fd;
         return ESP_FAIL;
     }
-    return https_session_opened(server, fd);
+    int one = 1;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    return ESP_OK;
 }
 static void http_session_closed(httpd_handle_t server, int fd)
 {
@@ -761,8 +759,9 @@ static void configure_http(httpd_config_t *config)
      * client sends its headers slowly, all other connections on this
      * listener wait, the signaling WebSocket too. Upstream allows 10 s,
      * because there a slow client holds only its own goroutine. Here it holds
-     * the listener, so the limit is 5 s, the same as one recv with no data
-     * and the TLS handshake. A browser sends its headers in one segment. */
+     * the listener, so the limit is 5 s, the same as one recv with no data.
+     * A browser sends its headers in one segment. A TLS handshake of the
+     * HTTPS port does not wait for its client at all (httpd_ssl_listen()). */
     config->req_hdr_timeout_ms = 5000;
     config->uri_match_fn = httpd_uri_match_wildcard;
     config->open_fn = http_session_opened;
@@ -783,7 +782,7 @@ static void cleanup_routes(void *argument)
     if (web_app_is_ready()) (void)web_app_unregister_handlers(cleanup->server);
     xSemaphoreGive(cleanup->done);
 }
-static esp_err_t stop_listener(httpd_handle_t *listener, bool secure)
+static esp_err_t stop_listener(httpd_handle_t *listener)
 {
     httpd_handle_t server = *listener;
     if (!server) return ESP_OK;
@@ -799,7 +798,7 @@ static esp_err_t stop_listener(httpd_handle_t *listener, bool secure)
     while (httpd_queue_work(server, cleanup_routes, &cleanup) != ESP_OK) vTaskDelay(1);
     xSemaphoreTake(cleanup.done, portMAX_DELAY);
     vSemaphoreDelete(cleanup.done);
-    esp_err_t err = secure ? httpd_ssl_stop(server) : httpd_stop(server);
+    esp_err_t err = httpd_stop(server);
     if (err != ESP_OK) return err;
     jetkvm_access_detach(server);
     webrtc_websocket_forget(server);
@@ -812,43 +811,81 @@ void webrtc_transport_set_https_listener(void (*listener)(uint16_t port))
     s_https_listener = listener;
 }
 #if CONFIG_WEBRTC_TRANSPORT_HTTPS
-static uint16_t s_secure_port;
-static esp_err_t start_secure_listener(const jetkvm_tls_config_t *tls)
+/* The HTTPS port is a second listen socket of s_server: its task accepts the
+ * connections of both ports, and they share its eight session slots. A
+ * second server would take a second task stack in internal RAM, with its own
+ * tables and control sockets. */
+typedef struct {
+    const jetkvm_tls_config_t *tls;
+    SemaphoreHandle_t done;
+    esp_err_t err;
+    uint16_t port;
+} tls_listener_work_t;
+/* The key exchange of a full handshake runs in the server task. The chip's
+ * ECC hardware computes P-256; X25519, which is first in the TLS library's
+ * own order and in a browser's offer, is computed in software. Every
+ * browser offers P-256 too. Measured on the Wi-Fi board with the
+ * self-signed certificate: a full handshake takes 62 to 74 ms with P-256
+ * and 209 to 260 ms with X25519. */
+static const uint16_t s_tls_groups[] = {
+    MBEDTLS_SSL_IANA_TLS_GROUP_SECP256R1,
+    MBEDTLS_SSL_IANA_TLS_GROUP_X25519,
+    MBEDTLS_SSL_IANA_TLS_GROUP_SECP384R1,
+    MBEDTLS_SSL_IANA_TLS_GROUP_NONE,
+};
+/* In the server task, which owns the listen sockets and the sessions. */
+static void tls_listener_work(void *argument)
 {
-    if (s_secure_server) {
-        esp_err_t err = stop_listener(&s_secure_server, true);
-        if (err != ESP_OK) return err;
+    tls_listener_work_t *work = argument;
+    if (!work->tls || !strcmp(work->tls->mode, "disabled")) {
+        work->err = httpd_ssl_unlisten(s_server);
+    } else {
+        httpd_ssl_config_t config = HTTPD_SSL_CONFIG_DEFAULT();
+        /* The HTTPS port has the open hook of the HTTP port, and calls it
+         * before it makes a TLS session: with "Web interface through
+         * Tailscale only" on, a connection from the local network gets no
+         * handshake. */
+        config.httpd.open_fn = http_session_opened;
+        config.servercert = (const uint8_t *)work->tls->certificate;
+        config.servercert_len = strlen(work->tls->certificate) + 1;
+        config.prvtkey_pem = (const uint8_t *)work->tls->private_key;
+        config.prvtkey_len = strlen(work->tls->private_key) + 1;
+        /* No handshake timeout: the server task runs each handshake in steps,
+         * when bytes of its client arrive, and serves both ports in between.
+         * A client that waited inside a blocking handshake held the HTTP
+         * port too, for 10 s when it sent nothing. */
+#if CONFIG_ESP_TLS_SERVER_SESSION_TICKETS
+        /* The Mini closes the connection of each file of the page, so a
+         * browser makes a connection for each. A full handshake holds the
+         * server task for its key exchange and signature; a resumed one has
+         * neither. The ticket keys belong to this certificate. */
+        config.session_tickets = true;
+#endif
+        config.groups = s_tls_groups;
+        work->err = httpd_ssl_listen(s_server, &config);
+        if (work->err == ESP_OK) work->port = config.port_secure;
     }
-    if (!strcmp(tls->mode, "disabled")) return ESP_OK;
-    httpd_ssl_config_t config = HTTPD_SSL_CONFIG_DEFAULT();
-    configure_http(&config.httpd);
-    /* The HTTPS server calls the open hook after the TLS handshake and
-     * ignores its result, and it has its own close hook. So this listener
-     * cannot refuse a connection when it opens; the Host check of
-     * jetkvm_access refuses its requests instead. */
-    config.httpd.open_fn = https_session_opened;
-    config.httpd.close_fn = NULL;
-    config.httpd.stack_size = 10240;
-    config.httpd.task_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-    config.servercert = (const uint8_t *)tls->certificate;
-    config.servercert_len = strlen(tls->certificate) + 1;
-    config.prvtkey_pem = (const uint8_t *)tls->private_key;
-    config.prvtkey_len = strlen(tls->private_key) + 1;
-    config.tls_handshake_timeout_ms = 5000;
-    s_secure_port = config.port_secure;
-    esp_err_t err = httpd_ssl_start(&s_secure_server, &config);
-    if (err == ESP_OK) err = register_routes(s_secure_server, true);
-    if (err != ESP_OK && s_secure_server) {
-        esp_err_t stopped = stop_listener(&s_secure_server, true);
-        if (stopped != ESP_OK) return stopped;
-    }
-    return err;
+    xSemaphoreGive(work->done);
+}
+/* tls NULL closes the HTTPS port, as the mode "disabled" does. */
+static esp_err_t set_tls_listener(const jetkvm_tls_config_t *tls, uint16_t *port)
+{
+    *port = 0;
+    if (!s_server) return ESP_ERR_INVALID_STATE;
+    StaticSemaphore_t storage;
+    tls_listener_work_t work = {.tls = tls, .done = xSemaphoreCreateBinaryStatic(&storage)};
+    while (httpd_queue_work(s_server, tls_listener_work, &work) != ESP_OK) vTaskDelay(1);
+    xSemaphoreTake(work.done, portMAX_DELAY);
+    vSemaphoreDelete(work.done);
+    *port = work.port;
+    return work.err;
 }
 static esp_err_t apply_tls(const jetkvm_tls_config_t *tls)
 {
-    esp_err_t err = start_secure_listener(tls);
+    uint16_t port;
+    esp_err_t err = set_tls_listener(tls, &port);
     /* The mDNS service names the port that a browser can reach now. */
-    if (s_https_listener) s_https_listener(s_secure_server ? s_secure_port : 0);
+    if (s_https_listener) s_https_listener(port);
     return err;
 }
 #endif
@@ -864,10 +901,13 @@ esp_err_t webrtc_transport_http_start(void)
     if (web_app_init() != ESP_OK) ESP_LOGW(TAG, "Web pack unavailable; serving diagnostic page");
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     configure_http(&config);
+    /* The task also runs the TLS handshakes of the HTTPS port. They do not
+     * set its peak: 5,424 bytes with ECDSA P-256, P-384, RSA-2048 and
+     * RSA-4096 certificates, against 5,376 to 5,504 bytes without HTTPS. */
     config.stack_size = 8192;
     config.server_port = CONFIG_WEBRTC_TRANSPORT_HTTP_PORT;
     err = httpd_start(&s_server, &config);
-    if (err == ESP_OK) err = register_routes(s_server, false);
+    if (err == ESP_OK) err = register_routes(s_server);
     if (err != ESP_OK) {
         webrtc_transport_http_stop();
         return err;
@@ -891,7 +931,11 @@ void webrtc_transport_http_stop(void)
 #endif
     /* A failed control-socket send leaves HTTPD running. Retain its handle and
      * retry before freeing shared web-pack and transport state. */
-    while (stop_listener(&s_secure_server, true) != ESP_OK) vTaskDelay(1);
-    while (stop_listener(&s_server, false) != ESP_OK) vTaskDelay(1);
+#if CONFIG_WEBRTC_TRANSPORT_HTTPS
+    /* The server frees the certificate of a port that was closed first. */
+    uint16_t port;
+    (void)set_tls_listener(NULL, &port);
+#endif
+    while (stop_listener(&s_server) != ESP_OK) vTaskDelay(1);
     web_app_deinit();
 }

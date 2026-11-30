@@ -400,6 +400,16 @@ describe('OS Services across firmware updates', () => {
   });
 
   step('from a release without OS Services and back', { timeout: 1_800_000 }, async t => {
+    // The release uses the MAC address of the chip, and has no static IPv4
+    // address. This build uses the factory MAC address of a Mini that has
+    // one: for the DHCP server the release is another device, which gets
+    // another IP address, and the test would not find the Mini.
+    const mac = await mini.rpc('getMacAddressSettings');
+    if (mac.available && mac.source === 'default') {
+      t.skip(`the Mini uses its factory MAC address, and ${PREVIOUS_VERSION} the MAC address of the chip: ` +
+        'its network gives the release another IP address (the MAC address setting "espressif" keeps one address)');
+      return;
+    }
     const soft = [];
     await runsImage();
     const first = await until(() => videoState(mini), connected, 30);

@@ -13,6 +13,58 @@ export async function until(check, timeoutMs, message) {
   }
 }
 
+/**
+ * Every variable off, before a list and after it. The other switches need
+ * the page's RPC channel, so video goes on first and off last.
+ *
+ *   switches   the switches by name
+ *   names      the variables in dependency order; they go off in reverse
+ *   strict     before a list: stop at the first switch that fails
+ *   noVideo    the error when the page has no video after 60 s
+ *   log        gets a line for each failure when not strict
+ *
+ * Not strict, after a list: go on after a failure, so that each switch still
+ * gets its off(). The switches that failed then get one more off(), from a
+ * new load of the page: a failure is often the page's session, which a load
+ * starts again, and a variable that stays on is a state that the next user
+ * of the Mini does not expect (its HTTPS port open, the Mini on a tailnet or
+ * registered with a cloud). Resolves with the names that are still on.
+ */
+export async function allOff(switches, names, { strict = false, noVideo = 'no video after 60 s', log = console.error, wait = until } = {}) {
+  const attempt = async step => {
+    try {
+      await step();
+      return true;
+    } catch (e) {
+      if (strict) throw e;
+      log(`cleanup: ${e.message}`);
+      return false;
+    }
+  };
+  const round = async list => {
+    await attempt(async () => {
+      await switches.video.on();
+      await wait(switches.video.isOn, 60_000, noVideo);
+    });
+    const failed = [];
+    for (const name of list) {
+      const off = await attempt(async () => {
+        await switches[name].off();
+        await wait(async () => (await switches[name].isOn()) === false, 60_000, `${name} is still on after 60 s`);
+      });
+      if (!off) failed.push(name);
+    }
+    await attempt(() => switches.video.off());
+    return failed;
+  };
+  let left = await round(names.filter(name => name !== 'video').reverse());
+  if (left.length > 0) {
+    log(`cleanup: ${left.join(', ')} once more, from a new load of the page`);
+    left = await round(left);
+  }
+  return left;
+}
+
 // The driver waits for the switch of a change as long as the board's criteria
 // allow for the change (limitSeconds, from the caller), and this much longer.
 const CHANGE_MARGIN_MS = 5000;

@@ -4,14 +4,26 @@ config WEBRTC_TRANSPORT_HTTPS
     bool "HTTPS listener and TLS settings"
     default n
     help
-        Start the HTTPS listener when the TLS setting is enabled and serve the
-        getTLSState/setTLSState RPCs. Off by default on the Mini: with the hot
-        video and transport paths placed in internal RAM, the HTTPS listener
-        (10 KiB task stack plus sockets and TLS context) leaves too little
-        internal RAM for peer setup while a browser holds its connections.
-        The device capabilities already report access.tls as unsupported,
-        and the upstream TLS test skips when the RPCs answer "Method not
-        found".
+        Serve the getTLSState/setTLSState RPCs and, while the TLS setting is
+        not "disabled", serve HTTPS on port 443. The HTTPS port is a second
+        listen socket of the HTTP server
+        (patches/esp-idf-6.0.2-http-server-second-listener.patch): the one
+        server task accepts the connections of both ports, and they share
+        its session slots. The task runs each TLS handshake in steps, when
+        bytes of its client arrive, so a client of the HTTPS port that
+        sends nothing does not hold the HTTP port.
+
+        Measured on both boards beside a session, the open port takes 1 to
+        2 KiB of internal RAM and each HTTPS connection about 0.8 KiB of
+        internal RAM and 26 KiB of PSRAM; a second server task took 15 KiB
+        of internal RAM. With the setting "disabled" the option takes
+        36 bytes of internal RAM (about 50 beside a session) and 12 KiB of
+        PSRAM (the TLS record), as measured on the Wi-Fi board against a
+        build without the option.
+
+        Without the option, the device capabilities report access.tls as
+        unsupported, and the upstream TLS test skips when the RPCs answer
+        "Method not found".
 
 config WEBRTC_TRANSPORT_WEBSOCKET
     bool

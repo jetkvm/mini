@@ -13,7 +13,7 @@
 //
 // criteria.jsonc:
 //
-//   "changeTakesAtMost": [{ "change": { <variable>: <on> }, "max": seconds, "pauses": [m], "pauseSeconds": s }]
+//   "changeTakesAtMost": [{ "change": { <variable>: <on> }, "while": {...}, "max": seconds, "pauses": [m], "pauseSeconds": s }]
 //       Limit of a change's settling time. "pauses" are measures not checked
 //       until the switch is done, or "pauseSeconds" after it.
 //   "everySecond": [{ "while": {...}, "measure": m, "min"|"max": n, "failAfterSeconds": s, "windowSeconds": w }]
@@ -519,9 +519,10 @@ const SERIES_CHECKS = 5;
 
 // memoryLostBytes: the samples that end a series of update checks, each with
 // what the series lost. A series is a run of samples with updateCheck and
-// video on and nothing else, between two runs with video alone; mqtt may be
-// on beside them in all three runs, where the Mini's connection to the
-// broker is in the level before and in the level after. The loss is
+// video on and nothing else, between two runs with video alone; mqtt and
+// https may be on beside them in all three runs, where the Mini's
+// connection to the broker and its open HTTPS port are in the level before
+// and in the level after. The loss is
 // the settled free internal RAM (counters.freeInternal) of the last
 // SETTLED_BEFORE_MS before the series less that of the whole run after it,
 // in which the Mini frees what the last check still held. It is the value
@@ -541,8 +542,9 @@ function memoryLostAt(samples) {
   const answers = list => list.map(sample => sample.counters).filter(counters => typeof counters?.freeInternal === 'number');
   runs.forEach((series, index) => {
     const [before, after] = [runs[index - 1], runs[index + 1]];
-    const mqtt = series.on.startsWith('mqtt,') ? 'mqtt,' : '';
-    if (series.on !== `${mqtt}updateCheck,video` || before?.on !== `${mqtt}video` || after?.on !== `${mqtt}video`) return;
+    // In the order of the names in `on`.
+    const beside = ['https', 'mqtt'].filter(name => series.samples[0].state[name]).map(name => `${name},`).join('');
+    if (series.on !== `${beside}updateCheck,video` || before?.on !== `${beside}video` || after?.on !== `${beside}video`) return;
     const from = answers(before.samples.filter(sample => sample.t > series.samples[0].t - SETTLED_BEFORE_MS));
     const to = answers(after.samples);
     const clock = list => list.find(sample => sample.device)?.device.nowMs;
@@ -1067,6 +1069,19 @@ const sameChange = (a, b) => Object.keys(a)[0] === Object.keys(b)[0] && Object.v
 const switchedAt = change => (typeof change.switchSeconds === 'number' ? change.startedAt + change.switchSeconds * 1000 : change.t);
 
 /**
+ * The rule of changeTakesAtMost for a change. state is the state that the
+ * change gives. A rule with "while" is for the change into a state in which
+ * "while" holds. Of the rules for one change, the one whose "while" names
+ * the most variables applies, as for everySecond.
+ */
+function changeRule(criteria, change, state) {
+  const size = line => Object.keys(line.while ?? {}).length;
+  return (criteria.changeTakesAtMost ?? [])
+    .filter(line => sameChange(line.change, change) && holds(line.while ?? {}, state ?? {}))
+    .reduce((best, line) => (best === undefined || size(line) > size(best) ? line : best), undefined);
+}
+
+/**
  * The longest that a change may take to settle, in seconds: the "max" of
  * its rule in changeTakesAtMost, or the larger "max" of a known failure's
  * entry for the settling time of that change in that state, on that host.
@@ -1075,7 +1090,7 @@ const switchedAt = change => (typeof change.switchSeconds === 'number' ? change.
  * start of the change; host is "linux", "macos" or "windows".
  */
 export function changeLimit(criteria, known, change, state, host) {
-  const rule = criteria.changeTakesAtMost?.find(line => sameChange(line.change, change));
+  const rule = changeRule(criteria, change, state);
   const entries = expand(known).filter(entry => entry.change && entry.measure === undefined &&
     (entry.host === undefined || entry.host === host) && sameChange(entry.change, change) && holds(entry.while ?? {}, state));
   const limits = [rule?.max, ...entries.map(entry => entry.max)].filter(limit => typeof limit === 'number');
@@ -1112,7 +1127,7 @@ export function validateCriteria(criteria, variables) {
     }
   });
   (criteria.changeTakesAtMost ?? []).forEach((line, index) => {
-    const fail = check('changeTakesAtMost rule', index, line, variables, ['change', 'max', 'pauses', 'pauseSeconds']);
+    const fail = check('changeTakesAtMost rule', index, line, variables, ['change', 'while', 'max', 'pauses', 'pauseSeconds']);
     if (!line.change || typeof line.max !== 'number') fail('no change or max');
     if (line.pauses !== undefined && !Array.isArray(line.pauses)) fail('"pauses" is a list of measures');
     const unknown = (line.pauses ?? []).find(measure => !(measure in measures));
@@ -1282,7 +1297,7 @@ function examine(rows, criteria, allKnown, again = false) {
   // Looked up once per change: the run judges its recording so far once per
   // second while it waits for a state to settle.
   const pauses = new Map(changes.map(change => {
-    const rule = criteria.changeTakesAtMost?.find(line => sameChange(line.change, change.change));
+    const rule = changeRule(criteria, change.change, change.state);
     return [change, { measures: rule?.pauses ?? [], until: switchedAt(change) + (rule?.pauseSeconds ?? 0) * 1000 }];
   }));
   const pausesOf = change => pauses.get(change).measures;
@@ -1523,7 +1538,7 @@ function examine(rows, criteria, allKnown, again = false) {
   const judgedChanges = [];
   const changeKnown = [];
   for (const [index, change] of changes.entries()) {
-    const max = criteria.changeTakesAtMost?.find(line => sameChange(line.change, change.change))?.max;
+    const max = changeRule(criteria, change.change, change.state)?.max;
     if (change.error) {
       failures.push({ t: change.t, change, text: change.error, from: change.startedAt });
       continue;

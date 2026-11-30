@@ -28,7 +28,6 @@
 typedef struct { httpd_uri_t original; } guarded_route_t;
 typedef struct {
     httpd_handle_t server;
-    bool secure;
     uint32_t request_epoch;
     size_t count;
     guarded_route_t routes[ROUTES_PER_SERVER];
@@ -529,6 +528,12 @@ esp_err_t jetkvm_access_check_host(httpd_req_t *req)
     host_refusal(req);
     return ESP_ERR_INVALID_STATE;
 }
+/* One server has both ports. Only a connection of the HTTPS port has a
+ * transport context: its TLS session. */
+static bool secure_connection(httpd_req_t *req)
+{
+    return httpd_sess_get_transport_ctx(req->handle, httpd_req_to_sockfd(req)) != NULL;
+}
 static bool origin_allowed(httpd_req_t *req, bool required)
 {
     access_listener_t *owner = listener(req->handle);
@@ -537,21 +542,39 @@ static bool origin_allowed(httpd_req_t *req, bool required)
     char host[256], origin[272], expected[272];
     if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
         httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK) return false;
-    snprintf(expected, sizeof(expected), "%s://%s", owner->secure ? "https" : "http", host);
+    snprintf(expected, sizeof(expected), "%s://%s", secure_connection(req) ? "https" : "http", host);
     return strcmp(origin, expected) == 0;
+}
+/* A login over HTTPS gets its token in a cookie of another name, with the
+ * Secure flag, which a browser sends over HTTPS only. Upstream has one
+ * cookie without the flag for both. One name with the flag would not do: a
+ * browser lets no HTTP answer replace a Secure cookie, so after a login
+ * over HTTPS the HTTP login could not store its token. A login over HTTP
+ * keeps upstream's cookie, which the HTTPS port takes too. */
+#define COOKIE_NAME "authToken="
+#define SECURE_COOKIE_NAME "__Secure-authToken="
+static const char *cookie_name(httpd_req_t *req) { return secure_connection(req) ? SECURE_COOKIE_NAME : COOKIE_NAME; }
+static const char *cookie_flags(httpd_req_t *req)
+{
+    return secure_connection(req) ? "HttpOnly; SameSite=Strict; Secure" : "HttpOnly; SameSite=Strict";
 }
 static bool cookie_has(httpd_req_t *req, const char *token)
 {
     char cookie[1024];
     if (!token[0] || httpd_req_get_hdr_value_str(req, "Cookie", cookie, sizeof(cookie)) != ESP_OK) return false;
+    /* A client can send the Secure cookie's name over HTTP by hand; only the
+     * HTTPS port takes it. */
+    const size_t secure_name = secure_connection(req) ? strlen(SECURE_COOKIE_NAME) : 0;
     bool match = false;
     char *part = cookie;
     while (part && *part) {
         while (*part == ' ' || *part == ';') ++part;
         char *end = strchr(part, ';');
         size_t length = end ? (size_t)(end - part) : strlen(part);
-        if (length == 10 + 64 && memcmp(part, "authToken=", 10) == 0 &&
+        if (length == 10 + 64 && memcmp(part, COOKIE_NAME, 10) == 0 &&
             jetkvm_password_equal(part + 10, token, 64)) match = true;
+        if (secure_name && length == secure_name + 64 && memcmp(part, SECURE_COOKIE_NAME, secure_name) == 0 &&
+            jetkvm_password_equal(part + secure_name, token, 64)) match = true;
         part = end ? end + 1 : NULL;
     }
     wipe(cookie, sizeof(cookie));
@@ -653,7 +676,10 @@ esp_err_t jetkvm_access_check_request(httpd_req_t *req, bool require_origin)
     if (expired) {
         /* Upstream clears the cookie of an expired login and names the reason,
          * so the UI shows it on the login page. */
-        httpd_resp_set_hdr(req, "Set-Cookie", "authToken=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
+        /* The header's text must stay until the answer is sent. */
+        char cleared[96];
+        snprintf(cleared, sizeof(cleared), "%s; Path=/; Max-Age=0; %s", cookie_name(req), cookie_flags(req));
+        httpd_resp_set_hdr(req, "Set-Cookie", cleared);
         (void)json_error_code(req, "401 Unauthorized", "Session expired", "session_expired");
     } else {
         (void)json_error(req, "401 Unauthorized", setup ? "Authentication required" : "Setup required");
@@ -817,10 +843,11 @@ static esp_err_t auth_handler(httpd_req_t *req)
         if (limit) memset(limit, 0, sizeof(*limit));
         if (logout) clear_token();
         else rotate_token(issue);
-        /* Match upstream's shared HTTP/HTTPS cookie so disabling TLS cannot
-         * leave a Secure cookie that the HTTP login flow cannot replace. */
-        snprintf(cookie, sizeof(cookie), "authToken=%s; Path=/; Max-Age=%u; HttpOnly; SameSite=Strict",
-                 s_token, issue ? TOKEN_SECONDS : 0);
+        /* The cookie of this port (cookie_has()). With TLS disabled again,
+         * the Secure cookie of an HTTPS login stays in the browser unused,
+         * and the HTTP login stores its own. */
+        snprintf(cookie, sizeof(cookie), "%s%s; Path=/; Max-Age=%u; %s",
+                 cookie_name(req), s_token, issue ? TOKEN_SECONDS : 0, cookie_flags(req));
     }
     /* Password strings are never logged or retained after derivation. */
     for (cJSON *field = json ? json->child : NULL; field; field = field->next)
@@ -885,12 +912,12 @@ esp_err_t jetkvm_access_register(httpd_handle_t server, const httpd_uri_t *uri)
     if (err == ESP_OK) ++owner->count;
     return err;
 }
-esp_err_t jetkvm_access_attach(httpd_handle_t server, bool secure)
+esp_err_t jetkvm_access_attach(httpd_handle_t server)
 {
     access_listener_t *owner = NULL;
     for (size_t i = 0; i < 2; ++i) if (!s_listeners[i].server) { owner = &s_listeners[i]; break; }
     if (!owner) return ESP_ERR_NO_MEM;
-    *owner = (access_listener_t){.server = server, .secure = secure};
+    *owner = (access_listener_t){.server = server};
     const httpd_uri_t routes[] = {
         {.uri="/device/setup", .method=HTTP_POST, .handler=auth_handler},
         {.uri="/auth/login-local", .method=HTTP_POST, .handler=auth_handler},

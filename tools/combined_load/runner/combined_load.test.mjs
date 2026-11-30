@@ -13,7 +13,8 @@ import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { benchBuildArguments, benchVersion, outputInCheckout } from './build.mjs';
 import { beepClock, beepDelayMs, beepDetector, levelBetween, pageSound, playsTrack, toneFinder } from './audio.mjs';
-import { SETTLE_CAP_SECONDS, SETTLE_CONFIRM_SECONDS, drive, settledAt, until, validateList, withoutVariables } from './driver.mjs';
+import { SETTLE_CAP_SECONDS, SETTLE_CONFIRM_SECONDS, allOff, drive, settledAt, until, validateList, withoutVariables } from './driver.mjs';
+import { httpsCalls, httpsSwitch } from './https.mjs';
 import { EXIT, changeLimit, changeLine, expand, judge, readJsonc, report, secondsNotNormal, toolVersion, toolVersionNotes, validateCriteria, validateKnown } from './judge.mjs';
 import { RELEASES_URL, VARIABLES, adopt, checkSenderType, mediumOnHost, noisePictureOn, otherMode, parseSize, readFirmware, senderOverride, senderToInstall, serve, updateCheckSwitch } from './switches.mjs';
 import { SESSION_MS, SOCKET_MS, USE_HERE_SHOWN_MS, firstFrame, signalingSockets, takeoverSwitch } from './takeover.mjs';
@@ -25,6 +26,7 @@ import { IMAGE_BLOCK_BYTES, blockChecksums, imageBytes, seededBytes, sha256 } fr
 import { HID_KEYS, PYTHON_CHECK_INPUT, hostFor } from './hosts.mjs';
 import { osServicesParts, startFiles, startTerminal, takeRoundTrips } from './os_services.mjs';
 import { ALL_LOST, DROP_MS, NO_LOSS, packetLossSwitch } from './packet_loss.mjs';
+import { trustCertificateOf } from './page.mjs';
 import { ALLOCATION_FAILURES, frameTimes, fullStatsDue, fullStatsPause, memoryCounters, pauseNow, routeAddress, startRecorder, taskStacksRow, toolLink, withLate } from './recorder.mjs';
 import { SERVICE_VIDEO, cdromDrive, setDefaults, settingLines } from './settings.mjs';
 
@@ -242,6 +244,23 @@ test('a change fails on an error or on its limit', () => {
   assert.equal(judge([change('mount', false, 0, 11), ...samples(false)], MOUNT_LIMIT).result, 'pass');
   const refused = judge([change('mount', true, 0, 0.3, { error: 'Not enough memory to start the download' })], MOUNT_LIMIT);
   assert.equal(refused.failures[0].text, 'Not enough memory to start the download');
+});
+
+test('a change has the limit of the rule for its state, and the Wi-Fi board gives "tailscale off" 3 s over HTTPS', () => {
+  const plain = { change: { mount: false }, max: 1 };
+  const overHttps = { change: { mount: false }, while: { https: true }, max: 3 };
+  // 2 s is over the plain limit and inside the limit for the state, in both orders of the rules.
+  for (const lines of [[plain, overHttps], [overHttps, plain]]) {
+    const criteria = { changeTakesAtMost: lines };
+    const verdict = state => judge([change('mount', false, 0, 2, { state }), ...recording(20, { ...state, mount: false })], criteria).result;
+    assert.deepEqual([verdict({}), verdict({ https: true })], ['fail', 'pass']);
+    // The driver waits for the switch by the same rule.
+    assert.deepEqual([changeLimit(criteria, [], { mount: false }, { mount: false }), changeLimit(criteria, [], { mount: false }, { https: true, mount: false })], [1, 3]);
+  }
+  assert.throws(() => validateCriteria({ changeTakesAtMost: [{ change: { mount: false }, while: { noSuchVariable: true }, max: 3 }] }, VARIABLES), /noSuchVariable/);
+  const wifi = readJsonc(path.join(here, '..', 'wifi', 'criteria.jsonc'));
+  assert.deepEqual([changeLimit(wifi, [], { tailscale: false }, { video: true, tailscale: false }),
+    changeLimit(wifi, [], { tailscale: false }, { video: true, https: true, tailscale: false })], [2, 3]);
 });
 
 test('a device that does not answer fails after failAfterSeconds; a restart fails at once', () => {
@@ -1199,6 +1218,10 @@ test('memoryLostBytes is the settled free internal RAM before a series of update
   // with the checks is not, because its connection takes memory that the step before does not have.
   assert.deepEqual(lost({ 12: 150_000, 36: 148_500 }, { always: { mqtt: true } }), [[39_000, 1500]]);
   assert.deepEqual(lost({ 12: 150_000, 36: 148_500 }, { beside: { mqtt: true } }), []);
+  // The same for the open HTTPS port, and for both: the page of walkHttps has https in every state.
+  assert.deepEqual(lost({ 12: 150_000, 36: 148_500 }, { always: { https: true } }), [[39_000, 1500]]);
+  assert.deepEqual(lost({ 12: 150_000, 36: 148_500 }, { always: { https: true, mqtt: true } }), [[39_000, 1500]]);
+  assert.deepEqual(lost({ 12: 150_000, 36: 148_500 }, { beside: { https: true } }), []);
   // A Mini that restarted in the series starts with other memory.
   assert.deepEqual(lost({ 12: 150_000, 36: 148_500 }, { restartAt: 20 }), []);
   for (const board of ['ethernet', 'wifi']) {
@@ -1634,6 +1657,15 @@ test('the tailscale switch joins with the key of its file, moves the page to the
   await old.off();
   assert.equal(await old.isOn(), false);
   await assert.rejects(tailscaleSwitch({ page, url: '', rpc, keyFile: keyFile + '-missing' }).prepare(), /does not exist/);
+  // While the page's session is on the Mini's HTTPS port, the page loads the tailnet address from that port too.
+  at = 'https://192.0.2.100/';
+  asked = 0;
+  const secure = tailscaleSwitch({ page, url: () => 'https://192.0.2.100/', rpc, keyFile, path: async () => 'direct' });
+  await secure.on();
+  assert.equal(at, 'https://100.64.0.7/');
+  assert.equal(await secure.isOn(), true);
+  await secure.off();
+  assert.equal(at, 'https://192.0.2.100/');
 });
 
 test('an adoption has its time once, from the request for the Mini\'s /adopt page to the name page, and a second adoption has its own', () => {
@@ -2350,6 +2382,177 @@ test('the rules, known failures and lists in this directory are valid', () => {
   for (const list of Object.values(readJsonc(path.join(here, '..', 'lists.jsonc')))) validateList(list, VARIABLES);
 });
 
+test('walkHttps has https on in every state, and each of its states is a state of the walk with its hold time', () => {
+  const lists = readJsonc(path.join(here, '..', 'lists.jsonc'));
+  assert.ok(lists.walk.every(step => !step.state.https), 'the walk itself is over HTTP');
+  assert.ok(lists.walkHttps.every(step => step.state.https === true));
+  // The same load as in the walk, whose rules and known failures were found there.
+  const key = step => JSON.stringify([Object.keys(step.state).filter(name => name !== 'https' && step.state[name]).sort(), step.holdSeconds]);
+  const walked = new Set(lists.walk.map(key));
+  assert.deepEqual(lists.walkHttps.filter(step => !walked.has(key(step))).map(step => step.state), []);
+  // Without https, as on a Mini without the port, nothing of the list is left.
+  assert.deepEqual(withoutVariables(lists.walkHttps, ['https']), []);
+  // tlsReserveMin and memoryLostBytes have values only from update checks beside the page alone,
+  // between two states of the page alone: the list has that series, as the walk has it.
+  const on = step => Object.keys(step.state).filter(name => step.state[name]).sort().join(',');
+  const series = list => list.findIndex((step, index) => index > 0 && on(step) === [...on(list[index - 1]).split(','), 'updateCheck'].sort().join(',') &&
+    on(list[index + 1] ?? { state: {} }) === on(list[index - 1]));
+  assert.equal(on(lists.walk[series(lists.walk) - 1]), 'video');
+  assert.equal(on(lists.walkHttps[series(lists.walkHttps) - 1]), 'https,video');
+});
+
+// The Mini of a test of the https switch: its TLS mode, and the calls that
+// the switch made, in their order.
+function tlsMini({ mode = 'disabled', capabilities = ['tls'], methods = true } = {}) {
+  const mini = { mode, calls: [], secure: false, trusted: 0, reloads: [] };
+  const rpc = async (method, params) => {
+    mini.calls.push(method === 'setTLSState' ? `set ${params.state.mode}` : method);
+    if (method === 'getDeviceCapabilities') {
+      if (capabilities === null) throw new Error('getDeviceCapabilities: Method not found');
+      return capabilities;
+    }
+    if (!methods) throw new Error(`${method}: Method not found`);
+    if (method === 'getTLSState') return { mode: mini.mode, certificate: '', privateKey: '' };
+    if (method === 'setTLSState') mini.mode = params.state.mode;
+    return null;
+  };
+  mini.switch = httpsSwitch({
+    withRpc: use => use(rpc),
+    // The port follows the mode a moment after the Mini's answer.
+    portOpen: async () => { mini.calls.push('port?'); return mini.mode !== 'disabled'; },
+    trust: async () => { mini.trusted++; mini.calls.push('trust'); },
+    setSecure: on => { mini.secure = on; mini.calls.push(`secure ${on}`); },
+    reload: async () => { mini.reloads.push(mini.secure); mini.calls.push('reload'); },
+    wait: async () => undefined,
+  });
+  return mini;
+}
+
+test('the https switch opens the Mini\'s HTTPS port and moves the page to it, and off moves the page back before it closes the port', async () => {
+  const mini = tlsMini();
+  assert.equal(await mini.switch.isOn(), false);
+  await mini.switch.on();
+  assert.deepEqual(mini.calls, ['getTLSState', 'set self-signed', 'port?', 'trust', 'secure true', 'reload']);
+  assert.equal(await mini.switch.isOn(), true);
+  assert.deepEqual([mini.mode, mini.secure, mini.trusted, mini.reloads], ['self-signed', true, 1, [true]]);
+
+  mini.calls.length = 0;
+  await mini.switch.off();
+  // The page has its session on the HTTP port before the HTTPS port closes.
+  assert.deepEqual(mini.calls, ['secure false', 'reload', 'getTLSState', 'set disabled', 'port?']);
+  assert.deepEqual([mini.mode, mini.secure, mini.reloads], ['disabled', false, [true, false]]);
+  assert.equal(await mini.switch.isOn(), false);
+
+  // A port that is open from the Mini's own setting stays as it is when the switch comes on.
+  const found = tlsMini({ mode: 'self-signed' });
+  await found.switch.on();
+  assert.ok(!found.calls.includes('set self-signed') && found.secure);
+  // Off for a switch that was not on, as before each list: no new load of the page, and the port closes.
+  const left = tlsMini({ mode: 'self-signed' });
+  await left.switch.off();
+  assert.deepEqual(left.calls, ['getTLSState', 'set disabled', 'port?']);
+  assert.equal(left.mode, 'disabled');
+});
+
+test('the calls of the https switch wait for the session of the tool\'s page after a load, and go through a page of their own when it has none', async () => {
+  // The tool's page of a test: where it is, and after how many questions it has its session.
+  const tool = (at, { sessionAfter = 0, call = async method => `page ${method}` } = {}) => {
+    const seen = { at, asked: 0, own: 0, waited: 0 };
+    let clock = 0;
+    seen.calls = httpsCalls({
+      page: { url: () => seen.at, goto: async address => { seen.at = address; } },
+      rpc: call,
+      hasSession: async () => seen.asked++ >= sessionAfter,
+      ownRpc: async use => { seen.own++; return use(async method => `own ${method}`); },
+      wait: async ms => { clock += ms; seen.waited += ms; }, now: () => clock,
+    });
+    return seen;
+  };
+  const ask = use => use(rpc => rpc('getTLSState'));
+  // Before video is on the tool's page shows nothing: a page of their own carries the calls.
+  const blank = tool('about:blank');
+  assert.equal(await ask(blank.calls), 'own getTLSState');
+  assert.deepEqual([blank.own, blank.asked], [1, 0]);
+  // The tool's page has just loaded the Mini: the calls wait for its session and take no second page.
+  const loaded = tool('http://192.0.2.7/', { sessionAfter: 4 });
+  assert.equal(await ask(loaded.calls), 'page getTLSState');
+  assert.deepEqual([loaded.own, loaded.waited, loaded.at], [0, 1000, 'http://192.0.2.7/']);
+  // No session in 30 s: the tool's page leaves the Mini, so that the page of the calls gets the session.
+  const never = tool('https://192.0.2.7/', { sessionAfter: Infinity });
+  assert.equal(await ask(never.calls), 'own getTLSState');
+  assert.deepEqual([never.own, never.waited, never.at], [1, 30_000, 'about:blank']);
+  // The page loses its RPC channel in the call: the same way. Another failure is the call's own.
+  const lost = tool('http://192.0.2.7/', { call: async method => { throw new Error(`${method}: RPC data channel not available`); } });
+  assert.equal(await ask(lost.calls), 'own getTLSState');
+  assert.deepEqual([lost.own, lost.at], [1, 'about:blank']);
+  const refused = tool('http://192.0.2.7/', { call: async () => { throw new Error('setTLSState: TLS service busy'); } });
+  await assert.rejects(ask(refused.calls), /TLS service busy/);
+  assert.deepEqual([refused.own, refused.at], [0, 'http://192.0.2.7/']);
+});
+
+test('the https switch does not remove a custom certificate, and is off on a Mini whose firmware has no HTTPS port', async () => {
+  const custom = tlsMini({ mode: 'custom' });
+  await assert.rejects(custom.switch.off(), /custom certificate for HTTPS, which a run would remove and could not put back/);
+  assert.equal(custom.mode, 'custom');
+  assert.ok(!custom.calls.some(call => call.startsWith('set ')));
+
+  const old = tlsMini({ capabilities: ['wifi'], methods: false });
+  assert.equal(await old.switch.available(), false);
+  await old.switch.off();
+  assert.equal(await old.switch.isOn(), false);
+  // A firmware without the list of capabilities has no HTTPS port either.
+  assert.equal(await tlsMini({ capabilities: null }).switch.available(), false);
+  const now = tlsMini();
+  assert.equal(await now.switch.available(), true);
+  assert.equal(await now.switch.available(), true);
+  assert.deepEqual(now.calls, ['getDeviceCapabilities'], 'the Mini is asked once');
+  // A port that does not follow the mode is an error of the switch, not a wait without an end.
+  let clock = 0;
+  const stuck = httpsSwitch({ withRpc: use => use(async method => (method === 'getTLSState' ? { mode: 'disabled' } : null)),
+    portOpen: async () => false, trust: async () => undefined, setSecure: () => undefined, reload: async () => undefined,
+    wait: async ms => { clock += ms; }, now: () => clock });
+  await assert.rejects(stuck.on(), /HTTPS port is not open 30 s after its TLS mode was set/);
+});
+
+test('after a list each switch gets its off(), and one that failed gets it once more from a new load of the page', async () => {
+  // The switches of a test: `fails` has how many off() calls of a name fail.
+  const bench = fails => {
+    const seen = { calls: [], log: [], on: new Set(['https', 'tailscale', 'ota']) };
+    const one = name => ({
+      on: async () => { seen.calls.push(`${name} on`); seen.on.add(name); },
+      off: async () => {
+        seen.calls.push(`${name} off`);
+        if (fails[name]-- > 0) throw new Error(`${name}: RPC data channel not available`);
+        seen.on.delete(name);
+      },
+      isOn: async () => seen.on.has(name),
+    });
+    seen.switches = Object.fromEntries(['https', 'video', 'tailscale', 'ota'].map(name => [name, one(name)]));
+    seen.allOff = strict => allOff(seen.switches, ['https', 'video', 'tailscale', 'ota'], { strict, log: line => seen.log.push(line),
+      wait: async (check, ms, message) => { if (!(await check())) throw new Error(message); } });
+    return seen;
+  };
+  // The Mini's HTTPS port stays open at the first off(), as when the page's session was not back after its load.
+  const once = bench({ https: 1 });
+  assert.deepEqual(await once.allOff(false), []);
+  assert.deepEqual(once.calls, ['video on', 'ota off', 'tailscale off', 'https off', 'video off', 'video on', 'https off', 'video off']);
+  assert.deepEqual(once.log, ['cleanup: https: RPC data channel not available', 'cleanup: https once more, from a new load of the page']);
+  assert.deepEqual([...once.on], []);
+  // No failure: one round, and no second load of the page.
+  const none = bench({});
+  assert.deepEqual(await none.allOff(false), []);
+  assert.deepEqual(none.calls, ['video on', 'ota off', 'tailscale off', 'https off', 'video off']);
+  // A switch that fails twice is named to the caller, and there is no third attempt.
+  const twice = bench({ https: 5, tailscale: 1 });
+  assert.deepEqual(await twice.allOff(false), ['https']);
+  assert.deepEqual(twice.calls, ['video on', 'ota off', 'tailscale off', 'https off', 'video off', 'video on', 'tailscale off', 'https off', 'video off']);
+  assert.deepEqual([...twice.on], ['https']);
+  // Before a list the first failure ends it: the list must not start from a state that is not clean.
+  const strict = bench({ tailscale: 1 });
+  await assert.rejects(strict.allOff(true), /tailscale: RPC data channel not available/);
+  assert.deepEqual(strict.calls, ['video on', 'ota off', 'tailscale off']);
+});
+
 test('the walk has every two things a user can have at once together, and with each video source', () => {
   const states = readJsonc(path.join(here, '..', 'lists.jsonc')).walk.map(step => step.state);
   const together = (...names) => states.some(state => names.every(name => state[name]));
@@ -2643,6 +2846,54 @@ test('the cloud\'s certificate names its address, and the test CA vouches for it
   // A URL has an IPv6 address in brackets; the certificate names the address.
   assert.equal(new X509Certificate(serverCertificate(new URL('http://[2001:db8::7]:8791/').hostname).cert).checkIP('2001:db8::7'), '2001:db8::7');
 });
+
+// A server with a certificate as the Mini makes its own: self-signed, no CA,
+// for the address 127.0.0.1. Resolves with { url, close }.
+async function selfSignedServer() {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'combined-load-test-'));
+  try {
+    const made = spawnSync('openssl', ['req', '-new', '-x509', '-noenc', '-days', '2', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
+      '-keyout', path.join(directory, 'key.pem'), '-out', path.join(directory, 'cert.pem'), '-subj', '/CN=jetkvm.local/O=JetKVM',
+      '-addext', 'basicConstraints=critical,CA:FALSE', '-addext', 'keyUsage=digitalSignature',
+      '-addext', 'subjectAltName=DNS:jetkvm.local,IP:127.0.0.1'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    assert.equal(made.status, 0, String(made.stderr));
+    const server = https.createServer({ key: fs.readFileSync(path.join(directory, 'key.pem')), cert: fs.readFileSync(path.join(directory, 'cert.pem')) },
+      (request, response) => response.end('{}'));
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    return { url: `https://127.0.0.1:${server.address().port}/`, port: server.address().port, close: () => server.close() };
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('trustCertificateOf: the tool\'s requests accept the one self-signed certificate of an https address, for the address that it names',
+  { skip: typeof tls.setDefaultCACertificates !== 'function' && 'this Node.js has no tls.setDefaultCACertificates' }, async t => {
+    const before = tls.getCACertificates('default');
+    const mini = await selfSignedServer();
+    const other = await selfSignedServer();
+    t.after(() => {
+      tls.setDefaultCACertificates(before);
+      mini.close();
+      other.close();
+    });
+    // Each request on a connection of its own: a kept connection has passed its check.
+    const fetched = address => fetch(address, { headers: { Connection: 'close' } }).then(response => response.status, error => error.cause?.code ?? error.message);
+    const got = address => new Promise(resolve => {
+      https.get(address, { agent: false }, response => { response.resume(); resolve(response.statusCode); }).on('error', error => resolve(error.code));
+    });
+    assert.equal(await fetched(mini.url), 'DEPTH_ZERO_SELF_SIGNED_CERT');
+    // An http address needs nothing and changes nothing.
+    assert.equal(await trustCertificateOf(`http://127.0.0.1:${mini.port}/`), false);
+    assert.equal(await fetched(mini.url), 'DEPTH_ZERO_SELF_SIGNED_CERT');
+
+    assert.equal(await trustCertificateOf(mini.url), true);
+    assert.equal(await fetched(mini.url), 200);
+    assert.equal(await got(mini.url), 200);
+    // The check stays on: another self-signed certificate, and a name that
+    // the certificate does not have.
+    assert.equal(await fetched(other.url), 'DEPTH_ZERO_SELF_SIGNED_CERT');
+    assert.equal(await got(`https://localhost:${mini.port}/`), 'ERR_TLS_CERT_ALTNAME_INVALID');
+  });
 
 // A port for a cloud of a test: one that the kernel picks, so that nothing
 // listens on it and no connection of this machine has it as its own port. A

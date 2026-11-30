@@ -1,0 +1,610 @@
+--- a/components/esp_http_server/include/esp_http_server.h
++++ b/components/esp_http_server/include/esp_http_server.h
+@@ -365,6 +365,29 @@
+  */
+ esp_err_t httpd_stop(httpd_handle_t handle);
+ 
++/**
++ * @brief   Start or stop a second listen socket of a running server
++ *
++ * The server task accepts the connections of the second socket beside those
++ * of its own port. They share the server's session slots, its handlers and
++ * its limits. Such a connection calls open_fn in place of the open_fn of
++ * the server's configuration, so that it can get another transport (TLS).
++ * Each call first closes the second socket that exists and the sessions
++ * that it accepted. A session that an asynchronous handler owns stays open
++ * until that handler completes. The socket is closed when the server stops.
++ *
++ * @note    Call this function in the server task (httpd_queue_work()).
++ *
++ * @param[in] handle  Handle to server returned by httpd_start
++ * @param[in] port    TCP port to listen on, or 0 to close the second socket
++ * @param[in] open_fn Function for a connection of the second socket, or NULL
++ * @return
++ *  - ESP_OK : Second socket is listening, or is closed
++ *  - ESP_ERR_INVALID_ARG : Handle argument is Null
++ *  - ESP_FAIL : Socket could not be made, bound or put in listen state
++ */
++esp_err_t httpd_set_extra_listener(httpd_handle_t handle, uint16_t port, httpd_open_func_t open_fn);
++
+ /** End of Group Initialization
+  * @}
+  */
+@@ -864,6 +887,28 @@
+ esp_err_t httpd_sess_set_pending_override(httpd_handle_t hd, int sockfd, httpd_pending_func_t pending_func);
+ 
+ /**
++ * @brief   Open a session in steps (by session FD)
++ *
++ * An open function that must wait for the client, as for a TLS handshake,
++ * sets a step function and returns. The server then calls the step function
++ * each time bytes arrive on the session, in place of reading a request:
++ *  - ESP_OK : the session is open, and the next bytes are a request
++ *  - ESP_ERR_NOT_FINISHED : call the function again with the next bytes
++ *  - another value : close the session
++ * The step function must not wait for the client. The server task serves
++ * the other sessions between two steps.
++ *
++ * @param[in] hd        HTTPD instance handle
++ * @param[in] sockfd    Session socket FD
++ * @param[in] step      The step function, or NULL for none
++ *
++ * @return
++ *  - ESP_OK : On successfully registering the function
++ *  - ESP_ERR_INVALID_ARG : Null arguments
++ */
++esp_err_t httpd_sess_set_open_step(httpd_handle_t hd, int sockfd, httpd_open_func_t step);
++
++/**
+  * @brief   Start an asynchronous request. This function can be called
+  *          in a request handler to get a request copy that can be used on a async thread.
+  *
+--- a/components/esp_http_server/src/esp_httpd_priv.h
++++ b/components/esp_http_server/src/esp_httpd_priv.h
+@@ -91,6 +91,8 @@
+     bool ws_control_frames;                         /*!< WebSocket flag indicating that control frames should be passed to user handlers */
+     void *ws_user_ctx;                         /*!< Pointer to user context data which will be available to handler for websocket*/
+ #endif
++    bool extra;                             /*!< True if the second listener accepted the socket */
++    httpd_open_func_t open_step_fn;         /*!< Goes on with the opening of the socket, NULL once it is open */
+ };
+ 
+ /**
+@@ -130,6 +132,10 @@
+ struct httpd_data {
+     httpd_config_t config;                  /*!< HTTPD server configuration */
+     int listen_fd;                          /*!< Server listener FD */
++    int extra_listen_fd;                    /*!< Second listener FD, or -1 */
++    httpd_open_func_t extra_open_fn;        /*!< open function of its connections */
++    bool accepting_extra;                   /*!< The session being made is of the second listener */
++    bool extra_listen_changed;              /*!< The second listener changed in this pass of the server loop */
+     int ctrl_fd;                            /*!< Ctrl message receiver FD */
+ #if CONFIG_HTTPD_QUEUE_WORK_BLOCKING
+     SemaphoreHandle_t ctrl_sock_semaphore;  /*!< Ctrl socket semaphore */
+--- a/components/esp_http_server/src/httpd_main.c
++++ b/components/esp_http_server/src/httpd_main.c
+@@ -120,7 +120,10 @@
+         }
+ #endif // __APPLE__
+     }
+-    if (ESP_OK != httpd_sess_new(hd, new_fd)) {
++    hd->accepting_extra = listen_fd == hd->extra_listen_fd;
++    esp_err_t made = httpd_sess_new(hd, new_fd);
++    hd->accepting_extra = false;
++    if (ESP_OK != made) {
+         ESP_LOGE(TAG, LOG_FMT("session creation failed"));
+         goto exit;
+     }
+@@ -195,6 +198,42 @@
+     return ((struct httpd_data *)handle)->config.global_transport_ctx;
+ }
+ 
++static int httpd_listen_socket(uint16_t port, uint16_t backlog);
++
++esp_err_t httpd_set_extra_listener(httpd_handle_t handle, uint16_t port, httpd_open_func_t open_fn)
++{
++    struct httpd_data *hd = (struct httpd_data *) handle;
++    if (hd == NULL) {
++        return ESP_ERR_INVALID_ARG;
++    }
++    /* A new socket can get the number of the closed one, which the
++     * descriptor set of this pass can still name. */
++    hd->extra_listen_changed = true;
++    if (hd->extra_listen_fd >= 0) {
++        close(hd->extra_listen_fd);
++        hd->extra_listen_fd = -1;
++    }
++    hd->extra_open_fn = NULL;
++    /* The sessions of the old socket have its transport. A session that an
++     * asynchronous handler owns stays until that handler completes. */
++    for (int i = 0; i < hd->config.max_open_sockets; i++) {
++        struct sock_db *session = &hd->hd_sd[i];
++        if (session->fd != -1 && session->extra && !session->for_async_req) {
++            httpd_sess_delete(hd, session);
++        }
++    }
++    if (port == 0) {
++        return ESP_OK;
++    }
++    int fd = httpd_listen_socket(port, hd->config.backlog_conn);
++    if (fd < 0) {
++        return ESP_FAIL;
++    }
++    hd->extra_open_fn = open_fn;
++    hd->extra_listen_fd = fd;
++    return ESP_OK;
++}
++
+ 
+ static void httpd_process_ctrl_msg(struct httpd_data *hd)
+ {
+@@ -278,12 +317,16 @@
+          * handle more (or when LRU purge is enabled, in which case
+          * older connections will be closed) */
+         FD_SET(hd->listen_fd, &read_set);
++        if (hd->extra_listen_fd >= 0) {
++            FD_SET(hd->extra_listen_fd, &read_set);
++        }
+     }
+     FD_SET(hd->ctrl_fd, &read_set);
++    hd->extra_listen_changed = false;
+ 
+     int tmp_max_fd;
+     httpd_sess_set_descriptors(hd, &read_set, &tmp_max_fd);
+-    int maxfd = MAX(hd->listen_fd, tmp_max_fd);
++    int maxfd = MAX(MAX(hd->listen_fd, hd->extra_listen_fd), tmp_max_fd);
+     tmp_max_fd = maxfd;
+     maxfd = MAX(hd->ctrl_fd, tmp_max_fd);
+ 
+@@ -326,6 +369,15 @@
+             ESP_LOGW(TAG, LOG_FMT("error accepting new connection"));
+         }
+     }
++    /* A control message of this pass can have closed or replaced the second
++     * listener: accept() on a socket with no connection would block. */
++    if (hd->extra_listen_fd >= 0 && !hd->extra_listen_changed &&
++        FD_ISSET(hd->extra_listen_fd, &read_set)) {
++        ESP_LOGD(TAG, LOG_FMT("processing second listen socket %d"), hd->extra_listen_fd);
++        if (httpd_accept_conn(hd, hd->extra_listen_fd) != ESP_OK) {
++            ESP_LOGW(TAG, LOG_FMT("error accepting new connection"));
++        }
++    }
+     return ESP_OK;
+ }
+ 
+@@ -349,11 +401,16 @@
+     cs_free_ctrl_sock(hd->ctrl_fd);
+     httpd_sess_close_all(hd);
+     close(hd->listen_fd);
++    if (hd->extra_listen_fd >= 0) {
++        close(hd->extra_listen_fd);
++        hd->extra_listen_fd = -1;
++    }
+     hd->hd_td.status = THREAD_STOPPED;
+     httpd_os_thread_delete();
+ }
+ 
+-static esp_err_t httpd_server_init(struct httpd_data *hd)
++/* A TCP socket that listens on the port, or -1 */
++static int httpd_listen_socket(uint16_t port, uint16_t backlog)
+ {
+ #if CONFIG_LWIP_IPV6
+     int fd = socket(PF_INET6, SOCK_STREAM, 0);
+@@ -362,14 +419,14 @@
+ #endif
+     if (fd < 0) {
+         ESP_LOGE(TAG, LOG_FMT("error in socket (%d)"), errno);
+-        return ESP_FAIL;
++        return -1;
+     }
+ #if CONFIG_LWIP_IPV6
+     struct in6_addr inaddr_any = IN6ADDR_ANY_INIT;
+     struct sockaddr_in6 serv_addr = {
+         .sin6_family  = PF_INET6,
+         .sin6_addr    = inaddr_any,
+-        .sin6_port    = htons(hd->config.server_port)
++        .sin6_port    = htons(port)
+     };
+ #else
+     struct sockaddr_in serv_addr = {
+@@ -377,7 +434,7 @@
+         .sin_addr     = {
+             .s_addr = htonl(INADDR_ANY)
+         },
+-        .sin_port     = htons(hd->config.server_port)
++        .sin_port     = htons(port)
+     };
+ #endif
+     /* Enable SO_REUSEADDR to allow binding to the same
+@@ -393,13 +450,22 @@
+     if (ret < 0) {
+         ESP_LOGE(TAG, LOG_FMT("error in bind (%d)"), errno);
+         close(fd);
+-        return ESP_FAIL;
++        return -1;
+     }
+ 
+-    ret = listen(fd, hd->config.backlog_conn);
++    ret = listen(fd, backlog);
+     if (ret < 0) {
+         ESP_LOGE(TAG, LOG_FMT("error in listen (%d)"), errno);
+         close(fd);
++        return -1;
++    }
++    return fd;
++}
++
++static esp_err_t httpd_server_init(struct httpd_data *hd)
++{
++    int fd = httpd_listen_socket(hd->config.server_port, hd->config.backlog_conn);
++    if (fd < 0) {
+         return ESP_FAIL;
+     }
+ 
+@@ -432,6 +498,7 @@
+         ESP_LOGE(TAG, LOG_FMT("Failed to allocate memory for HTTP server instance"));
+         return NULL;
+     }
++    hd->extra_listen_fd = -1;
+     hd->hd_calls = calloc(config->max_uri_handlers, sizeof(httpd_uri_t *));
+     if (!hd->hd_calls) {
+         ESP_LOGE(TAG, LOG_FMT("Failed to allocate memory for HTTP URI handlers"));
+--- a/components/esp_http_server/src/httpd_sess.c
++++ b/components/esp_http_server/src/httpd_sess.c
+@@ -290,6 +290,7 @@
+     // Clear session data
+     memset(session, 0, sizeof (struct sock_db));
+     session->fd = newfd;
++    session->extra = hd->accepting_extra;
+     session->handle = (httpd_handle_t) hd;
+     session->send_fn = httpd_default_send;
+     session->recv_fn = httpd_default_recv;
+@@ -300,8 +301,9 @@
+     hd->hd_sd_active_count++;
+ 
+     // Call user-defined session opening function
+-    if (hd->config.open_fn) {
+-        esp_err_t ret = hd->config.open_fn(hd, session->fd);
++    httpd_open_func_t open_fn = hd->accepting_extra ? hd->extra_open_fn : hd->config.open_fn;
++    if (open_fn) {
++        esp_err_t ret = open_fn(hd, session->fd);
+         if (ret != ESP_OK) {
+             httpd_sess_delete(hd, session);
+             ESP_LOGD(TAG, LOG_FMT("open_fn failed for fd = %d"), newfd);
+@@ -512,6 +514,19 @@
+         return ESP_FAIL;
+     }
+ 
++    if (session->open_step_fn) {
++        /* The session is not open yet: these bytes are not a request */
++        esp_err_t opened = session->open_step_fn(hd, session->fd);
++        if (opened == ESP_ERR_NOT_FINISHED) {
++            return ESP_OK;
++        }
++        if (opened != ESP_OK) {
++            return ESP_FAIL;
++        }
++        session->open_step_fn = NULL;
++        return ESP_OK;
++    }
++
+     ESP_LOGD(TAG, LOG_FMT("httpd_req_new"));
+     if (httpd_req_new(hd, session) != ESP_OK) {
+         return ESP_FAIL;
+--- a/components/esp_http_server/src/httpd_txrx.c
++++ b/components/esp_http_server/src/httpd_txrx.c
+@@ -46,6 +46,16 @@
+     return ESP_OK;
+ }
+ 
++esp_err_t httpd_sess_set_open_step(httpd_handle_t hd, int sockfd, httpd_open_func_t step)
++{
++    struct sock_db *sess = httpd_sess_get(hd, sockfd);
++    if (!sess) {
++        return ESP_ERR_INVALID_ARG;
++    }
++    sess->open_step_fn = step;
++    return ESP_OK;
++}
++
+ int httpd_send(httpd_req_t *r, const char *buf, size_t buf_len)
+ {
+     if (r == NULL || buf == NULL) {
+--- a/components/esp_https_server/include/esp_https_server.h
++++ b/components/esp_https_server/include/esp_https_server.h
+@@ -127,6 +127,13 @@
+     /** Enable tls session tickets */
+     bool session_tickets;
+ 
++    /** For httpd_ssl_listen(): the server's order of preference of the
++     *  key-exchange groups, as IANA TLS group numbers with a 0 at the end,
++     *  or NULL for the order of the TLS library. The server takes the first
++     *  group of the list that the client offers. The list must stay valid
++     *  while the port is open. Needs mbedTLS. */
++    const uint16_t *groups;
++
+     /** Enable secure element for server session */
+     bool use_secure_element;
+ 
+@@ -255,6 +262,46 @@
+  */
+ esp_err_t httpd_ssl_stop(httpd_handle_t handle);
+ 
++/**
++ * Serve HTTPS on a second port of a running HTTP server (httpd_start()).
++ *
++ * The server's task accepts the HTTPS connections beside those of its own
++ * port, with its session slots, handlers and limits, so no second server
++ * task exists. Of the configuration, the certificate, the key, port_secure
++ * and the other TLS fields are used, and httpd.open_fn, which is called
++ * for each new connection before its TLS session is made and refuses the
++ * connection by a result other than ESP_OK. A second call replaces the
++ * certificate: the HTTPS sessions that exist are closed, but not one that an
++ * asynchronous handler owns, and the old certificate is freed with the last
++ * of them.
++ *
++ * The task never waits for a client inside a handshake: each handshake goes
++ * on when bytes of its client arrive (httpd_sess_set_open_step()), and the
++ * other sessions of both ports are served in between. So
++ * tls_handshake_timeout_ms is not used. A connection that does not complete
++ * its handshake is a session without a request, which the server's LRU purge
++ * closes when it needs the slot. This needs mbedTLS (CONFIG_ESP_TLS_USING_MBEDTLS).
++ *
++ * Call this function and httpd_ssl_unlisten() in the server task
++ * (httpd_queue_work()), and call httpd_ssl_unlisten() before httpd_stop().
++ * One server at a time can have such a port.
++ *
++ * @param[in] server - handle of the running server
++ * @param[in] config - TLS configuration, as for httpd_ssl_start()
++ * @return success
++ */
++esp_err_t httpd_ssl_listen(httpd_handle_t server, httpd_ssl_config_t *config);
++
++/**
++ * Stop the HTTPS port of httpd_ssl_listen() and close its sessions.
++ *
++ * @param[in] server - handle of the running server
++ * @return
++ *    - ESP_OK: The port is closed
++ *    - ESP_ERR_INVALID_ARG: Invalid argument
++ */
++esp_err_t httpd_ssl_unlisten(httpd_handle_t server);
++
+ #ifdef __cplusplus
+ }
+ #endif
+--- a/components/esp_https_server/src/https_server.c
++++ b/components/esp_https_server/src/https_server.c
+@@ -20,8 +20,17 @@
+     esp_tls_cfg_server_t *tls_cfg;
+     httpd_open_func_t open_fn;
+     esp_https_server_user_cb *user_cb;
++    /* A context of httpd_ssl_listen() belongs to no server configuration. It
++     * is freed when it is retired (replaced or stopped) and its last session
++     * has closed. All of this runs in the server task. */
++    bool listener;
++    bool retired;
++    unsigned sessions;
++    const uint16_t *groups;
+ } httpd_ssl_ctx_t;
+ 
++static void free_secure_context(void *ctx);
++
+ typedef struct httpd_ssl_transport_ctx {
+     esp_tls_t *tls;
+     httpd_ssl_ctx_t *global_ctx;
+@@ -89,6 +98,9 @@
+ 
+     esp_tls_server_session_delete(tls);
+     free(ctx);
++    if (global_ctx->listener && --global_ctx->sessions == 0 && global_ctx->retired) {
++        free_secure_context(global_ctx);
++    }
+     ESP_LOGD(TAG, "Secure socket closed");
+     http_dispatch_event_to_event_loop(HTTPS_SERVER_EVENT_DISCONNECTED, NULL, 0);
+ }
+@@ -272,6 +284,130 @@
+     return ESP_FAIL;
+ }
+ 
++/* The context of httpd_ssl_listen(), for the one server that it serves */
++static httpd_ssl_ctx_t *s_listener_ctx;
++
++#if CONFIG_ESP_TLS_USING_MBEDTLS
++#include <errno.h>
++#include <sys/socket.h>
++
++/* The task of httpd_ssl_listen() serves the HTTP port too, so it must not
++ * wait for a client inside a handshake: a connection that sends nothing
++ * would hold every session for the handshake timeout. The handshake reads
++ * only the bytes that have arrived and goes on when the next ones do. */
++static int httpd_ssl_bio_recv_handshake(void *ctx, unsigned char *buf, size_t len)
++{
++    int ret = recv(((httpd_ssl_transport_ctx_t *)ctx)->net.fd, buf, len, MSG_DONTWAIT);
++    if (ret < 0) {
++        return (errno == EAGAIN || errno == EWOULDBLOCK) ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
++    }
++    return ret;
++}
++
++/* One step of the handshake, when bytes of the client have arrived */
++static esp_err_t httpd_ssl_listener_step(httpd_handle_t server, int sockfd)
++{
++    httpd_ssl_transport_ctx_t *transport_ctx = httpd_sess_get_transport_ctx(server, sockfd);
++    assert(transport_ctx != NULL);
++    httpd_ssl_ctx_t *global_ctx = transport_ctx->global_ctx;
++    esp_tls_t *tls = transport_ctx->tls;
++    int ret = esp_tls_server_session_continue_async(tls);
++    if (ret == ESP_TLS_ERR_SSL_WANT_READ) {
++        return ESP_ERR_NOT_FINISHED;
++    }
++    if (ret != 0) {
++        /* The server closes the session, and httpd_ssl_close() frees it. A
++         * send that did not complete is a client that does not read. */
++        ESP_LOGE(TAG, "TLS handshake failed, 0x%04x", -ret);
++        esp_tls_error_handle_t error_handle;
++        if (esp_tls_get_error_handle(tls, &error_handle) == ESP_OK) {
++            esp_https_server_last_error_t last_error = {0};
++            last_error.last_error = esp_tls_get_and_clear_last_error(error_handle, &last_error.esp_tls_error_code, &last_error.esp_tls_flags);
++            http_dispatch_event_to_event_loop(HTTPS_SERVER_EVENT_ERROR, &last_error, sizeof(last_error));
++        }
++        if (global_ctx->user_cb) {
++            esp_https_server_user_cb_arg_t user_cb_data = {0};
++            user_cb_data.user_cb_state = HTTPD_SSL_USER_CB_SESS_ERROR;
++            user_cb_data.tls = tls;
++            (global_ctx->user_cb)((void *)&user_cb_data);
++        }
++        return ESP_FAIL;
++    }
++    (void) esp_tls_set_conn_state(tls, ESP_TLS_DONE);
++    /* Requests wait for their bytes, with the server's time limits */
++    mbedtls_ssl_set_bio(esp_tls_get_ssl_context(tls), transport_ctx,
++                        httpd_ssl_bio_send, httpd_ssl_bio_recv, NULL);
++    if (global_ctx->user_cb) {
++        esp_https_server_user_cb_arg_t user_cb_data = {0};
++        user_cb_data.user_cb_state = HTTPD_SSL_USER_CB_SESS_CREATE;
++        user_cb_data.tls = tls;
++        (global_ctx->user_cb)((void *)&user_cb_data);
++    }
++    http_dispatch_event_to_event_loop(HTTPS_SERVER_EVENT_ON_CONNECTED, NULL, 0);
++    return ESP_OK;
++}
++
++/* A new connection of the HTTPS port: its TLS session, with no handshake yet */
++static esp_err_t httpd_ssl_listener_open(httpd_handle_t server, int sockfd)
++{
++    httpd_ssl_ctx_t *global_ctx = s_listener_ctx;
++    assert(server != NULL);
++    assert(global_ctx != NULL);
++
++    /* The caller's hook can refuse the connection. It runs first, so that a
++     * refused connection gets no TLS session and no byte of an answer. */
++    if (global_ctx->open_fn) {
++        esp_err_t admitted = (global_ctx->open_fn)(server, sockfd);
++        if (admitted != ESP_OK) {
++            return admitted;
++        }
++    }
++
++    esp_tls_t *tls = esp_tls_init();
++    httpd_ssl_transport_ctx_t *transport_ctx = (httpd_ssl_transport_ctx_t *)calloc(1, sizeof(httpd_ssl_transport_ctx_t));
++    if (!tls || !transport_ctx || esp_tls_server_session_init(global_ctx->tls_cfg, sockfd, tls) != ESP_OK) {
++        esp_https_server_last_error_t last_error = {0};
++        last_error.last_error = (tls && transport_ctx) ? ESP_FAIL : ESP_ERR_NO_MEM;
++        http_dispatch_event_to_event_loop(HTTPS_SERVER_EVENT_ERROR, &last_error, sizeof(last_error));
++        if (tls) {
++            esp_tls_server_session_delete(tls);
++        }
++        free(transport_ctx);
++        return last_error.last_error;
++    }
++    transport_ctx->tls = tls;
++    transport_ctx->global_ctx = global_ctx;
++    transport_ctx->server = server;
++    mbedtls_net_init(&transport_ctx->net);
++    transport_ctx->net.fd = sockfd;
++    // httpd_ssl_close() frees transport_ctx after the session, which may still send
++    mbedtls_ssl_set_bio(esp_tls_get_ssl_context(tls), transport_ctx,
++                        httpd_ssl_bio_send, httpd_ssl_bio_recv_handshake, NULL);
++    if (global_ctx->groups) {
++        /* Each session has a configuration of its own, in its esp_tls_t */
++        mbedtls_ssl_context *ssl = esp_tls_get_ssl_context(tls);
++        mbedtls_ssl_conf_groups((mbedtls_ssl_config *) ssl->MBEDTLS_PRIVATE(conf), global_ctx->groups);
++    }
++
++    // The session has its transport from here on: httpd_ssl_close() frees it
++    httpd_sess_set_transport_ctx(server, sockfd, transport_ctx, httpd_ssl_close);
++    global_ctx->sessions++;
++    httpd_sess_set_send_override(server, sockfd, httpd_ssl_send);
++    httpd_sess_set_recv_override(server, sockfd, httpd_ssl_recv);
++    httpd_sess_set_pending_override(server, sockfd, httpd_ssl_pending);
++    httpd_sess_set_open_step(server, sockfd, httpd_ssl_listener_step);
++    return ESP_OK;
++}
++#else
++/* The handshake in steps is written for mbedTLS */
++static esp_err_t httpd_ssl_listener_open(httpd_handle_t server, int sockfd)
++{
++    (void)server;
++    (void)sockfd;
++    return ESP_ERR_NOT_SUPPORTED;
++}
++#endif
++
+ /**
+  * Tear down the HTTPD global transport context
+  *
+@@ -293,6 +429,12 @@
+         free((void *)cfg->serverkey_buf);
+     }
+     esp_tls_cfg_server_session_tickets_free(cfg);
++#if defined(CONFIG_ESP_TLS_SERVER_SESSION_TICKETS)
++    /* The call above frees what the ticket context holds, and not the
++     * context. A port of httpd_ssl_listen() that is closed or gets another
++     * certificate frees a context each time. */
++    free(cfg->ticket_ctx);
++#endif
+     free(cfg);
+     free(ssl_ctx);
+ }
+@@ -487,6 +629,60 @@
+     return ESP_OK;
+ }
+ 
++/** Stop the HTTPS port of httpd_ssl_listen() */
++esp_err_t httpd_ssl_unlisten(httpd_handle_t server)
++{
++    if (!server) {
++        return ESP_ERR_INVALID_ARG;
++    }
++    httpd_ssl_ctx_t *ssl_ctx = s_listener_ctx;
++    s_listener_ctx = NULL;
++    /* This closes the sessions of the port, but not one that an asynchronous
++     * handler owns. The last session to close frees a retired context. */
++    if (ssl_ctx) {
++        ssl_ctx->retired = true;
++        ssl_ctx->sessions++;
++    }
++    (void) httpd_set_extra_listener(server, 0, NULL);
++    if (ssl_ctx && --ssl_ctx->sessions == 0) {
++        free_secure_context(ssl_ctx);
++    }
++    return ESP_OK;
++}
++
++/** Serve HTTPS on a second port of a running HTTP server */
++esp_err_t httpd_ssl_listen(httpd_handle_t server, struct httpd_ssl_config *config)
++{
++    if (!server || !config) {
++        return ESP_ERR_INVALID_ARG;
++    }
++    esp_err_t ret = httpd_ssl_unlisten(server);
++    if (ret != ESP_OK) {
++        return ret;
++    }
++    httpd_ssl_ctx_t *ssl_ctx = calloc(1, sizeof(httpd_ssl_ctx_t));
++    if (!ssl_ctx) {
++        return ESP_ERR_NO_MEM;
++    }
++    ret = create_secure_context(config, &ssl_ctx);
++    if (ret != ESP_OK) {
++        free(ssl_ctx);
++        return ret;
++    }
++    ssl_ctx->listener = true;
++    ssl_ctx->open_fn = config->httpd.open_fn;
++    ssl_ctx->groups = config->groups;
++    s_listener_ctx = ssl_ctx;
++    ret = httpd_set_extra_listener(server, config->port_secure, httpd_ssl_listener_open);
++    if (ret != ESP_OK) {
++        s_listener_ctx = NULL;
++        free_secure_context(ssl_ctx);
++        return ret;
++    }
++    ESP_LOGI(TAG, "Server also listening on port %d", config->port_secure);
++    return ESP_OK;
++}
++
+ /** Stop the server */
+ esp_err_t httpd_ssl_stop(httpd_handle_t handle)
+ {

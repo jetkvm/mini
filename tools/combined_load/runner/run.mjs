@@ -22,9 +22,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { benchFile as findBenchFile, readBench } from './build.mjs';
-import { drive, until, validateList, withoutVariables } from './driver.mjs';
+import { allOff as turnAllOff, drive, until, validateList, withoutVariables } from './driver.mjs';
 import { BOARDS, EXIT, changeLimit, changeLine, expand, judge, readJsonc, readRows, report, secondsNotNormal, toolVersion, validateCriteria, validateKnown } from './judge.mjs';
-import { hardwareVideoDecoders, launchBrowser } from './page.mjs';
+import { hardwareVideoDecoders, launchBrowser, trustCertificateOf } from './page.mjs';
 import { startRecorder, taskStacksRow, toolLink } from './recorder.mjs';
 import { MOUNTS, VARIABLES, createSwitches, senderOverride } from './switches.mjs';
 import { SENDER_PROTOCOL_ERROR, senderLogCommands } from '../../integration/lib/sender_host.mjs';
@@ -77,7 +77,13 @@ if (!tailscaleKeyFile && !without.includes('tailscale')) {
   console.error('JETKVM_TAILSCALE_AUTH_KEY_FILE is not set: the states with tailscale are left out');
   without.push('tailscale');
 }
-for (const name of Object.keys(lists)) lists[name] = withoutVariables(lists[name], without);
+// A list that has one of the variables in each of its states, as the list
+// over HTTPS has https, is left out as a whole. It is an error only for the
+// one list that --list names.
+for (const name of Object.keys(lists)) {
+  lists[name] = withoutVariables(lists[name], without);
+  if (lists[name].length === 0 && args.without && args.list !== name) delete lists[name];
+}
 const empty = Object.keys(lists).find(name => lists[name].length === 0);
 if (empty !== undefined) {
   console.error(`--without=${args.without} leaves no state in the list "${empty}"`);
@@ -117,6 +123,16 @@ try {
   process.exit(2);
 }
 
+// A bench with the Mini's HTTPS address: the page, its signaling socket, the
+// upload and the tool's own requests go over TLS, to the Mini's self-signed
+// certificate.
+try {
+  await trustCertificateOf(url);
+} catch (e) {
+  console.error(`the certificate of ${url} cannot be read: ${e.message}`);
+  process.exit(2);
+}
+
 // The run turns its switches off before the browser closes.
 const browser = await launchBrowser(root);
 // The rules for the video stream (dropped frames, requests for a keyframe)
@@ -146,29 +162,12 @@ try {
 }
 const { switches, host, hostExec, hostReports, showPage, storedSettings, close } = created;
 
-// Every variable off. The other switches need the page's RPC channel, so
-// video goes on first and off last. strict: stop at the first switch that
-// fails; otherwise go on, so that each switch still gets its off().
+// Every variable off (driver.mjs). strict: stop at the first switch that
+// fails. Otherwise each switch gets its off(), a failed one twice, and the
+// variables that are still on after that are in leftOn, for the run's end.
+let leftOn = [];
 async function allOff(strict) {
-  const attempt = async step => {
-    try {
-      await step();
-    } catch (e) {
-      if (strict) throw e;
-      console.error(`cleanup: ${e.message}`);
-    }
-  };
-  await attempt(async () => {
-    await switches.video.on();
-    await until(switches.video.isOn, 60_000, `no video from ${url} after 60 s`);
-  });
-  for (const name of VARIABLES.filter(name => name !== 'video').reverse()) {
-    await attempt(async () => {
-      await switches[name].off();
-      await until(async () => (await switches[name].isOn()) === false, 60_000, `${name} is still on after 60 s`);
-    });
-  }
-  await attempt(() => switches.video.off());
+  leftOn = await turnAllOff(switches, VARIABLES, { strict, noVideo: `no video from ${url} after 60 s` });
 }
 
 let interrupted = false;
@@ -186,6 +185,14 @@ async function run(name) {
   const beforeUpdates = [];
   console.log(`\nlist ${name}  target ${url}  output ${directory}`);
   try {
+    // A variable that the Mini's firmware does not have: the list is left
+    // out if each of its states needs it. That is no fault of the run.
+    for (const variable of VARIABLES.filter(variable => list.every(step => step.state[variable]))) {
+      if (switches[variable].available && !(await switches[variable].available())) {
+        console.log(`the list ${name} is left out: the Mini's firmware does not have ${variable}, which each of its states needs`);
+        return 'left out';
+      }
+    }
     await until(hostReports, 30_000, `${remoteHost} does not report its CD-ROM drive after 30 s`);
     // The Mini's stored settings that change what a list measures, each at
     // its default. It needs RPC, so video is on; a new bitrate can stop
@@ -298,6 +305,8 @@ if (names.length > 1) {
   console.log('');
   for (const name of names) console.log(`${(results[name] ?? 'not run').toUpperCase().padEnd(12)} ${name}`);
 }
+// What the last cleanup could not turn off, also at its second attempt.
+if (leftOn.length > 0) console.error(`\nLEFT ON  ${leftOn.join(', ')}: the cleanup could not turn this off, and the Mini is not as it was before the run`);
 const all = names.map(name => results[name] ?? 'not run');
 const worst = status => all.some(result => EXIT[result] === status);
 process.exit(all.includes('not run') ? 2 : worst(1) ? 1 : worst(3) ? 3 : 0);

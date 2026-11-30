@@ -158,6 +158,14 @@ CONFIG_FATFS_EXFAT=y
 # CONFIG_FATFS_ALLOC_PREFER_EXTRAM is not set
 
 CONFIG_HTTPD_WS_SUPPORT=y
+# The HTTPS listener and the getTLSState/setTLSState RPCs. The listener
+# starts only when the stored TLS mode is not "disabled", which is the
+# default, so a Mini that never turns HTTPS on has no second listener.
+CONFIG_WEBRTC_TRANSPORT_HTTPS=y
+# A browser opens several HTTPS connections to load the page. The server task
+# runs one full handshake at a time; with a ticket, the later connections
+# resume the first one's session and need no signature.
+CONFIG_ESP_TLS_SERVER_SESSION_TICKETS=y
 # /adopt carries the Google ID token in its query string, and the adopt page
 # sends that URL as Referer. The URI limit is a compile-time array size.
 CONFIG_HTTPD_MAX_URI_LEN=8192
