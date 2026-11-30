@@ -71,7 +71,9 @@ export default function WifiAccessPointCard() {
         notifications.error(response.error.message);
         return;
       }
-      setAccessPoint(current => (current ? { ...current, enabled: !enabled, active: false } : current));
+      setAccessPoint(current =>
+        current ? { ...current, enabled: !enabled, active: false } : current,
+      );
       notifications.success(
         enabled ? m.wifi_ap_turned_off() : m.wifi_ap_turned_on({ ssid: accessPoint.ssid }),
       );

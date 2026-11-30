@@ -31,7 +31,9 @@ test("the Network settings page shows the access point and asks before it turns 
   // of the characters that a reader of the display cannot mix up and that
   // fit its line.
   expect(device.ssid).toMatch(/^JetKVM_[0-9A-F]{6}$/);
-  expect(device.password).toMatch(/^[a-hjknp-vx-z2-9]{4}-[a-hjknp-vx-z2-9]{4}-[a-hjknp-vx-z2-9]{4}$/);
+  expect(device.password).toMatch(
+    /^[a-hjknp-vx-z2-9]{4}-[a-hjknp-vx-z2-9]{4}-[a-hjknp-vx-z2-9]{4}$/,
+  );
   expect(device.enabled, "the mode is off on a Mini that the test reaches").toBe(false);
 
   const card = page.getByTestId("wifi-access-point-settings");
