@@ -4992,7 +4992,11 @@ static bool hdmi_health_check(app_ctx_t *ctx, hdmi_health_t *health,
 static void hdmi_capture_task(void *arg)
 {
     (void)arg;
-    app_ctx_t ctx = {0};
+    /* The task's stack is in PSRAM; ctx stays in internal RAM because the
+     * cache-safe CSI interrupt callbacks read it, also while the flash cache
+     * is off. The task starts once and never ends. */
+    static app_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
     tc358743_timings_t detected = {0};
     uint32_t no_signal_count = 0;
     uint32_t loop_trace = 0;
@@ -5039,10 +5043,10 @@ static void hdmi_capture_task(void *arg)
         VIDEO_MODE_BUTTON_TASK_STACK, &ctx, tskIDLE_PRIORITY + 1, NULL, 0);
     ESP_ERROR_CHECK(button_task_created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 #endif
-    BaseType_t direct_encode_task_created = xTaskCreatePinnedToCore(
+    BaseType_t direct_encode_task_created = xTaskCreatePinnedToCoreWithCaps(
         direct_h264_pipeline_encode_task, "direct_h264", DIRECT_H264_TASK_STACK,
         &ctx, tskIDLE_PRIORITY + 7, &ctx.direct_h264_encode_task,
-        VIDEO_MEDIA_CORE);
+        VIDEO_MEDIA_CORE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     ESP_ERROR_CHECK(direct_encode_task_created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_LOGI(TAG, "csi_cm: direct hardware YUV422 -> O_UYY_E_VYY ready");
 
@@ -5552,9 +5556,10 @@ fail:
 
 esp_err_t jetkvm_video_start(void)
 {
-    BaseType_t created = xTaskCreatePinnedToCore(
+    BaseType_t created = xTaskCreatePinnedToCoreWithCaps(
         hdmi_capture_task, "hdmi_capture", HDMI_CAPTURE_TASK_STACK, NULL,
-        tskIDLE_PRIORITY + 2, NULL, VIDEO_MEDIA_CORE);
+        tskIDLE_PRIORITY + 2, NULL, VIDEO_MEDIA_CORE,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     return created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }
 

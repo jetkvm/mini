@@ -94,6 +94,9 @@ apply_idf_patch(patches/esp-idf-6.0.2-aes-dma-alloc-failure-cleanup.patch)
 # of RX descriptors, and a check that CONFIG_ETH_DMA_BUFFER_SIZE is a multiple
 # of the cache line.
 apply_idf_patch(patches/esp-idf-6.0.2-emac-dma-status.patch)
+# The Ethernet RX task's stack in PSRAM, unless the MAC is set up to work with
+# the flash cache off: the task only copies frames and posts them to lwIP.
+apply_idf_patch(patches/esp-idf-6.0.2-emac-rx-task-psram-stack.patch)
 apply_idf_patch(patches/esp-idf-6.0.2-hp-ldo-off-delay.patch)
 include(cmake/configure_lwip_tcpip_mbox.cmake)
 include(cmake/configure_usb_audio.cmake)
@@ -288,6 +291,10 @@ apply_managed_component_patch(patches/tinyusb-0.19.0-msc-async-read10-in-task.pa
 apply_managed_component_patch(patches/esp_tinyusb-2.2.1-custom-msc-backend.patch)
 # A ninth string descriptor, for the configuration name (iConfiguration).
 apply_managed_component_patch(patches/esp_tinyusb-2.2.1-nine-strings.patch)
+# The TinyUSB task's 8 KiB stack in PSRAM. Its callbacks read the TF card and
+# HTTP(S) images but never write or read flash or NVS, which would turn the
+# cache off under a PSRAM stack.
+apply_managed_component_patch(patches/esp_tinyusb-2.2.1-psram-task-stack.patch)
 # That patch adds CONFIG_TINYUSB_MSC_CUSTOM_BACKEND. A fresh build directory
 # parses Kconfig before the patch exists, so its generated sdkconfig lacks the
 # symbol and sdkconfig.defaults never re-applies. Remove that sdkconfig and

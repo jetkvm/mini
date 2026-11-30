@@ -1,0 +1,55 @@
+diff --git a/components/esp_eth/src/mac/esp_eth_mac_esp.c b/components/esp_eth/src/mac/esp_eth_mac_esp.c
+--- a/components/esp_eth/src/mac/esp_eth_mac_esp.c
++++ b/components/esp_eth/src/mac/esp_eth_mac_esp.c
+@@ -28,6 +28,7 @@
+ #include "freertos/FreeRTOS.h"
+ #include "freertos/task.h"
+ #include "freertos/semphr.h"
++#include "freertos/idf_additions.h"
+ #include "hal/emac_hal.h"
+ #include "soc/soc.h"
+ #include "soc/emac_periph.h"
+@@ -67,6 +68,7 @@ typedef struct {
+     emac_hal_context_t hal;
+     intr_handle_t intr_hdl;
+     TaskHandle_t rx_task_hdl;
++    bool rx_task_with_caps;
+     emac_esp_dma_handle_t emac_dma_hndl;
+     uint32_t sw_reset_timeout_ms;
+     uint32_t frames_remain;
+@@ -669,7 +671,11 @@ static void emac_esp_free_driver_obj(emac_esp32_t *emac)
+ {
+     if (emac) {
+         if (emac->rx_task_hdl) {
+-            vTaskDelete(emac->rx_task_hdl);
++            if (emac->rx_task_with_caps) {
++                vTaskDeleteWithCaps(emac->rx_task_hdl);
++            } else {
++                vTaskDelete(emac->rx_task_hdl);
++            }
+         }
+         if (emac->intr_hdl) {
+             esp_intr_free(emac->intr_hdl);
+@@ -753,8 +759,20 @@ static esp_err_t emac_esp_alloc_driver_obj(const eth_mac_config_t *config, emac_
+     if (config->flags & ETH_MAC_FLAG_PIN_TO_CORE) {
+         core_num = esp_cpu_get_core_id();
+     }
+-    BaseType_t xReturned = xTaskCreatePinnedToCore(emac_esp32_rx_task, "emac_rx", config->rx_task_stack_size, emac,
+-                                                   config->rx_task_prio, &emac->rx_task_hdl, core_num);
++    BaseType_t xReturned;
++#if CONFIG_SPIRAM
++    if (!(config->flags & ETH_MAC_FLAG_WORK_WITH_CACHE_DISABLE)) {
++        emac->rx_task_with_caps = true;
++        xReturned = xTaskCreatePinnedToCoreWithCaps(emac_esp32_rx_task, "emac_rx", config->rx_task_stack_size, emac,
++                                                    config->rx_task_prio, &emac->rx_task_hdl, core_num,
++                                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++    } else
++#endif
++    {
++        emac->rx_task_with_caps = false;
++        xReturned = xTaskCreatePinnedToCore(emac_esp32_rx_task, "emac_rx", config->rx_task_stack_size, emac,
++                                            config->rx_task_prio, &emac->rx_task_hdl, core_num);
++    }
+     ESP_GOTO_ON_FALSE(xReturned == pdPASS, ESP_FAIL, err, TAG, "create emac_rx task failed");
+ 
+ err:

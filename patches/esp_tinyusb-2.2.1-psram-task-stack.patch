@@ -1,0 +1,64 @@
+diff --git a/managed_components/espressif__esp_tinyusb/tinyusb_task.c b/managed_components/espressif__esp_tinyusb/tinyusb_task.c
+--- a/managed_components/espressif__esp_tinyusb/tinyusb_task.c
++++ b/managed_components/espressif__esp_tinyusb/tinyusb_task.c
+@@ -7,9 +7,11 @@
+ #include "freertos/FreeRTOS.h"
+ #include "freertos/task.h"
+ #include "freertos/semphr.h"
++#include "freertos/idf_additions.h"
+ #include "soc/soc_caps.h"
+ #include "esp_log.h"
+ #include "esp_check.h"
++#include "esp_heap_caps.h"
+ #include "tinyusb.h"
+ #include "sdkconfig.h"
+ #include "descriptors_control.h"
+@@ -94,7 +96,11 @@ desc_free:
+     TINYUSB_TASK_ENTER_CRITICAL();
+     _task_is_running = false;       // Task is not running anymore
+     TINYUSB_TASK_EXIT_CRITICAL();
++#if CONFIG_SPIRAM
++    vTaskDeleteWithCaps(NULL);
++#else
+     vTaskDelete(NULL);
++#endif
+     // No return needed here: vTaskDelete(NULL) does not return
+ }
+ 
+@@ -142,13 +148,24 @@ esp_err_t tinyusb_task_start(tinyusb_port_t port, const tinyusb_task_config_t *c
+     TaskHandle_t task_hdl = NULL;
+     ESP_LOGD(TAG, "Creating TinyUSB main task on CPU%d", config->xCoreID);
+     // Create a task for tinyusb device stack
++#if CONFIG_SPIRAM
++    xTaskCreatePinnedToCoreWithCaps(tinyusb_device_task,
++                                    "TinyUSB",
++                                    config->size,
++                                    (void *) task_ctx,
++                                    config->priority,
++                                    &task_hdl,
++                                    config->xCoreID,
++                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++#else
+     xTaskCreatePinnedToCore(tinyusb_device_task,
+                             "TinyUSB",
+                             config->size,
+                             (void *) task_ctx,
+                             config->priority,
+                             &task_hdl,
+                             config->xCoreID);
++#endif
+     if (task_hdl == NULL) {
+         ESP_LOGE(TAG, "Create TinyUSB main task failed");
+         ret = ESP_ERR_NOT_FINISHED;
+@@ -179,7 +196,11 @@ esp_err_t tinyusb_task_stop(void)
+     TINYUSB_TASK_EXIT_CRITICAL();
+ 
+     if (task_ctx->handle != NULL) {
++#if CONFIG_SPIRAM
++        vTaskDeleteWithCaps(task_ctx->handle);
++#else
+         vTaskDelete(task_ctx->handle);
++#endif
+         task_ctx->handle = NULL;
+     }
+     // Free descriptors
