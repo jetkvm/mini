@@ -251,7 +251,6 @@ typedef struct {
     uint8_t ota_notify_count;
     uint8_t ota_notify_head;
     uint16_t ota_notify_sizes[WEBRTC_OTA_NOTIFY_SLOTS];
-    char ota_notify_payloads[WEBRTC_OTA_NOTIFY_SLOTS][WEBRTC_OTA_NOTIFY_BYTES];
     uint64_t ota_notify_dropped;
 
     /* Reboot is a single request slot.  The peer callback may only reserve

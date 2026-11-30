@@ -3,6 +3,13 @@
 #include <stdint.h>
 #include <string.h>
 
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#endif
+#ifndef EXT_RAM_BSS_ATTR
+#define EXT_RAM_BSS_ATTR
+#endif
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "nvs.h"
@@ -22,7 +29,7 @@ typedef struct {
 
 static StaticSemaphore_t s_lock_storage;
 static SemaphoreHandle_t s_lock;
-static jetkvm_wol_device_list_t s_devices;
+static EXT_RAM_BSS_ATTR jetkvm_wol_device_list_t s_devices;
 static bool s_initialized;
 
 static uint32_t crc32(const void *data, size_t size)

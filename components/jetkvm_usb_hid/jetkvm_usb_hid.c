@@ -17,6 +17,7 @@
 #include "class/msc/msc_device.h"
 #include "device/dcd.h"
 #include "device/usbd_pvt.h"
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -305,7 +306,7 @@ typedef struct {
     bool ready;
 } hid_descriptor_bank_t;
 
-static hid_descriptor_bank_t s_descriptor_banks[DESCRIPTOR_BANK_COUNT];
+static hid_descriptor_bank_t s_descriptor_banks[DESCRIPTOR_BANK_COUNT] EXT_RAM_BSS_ATTR;
 static uint8_t s_selected_descriptor_bank;
 static uint8_t s_active_descriptor_bank;
 static bool s_descriptor_bank_ready;

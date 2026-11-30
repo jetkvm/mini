@@ -1,7 +1,14 @@
-# Buffers that only tasks read and write, placed in PSRAM:
-# TinyUSB audio's OUT software FIFO (8 KiB; endpoint DMA uses its own linear
-# buffer) and esp_peer's cached DTLS certificate and key PEM (4 KiB).
-# Each buffer is named, so state these files add later stays in internal RAM.
+# Buffers that only tasks read and write, placed in PSRAM: no interrupt
+# handler, no code that runs while the flash cache is off and no DMA touches
+# them. TinyUSB audio's OUT software FIFO (8 KiB; endpoint DMA uses its own
+# linear buffer), esp_peer's cached DTLS certificate and key PEM (4 KiB), its
+# expected DTLS fingerprints and measurement table, the screen's LVGL object
+# table, and mdns_send's packet buffers. libsrtp's hex-print buffer stays
+# internal: with debugging on it holds keys.
+# Each buffer is named, so state these files add later stays in internal
+# RAM, except mdns_send: its buffers are static locals with compiler-made
+# names (packet.6, buf.5), so the whole object's .bss is mapped, and .bss
+# that a later mdns adds to mdns_send.c goes to PSRAM too.
 # IDF defines its extram_bss scheme in esp_wifi, which the P4 does not build.
 [scheme:jetkvm_extram_bss]
 entries:
@@ -18,3 +25,15 @@ archive: libesp_peer.a
 entries:
     dtls_srtp_v6:s_cached_cert_pem (jetkvm_extram_bss)
     dtls_srtp_v6:s_cached_key_pem (jetkvm_extram_bss)
+    dtls_fingerprint:s_expected (jetkvm_extram_bss)
+    utils:measure_items (jetkvm_extram_bss)
+
+[mapping:jetkvm_mdns_extram_bss]
+archive: libespressif__mdns.a
+entries:
+    mdns_send (jetkvm_extram_bss)
+
+[mapping:jetkvm_screen_ui_extram_bss]
+archive: libjetkvm_screen.a
+entries:
+    screens:objects (jetkvm_extram_bss)

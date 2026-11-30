@@ -13,6 +13,7 @@
 #include "esp32_sdio_port.h"
 #include "cJSON.h"
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_event.h"
 #include "esp_hosted.h"
 #include "esp_hosted_misc.h"
@@ -203,7 +204,7 @@ static char s_current_ssid[WIFI_NETWORK_SSID_MAX + 1U];
  * s_networks_lock, which is also held across the NVS write of the list. */
 static SemaphoreHandle_t s_networks_lock;
 static wifi_network_list_t s_networks;
-static jetkvm_wifi_scan_t s_scan_cache;
+static EXT_RAM_BSS_ATTR jetkvm_wifi_scan_t s_scan_cache;
 static wifi_saved_network_t s_connect_request;
 
 /* The connection task owns every connect, scan and radio restart. Other
@@ -312,7 +313,7 @@ typedef struct {
 } c5_auth_failure_t;
 /* Saved networks whose last join failed authentication (RAM only). Saving a
  * network again clears its entry. Guarded by s_settings_lock. */
-static c5_auth_failure_t s_auth_failures[WIFI_NETWORK_LIST_MAX];
+static EXT_RAM_BSS_ATTR c5_auth_failure_t s_auth_failures[WIFI_NETWORK_LIST_MAX];
 
 static void c5_show_failure(const uint8_t *ssid, size_t ssid_len, wifi_join_failure_t failure);
 
@@ -680,7 +681,7 @@ static esp_loader_error_t c5_flash_release_segment(
         .compressed_size = compressed_size,
         .block_size = C5_FLASH_BLOCK_SIZE,
     };
-    static uint8_t payload[C5_FLASH_BLOCK_SIZE];
+    static EXT_RAM_BSS_ATTR uint8_t payload[C5_FLASH_BLOCK_SIZE];
 
     ESP_LOGI(TAG, "C5 flash %s: offset=0x%lx raw=%lu compressed=%lu",
              segment->name, (unsigned long)segment->flash_offset,

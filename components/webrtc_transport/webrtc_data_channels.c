@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_peer.h"
@@ -50,6 +51,8 @@
 #define GUEST_OUTPUT_PACE 3
 
 static const char *TAG = "webrtc_data_channels";
+static EXT_RAM_BSS_ATTR char s_ota_notify_payloads[WEBRTC_OTA_NOTIFY_SLOTS]
+                                                  [WEBRTC_OTA_NOTIFY_BYTES];
 
 static uint32_t rpc_event_valid_mask(void)
 {
@@ -1535,7 +1538,7 @@ esp_err_t webrtc_transport_send_rpc_notification(const uint8_t *data,
     }
     uint8_t slot = (uint8_t)((ctx->ota_notify_head + ctx->ota_notify_count) %
                              WEBRTC_OTA_NOTIFY_SLOTS);
-    memcpy(ctx->ota_notify_payloads[slot], data, size);
+    memcpy(s_ota_notify_payloads[slot], data, size);
     ctx->ota_notify_sizes[slot] = (uint16_t)size;
     ctx->ota_notify_count++;
     portEXIT_CRITICAL(&ctx->lock);
@@ -1554,7 +1557,7 @@ void drain_pending_rpc_notifications(transport_ctx_t *ctx)
         if (ctx->ota_notify_count > 0U) {
             uint8_t head = ctx->ota_notify_head;
             size = ctx->ota_notify_sizes[head];
-            memcpy(payload, ctx->ota_notify_payloads[head], size);
+            memcpy(payload, s_ota_notify_payloads[head], size);
             ctx->ota_notify_head =
                 (uint8_t)((head + 1U) % WEBRTC_OTA_NOTIFY_SLOTS);
             ctx->ota_notify_count--;

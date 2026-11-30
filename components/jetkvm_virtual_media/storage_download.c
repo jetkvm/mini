@@ -8,6 +8,13 @@
 #include <string.h>
 #include <strings.h>
 
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#endif
+#ifndef EXT_RAM_BSS_ATTR
+#define EXT_RAM_BSS_ATTR
+#endif
+
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -48,7 +55,7 @@ typedef struct {
 } response_headers_t;
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
-static jetkvm_storage_download_state_t s_state;
+static EXT_RAM_BSS_ATTR jetkvm_storage_download_state_t s_state;
 static jetkvm_storage_download_hooks_t s_hooks;
 static bool s_running;
 /* Set by jetkvm_storage_download_cancel while s_running; the task reads it

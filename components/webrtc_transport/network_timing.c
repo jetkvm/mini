@@ -8,6 +8,13 @@
 #include <limits.h>
 #include <string.h>
 
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#endif
+#ifndef EXT_RAM_BSS_ATTR
+#define EXT_RAM_BSS_ATTR
+#endif
+
 #include "freertos/FreeRTOS.h"
 #include "srtp.h"
 
@@ -42,7 +49,6 @@ enum {
 };
 
 typedef struct {
-    portMUX_TYPE lock;
     uint32_t epoch;
     uint32_t next_slot;
     network_trace_t traces[NETWORK_TRACE_SLOTS];
@@ -56,9 +62,8 @@ typedef struct {
     uint64_t rtp_retransmits;
 } network_timing_ctx_t;
 
-static network_timing_ctx_t s_network = {
-    .lock = portMUX_INITIALIZER_UNLOCKED,
-};
+static portMUX_TYPE s_network_lock = portMUX_INITIALIZER_UNLOCKED;
+static EXT_RAM_BSS_ATTR network_timing_ctx_t s_network;
 
 static uint16_t read_be16(const uint8_t *data)
 {
@@ -221,14 +226,14 @@ static void record_trace_locked(webrtc_network_stage_t stage,
 void webrtc_network_timing_reset(uint32_t epoch)
 {
     webrtc_network_timing_wrappers_link_anchor();
-    portENTER_CRITICAL(&s_network.lock);
+    portENTER_CRITICAL(&s_network_lock);
     memset(s_network.traces, 0, sizeof(s_network.traces));
     memset(&s_network.network, 0, sizeof(s_network.network));
     memset(&s_network.stage_age, 0, sizeof(s_network.stage_age));
     s_network.epoch = epoch;
     s_network.stage_age.epoch = epoch;
     s_network.next_slot = 0;
-    portEXIT_CRITICAL(&s_network.lock);
+    portEXIT_CRITICAL(&s_network_lock);
 }
 
 void webrtc_network_timing_begin(uint32_t epoch, uint32_t rtp_timestamp,
@@ -237,7 +242,7 @@ void webrtc_network_timing_begin(uint32_t epoch, uint32_t rtp_timestamp,
     if (!epoch || capture_eof_us <= 0) {
         return;
     }
-    portENTER_CRITICAL(&s_network.lock);
+    portENTER_CRITICAL(&s_network_lock);
     if (epoch == s_network.epoch) {
         network_trace_t *trace =
             &s_network.traces[s_network.next_slot++ % NETWORK_TRACE_SLOTS];
@@ -251,13 +256,13 @@ void webrtc_network_timing_begin(uint32_t epoch, uint32_t rtp_timestamp,
             .capture_eof_us = capture_eof_us,
         };
     }
-    portEXIT_CRITICAL(&s_network.lock);
+    portEXIT_CRITICAL(&s_network_lock);
 }
 
 void webrtc_network_timing_cancel(uint32_t epoch, uint32_t rtp_timestamp,
                                   int64_t capture_eof_us)
 {
-    portENTER_CRITICAL(&s_network.lock);
+    portENTER_CRITICAL(&s_network_lock);
     for (size_t i = 0; i < NETWORK_TRACE_SLOTS; ++i) {
         network_trace_t *trace = &s_network.traces[i];
         if (trace->active && trace->epoch == epoch &&
@@ -267,16 +272,16 @@ void webrtc_network_timing_cancel(uint32_t epoch, uint32_t rtp_timestamp,
             break;
         }
     }
-    portEXIT_CRITICAL(&s_network.lock);
+    portEXIT_CRITICAL(&s_network_lock);
 }
 
 void webrtc_network_timing_set_video_ssrc(uint32_t ssrc)
 {
-    portENTER_CRITICAL(&s_network.lock);
+    portENTER_CRITICAL(&s_network_lock);
     s_network.video_ssrc = ssrc;
     s_network.video_ssrc_known = true;
     s_network.video_sequence_known = false;
-    portEXIT_CRITICAL(&s_network.lock);
+    portEXIT_CRITICAL(&s_network_lock);
 }
 
 /* esp_peer sends the packets of one SSRC in sequence order, and a resend is
@@ -306,7 +311,7 @@ void webrtc_network_timing_record_rtp(webrtc_network_stage_t stage,
     if (!parse_rtp(rtp, rtp_size, &timestamp, &marker)) {
         return;
     }
-    portENTER_CRITICAL(&s_network.lock);
+    portENTER_CRITICAL(&s_network_lock);
     webrtc_transport_packet_cost_stats_t *cost =
         stage == WEBRTC_NETWORK_STAGE_SRTP ? &s_network.network.srtp_protect :
         &s_network.network.lwip_sendto;
@@ -315,7 +320,7 @@ void webrtc_network_timing_record_rtp(webrtc_network_stage_t stage,
     if (stage == WEBRTC_NETWORK_STAGE_LWIP_SENDTO && success) {
         count_retransmit_locked(rtp);
     }
-    portEXIT_CRITICAL(&s_network.lock);
+    portEXIT_CRITICAL(&s_network_lock);
 }
 
 static uint32_t fnv1a32(const uint8_t *data, size_t size)
@@ -346,7 +351,7 @@ void webrtc_network_timing_record_srtp_error(
     }
     const uint32_t fingerprint = fnv1a32(rtp, rtp_size);
 
-    portENTER_CRITICAL(&s_network.lock);
+    portENTER_CRITICAL(&s_network_lock);
     switch ((srtp_err_status_t)status) {
     case srtp_err_status_replay_fail:
         s_network.network.srtp_error_replay_fail++;
@@ -378,7 +383,7 @@ void webrtc_network_timing_record_srtp_error(
     s_network.network.srtp_last_error_output_bytes =
         output_size > UINT32_MAX ? UINT32_MAX : (uint32_t)output_size;
     s_network.network.srtp_last_error_fingerprint = fingerprint;
-    portEXIT_CRITICAL(&s_network.lock);
+    portEXIT_CRITICAL(&s_network_lock);
 }
 
 void webrtc_network_timing_record_srtp_breakdown(
@@ -392,11 +397,11 @@ void webrtc_network_timing_record_srtp_breakdown(
     }
     (void)timestamp;
     (void)marker;
-    portENTER_CRITICAL(&s_network.lock);
+    portENTER_CRITICAL(&s_network_lock);
     add_cost(&s_network.network.srtp_cipher, rtp_size, 0, cipher_us, true);
     add_cost(&s_network.network.srtp_auth_and_framework, rtp_size, 0,
              auth_and_framework_us, true);
-    portEXIT_CRITICAL(&s_network.lock);
+    portEXIT_CRITICAL(&s_network_lock);
 }
 
 void webrtc_network_timing_record_ethernet(
@@ -410,19 +415,19 @@ void webrtc_network_timing_record_ethernet(
     if (!parse_rtp(rtp, rtp_size, &timestamp, &marker)) {
         return;
     }
-    portENTER_CRITICAL(&s_network.lock);
+    portENTER_CRITICAL(&s_network_lock);
     add_cost(&s_network.network.emac_handoff, frame_size, started_us,
              completed_us, success);
     record_trace_locked(WEBRTC_NETWORK_STAGE_EMAC_HANDOFF, timestamp, marker,
                         completed_us);
-    portEXIT_CRITICAL(&s_network.lock);
+    portEXIT_CRITICAL(&s_network_lock);
 }
 
 void webrtc_network_timing_snapshot(
     webrtc_transport_network_timing_stats_t *network,
     webrtc_transport_stage_age_summary_t *stage_age)
 {
-    portENTER_CRITICAL(&s_network.lock);
+    portENTER_CRITICAL(&s_network_lock);
     *network = s_network.network;
     network->rtp_retransmits = s_network.rtp_retransmits;
     stage_age->capture_to_srtp_first =
@@ -437,5 +442,5 @@ void webrtc_network_timing_snapshot(
         s_network.stage_age.capture_to_emac_handoff_first;
     stage_age->capture_to_emac_handoff_marker =
         s_network.stage_age.capture_to_emac_handoff_marker;
-    portEXIT_CRITICAL(&s_network.lock);
+    portEXIT_CRITICAL(&s_network_lock);
 }

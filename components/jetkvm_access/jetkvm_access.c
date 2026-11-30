@@ -32,7 +32,7 @@ typedef struct {
     size_t count;
     guarded_route_t routes[ROUTES_PER_SERVER];
 } access_listener_t;
-static access_listener_t s_listeners[2];
+static EXT_RAM_BSS_ATTR access_listener_t s_listeners[2];
 static SemaphoreHandle_t s_mutex;
 static jetkvm_password_record_t s_password;
 static char s_token[65];
@@ -65,7 +65,7 @@ static bool s_password_busy;
 #define LOGIN_MAX_BACKOFF 2U
 static void (*s_revoke_local)(void);
 static size_t (*s_host_names)(char (*names)[JETKVM_ACCESS_HOST_NAME_CAPACITY], size_t capacity);
-static char s_extra_names[JETKVM_ACCESS_EXTRA_HOST_NAMES][JETKVM_ACCESS_HOST_NAME_CAPACITY];
+static EXT_RAM_BSS_ATTR char s_extra_names[JETKVM_ACCESS_EXTRA_HOST_NAMES][JETKVM_ACCESS_HOST_NAME_CAPACITY];
 static size_t s_extra_count;
 /* "Web interface through Tailscale only" (jetkvm_access.h). */
 static atomic_bool s_tailscale_only;
@@ -374,8 +374,8 @@ size_t jetkvm_access_get_extra_host_names(char (*names)[JETKVM_ACCESS_HOST_NAME_
 const char *jetkvm_access_set_extra_host_names(const char *const *names, size_t count)
 {
     /* Static, as the caller's stack may be small; the mutex orders setters. */
-    static char staged[JETKVM_ACCESS_EXTRA_HOST_NAMES][JETKVM_ACCESS_HOST_NAME_CAPACITY];
-    static char stored[sizeof(staged)];
+    static EXT_RAM_BSS_ATTR char staged[JETKVM_ACCESS_EXTRA_HOST_NAMES][JETKVM_ACCESS_HOST_NAME_CAPACITY];
+    static EXT_RAM_BSS_ATTR char stored[sizeof(staged)];
     if (count > JETKVM_ACCESS_EXTRA_HOST_NAMES) return "At most 8 other names";
     if (!s_mutex) return "Access control unavailable";
     xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
@@ -414,7 +414,7 @@ static bool extra_host_name(const char *name)
 }
 static void load_extra_host_names(nvs_handle_t handle)
 {
-    static char stored[JETKVM_ACCESS_EXTRA_HOST_NAMES * JETKVM_ACCESS_HOST_NAME_CAPACITY];
+    static EXT_RAM_BSS_ATTR char stored[JETKVM_ACCESS_EXTRA_HOST_NAMES * JETKVM_ACCESS_HOST_NAME_CAPACITY];
     size_t size = sizeof(stored);
     s_extra_count = 0;
     if (nvs_get_str(handle, "host_names", stored, &size) != ESP_OK) return;

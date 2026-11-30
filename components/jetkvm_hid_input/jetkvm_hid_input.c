@@ -8,6 +8,13 @@
 #include <limits.h>
 #include <string.h>
 
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#endif
+#ifndef EXT_RAM_BSS_ATTR
+#define EXT_RAM_BSS_ATTR
+#endif
+
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -212,13 +219,13 @@ typedef struct {
 static portMUX_TYPE s_state_lock = portMUX_INITIALIZER_UNLOCKED;
 static bridge_context_t s_ctx;
 static StaticQueue_t s_queue_control;
-static uint8_t s_queue_storage[JETKVM_HID_INPUT_QUEUE_LENGTH *
-                               sizeof(input_command_t)];
+static EXT_RAM_BSS_ATTR uint8_t s_queue_storage[JETKVM_HID_INPUT_QUEUE_LENGTH *
+                                                sizeof(input_command_t)];
 static StaticQueue_t s_macro_queue_control;
-static uint8_t s_macro_queue_storage[MACRO_QUEUE_LENGTH *
-                                     sizeof(macro_command_t)];
-static macro_command_t s_incoming_macro;
-static macro_command_t s_discarded_macro;
+static EXT_RAM_BSS_ATTR uint8_t s_macro_queue_storage[MACRO_QUEUE_LENGTH *
+                                                      sizeof(macro_command_t)];
+static EXT_RAM_BSS_ATTR macro_command_t s_incoming_macro;
+static EXT_RAM_BSS_ATTR macro_command_t s_discarded_macro;
 static StaticSemaphore_t s_worker_done_storage;
 static StaticSemaphore_t s_pause_done_storage;
 static StaticSemaphore_t s_resume_done_storage;

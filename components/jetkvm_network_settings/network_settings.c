@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
@@ -24,8 +25,8 @@
 static const char *TAG = "network_settings";
 static SemaphoreHandle_t s_lock;
 static TaskHandle_t s_task;
-static jetkvm_network_settings_t s_settings;
-static jetkvm_network_settings_t s_previous;
+static EXT_RAM_BSS_ATTR jetkvm_network_settings_t s_settings;
+static EXT_RAM_BSS_ATTR jetkvm_network_settings_t s_previous;
 static bool s_pending;
 static bool s_apply_failed;
 static char s_device_id[JETKVM_DEVICE_ID_CAPACITY];
