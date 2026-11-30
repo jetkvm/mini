@@ -148,7 +148,7 @@ int main(void) {
   * password, and no address before the access point runs. */
  jetkvm_board_network_set_wifi_failure("Wrong password\nOffice");
  jetkvm_board_network_set_wifi_access_point(true, false, "JetKVM_A1B2C3", "kq7n-x4pd-9hue", NULL, 0);
- expect("Access Point", "Starting");
+ expect("Hotspot Mode", "Starting");
  assert(failure_line == NULL);
  assert(shown.wifi_ap && !shown.wifi_ap_active && shown.wifi_ap_address[0] == 0);
  assert(!strcmp(shown.wifi_ap_ssid, "JetKVM_A1B2C3") && !strcmp(shown.wifi_ap_password, "kq7n-x4pd-9hue"));

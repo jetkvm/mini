@@ -653,8 +653,8 @@ static void screen_rpc_handler(const char *method, const char *params)
         wifi_setup_request(false);
         return;
     }
-    /* Menu > Access Point. The radio's task does the work; the page comes
-     * with the state that reports the mode. */
+    /* Menu > Hotspot Mode. The radio's task does the work; the home screen
+     * comes with the state that reports the mode. */
     if (strcmp(method, "setWifiAccessPoint") == 0) {
         const bool enable = params != NULL && strstr(params, "true") != NULL;
         jetkvm_screen_wifi_access_point_handler_t handler =
@@ -936,7 +936,7 @@ static void apply_wifi_setup(const jetkvm_screen_state_t *state)
     /* Access point mode until its access point runs; the home screen takes
      * over then. A failed join from before the mode is not its concern. */
     if (state->wifi_ap && !state->wifi_setup_menu && !s_wifi_setup_requested) {
-        set_label_text(objects.no_network_title, "Access Point");
+        set_label_text(objects.no_network_title, "Hotspot Mode");
         set_label_text(objects.home_info_ipv6_addr_1, "Starting");
         apply_wifi_failure(NULL);
         return;
@@ -1093,7 +1093,16 @@ static void apply_state(const jetkvm_screen_state_t *state)
     s_wifi_setup_menu_starts = state->wifi_setup_menu_starts;
     s_wifi_connected = state->wifi_connection && state->network_connected;
     memcpy(s_wifi_connected_ssid, state->wifi_ssid, sizeof(s_wifi_connected_ssid));
-    apply_cloud_state(state);
+    if (access_point) {
+        /* The header names the mode in the place of the cloud state and the
+         * session count (jetkvm_screen_access_point.c): the cloud is out of
+         * reach from the access point's network. The first state after the
+         * mode sets both again, with a new blink for a cloud that connects. */
+        s_cloud_blink_active = false;
+        s_rendered_cloud_state = JETKVM_SCREEN_CLOUD_NOT_CONFIGURED;
+    } else {
+        apply_cloud_state(state);
+    }
     apply_wifi_setup(state);
     jetkvm_screen_buttons_set_wifi_setup(state->wifi_setup_menu || s_wifi_setup_requested,
                                          state->wifi_setup_stoppable);

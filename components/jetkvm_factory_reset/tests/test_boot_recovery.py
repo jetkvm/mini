@@ -79,7 +79,7 @@ int main(void) {
     commit_error=1;boot();assert(!continued&&pending);
     commit_error=0;boot();assert(continued==1&&!pending);
 #if JETKVM_BOARD_WIFI
-    /* The local "Set up Wi-Fi" and "Access Point" entries act only once the
+    /* The local "Set up Wi-Fi" and "Hotspot Mode" entries act only once the
      * radio has started. */
     assert(wifi_setup_handlers==1);
     assert(wifi_access_point_handlers==1);

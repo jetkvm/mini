@@ -219,7 +219,7 @@ int main(void)
     start_fails_at = 2;
     assert(RUN(radio_stop));
     assert(nvs_mode == 1 && !s_ap_wanted && radio_stops == 1);
-    assert(strcmp(s_ap_error, "The access point stopped") == 0);
+    assert(strcmp(s_ap_error, "The hotspot stopped") == 0);
 
     /* A boot with the stored mode whose start fails: the same. */
     reset(true);
@@ -227,7 +227,7 @@ int main(void)
     start_fails_at = 1;
     assert(run(NULL, 0));
     assert(nvs_mode == 1 && nvs_writes == 0 && !s_ap_wanted && radio_stops == 1);
-    assert(strcmp(s_ap_error, "The access point did not start") == 0);
+    assert(strcmp(s_ap_error, "The hotspot did not start") == 0);
 
     /* Wi-Fi setup from the menu ends the mode for good, and its start is
      * still pending for the connection task. */

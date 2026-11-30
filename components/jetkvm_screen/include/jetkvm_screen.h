@@ -99,7 +99,9 @@ typedef struct {
      * (wifi_ap_active) the no-network screen says that it starts. From then
      * on the home screen shows it as it shows a joined network, with its
      * address and its name, and with its password in one more row. The
-     * Wi-Fi icon is green while a device has joined (wifi_ap_stations). */
+     * header reads "Hotspot" in the place of the cloud state and the
+     * session count, and the Wi-Fi icon is green while a device has joined
+     * (wifi_ap_stations). */
     bool wifi_ap;
     bool wifi_ap_active;
     uint8_t wifi_ap_stations;
@@ -231,7 +233,7 @@ typedef const char *(*jetkvm_screen_wifi_setup_handler_t)(bool start);
 void jetkvm_screen_set_wifi_setup_handler(jetkvm_screen_wifi_setup_handler_t handler);
 
 /*
- * Wi-Fi board: Menu > Access Point turns access point mode on (enable=true)
+ * Wi-Fi board: Menu > Hotspot Mode turns access point mode on (enable=true)
  * or off. The handler runs on the screen task, must not block, and returns
  * NULL or an error message.
  */

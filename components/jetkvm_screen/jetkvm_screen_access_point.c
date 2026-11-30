@@ -16,6 +16,8 @@ static lv_obj_t *s_entry, *s_row;
 static lv_obj_t *s_entry_label, *s_password;
 static bool s_enabled;
 #define COLOR_ICON 0x808080
+/* The blue of the no-network screen's second line. */
+#define COLOR_MODE 0x4f8cff
 
 static void clicked(lv_event_t *event)
 {
@@ -36,7 +38,7 @@ static void entry_init(void)
     /* As "USB Debugging: Off": the generated 20 px face does not fit beside
      * a vertical button strip. */
     lv_obj_set_style_text_font(s_entry_label, &ui_font_font_book18, LV_PART_MAIN);
-    lv_label_set_text(s_entry_label, "Access Point: Off");
+    lv_label_set_text(s_entry_label, "Hotspot Mode: Off");
     /* Below Regulatory, so the steps to the regulatory page stay as the
      * user documentation gives them. */
     lv_obj_move_to_index(s_entry, lv_obj_get_index(jetkvm_screen_regulatory_entry()) + 1);
@@ -108,17 +110,26 @@ bool jetkvm_screen_access_point_apply(bool enabled, const char *password)
     const bool turned_on = enabled && !s_enabled;
     if (enabled != s_enabled) {
         s_enabled = enabled;
-        lv_label_set_text(s_entry_label, enabled ? "Access Point: On" : "Access Point: Off");
+        lv_label_set_text(s_entry_label, enabled ? "Hotspot Mode: On" : "Hotspot Mode: Off");
     }
     const bool shown = enabled && password != NULL && password[0] != '\0';
     if (shown && strcmp(lv_label_get_text(s_password), password) != 0) {
         lv_label_set_text(s_password, password);
     }
     if (shown == lv_obj_has_flag(s_row, LV_OBJ_FLAG_HIDDEN)) {
+        /* The header's right side names the mode. The cloud is out of reach
+         * from the access point's network, so its icon goes; the caller sets
+         * the icon and the session count again after the mode. */
         if (shown) {
             lv_obj_remove_flag(s_row, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(objects.cloud_status_icon, LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(objects.cloud_status_label, "Hotspot");
+            lv_obj_set_style_text_color(objects.cloud_status_label, lv_color_hex(COLOR_MODE),
+                                        LV_PART_MAIN);
         } else {
             lv_obj_add_flag(s_row, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_local_style_prop(objects.cloud_status_label, LV_STYLE_TEXT_COLOR,
+                                           LV_PART_MAIN);
         }
     }
     return turned_on;

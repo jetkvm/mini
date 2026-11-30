@@ -1,7 +1,8 @@
 import { test, expect } from "../helpers/test";
 import { callJsonRpc, skipWithoutRpc, waitForWebRTCReady } from "../helpers";
 
-// Access point mode of a Wi-Fi Mini: the Network settings page shows how to
+// Hotspot mode of a Wi-Fi Mini (access point mode in the firmware): the
+// Network settings page shows how to
 // reach the device through its own network, and asks before it turns the
 // mode on. This spec never turns the mode on: that takes the Mini off the
 // network that the test reaches it through.
@@ -17,7 +18,7 @@ async function accessPoint(page: Parameters<typeof callJsonRpc>[0]): Promise<Acc
   return (await callJsonRpc(page, "getWifiAccessPoint")) as AccessPoint;
 }
 
-test("the Network settings page shows the access point and asks before it turns the mode on", async ({
+test("the Network settings page shows hotspot mode and asks before it turns the mode on", async ({
   page,
 }) => {
   await page.goto("/settings/network", { waitUntil: "networkidle" });

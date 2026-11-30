@@ -284,7 +284,9 @@ static esp_netif_t *s_ap_netif;
  * station MAC, as the BLE name does. */
 static char s_ap_ssid[WIFI_NETWORK_SSID_MAX + 1U];
 static char s_ap_password[WIFI_ACCESS_POINT_PASSWORD_CAPACITY];
-/* Why the last start failed (a string constant), or NULL. */
+/* Why the last start failed (a string constant), or NULL. The texts that
+ * the web UI shows say "hotspot", as the display and the web UI name the
+ * mode. */
 static const char *s_ap_error;
 /* True while the connection task scans. ESP-Hosted mismatches replies when
  * a request to the C5 times out, so nothing else queries the C5 then. */
@@ -600,7 +602,7 @@ const char *jetkvm_c5_wifi_set_band(jetkvm_wifi_band_t band, void *ctx)
     }
     if (s_ap_wanted) {
         portEXIT_CRITICAL(&s_settings_lock);
-        return "Access point mode is on";
+        return "Hotspot mode is on";
     }
     if (s_wifi_settings.band == band && !s_wifi_settings.apply_failed) {
         portEXIT_CRITICAL(&s_settings_lock);
@@ -2833,7 +2835,7 @@ static void c5_ap_refuse_commands(void)
         xSemaphoreTake(s_networks_lock, portMAX_DELAY);
         memset(&s_connect_request, 0, sizeof(s_connect_request));
         xSemaphoreGive(s_networks_lock);
-        c5_set_connect_result("Access point mode is on");
+        c5_set_connect_result("Hotspot mode is on");
     }
 }
 
@@ -2978,7 +2980,7 @@ static c5_conn_state_t c5_conn_access_point(void)
     bool failed = error != ESP_OK;
     if (failed) {
         ESP_LOGE(TAG, "Access point start failed: %s", esp_err_to_name(error));
-        __atomic_store_n(&s_ap_error, "The access point did not start", __ATOMIC_RELEASE);
+        __atomic_store_n(&s_ap_error, "The hotspot did not start", __ATOMIC_RELEASE);
         c5_ap_cancel();
     } else {
         __atomic_store_n(&s_ap_channel, channel, __ATOMIC_RELEASE);
@@ -3006,7 +3008,7 @@ static c5_conn_state_t c5_conn_access_point(void)
             error = c5_ap_radio_start(channel, false);
             if (error != ESP_OK) {
                 ESP_LOGE(TAG, "Access point restart failed: %s", esp_err_to_name(error));
-                __atomic_store_n(&s_ap_error, "The access point stopped", __ATOMIC_RELEASE);
+                __atomic_store_n(&s_ap_error, "The hotspot stopped", __ATOMIC_RELEASE);
                 c5_ap_cancel();
                 failed = true;
                 break;
@@ -3497,7 +3499,7 @@ static const char *c5_begin_connect_locked(const wifi_saved_network_t *network)
     } else if (s_menu_setup) {
         error = "Wi-Fi setup is running";
     } else if (s_ap_wanted) {
-        error = "Access point mode is on";
+        error = "Hotspot mode is on";
     } else {
         s_wifi_settings.applying = true;
         s_wifi_settings.connect_error[0] = '\0';

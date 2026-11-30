@@ -34,8 +34,8 @@ function status(accessPoint: AccessPoint) {
 }
 
 /*
- * Access point mode of a Wi-Fi device: the device runs its own Wi-Fi network
- * in place of joining one. Turning the mode on or off takes the device off
+ * Hotspot mode of a Wi-Fi device (access point mode in the firmware): the
+ * device runs its own Wi-Fi network in place of joining one. Turning the mode on or off takes the device off
  * the network that this page reached it through, so each change is confirmed
  * and the page closes its session with the reply.
  */

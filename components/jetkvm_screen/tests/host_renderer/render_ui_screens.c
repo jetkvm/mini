@@ -273,11 +273,11 @@ int main(int argc, char **argv)
 #if JETKVM_BOARD_WIFI
     /* Access point mode. While the access point starts, the no-network
      * screen says so (jetkvm_screen.c sets these two texts). Once it runs,
-     * the home screen shows its address, its name in the Wi-Fi row and its
-     * password in the row below, here with a device joined and with the
-     * strip at each canvas edge. */
+     * the home screen names the mode in its header and shows the address,
+     * the name in the Wi-Fi row and the password in the row below, here with
+     * a device joined and with the strip at each canvas edge. */
     jetkvm_screen_buttons_set_rotation(0);
-    lv_label_set_text(objects.no_network_title, "Access Point");
+    lv_label_set_text(objects.no_network_title, "Hotspot Mode");
     lv_label_set_text(objects.home_info_ipv6_addr_1, "Starting");
     if (render_screen(argv[1], SCREEN_ID_NO_NETWORK_SCREEN, "access-point-starting") != 0) {
         return 1;
@@ -296,6 +296,7 @@ int main(int argc, char **argv)
     }
     jetkvm_screen_buttons_set_rotation(0);
     (void)jetkvm_screen_access_point_apply(false, NULL);
+    lv_label_set_text(objects.cloud_status_label, "1 active");
 #endif
 
     printf("rendered %zu screens at %ux%u from a %ux%u LVGL canvas\n",
