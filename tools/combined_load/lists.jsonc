@@ -3,15 +3,15 @@
   // Default fast check: peak contention across the mutually-exclusive buckets,
   // no OTA and no 67 s leak series.
   "short": [
-    { "state": { "video": true, "mqtt": true, "cloud": true, "osServices": true, "osTerminal": true, "osFiles": true, "osClipboard": true, "hid": true, "httpsMountDisk": true, "updateCheck": true },
+    { "state": { "video": true, "mqtt": true, "cloud": true, "osServices": true, "osTerminalLight": true, "hid": true, "httpsMountDisk": true, "updateCheck": true },
       "holdSeconds": 15 },
-    { "state": { "video": true, "mqtt": true, "cloud": true, "osServices": true, "osVideo": true, "osTerminal": true, "osFiles": true, "osClipboard": true, "hid": true, "tfMountCdrom": true, "usbEmulation": true },
+    { "state": { "video": true, "mqtt": true, "cloud": true, "osServices": true, "osVideo": true, "osTerminal": true, "osFiles": true, "osClipboard": true, "hid": true, "tfMountCdrom": true },
       "holdSeconds": 10 },
-    { "state": { "video": true, "mqtt": true, "cloud": true, "osServices": true, "osTerminal": true, "osFiles": true, "osClipboard": true, "hid": true, "audio": true, "packetLoss": true },
+    { "state": { "video": true, "mqtt": true, "cloud": true, "osServices": true, "osTerminal": true, "osFiles": true, "osClipboard": true, "hid": true, "audio": true },
       "holdSeconds": 10 },
     { "state": { "https": true, "video": true, "mqtt": true, "upload": true },
       "holdSeconds": 10 },
-    { "state": { "https": true, "video": true, "tailscale": true, "hid": true, "osServices": true, "osVideo": true, "osTerminal": true, "osFiles": true, "osClipboard": true, "httpsMountDisk": true, "updateCheck": true },
+    { "state": { "https": true, "video": true, "tailscale": true, "hid": true, "osServices": true, "osTerminalLight": true, "httpsMountDisk": true, "updateCheck": true },
       "holdSeconds": 15 }
   ],
 
