@@ -17,7 +17,8 @@ A side branch from Initial has "Hotfix (#20)", closes 8, with the tag
 release/1.0.0-dev202612010000: the newest date, but in no other tag's history.
 
 GH_FAIL names a gh call, for example "pr view 12", that fails as a server
-error does.
+error does. Each tag has a published GitHub release unless the state lists
+it in "drafts" or "missing".
 
 gh keeps the comments in a JSON file, so a test reads what was posted.
 """
@@ -47,7 +48,12 @@ number = args[2]
 if " ".join(args[:3]) == os.environ.get("GH_FAIL"):
     sys.exit("HTTP 502: Bad Gateway (https://api.github.com/graphql)")
 assert args[3:5] == ["--repo", state["repo"]], args
-if args[:2] == ["pr", "view"]:
+if args[:2] == ["release", "view"]:
+    assert args[5:] == ["--json", "isDraft,url", "--jq", 'if .isDraft then "" else .url end'], args
+    if number in state.get("missing", []):
+        sys.exit("release not found")
+    print("" if number in state.get("drafts", []) else f"https://github.example/{state['repo']}/releases/{number}")
+elif args[:2] == ["pr", "view"]:
     assert args[5:] == ["--json", "closingIssuesReferences"], args
     if number not in state["closes"]:
         sys.exit(f"GraphQL: Could not resolve to a PullRequest with the number of {number}. (repository.pullRequest)")
@@ -120,7 +126,7 @@ class ReleaseNotifyTest(unittest.TestCase):
         # 5 and 6 were fixed in the dev release before; 8 is on the side branch.
         self.assertEqual(list(comments), ["7"])
         self.assertIn("(#13) is in dev release [`1.0.1-dev202611020000`]"
-                      "(https://github.com/owner/mini/releases/tag/release/1.0.1-dev202611020000)", comments["7"][0])
+                      "(https://github.example/owner/mini/releases/release/1.0.1-dev202611020000)", comments["7"][0])
         self.assertIn("Dev Channel Updates", comments["7"][0])
 
     def test_first_dev_release_after_a_stable_one_has_the_changes_since_it(self):
@@ -136,7 +142,8 @@ class ReleaseNotifyTest(unittest.TestCase):
         self.assertEqual(sorted(comments), ["5", "6", "7"])
         self.assertEqual([len(comments[issue]) for issue in ("5", "6", "7")], [2, 2, 2])
         stable = comments["5"][1]
-        self.assertIn("(#11, #15) is in release [`1.0.1`]", stable)
+        self.assertIn("(#11, #15) is in release [`1.0.1`](https://github.example/owner/mini/releases/release/1.0.1)",
+                      stable)
         self.assertNotIn("Dev Channel", stable)
         self.assertIn("#14 is not a pull request", output)
 
@@ -188,6 +195,16 @@ class ReleaseNotifyTest(unittest.TestCase):
         self.assertEqual(list(self.comments()), ["5"])
         self.notify("1.0.1")
         self.assertEqual([len(found) for found in self.comments().values()], [2, 1, 1])
+
+    def test_a_draft_or_missing_github_release_stops_the_run_before_a_comment(self):
+        for key, message in (("drafts", "is a draft; publish it"), ("missing", "could not read the GitHub release")):
+            with self.subTest(key=key):
+                self.state.write_text(json.dumps({"repo": REPO, "closes": CLOSES, "comments": {},
+                                                  key: ["release/1.0.1"]}))
+                result = self.run_script("1.0.1")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.comments(), {})
 
     def test_pull_request_that_cannot_be_read_stops_the_run_before_a_comment(self):
         result = self.run_script("1.0.1", fail="pr view 13")

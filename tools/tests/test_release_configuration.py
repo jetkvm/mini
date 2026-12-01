@@ -32,7 +32,8 @@ TEST_CA = b'JetKVM Mini e2e mock cloud test CA'
 # bucket in a directory: lsf lists its folders, copy puts the files of the
 # stage there, largest first, and check compares the two. RCLONE_STOPS_AT
 # names a file at which a copy stops with an error, and RCLONE_LOSES a file
-# that a copy leaves out without one. npm writes a UI bundle. docker
+# that a copy leaves out without one. gh is signed in unless GH_SIGNED_OUT=1,
+# and its release create fails with GH_FAILS=1. npm writes a UI bundle. docker
 # runs the command after the image name on the host. idf.py stands in for
 # ESP-IDF and the project's CMakeLists.txt:
 #   - the project configuration file is -DSDKCONFIG, or sdkconfig in the
@@ -87,6 +88,9 @@ elif name=='rclone':
             if file.name==os.environ.get('RCLONE_LOSES'): continue
             there.parent.mkdir(parents=True,exist_ok=True);shutil.copy(file,there)
     sys.exit(0 if args[0] in ('check','copy') else 1)
+elif name=='gh':
+    if args[:2]==['auth','status']: sys.exit(1 if os.environ.get('GH_SIGNED_OUT')=='1' else 0)
+    if args[:2]==['release','create'] and os.environ.get('GH_FAILS')=='1': sys.exit(1)
 elif name=='npm':
     out=Path(args[args.index('--outDir')+1]);out.mkdir(parents=True,exist_ok=True)
     (out/'index.html').write_text('ui')
@@ -167,7 +171,7 @@ def release(root, env, *options, version=VERSION, answers='', dry_run=True):
 
 class ReleaseBuildTests(unittest.TestCase):
     def setUp(self):
-        self.root, self.env = checkout(self, ('git', 'rclone', 'npm', 'docker', 'idf.py'))
+        self.root, self.env = checkout(self, ('git', 'rclone', 'gh', 'npm', 'docker', 'idf.py'))
         (self.root / '.git').mkdir()
 
     def idf(self, build, variant, *options, targets=('reconfigure', 'build')):
@@ -337,7 +341,7 @@ class ReleaseSignatureTests(unittest.TestCase):
     with throwaway keys; the release key of the temporary checkout is the throwaway one."""
 
     def setUp(self):
-        self.root, self.env = checkout(self, ('git', 'rclone', 'npm', 'docker', 'idf.py'))
+        self.root, self.env = checkout(self, ('git', 'rclone', 'gh', 'npm', 'docker', 'idf.py'))
         (self.root / '.git').mkdir()
         home = self.root.parent / 'gnupg'
         home.mkdir(mode=0o700)
@@ -578,6 +582,59 @@ class ReleaseSignatureTests(unittest.TestCase):
         self.assertEqual([file for file in self.bucket() if not file.endswith('.sig')], [])
         self.assertEqual(len(self.bucket()), 2)
 
+    def github_release(self, version, answers, **stand_in):
+        """An upload of version; returns the result, the gh release create call and the staged GitHub assets."""
+        calls = self.root.parent / 'calls'
+        calls.write_text('')
+        options = ('--signing-key', self.signing_key) if version == STABLE else ()
+        result = release(self.root, dict(self.env, STAND_IN_CALLS=str(calls), **stand_in), *options,
+                         version=version, answers=answers, dry_run=False)
+        created = [call for call in calls.read_text().splitlines() if call.startswith('gh release create')]
+        stage = self.root / 'build-release-stage' / 'github' / version
+        assets = sorted(file.name for file in stage.iterdir()) if stage.is_dir() else []
+        return result, created, assets
+
+    def test_a_stable_release_is_a_draft_github_release_with_the_signed_images(self):
+        tags = 'release/0.5.0 release/0.4.9 release/0.5.1-dev202601010000'
+        result, created, assets = self.github_release(STABLE, 'y\n' * 5, GIT_TAGS=tags)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        images = [f'{sku}{full}-{STABLE}.bin' for sku in SKUS.values() for full in ('', '-full')]
+        self.assertEqual(assets, sorted([*images, *(image + '.sig' for image in images), 'SHA256SUMS']))
+        self.assertEqual(len(created), 1, created)
+        self.assertIn(f'gh release create release/{STABLE} --verify-tag --title {STABLE} --generate-notes '
+                      '--notes-start-tag release/0.5.0 --draft ', created[0])
+        self.assertEqual(sorted(Path(file).name for file in created[0].split()[-len(assets):]), assets)
+        stage = self.root / 'build-release-stage' / 'github' / STABLE
+        sums = dict(reversed(line.split('  ')) for line in (stage / 'SHA256SUMS').read_text().splitlines())
+        self.assertEqual(sorted(sums), sorted(images))
+        for sku in SKUS.values():
+            self.assertEqual((stage / f'{sku}-full-{STABLE}.bin').read_bytes(),
+                             (self.root / 'build-release-stage' / STABLE / 'skus' / sku / 'jetkvm-mini-full.bin').read_bytes())
+        self.assertIn(f'created the GitHub release release/{STABLE}', result.stdout)
+
+    def test_a_prerelease_is_a_published_github_prerelease_without_signatures(self):
+        result, created, assets = self.github_release(VERSION, 'y\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(assets, sorted([*(f'{sku}{full}-{VERSION}.bin' for sku in SKUS.values()
+                                           for full in ('', '-full')), 'SHA256SUMS']))
+        self.assertEqual(len(created), 1, created)
+        self.assertIn(' --prerelease ', created[0])
+        self.assertNotIn('--draft', created[0])
+
+    def test_a_failed_github_release_fails_the_run_and_prints_the_command_to_finish_it(self):
+        result, created, _ = self.github_release(VERSION, 'y\n', GH_FAILS='1')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f'tagged release/{VERSION}', result.stdout)
+        self.assertIn('its GitHub release was not created', result.stderr)
+        self.assertIn(f'gh release create release/{VERSION} --verify-tag', result.stderr)
+
+    def test_a_signed_out_gh_stops_the_release_before_any_build(self):
+        result, created, _ = self.github_release(VERSION, 'y\n', GH_SIGNED_OUT='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("gh is not signed in; run 'gh auth login' first", result.stderr)
+        self.assertFalse((self.root / 'build-release-ethernet').exists(), 'the firmware was built')
+        self.assertEqual(created, [])
+
     def test_an_image_that_names_the_test_release_key_is_refused(self):
         result = release(self.root, self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -599,7 +656,7 @@ class ReleaseUiEnvironmentTests(unittest.TestCase):
     """The preflight in a git checkout with this repository's ignore rules; only git is not a stand-in."""
 
     def setUp(self):
-        self.root, self.env = checkout(self, ('rclone', 'npm', 'docker', 'idf.py'))
+        self.root, self.env = checkout(self, ('rclone', 'gh', 'npm', 'docker', 'idf.py'))
         self.ui = self.root / 'frontend/jetkvm-ui'
         for file in ('.gitignore', 'frontend/jetkvm-ui/.gitignore', 'frontend/jetkvm-ui/.env.cloud-production'):
             shutil.copy(REPOSITORY / file, self.root / file)

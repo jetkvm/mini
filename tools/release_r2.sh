@@ -17,7 +17,9 @@
 # release key; prereleases (-dev<timestamp>) are unsigned and served to the
 # dev channel. Stable versions build from origin/main (or --release-branch)
 # and are registered by the release-sync workflow that the pushed
-# release/<version> tag runs. Each image is built from the committed defaults
+# release/<version> tag runs. After the tag, gh creates the GitHub release
+# with the images and generated notes, as jetkvm/kvm does: a prerelease is
+# published at once, a stable release is left as a draft to publish. Each image is built from the committed defaults
 # files alone in a fresh build directory, and refused if it carries a test
 # build option (release_config.py).
 set -euo pipefail
@@ -144,6 +146,13 @@ have_rclone=true
 command -v rclone >/dev/null 2>&1 || have_rclone=false
 if [[ "$dry_run" != true && "$have_rclone" != true ]]; then
     fail "rclone is not installed"
+fi
+# The GitHub release is the last step, after the upload and the tag push;
+# a missing or signed-out gh must stop the release before them.
+if [[ "$dry_run" != true ]]; then
+    command -v gh >/dev/null 2>&1 || fail "gh is not installed; the release ends with a GitHub release"
+    (cd "$repo_root" && gh auth status >/dev/null 2>&1) \
+        || fail "gh is not signed in; run 'gh auth login' first"
 fi
 
 # --- signing ----------------------------------------------------------------
@@ -528,11 +537,43 @@ echo ">> building the cloud UI at /v/$cloud_version/"
     --base="/v/$cloud_version/" --outDir "$cloud_stage")
 [[ -f "$cloud_stage/index.html" ]] || fail "the cloud UI build wrote no index.html"
 
+# The assets of the GitHub release: the images under names that carry the
+# SKU and the version, their signatures for a stable version, and SHA256SUMS
+# of the images.
+github_stage="$repo_root/build-release-stage/github/$version"
+rm -rf "$github_stage"
+mkdir -p "$github_stage"
+for variant in "${!skus[@]}"; do
+    sku="${skus[$variant]}"
+    for artifact in "${artifacts[@]}"; do
+        # jetkvm-mini.bin and jetkvm-mini-full.bin become <sku>-<version>.bin
+        # and <sku>-full-<version>.bin.
+        suffix="${artifact#jetkvm-mini}"
+        asset="$sku${suffix%.bin}-$version.bin"
+        cp "$stage_root/skus/$sku/$artifact" "$github_stage/$asset"
+        if [[ "$prerelease" != true ]]; then
+            cp "$stage_root/skus/$sku/$artifact.sig" "$github_stage/$asset.sig"
+        fi
+    done
+done
+(cd "$github_stage" && sha256sum -- *.bin > SHA256SUMS)
+github_args=(release create "release/$version" --verify-tag --title "$version" --generate-notes)
+[[ -z "$previous_release" ]] || github_args+=(--notes-start-tag "release/$previous_release")
+# As in jetkvm/kvm: a prerelease is published at once, and a stable release
+# is a draft to read and publish by hand.
+if [[ "$prerelease" == true ]]; then
+    github_args+=(--prerelease)
+else
+    github_args+=(--draft)
+fi
+
 echo
 echo "staged $version from $commit$on_branch:"
 (cd "$stage_root" && find . -type f -printf '  %-56P %s\n' | sort)
 echo "  destination: $r2_path/$version/skus/<sku>/"
 echo "  cloud UI: $(find "$cloud_stage" -type f | wc -l) files, destination: $cloud_app_path/$cloud_version/"
+echo "  GitHub release$([[ "$prerelease" == true ]] && echo " (prerelease)" || echo " (draft)"):"
+(cd "$github_stage" && find . -type f -printf '    %P\n' | sort)
 
 if [[ "$dry_run" == true ]]; then
     printf '  %s\n' "${r2_summary[@]}"
@@ -543,7 +584,7 @@ fi
 # The builds took a while; what R2 serves may have changed since the preflight.
 r2_check
 printf '  %s\n' "${r2_summary[@]}"
-read -r -p "upload $version to $r2_path and $cloud_app_path, and tag release/$version? [y/N] " confirm
+read -r -p "upload $version to $r2_path and $cloud_app_path, tag release/$version and create its GitHub release? [y/N] " confirm
 [[ "$confirm" == "y" ]] || { echo "cancelled"; exit 1; }
 
 # The cloud UI goes first: devices that install this firmware open
@@ -575,4 +616,11 @@ echo
 echo "uploaded $r2_path/$version/"
 (cd "$repo_root" && git tag "release/$version" && git push --quiet origin "release/$version")
 echo "tagged release/$version at $commit$on_branch and pushed the tag"
+if ! (cd "$repo_root" && gh "${github_args[@]}" "$github_stage"/*); then
+    echo "the release is uploaded and tagged, but its GitHub release was not created; from $repo_root run:" >&2
+    printf ' %q' gh "${github_args[@]}" >&2
+    printf ' %q/*\n' "$github_stage" >&2
+    exit 1
+fi
+echo "created the GitHub release release/$version"
 printf '%s\n' "${r2_summary[@]:2}"

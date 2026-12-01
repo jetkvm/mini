@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Comment on each issue that a release fixes, so that its reporter learns
-# which release has the fix. The release-notify workflow runs this when
-# tools/release_r2.sh pushes the release/<version> tag.
+# which release has the fix. The release-notify workflow runs this when the
+# GitHub release of the release/<version> tag is published: tools/release_r2.sh
+# publishes a dev release at once and leaves a stable one as a draft. The
+# comment links to that GitHub release; without a published one the run stops.
 #
 #   GH_REPO=<owner>/<name> tools/release_notify.sh [--dry-run] <version>
 #
@@ -49,6 +51,16 @@ if ! git rev-parse --quiet --verify "refs/tags/$tag^{commit}" >/dev/null; then
 fi
 stable=true
 [[ "$version" == *-* ]] && stable=false
+
+if ! release_url=$(gh release view "$tag" --repo "$repo" --json isDraft,url \
+        --jq 'if .isDraft then "" else .url end'); then
+    echo "could not read the GitHub release of $tag" >&2
+    exit 1
+fi
+if [[ -z "$release_url" ]]; then
+    echo "the GitHub release of $tag is a draft; publish it, and the comments follow" >&2
+    exit 1
+fi
 
 # True when version $1 is a release before version $2: a lower X.Y.Z, or the
 # same X.Y.Z as a dev release with an earlier date, or as a dev release when
@@ -122,11 +134,11 @@ mark="<!-- release-notify $version -->"
 posted=0
 for issue in "${order[@]}"; do
     if [[ "$stable" == true ]]; then
-        text="The fix for this issue (${fixed_by[$issue]}) is in release [\`$version\`](https://github.com/$repo/releases/tag/$tag).
+        text="The fix for this issue (${fixed_by[$issue]}) is in release [\`$version\`]($release_url).
 
 To install it, select **Settings > General > Check for Updates** on the Mini."
     else
-        text="The fix for this issue (${fixed_by[$issue]}) is in dev release [\`$version\`](https://github.com/$repo/releases/tag/$tag).
+        text="The fix for this issue (${fixed_by[$issue]}) is in dev release [\`$version\`]($release_url).
 
 To install it, turn on **Settings > Advanced > Dev Channel Updates** on the Mini, and then select **Settings > General > Check for Updates**."
     fi

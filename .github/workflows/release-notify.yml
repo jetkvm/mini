@@ -1,22 +1,24 @@
-# Comment on each issue that a release fixes, right after tools/release_r2.sh
-# uploads the release and pushes the release/<version> tag. A merged pull
-# request closes its issues, but only this comment tells the reporter which
-# release has the fix. tools/release_notify.sh describes which issues get a
-# comment and what it says.
+# Comment on each issue that a release fixes when its GitHub release is
+# published: tools/release_r2.sh publishes a dev release right after the
+# upload, and a stable release when its draft is published by hand. A merged
+# pull request closes its issues, but only this comment tells the reporter
+# which release has the fix, with a link to the GitHub release.
+# tools/release_notify.sh describes which issues get a comment and what it
+# says.
 #
-# A tag push runs the workflow of the tagged commit, so a release built from a
-# commit without this file posts nothing. Run the workflow by hand for such a
-# release; that run uses the script of the branch it is started from.
+# A published release runs the workflow of the tagged commit, so a release
+# built from a commit without this file posts nothing. Run the workflow by
+# hand for such a release; that run uses the script of the branch it is
+# started from.
 name: release-notify
 
 on:
-  push:
-    tags:
-      - "release/*"
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       version:
-        description: Version with a pushed release/<version> tag, for example 0.5.23-dev202611281200
+        description: Version with a published GitHub release, for example 0.5.23-dev202611281200
         required: true
         type: string
       dry_run:
@@ -27,7 +29,8 @@ on:
 permissions: {}
 
 # One run per version; a second run for a version waits and then finds the
-# comments of the first. A tag push names the version as release/<version>,
+# comments of the first. A published release names the version by its tag,
+# release/<version>,
 # and a run by hand can name it with or without release/, so the group takes
 # the form with it.
 concurrency:
