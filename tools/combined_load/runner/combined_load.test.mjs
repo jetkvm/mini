@@ -5632,6 +5632,28 @@ test('benchVersion tracks firmware inputs deterministically and ignores non-firm
   // sdkconfig*.defaults and Dockerfile changes are tracked as firmware inputs.
   write('sdkconfig.wifi.defaults', 'CONFIG_FOO=y\n');
   assert.match(benchVersion(root, path.join(root, 'results')), /^0\.5\.11-e[0-9a-z]{5}$/);
+  fs.rmSync(path.join(root, 'sdkconfig.wifi.defaults'));
+
+  // .dockerignore decides what reaches the build, so its rules are an input.
+  write('.dockerignore', '.git\n');
+  git('add', '.dockerignore');
+  git('commit', '-q', '-m', 'ignore rules');
+  const ignoreCommit = `0.5.11-g${git('rev-parse', 'HEAD').stdout.slice(0, 5)}`;
+  assert.equal(benchVersion(root, path.join(root, 'results')), ignoreCommit);
+  write('.dockerignore', '.git\nfrontend/jetkvm-ui/public/sse.html\n');
+  assert.match(benchVersion(root, path.join(root, 'results')), /^0\.5\.11-e[0-9a-z]{5}$/);
+  write('.dockerignore', '.git\n');
+
+  // A file's contents cannot pose as further untracked file records.
+  const p = 'frontend/jetkvm-ui/public/';
+  write(`${p}a.bin`, `X\0${p}b.bin\0F\0${0o664}\0Y`);
+  fs.chmodSync(path.join(root, `${p}a.bin`), 0o664);
+  const oneFile = benchVersion(root, path.join(root, 'results'));
+  write(`${p}a.bin`, 'X');
+  write(`${p}b.bin`, 'Y');
+  fs.chmodSync(path.join(root, `${p}a.bin`), 0o664);
+  fs.chmodSync(path.join(root, `${p}b.bin`), 0o664);
+  assert.notEqual(benchVersion(root, path.join(root, 'results')), oneFile);
 });
 
 test('Dockerfile ui and firmware COPY inputs are all covered by FIRMWARE_INPUTS', () => {

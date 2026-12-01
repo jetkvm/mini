@@ -13,6 +13,7 @@ const VERSION_HASH_SPACE = 36n ** 5n;
 
 export const FIRMWARE_INPUTS = [
   'Dockerfile',
+  '.dockerignore',
   'CMakeLists.txt',
   'dependencies.lock',
   'partitions.csv',
@@ -80,7 +81,8 @@ export function benchVersion(root, directory) {
     if (stat.isSymbolicLink()) {
       hash.update('L\0').update(fs.readlinkSync(full)).update('\0');
     } else if (stat.isFile()) {
-      hash.update('F\0').update(String(stat.mode & 0o777)).update('\0').update(fs.readFileSync(full)).update('\0');
+      hash.update('F\0').update(String(stat.mode & 0o777)).update('\0')
+        .update(createHash('sha256').update(fs.readFileSync(full)).digest()).update('\0');
     } else {
       hash.update('O\0').update(String(stat.mode)).update('\0');
     }
