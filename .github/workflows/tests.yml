@@ -79,10 +79,11 @@ jobs:
       - uses: actions/checkout@v4
       # The managed components as the component manager downloads them, with
       # the project's patches applied, which the configure step finds applied.
+      # CMakeLists.txt registers the patches.
       - uses: actions/cache@v4
         with:
           path: managed_components
-          key: managed-components-${{ hashFiles('dependencies.lock', 'patches/*.patch', '**/idf_component.yml') }}
+          key: managed-components-${{ hashFiles('dependencies.lock', 'CMakeLists.txt', 'cmake/apply_managed_component_patch.cmake', 'patches/*.patch', '**/idf_component.yml') }}
       - name: Configure the firmware and run the host tests
         # The configure step downloads the managed components, applies the
         # project's patches and writes the sdkconfig that the firmware tests
