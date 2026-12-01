@@ -17,9 +17,9 @@
 # release key; prereleases (-dev<timestamp>) are unsigned and served to the
 # dev channel. Stable versions build from origin/main (or --release-branch)
 # and are registered by the release-sync workflow that the pushed
-# release/<version> tag runs. After the tag, gh creates the GitHub release
-# with the images and generated notes, as jetkvm/kvm does: a prerelease is
-# published at once, a stable release is left as a draft to publish. Each image is built from the committed defaults
+# release/<version> tag runs. After the tag, gh publishes the GitHub release
+# with the images and generated notes, as jetkvm/kvm does; a dev version is
+# marked as a prerelease. Each image is built from the committed defaults
 # files alone in a fresh build directory, and refused if it carries a test
 # build option (release_config.py).
 set -euo pipefail
@@ -559,20 +559,14 @@ done
 (cd "$github_stage" && sha256sum -- *.bin > SHA256SUMS)
 github_args=(release create "release/$version" --verify-tag --title "$version" --generate-notes)
 [[ -z "$previous_release" ]] || github_args+=(--notes-start-tag "release/$previous_release")
-# As in jetkvm/kvm: a prerelease is published at once, and a stable release
-# is a draft to read and publish by hand.
-if [[ "$prerelease" == true ]]; then
-    github_args+=(--prerelease)
-else
-    github_args+=(--draft)
-fi
+[[ "$prerelease" != true ]] || github_args+=(--prerelease)
 
 echo
 echo "staged $version from $commit$on_branch:"
 (cd "$stage_root" && find . -type f -printf '  %-56P %s\n' | sort)
 echo "  destination: $r2_path/$version/skus/<sku>/"
 echo "  cloud UI: $(find "$cloud_stage" -type f | wc -l) files, destination: $cloud_app_path/$cloud_version/"
-echo "  GitHub release$([[ "$prerelease" == true ]] && echo " (prerelease)" || echo " (draft)"):"
+echo "  GitHub release$([[ "$prerelease" == true ]] && echo " (prerelease)"):"
 (cd "$github_stage" && find . -type f -printf '    %P\n' | sort)
 
 if [[ "$dry_run" == true ]]; then

@@ -594,7 +594,7 @@ class ReleaseSignatureTests(unittest.TestCase):
         assets = sorted(file.name for file in stage.iterdir()) if stage.is_dir() else []
         return result, created, assets
 
-    def test_a_stable_release_is_a_draft_github_release_with_the_signed_images(self):
+    def test_a_stable_release_is_a_published_github_release_with_the_signed_images(self):
         tags = 'release/0.5.0 release/0.4.9 release/0.5.1-dev202601010000'
         result, created, assets = self.github_release(STABLE, 'y\n' * 5, GIT_TAGS=tags)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -602,7 +602,9 @@ class ReleaseSignatureTests(unittest.TestCase):
         self.assertEqual(assets, sorted([*images, *(image + '.sig' for image in images), 'SHA256SUMS']))
         self.assertEqual(len(created), 1, created)
         self.assertIn(f'gh release create release/{STABLE} --verify-tag --title {STABLE} --generate-notes '
-                      '--notes-start-tag release/0.5.0 --draft ', created[0])
+                      '--notes-start-tag release/0.5.0 ', created[0])
+        self.assertNotIn('--draft', created[0])
+        self.assertNotIn('--prerelease', created[0])
         self.assertEqual(sorted(Path(file).name for file in created[0].split()[-len(assets):]), assets)
         stage = self.root / 'build-release-stage' / 'github' / STABLE
         sums = dict(reversed(line.split('  ')) for line in (stage / 'SHA256SUMS').read_text().splitlines())
@@ -619,7 +621,6 @@ class ReleaseSignatureTests(unittest.TestCase):
                                            for full in ('', '-full')), 'SHA256SUMS']))
         self.assertEqual(len(created), 1, created)
         self.assertIn(' --prerelease ', created[0])
-        self.assertNotIn('--draft', created[0])
 
     def test_a_failed_github_release_fails_the_run_and_prints_the_command_to_finish_it(self):
         result, created, _ = self.github_release(VERSION, 'y\n', GH_FAILS='1')

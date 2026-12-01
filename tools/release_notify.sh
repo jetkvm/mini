@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Comment on each issue that a release fixes, so that its reporter learns
 # which release has the fix. The release-notify workflow runs this when the
-# GitHub release of the release/<version> tag is published: tools/release_r2.sh
-# publishes a dev release at once and leaves a stable one as a draft. The
-# comment links to that GitHub release; without a published one the run stops.
+# GitHub release of the release/<version> tag is published, which
+# tools/release_r2.sh does right after the upload. The comment links to that
+# GitHub release; without a published one the run stops.
 #
 #   GH_REPO=<owner>/<name> tools/release_notify.sh [--dry-run] <version>
 #
