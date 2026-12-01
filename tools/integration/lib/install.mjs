@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { benchFile } from '../../combined_load/runner/build.mjs';
+import { benchFile, readBench } from '../../combined_load/runner/build.mjs';
 import { connect, until } from './mini.mjs';
 import { updateServer } from './servers.mjs';
 
@@ -16,8 +16,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 function overDebugger(bench, remoteHost) {
   const mac = fs.readFileSync(bench, 'utf8').split('\n')
     .some(line => line.startsWith('#') && /([0-9a-f]{2}:){5}[0-9a-f]{2}/i.test(line));
-  if (!mac || !remoteHost) return false;
-  const system = execFileSync('ssh', [remoteHost, 'uname -s'], { encoding: 'utf8', timeout: 30_000 }).trim();
+  const host = readBench(bench).JETKVM_DEBUGGER_HOST || remoteHost;
+  if (!mac || !host) return false;
+  const system = execFileSync('ssh', [host, 'uname -s'], { encoding: 'utf8', timeout: 30_000 }).trim();
   return system === 'Linux' || system === 'Darwin' || /^(MINGW|MSYS)/.test(system);
 }
 

@@ -150,6 +150,14 @@ esac''',
         self.assertIn("ssh user@192.168.1.47", log)
         self.assertNotIn("ssh user@192.168.1.135", log)
 
+    def test_hosts_exported_by_another_bench_are_ignored(self):
+        self.env["JETKVM_DEBUGGER_HOST"] = "other@192.168.1.47"
+        self.env["JETKVM_COMBINED_LOAD_HOST"] = "other@192.168.1.48"
+        result, log = self.flash(self.bench())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ssh user@192.168.1.135", log)
+        self.assertFalse(any(line.startswith("ssh other@") for line in log))
+
     def test_a_bench_without_a_host_has_no_serial_flash(self):
         result, log = self.flash(self.bench(host=""))
         self.assertEqual(result.returncode, 2)

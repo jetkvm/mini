@@ -22,6 +22,7 @@ if [ ! -f "$bench" ]; then
     echo "no bench file: $bench" >&2
     exit 2
 fi
+unset JETKVM_DEBUGGER_HOST JETKVM_COMBINED_LOAD_HOST JETKVM_REMOTE_HOST
 set -a
 # shellcheck disable=SC1090
 . "$bench"
