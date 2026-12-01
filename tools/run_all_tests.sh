@@ -29,11 +29,12 @@ add() {
     commands+=("$2")
 }
 
-# Tests that read managed_components need the configure step's download.
+# Tests that read managed_components, directly or through a component patch,
+# need the configure step's download.
 add_python_tests() {
     local test
     for test in tools/tests/test_*.py; do
-        if grep -q managed_components "$test"; then
+        if grep -Eq 'managed_components|patches/.*\.patch' "$test"; then
             [ "$1" = firmware ] || continue
         else
             [ "$1" = tools ] || continue
