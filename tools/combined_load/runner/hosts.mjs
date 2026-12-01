@@ -1,116 +1,17 @@
-// What the tool runs on the host, the computer that the Mini's USB and HDMI
-// connect to, for each operating system of the host. Every command is POSIX
-// sh, which the tool starts over SSH as `sh -c <command>`. A host is:
-//
-//   watchKeys      prints "p<usage>" for each press of a key of HID_KEYS and
-//                  "m<x> <ms>" for each move of the pointer to x that the
-//                  host gets from the Mini's USB keyboard and mice, and "."
-//                  once per second, until its SSH session closes. <ms> is
-//                  the time on the host's clock at which the host got the
-//                  move. The watch reports each move of a mouse that moves
-//                  30 times per second
-//   watchMedia     prints at least once per second one line for each medium
-//                  of the Mini that the host has, or "none", until its SSH
-//                  session closes
-//   medium(fields) the type ("rom" or "disk"), the device and the bytes read
-//                  of one such line, split at spaces, and the reader's counts
-//                  of the blocks that it checked and that were wrong, when
-//                  the line has them
-//   canRead        optional: fails with the reason when the host cannot read
-//                  the Mini's media
-//   expectBlocks(sums, { firstReads, forget })  says what the next reader
-//                  will read: the SHA-256 of each block of 1 MiB of the
-//                  medium, in their order. It sets the reader's counts to
-//                  zero. With firstReads the reader notes which blocks it
-//                  has read, also from one reader to the next, and counts a
-//                  wrong block apart when it reads that block for the first
-//                  time; forget empties that note first
-//   startReader    starts a reader that continues after the command: it reads
-//                  the whole medium again and again, past the host's cache,
-//                  and stops by itself after an hour. It compares the
-//                  SHA-256 of each whole block that it has read with the
-//                  one that expectBlocks named, and counts the blocks that
-//                  it checked, those that were wrong at their first read,
-//                  and those that were wrong at a later read
-//   stopReader     stops that reader, also the reader of an earlier run
-//   releaseMedia   optional, for a host that keeps a medium which the Mini
-//                  unmounts: gives up the Mini's media before the unmount,
-//                  and prints each one that the host still has
-//   closeDiskDialogs  optional, for a host that shows a dialog for each
-//                  medium of the Mini that it cannot read: closes them
-//   senderPackage  the name of the host's sender package in releases.json
-//   senderSuffix   the end of the file name of such a package, its type
-//   installSender  installs one release of the sender with the Mini's key
-//                  approved, whatever was there before, and leaves it stopped
-//   startSender, stopSender
-//   checksumsAndRemove(paths)  prints, with one process for all of them, a
-//                  line with the SHA-256 and the path of each of the files
-//                  that exist, and removes the files
-//   countInTerminal  what to type into the sender's terminal so that the
-//                  host counts up from 1, one number per line, without end,
-//                  in writes of about 8 KiB: the same work for the session
-//                  on every host. Each write begins with a line of its own
-//                  that has "t" and the host's clock in ms at that time
-//   answerInTerminal  what to type so that the host prints "ready" and
-//                  then answers each line "e<n>" that it gets with the line
-//                  "r<n>" at once: a terminal in which a user types short
-//                  commands
-//   displayMode(size)  optional (a macOS host has none):
-//                  prints "width height rate" of the mode that the host's
-//                  display has, which is the one that the Mini captures.
-//                  With size ({ width, height, hz }) it then sets a mode of
-//                  that size, at the rate nearest to hz or, without hz, to
-//                  the current rate, as the host's display settings do,
-//                  for the desktop session only: the host does not store
-//                  the mode
-//   fullVolume     optional, for a host that plays into the Mini's audio
-//                  output below full volume: sets that output's volume to
-//                  full, so that the Mini gets the sound at the level at
-//                  which the target page plays it
-//   openPage(url)  shows the page at url in a browser window of its own on
-//                  the host's screen, in the desktop session of the SSH
-//                  login's user, in place of the page that an earlier call
-//                  opened; the screen is on, and stays on while the page is
-//                  open
-//   closePage      closes that page, also the page of an earlier run
-
 export const quote = value => `'${value.replace(/'/g, "'\\''")}'`;
 
-// The reader's process group ID, or on Windows its process ID, on the host.
 const READER_FILE = '/tmp/jetkvm-combined-load-reader.pgid';
-// What the reader is to read: a first line "first" or "all", then one
-// SHA-256 per line for each block of the medium. The reader's counts: the
-// blocks that it has checked, those that had another SHA-256 at their first
-// read, and those that had another one at a later read, as three numbers.
-// The numbers of the blocks that a reader has read, for a medium whose first
-// reads count apart ("first").
 const EXPECTED_FILE = '/tmp/jetkvm-combined-load-blocks.sha256';
 const BLOCKS_FILE = '/tmp/jetkvm-combined-load-reader.blocks';
 const READ_BLOCKS_FILE = '/tmp/jetkvm-combined-load-reader.read';
-// Prints what a reader with first reads has noted: a line with the numbers
-// of the blocks that it has read, and a line with its three counts. Either
-// line is empty before the reader has written it. The integration tests read
-// it (tools/integration/lib/host.mjs).
 export const READER_REPORT = `cat ${READ_BLOCKS_FILE} 2>/dev/null; echo; cat ${BLOCKS_FILE} 2>/dev/null; true`;
 const expectBlocks = (sums, { firstReads = false, forget = false } = {}) =>
   (forget ? `rm -f ${READ_BLOCKS_FILE}; ` : '') +
   `printf '%s\\n' ${firstReads ? 'first' : 'all'} ${sums.join(' ')} > ${EXPECTED_FILE}; echo "0 0 0" > ${BLOCKS_FILE}`;
-// The reader's counts in a line of the watch: "blocks=<checked>,<wrong at the first read>,<wrong later>".
 const blocksOf = fields => {
   const counts = /^blocks=(\d+),(\d+),(\d+)$/.exec(fields.find(field => field.startsWith('blocks=')) ?? '');
   return counts ? { blocksChecked: Number(counts[1]), blocksWrongFirst: Number(counts[2]), blocksWrongLater: Number(counts[3]) } : {};
 };
-// Python, for every host's reader: Blocks(counts, expected, read) takes the
-// bytes of a pass over a medium with add(), from the medium's start after
-// begin(), and counts each whole block of 1 MiB in the file `counts`, as
-// checked and, with another SHA-256 than the line of its number in the file
-// `expected`, as wrong: at its first read when `expected` begins with
-// "first" and the file `read` does not have the block's number yet, which
-// the reader then adds, and at a later read otherwise. A block that
-// `expected` does not name is not counted, and neither is the part of a
-// block at the end of a pass that was cut off. shown(counts) is the field of
-// the watch's line. The text has no backslash and no quote but the double
-// one.
 const PYTHON_BLOCKS = `
 import hashlib, os
 class Blocks:
@@ -166,7 +67,6 @@ def read_counts(counts):
 def shown(counts):
     return "blocks=%d,%d,%d" % read_counts(counts)
 `;
-// Python: checks the bytes on its input as one pass, and fails without a byte.
 export const PYTHON_CHECK_INPUT = PYTHON_BLOCKS + `
 import sys
 blocks = Blocks(sys.argv[1], sys.argv[2], sys.argv[3])
@@ -180,72 +80,29 @@ while True:
 sys.exit(0 if total else 1)
 `;
 
-// Starts the shell script in argv[1] in its own session and prints its PID,
-// which is also its process group ID: stopping the group also stops the
-// running `dd`.
 const LAUNCH_IN_NEW_SESSION =
   'import subprocess, sys; ' +
   'print(subprocess.Popen(["sh", "-c", sys.argv[1]], start_new_session=True, ' +
   'stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid)';
-// The terminal's printer on Linux and macOS: one Perl process that writes,
-// again and again, a line with "t" and the host's clock in ms and then the
-// next numbers, one per line, until the write has 8192 bytes or a few more.
-// The stamp is taken when the write is put together, so a write that waits
-// for the terminal is that much older when it arrives.
 const PERL_COUNT =
   'perl -MTime::HiRes=time -e \'for($i=1;$i<2000000000;){$b=sprintf("t%d\\n",time*1000);' +
   'while(length($b)<8192){$b.=$i++."\\n"}syswrite(STDOUT,$b)}\'\r';
-// The answer of the light terminal on Linux and macOS: one Perl process that
-// prints "ready", and then each line that it reads with its first "e" made
-// an "r", each line at once ($|). The terminal's line discipline gives Perl
-// a typed line when its Enter comes.
 const PERL_ANSWER = 'perl -pe \'BEGIN{$|=1;print "ready\\n"}s/^e/r/\'\r';
-// Where the tool keeps its files on the host.
 export const SENDER_DIRECTORY = 'dir="$HOME/.local/share/jetkvm-combined-load"; mkdir -p "$dir"; ';
 
-// A Chromium browser that shows the page at url in a window without the
-// browser's bars (--app), large enough for the page's moving part of 960
-// by 540 pixels inside the frame that a desktop gives a window, with no questions on a first start, sound without a
-// click, and no question for the desktop's password store.
-// The page plays its sound only on the Mini's audio output, which it finds
-// by name: a browser gives the names of the audio outputs to a page that
-// may use the microphone (--use-fake-ui-for-media-stream allows that
-// without a question; the page opens no microphone), and gives the outputs
-// only to a secure page, which a page from the tool's HTTP server is by
-// the last option. --test-type keeps the browser from showing a warning
-// about that option over the page.
 const pageBrowserOptions = url => [`--app=${url}`, '--window-size=1000,620', '--window-position=300,150', '--no-first-run', '--no-default-browser-check',
   '--autoplay-policy=no-user-gesture-required', '--password-store=basic', '--disable-features=Translate',
   '--use-fake-ui-for-media-stream', '--test-type', `--unsafely-treat-insecure-origin-as-secure=${new URL(url).origin}`];
 
-// The keys that hid and slowKeys press, in this order: a to z, then 0 to 9.
-// Each key comes again only after the 35 others, so the host's press of a
-// key is the press of its newest send. The target page on the host's screen
-// has no key handlers, so the keys type nothing there. usage: the key's HID
-// usage, which the page sends and the macOS watch reads; linux: its evdev
-// code; windows: its virtual-key code.
 const LINUX_LETTERS = [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];
 export const HID_KEYS = [
   ...[...'abcdefghijklmnopqrstuvwxyz'].map((name, i) => ({ name, usage: 0x04 + i, linux: LINUX_LETTERS[i], windows: 0x41 + i })),
-  // The usages and the evdev codes of the digits begin at 1 and end at 0.
   ...[...'0123456789'].map(name => Number(name)).map(digit => ({
     name: String(digit), usage: digit === 0 ? 0x27 : 0x1d + digit, linux: digit === 0 ? 11 : 1 + digit, windows: 0x30 + digit,
   })),
 ];
-// For a watch: a Python dict from the host's code of each key to its usage.
 const usageByCode = code => `{${HID_KEYS.map(key => `${key[code]}: ${key.usage}`).join(', ')}}`;
 
-// --- Linux ---
-//
-// The host has python3, GNU dd, curl and sudo without a password.
-
-// The Mini's keyboard and mice as evdev devices, with the keys of HID_KEYS
-// by their Linux key codes. The devices leave and return when the Mini
-// re-enumerates, so they are opened again. A read takes every event that a
-// device has, up to 64, so the watch does not fall behind a mouse that
-// moves often. The kernel gives each event the time at which it got it, on
-// the calendar clock. The script ends within a second of its SSH session
-// closing, when a line cannot be written.
 const LINUX_KEY_WATCHER = `
 import select, struct, time
 keys = ${usageByCode('linux')}
@@ -288,27 +145,12 @@ while True:
     select.select(list(devices.values()), [], [], 0.2)
 `;
 
-// The sender is a systemd user unit. reset-failed clears the start rate
-// limit that repeated starts reach.
 export const LINUX_SENDER_UNIT = 'ipkvm-os-services.service';
-// The systemd user manager of the SSH login's user, and the display of that
-// user's desktop session, which the sender's own start reads.
 export const LINUX_USER_SESSION =
   'export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; ' +
   'export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"; ' +
   "eval \"$(systemctl --user show-environment | grep -E '^(WAYLAND_DISPLAY|DISPLAY|XAUTHORITY|XDG_SESSION_TYPE)=' | sed 's/^/export /')\"; ";
 
-// The sender is an AppImage: each start mounts it at /tmp/.mount_IP-KVM<six
-// letters> through FUSE, and a process of the AppImage serves that mount and
-// unmounts it when the sender ends. The sender's unit has KillMode=mixed, so
-// a stop of the unit kills that process before it unmounts, and each stop
-// leaves a mount that nothing serves. A user has 1000 FUSE mounts at most;
-// then the sender no longer starts. This unmounts each of the sender's
-// mounts whose AppImage has no process (a process has the first 15
-// characters of the AppImage's file name as its name). It takes the mounts
-// of the SSH user only, which are the ones that this user can unmount and
-// that count against this user's limit. A mount that stays is no error: the
-// command goes on, also inside a command that ends at a failure (set -e).
 const LINUX_REMOVE_SENDER_MOUNTS =
   'findmnt -rno SOURCE,TARGET,OPTIONS 2>/dev/null | while read -r source target options; do ' +
   'case "$target" in /tmp/.mount_IP-KVM*) ;; *) continue;; esac; ' +
@@ -319,8 +161,6 @@ const LINUX_REMOVE_SENDER_MOUNTS =
   'rmdir "$target" 2>/dev/null || true; ' +
   'done || true; ';
 
-// Prints the ID of the Mini's audio output among PipeWire's objects
-// (`pw-dump`), or nothing without one.
 const LINUX_MINI_SINK = `
 import json, re, sys
 for thing in json.load(sys.stdin):
@@ -331,27 +171,13 @@ for thing in json.load(sys.stdin):
         break
 `;
 
-// The page's browser is a unit of the systemd user manager, which starts it
-// with the desktop session's display. Stopping the unit ends every process
-// of the browser.
 const LINUX_PAGE_UNIT = 'jetkvm-combined-load-page';
 const LINUX_CLOSE_PAGE =
   `systemctl --user stop ${LINUX_PAGE_UNIT} 2>/dev/null; systemctl --user reset-failed ${LINUX_PAGE_UNIT} 2>/dev/null; `;
 
-// The host's block devices of the Mini: its CD-ROM drive and, while an image
-// is mounted as a disk, that disk. One line per device: type, name.
 const LINUX_FIND_MEDIA =
   "lsblk -Snpo NAME,TRAN,TYPE,VENDOR 2>/dev/null | awk '$2==\"usb\" && ($3==\"rom\" || $3==\"disk\") && $4==\"JetKVM\" {print $3 \":\" $1}'";
 
-// Mutter's display configuration over D-Bus, which GNOME's display settings
-// use, on X11 and on Wayland. Method 1 of ApplyMonitorsConfig is
-// "temporary": Mutter does not store the mode, so no stored configuration
-// comes back at a later plug of the monitor, and the mode is gone with the
-// session. The host has one display in use, at a scale of 100 %, as a
-// bench host has: with more displays a new size needs a new layout of them,
-// and another scale is not valid for every mode. A host that has it
-// otherwise is refused, also when only the mode is read, which is before
-// the list.
 const LINUX_DISPLAY_MODE = `
 import sys
 from gi.repository import Gio, GLib
@@ -385,21 +211,12 @@ const linux = {
 
   watchKeys: `sudo -n python3 -u -c ${quote(LINUX_KEY_WATCHER)}`,
 
-  // The type, the device and the /sys/block statistics of the Mini's device
-  // that has a medium. The CD-ROM drive stays on the host when the Mini has
-  // nothing mounted, so the medium is what shows a mount. Opening the device
-  // asks it for its medium; udev's ID_CDROM_MEDIA can keep a disc that is
-  // gone for minutes.
   watchMedia:
     `while :; do found=; for e in $(${LINUX_FIND_MEDIA}); do d=\${e#*:}; ` +
     's=$(sudo -n blockdev --getsize64 "$d" 2>/dev/null) || continue; [ "${s:-0}" -gt 0 ] || continue; ' +
     `echo "\${e%%:*} $d $(cat /sys/block/\${d##*/}/stat) errors=$(cat /sys/block/\${d##*/}/device/ioerr_cnt 2>/dev/null) ` +
     `blocks=$(tr ' ' , < ${BLOCKS_FILE} 2>/dev/null)"; found=1; done; ` +
     '[ -n "$found" ] || echo none; sleep 1; done',
-  // /sys/block/<device>/stat: the third number is the count of 512-byte sectors read.
-  // errors=: the kernel's count of the commands that the device answered
-  // with an error (ioerr_cnt, a hexadecimal number), which a read that the
-  // Mini refuses is.
   medium: fields => {
     const errors = Number(fields.find(field => field.startsWith('errors='))?.slice('errors='.length) || NaN);
     return { type: fields[0], device: fields[1], bytesRead: Number(fields[4]) * 512,
@@ -407,8 +224,6 @@ const linux = {
   },
 
   expectBlocks,
-  // A device without a medium fails at once. Each pass goes through the
-  // checker of its blocks.
   startReader: `python3 -c ${quote(LAUNCH_IN_NEW_SESSION)} ${quote(
     'dd=$(command -v gnudd || echo dd); end=$(($(date +%s) + 3600)); ' +
     'while [ "$(date +%s)" -lt "$end" ]; do read=; ' +
@@ -419,18 +234,12 @@ const linux = {
   stopReader:
     `f=${READER_FILE}; [ -f "$f" ] || exit 0; g=$(cat "$f"); rm -f "$f"; ` +
     'case "$g" in ""|*[!0-9]*) exit 0;; esac; ' +
-    // The external kill: the built-in kill of dash, Debian's sh, reads "--" as a
-    // process group and fails.
     'env kill -TERM -- -"$g" 2>/dev/null; ' +
     'for i in $(seq 1 50); do pgrep -g "$g" >/dev/null || exit 0; sleep 0.2; done; ' +
     'sudo -n kill -KILL -- -"$g" 2>/dev/null; true',
 
   senderPackage: 'linux-x86_64-appimage',
   senderSuffix: '.AppImage',
-  // Downloads the AppImage unless the file with this SHA-256 is already
-  // there, approves the Mini's key, installs the USB access rule and the
-  // capture helper, and registers the unit for this file. The sender's own
-  // --install-service starts it, so the last step stops it again.
   installSender: ({ url, sha256, file, fingerprint }) =>
     'set -e; ' + SENDER_DIRECTORY +
     `f="$dir/${file}"; ` +
@@ -438,18 +247,13 @@ const linux = {
     `curl -fsSL --retry 2 -o "$f.part" ${quote(url)}; echo "${sha256}  $f.part" | sha256sum -c --status; ` +
     'chmod 755 "$f.part"; mv "$f.part" "$f"; fi; ' +
     LINUX_USER_SESSION +
-    // Each of the next three starts the AppImage, which needs a free mount.
     LINUX_REMOVE_SENDER_MOUNTS +
     `"$f" --approve-kvm ${quote(fingerprint)}; ` +
     'sudo -n "$f" --install-linux-access >/dev/null; ' +
     '"$f" --install-service; ' +
     `systemctl --user stop ${LINUX_SENDER_UNIT}; ` + LINUX_REMOVE_SENDER_MOUNTS + 'true',
-  // A start first removes the mounts that an earlier stop left, by this
-  // tool or by anything else that stopped the unit.
   startSender: LINUX_USER_SESSION + LINUX_REMOVE_SENDER_MOUNTS +
     `systemctl --user reset-failed ${LINUX_SENDER_UNIT} 2>/dev/null; systemctl --user start ${LINUX_SENDER_UNIT}`,
-  // A host without the unit has no sender to stop. The stop leaves the
-  // sender's mount, which goes with it.
   stopSender: LINUX_USER_SESSION + `systemctl --user stop ${LINUX_SENDER_UNIT} 2>/dev/null; ` +
     LINUX_REMOVE_SENDER_MOUNTS + 'true',
 
@@ -457,18 +261,9 @@ const linux = {
   countInTerminal: PERL_COUNT,
   answerInTerminal: PERL_ANSWER,
 
-  // PipeWire gives an output that it sees for the first time a volume of
-  // 40 %, which is 6 % of the level, and keeps an output's volume from then
-  // on, also when the output leaves and comes back. A host without the
-  // Mini's output has nothing to set; the target page then reports that.
   fullVolume: LINUX_USER_SESSION +
     `id=$(pw-dump | python3 -c ${quote(LINUX_MINI_SINK)}); [ -z "$id" ] || wpctl set-volume "$id" 1.0`,
 
-  // GNOME: the screen saver is asked to show the desktop again, and
-  // gnome-session-inhibit keeps the session from going idle, which is what
-  // blanks and locks the screen, for as long as the browser runs. The
-  // browser has a profile of its own, new for each start, so it is not a
-  // window of the user's browser and restores nothing.
   openPage: url => LINUX_USER_SESSION + SENDER_DIRECTORY + LINUX_CLOSE_PAGE +
     'b=$(command -v google-chrome || command -v chromium || command -v chromium-browser) || ' +
     '{ echo "the host has no Google Chrome or Chromium to show the target page" >&2; exit 1; }; ' +
@@ -481,22 +276,6 @@ const linux = {
   closePage: LINUX_USER_SESSION + LINUX_CLOSE_PAGE + 'true',
 };
 
-// --- macOS ---
-//
-// The host has python3 and swift (the Xcode command line tools) and curl.
-// The SSH login's user is signed in at the screen and is in the group
-// `operator`, which can read the raw disk devices. SSH sessions have the
-// Input Monitoring permission, for the keys, and the Accessibility
-// permission, for the dialog of an unreadable disk.
-
-// The Mini's keyboard and mice through the HID manager, which also takes a
-// device that returns after the Mini re-enumerated. 7 is the usage page of
-// keyboards, where the keys of HID_KEYS have their usages; 1 is the generic
-// desktop page and 0x30 its x axis, which the Mini's absolute mouse reports
-// as the place and its relative mouse as a distance. A line that cannot be
-// written, after the SSH session closed, ends the script (SIGPIPE). The HID
-// manager gives each value the time at which the Mac got it, on the clock of
-// the Mac's uptime; stamp() is such a time in ms.
 const MACOS_KEY_WATCHER = `
 import Foundation
 import IOKit.hid
@@ -525,34 +304,6 @@ Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in print(".") }
 RunLoop.main.run()
 `;
 
-// The Mini's media in the I/O Registry: under each block storage driver, the
-// medium whose name starts with the Mini's vendor name. A CD is read through
-// its data track, which is the first medium below the disc.
-//
-// The registry keeps a medium that the Mini has unmounted: a disc until
-// something reads it, a disk until the Mini enumerates again. Only a read
-// tells whether the medium is there. The read of a disc that is gone fails
-// at once. For a disk that is gone, the Mini answers the read with "not
-// ready, medium not present", and macOS tries it 21 times in 171 seconds
-// before the read fails. The reading process waits in the kernel for that
-// time and cannot be killed.
-//
-// So the watch takes a medium as there when the driver's count of bytes
-// read has grown since the round before, which is the reader's work, or
-// when a read of one block returns. It reads only when the count has not
-// grown. Each read is a dd process of its own, of which at most one runs
-// per medium, and the watch does not wait for it. The read of a medium
-// takes about 10 ms, and up to 3 seconds beside an OS Services session; a
-// medium that has been there stays one until its read has not returned for
-// READ_SECONDS. The count that the watch prints is the driver's less the
-// watch's own blocks, so it grows only with the reader's work.
-//
-// argv[1]: "watch" prints twice per second, for each medium, the type, the
-// device and that count, or "none". "read" is the reader: it reads each
-// medium from its start to its end, again and again, for an hour, with one
-// dd process per medium, so it does not wait at a disk without a medium
-// either. "disks" prints the whole disk of each disk in the registry,
-// without a read.
 const MACOS_MEDIA = PYTHON_BLOCKS + `
 import plistlib, subprocess, sys, threading, time
 READ_SECONDS = 5
@@ -648,32 +399,16 @@ while True:
     time.sleep(max(0, 0.5 - (time.time() - start)))
 `;
 
-// limit <seconds> <command>: runs the command without input or output and
-// returns its status, or 1 when it has not ended after that time. A command
-// that waits in the kernel cannot be killed; it stays behind, and the SSH
-// session does not wait for it.
 const MACOS_LIMIT =
   'limit() { s=$1; shift; "$@" </dev/null >/dev/null 2>&1 & c=$!; i=0; ' +
   'while kill -0 $c 2>/dev/null; do ' +
   'if [ $i -ge $((s * 10)) ]; then kill -KILL $c 2>/dev/null; return 1; fi; sleep 0.1; i=$((i + 1)); done; ' +
   'wait $c; }; ';
 
-// The page's browser is a launchd agent of the user's screen session, like
-// the sender. Unloading the agent ends the browser.
 const MACOS_PAGE_LABEL = 'com.jetkvm.combined-load.page';
 const MACOS_CLOSE_PAGE =
   `pt=gui/$(id -u)/${MACOS_PAGE_LABEL}; launchctl bootout $pt 2>/dev/null || true; i=0; ` +
   'while launchctl print $pt >/dev/null 2>&1 && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; ';
-// The keys of hid and slowKeys go to the app that has the keyboard focus.
-// An app that does not take them plays the alert sound for each key, on the
-// system output, which is the Mini's: the Mini then sends that sound beside
-// the page's tone. The page has no key handlers, so in the page's browser
-// the keys type nothing and make no sound. MACOS_PAGE_PID prints the pid
-// that launchd reports for the page's agent, which is the browser's main
-// process (caffeinate runs the browser in its own process and stays beside
-// it as a child), or nothing without the agent. MACOS_PAGE_TO_FRONT($pg)
-// makes that process the frontmost app once it has a window, which gives
-// it the keyboard focus, and fails when it has none after 15 s.
 const MACOS_PAGE_PID =
   `launchctl print gui/$(id -u)/${MACOS_PAGE_LABEL} 2>/dev/null | ` +
   'sed -n "s/^[[:space:]]*pid = \\([0-9][0-9]*\\).*/\\1/p" | head -1';
@@ -685,18 +420,6 @@ const MACOS_PAGE_TO_FRONT =
   '-e \'set frontmost of item 1 of found to true\' -e \'if frontmost of item 1 of found then return\' -e \'end if\' ' +
   '-e \'delay 0.1\' -e \'end repeat\' -e \'end tell\' -e \'error "not in front"\' -e \'end run\' "${pg:-0}"';
 
-// macOS shows a dialog for each disk without a file system that appears, and
-// keeps it after the disk is gone. This chooses Ignore in one such dialog at a
-// time and reads the windows again after each, because a click changes the
-// list of windows, until none is left or after 30. A host on which it cannot
-// run, or does not answer, keeps the dialogs. Such a dialog takes the
-// keyboard focus, and UserNotificationCenter, which shows it, can keep the
-// focus after the click while it has another window, such as another app's
-// request for a permission; the keys of hid then go there. So after a click,
-// counted also when the click reports an error because the dialog went away,
-// the page's browser, when it runs, is made the frontmost app again. Its
-// window is there, so that takes one try; the limit of 3 s keeps the step
-// within the time that the callers give it.
 const MACOS_CLOSE_DISK_DIALOGS = MACOS_LIMIT +
   'if limit 15 osascript -e \'set clicked to 0\' ' +
   '-e \'tell application "System Events" to tell process "UserNotificationCenter"\' ' +
@@ -709,11 +432,8 @@ const MACOS_CLOSE_DISK_DIALOGS = MACOS_LIMIT +
   '-e \'if clicked is 0 then error "no dialog"\'; then ' +
   `pg=$(${MACOS_PAGE_PID}); [ -z "$pg" ] || limit 3 ${MACOS_PAGE_TO_FRONT}; fi; `;
 
-// The sender is a launchd agent of the user's screen session: the label, and
-// the file that the sender's own --install-service writes.
 export const MACOS_SENDER =
   't=gui/$(id -u)/com.jetkvm.os-services; p="$HOME/Library/LaunchAgents/com.jetkvm.os-services.plist"; ';
-// Unloads the agent and waits until launchd has removed it.
 const MACOS_STOP_SENDER = MACOS_SENDER +
   'launchctl bootout $t 2>/dev/null || true; i=0; ' +
   'while launchctl print $t >/dev/null 2>&1 && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done';
@@ -729,7 +449,6 @@ const macos = {
     '{ echo "$(id -un) is not in the group operator, which can read the raw disk devices ' +
     '(sudo dseditgroup -o edit -a $(id -un) -t user operator)" >&2; exit 1; }',
 
-  // A raw device is read past the cache.
   startReader: `python3 -c ${quote(LAUNCH_IN_NEW_SESSION)} ${quote(
     `exec python3 -c ${quote(MACOS_MEDIA)} read`)} > ${READER_FILE}`,
   stopReader:
@@ -739,26 +458,14 @@ const macos = {
     'env kill -TERM -- -"$g" 2>/dev/null; ' +
     'for i in $(seq 1 50); do pgrep -g "$g" >/dev/null || exit 0; sleep 0.2; done; ' +
     'env kill -KILL -- -"$g" 2>/dev/null; true',
-  // macOS keeps a disk that the Mini unmounts, and waits at each read of it
-  // (MACOS_MEDIA). So the host ejects the disk first, which also unmounts the
-  // image on the Mini and leaves the Mini's other USB devices as they are.
-  // An eject takes about 0.3 s. A disk that the Mini has already unmounted
-  // does not answer it; the command prints each such disk.
   releaseMedia: MACOS_LIMIT +
     `for d in $(python3 -c ${quote(MACOS_MEDIA)} disks); do limit 5 diskutil eject "$d" || echo "$d"; done`,
   closeDiskDialogs: MACOS_CLOSE_DISK_DIALOGS + 'true',
 
   senderPackage: 'macos-aarch64',
   senderSuffix: '.app.tar.gz',
-  // The package is the app as a tar archive. It is downloaded and unpacked
-  // unless the archive with this SHA-256 and its app are already there. The
-  // sender's own --install-service writes the agent for this app and starts
-  // it, so the last step stops it again. The system permissions of the
-  // sender belong to its signature, so they hold for this copy too.
   installSender: ({ url, sha256, file, fingerprint }) =>
     'set -e; ' +
-    // The agent runs in the session that has the screen. After a restart of
-    // the Mac or of its window server, the screen is at the login window.
     '[ "$(stat -f %Su /dev/console)" = "$(id -un)" ] || ' +
     '{ echo "$(id -un) is not signed in at the screen of this Mac, where the sender runs" >&2; exit 1; }; ' +
     SENDER_DIRECTORY +
@@ -771,27 +478,14 @@ const macos = {
     `"$exe" --approve-kvm ${quote(fingerprint)}; ` +
     '"$exe" --install-service; ' +
     MACOS_STOP_SENDER,
-  // Loads the agent, or starts it again when it is loaded and has exited.
   startSender: MACOS_SENDER +
     'if launchctl print $t >/dev/null 2>&1; then launchctl kickstart $t; else launchctl bootstrap gui/$(id -u) "$p"; fi',
   stopSender: MACOS_STOP_SENDER,
 
   checksumsAndRemove: paths => `shasum -a 256 ${paths.map(quote).join(' ')}; rm -f ${paths.map(quote).join(' ')}`,
-  // The seq of macOS writes each line to a terminal by itself, where GNU seq
-  // writes blocks of 8192 bytes. The sender passes each read of the terminal
-  // on to the Mini as one transfer, so line by line the Mini gets several
-  // thousand small transfers per second. Perl, which macOS has, writes the
-  // same numbers in blocks of 8192 bytes, as on Linux. It is one process:
-  // after a terminal that ran seq through dd or cat is closed, the next
-  // shell on that Mac takes 10 s to start.
   countInTerminal: PERL_COUNT,
   answerInTerminal: PERL_ANSWER,
 
-  // The agent is caffeinate with the browser as its program: caffeinate
-  // turns the display on (-u) and keeps the display and the Mac awake
-  // (-d, -i) for as long as the browser runs. The browser has a profile of
-  // its own, new for each start, so it is not a window of the user's
-  // browser and restores nothing.
   openPage: url => SENDER_DIRECTORY + MACOS_CLOSE_PAGE +
     'b="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; ' +
     '[ -x "$b" ] || { echo "the host has no Google Chrome to show the target page" >&2; exit 1; }; ' +
@@ -810,33 +504,8 @@ const macos = {
   closePage: MACOS_CLOSE_PAGE + 'true',
 };
 
-// --- Windows ---
-//
-// The host has Git for Windows, whose sh is the shell of the SSH login, and
-// Python as `python`. The SSH login's user is an administrator, which can
-// read the raw devices, and is signed in at the screen.
-
-// Git's sh rewrites an argument that starts with "/" to a Windows path, which
-// breaks the options of the Windows programs. With that off, a program that
-// is not Git's own gets its paths from cygpath. On its way into that sh, a
-// command loses one of each two backslashes in a row, so the commands and
-// scripts here have no two in a row: a device is //./D:, which Windows
-// takes like the form with backslashes.
 export const WINDOWS_SHELL = "export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'; ";
 
-// Windows gives the keys and moves of a keyboard or mouse (raw input) only
-// to a process of the screen session, which an SSH session is not. So the
-// script has two roles. As "relay", in the SSH session, it starts itself as
-// "watch" in the screen session, through a scheduled task that runs only
-// there, and prints the lines that the watch sends to its TCP port. As
-// "watch" it reports the devices with the Mini's USB IDs, with the keys of
-// HID_KEYS by their virtual-key codes, and Windows gives the place of an
-// absolute mouse in 65536 steps where the Mini sends 32768. The watch ends
-// when the relay is gone, which is at most a second after the SSH session
-// closed. Windows gives a move no time, so its time is the time at which
-// the watch took it from its message queue: stamp() is the performance
-// counter in ms, because the calendar clock of Python has steps of up to
-// 16 ms there. Each line goes to the relay at once (TCP_NODELAY).
 const WINDOWS_KEY_WATCHER = String.raw`
 import ctypes, ctypes.wintypes as w, os, socket, struct, subprocess, sys, time
 keys = ${usageByCode('windows')}
@@ -942,13 +611,6 @@ while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
     user32.DispatchMessageW(ctypes.byref(message))
 `;
 
-// The Mini's media: its CD-ROM drive, which is a drive letter, and its disk,
-// which is a physical drive, each when its vendor is the Mini's, it has a
-// medium and the medium has a size. Windows counts the bytes read of a disk
-// but not of a CD-ROM drive, so the reader counts what it reads, in the file
-// in argv[2], and continues the count of the reader before. argv[1] "watch"
-// prints each medium's type and device and that count once per second.
-// "read" is the reader.
 const WINDOWS_MEDIA = PYTHON_BLOCKS + String.raw`
 import ctypes, ctypes.wintypes as w, struct, sys, time
 kernel32 = ctypes.WinDLL("kernel32")
@@ -1020,41 +682,21 @@ with open(sys.argv[2], "w") as counter:
         if total == before:
             time.sleep(1)
 `;
-// Starts the reader apart from the SSH session and prints its process ID.
 const WINDOWS_LAUNCH =
   'import subprocess, sys; ' +
   'print(subprocess.Popen([sys.executable, "-c", sys.argv[1], "read"] + sys.argv[2:], creationflags=0x208, ' +
   'stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid)';
 const WINDOWS_READER_COUNT = '"$(cygpath -m /tmp)/jetkvm-combined-load-reader.bytes"';
-// The reader's counts of blocks and what it is to read, as Windows paths.
 const WINDOWS_BLOCKS = `"$(cygpath -m ${BLOCKS_FILE})" "$(cygpath -m ${EXPECTED_FILE})" "$(cygpath -m ${READ_BLOCKS_FILE})"`;
 
-// The sender is a scheduled task of the user's screen session, which the
-// sender's own --install-service makes: its name ends in the user's ID. The
-// installer puts the sender into the user's programs.
 export const WINDOWS_SENDER =
   'task="IP-KVM OS Services $("$SYSTEMROOT/System32/whoami.exe" /user /fo csv /nh | tr -d \'"\\r\' | cut -d, -f2)"; ' +
   'exe="$LOCALAPPDATA/IP-KVM OS Services/ipkvm-os-services.exe"; ';
-// Asks the sender to stop: its --stop returns when the sender has closed its
-// session with the Mini and has exited, or after 10 seconds. Only then are
-// the task and the process ended, which does nothing to a sender that has
-// stopped. A sender without --stop answers it with an error and keeps
-// running, and no sender may be installed at all; ending the task, and the
-// process when a task that is gone has left it, stops such a sender without
-// the close, and the Mini keeps the session until its liveness limit.
 const WINDOWS_STOP_SENDER = WINDOWS_SHELL + WINDOWS_SENDER +
   '"$exe" --stop >/dev/null 2>&1 || true; ' +
   'schtasks /end /tn "$task" >/dev/null 2>&1 || true; ' +
   'taskkill /f /im ipkvm-os-services.exe >/dev/null 2>&1 || true';
 
-// The page's browser needs the screen session, like the watch of the keys.
-// So this script has two roles too. As "start", in the SSH session, it makes
-// a scheduled task that runs itself as "show" in the screen session. As
-// "show" it turns the screen on with a mouse move of no distance, keeps the
-// screen and the PC awake for as long as it runs (0x80000003:
-// ES_CONTINUOUS, ES_SYSTEM_REQUIRED and ES_DISPLAY_REQUIRED), starts the
-// browser with a profile of its own, new for each start, and notes the
-// browser's process ID for closePage. Edge is on every Windows.
 const WINDOWS_PAGE_TASK = 'jetkvm-combined-load-page';
 const windowsPage = url => `
 import ctypes, os, shutil, subprocess, sys
@@ -1086,8 +728,6 @@ with open(os.path.join(directory, "page.pid"), "w") as note:
     note.write(str(browser.pid))
 browser.wait()
 `;
-// Ends the task and the browser that it started. Only a browser with the
-// noted process ID is stopped.
 const WINDOWS_CLOSE_PAGE = WINDOWS_SHELL + SENDER_DIRECTORY +
   `schtasks /end /tn ${WINDOWS_PAGE_TASK} >/dev/null 2>&1; schtasks /delete /f /tn ${WINDOWS_PAGE_TASK} >/dev/null 2>&1; ` +
   'f="$dir/page.pid"; if [ -f "$f" ]; then g=$(tr -d "[:space:]" < "$f"); rm -f "$f"; ' +
@@ -1095,14 +735,6 @@ const WINDOWS_CLOSE_PAGE = WINDOWS_SHELL + SENDER_DIRECTORY +
   'if tasklist /fi "PID eq $g" /fo csv /nh | grep -qiE \'^"(msedge|chrome)\'; then taskkill /f /t /pid "$g" >/dev/null 2>&1; fi;; ' +
   'esac; fi; ';
 
-// Windows changes a display's mode only for a process of the screen session,
-// so the script has the two roles of the key watch: "relay" in the SSH
-// session starts "work" in the screen session and prints what it sends.
-// The display is the primary one. ChangeDisplaySettingsExW with the flags 0
-// (without CDS_UPDATEREGISTRY) changes the mode until the user signs out
-// and does not store it. Without a rate only the width and the height are
-// set (DM_PELSWIDTH and DM_PELSHEIGHT), so Windows keeps the rate when the
-// new size has it; with a rate, that rate as well (DM_DISPLAYFREQUENCY).
 const WINDOWS_DISPLAY_MODE = String.raw`
 import ctypes, ctypes.wintypes as w, os, socket, subprocess, sys
 if sys.argv[1] == "relay":
@@ -1174,7 +806,6 @@ const windows = {
 
   startReader: WINDOWS_SHELL +
     `python -c ${quote(WINDOWS_LAUNCH)} ${quote(WINDOWS_MEDIA)} ${WINDOWS_READER_COUNT} ${WINDOWS_BLOCKS} > ${READER_FILE}`,
-  // The reader is one process. Only a Python process with that ID is stopped.
   stopReader: WINDOWS_SHELL +
     `f=${READER_FILE}; [ -f "$f" ] || exit 0; g=$(tr -d '\\r' < "$f"); rm -f "$f"; ` +
     'case "$g" in ""|*[!0-9]*) exit 0;; esac; ' +
@@ -1183,10 +814,6 @@ const windows = {
 
   senderPackage: 'windows-x86_64',
   senderSuffix: '.exe',
-  // The package is an installer. It is downloaded unless the file with this
-  // SHA-256 is already there, and run without questions over what is
-  // installed. The sender's own --install-service makes the task and starts
-  // it, so the last step stops it again.
   installSender: ({ url, sha256, file, fingerprint }) =>
     'set -e; ' + SENDER_DIRECTORY +
     `f="$dir/${file}"; ` +
@@ -1200,16 +827,8 @@ const windows = {
   startSender: WINDOWS_SHELL + WINDOWS_SENDER + 'schtasks /run /tn "$task" >/dev/null',
   stopSender: WINDOWS_STOP_SENDER,
 
-  // A path has backslashes, with which sha256sum begins the file's line
-  // with one.
   checksumsAndRemove: paths => `sha256sum ${paths.map(quote).join(' ')}; rm -f ${paths.map(quote).join(' ')}`,
-  // The sender's terminal is PowerShell. Windows passes each write to the
-  // console on as one message of the session, and takes about 5000 writes
-  // per second, so the numbers go out 1000 per write, about 8 KiB, which is
-  // also what seq writes at a time on Linux.
   countInTerminal: 'for($i=1;$i -lt 2000000000;$i+=1000){[Console]::Out.Write("t"+[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+"`r`n"+($i..($i+999) -join "`r`n")+"`r`n")}\r',
-  // The answer of the light terminal: PowerShell reads each line from the
-  // console and writes it back with its first "e" made an "r".
   answerInTerminal: '[Console]::Out.Write("ready`r`n");for(;;){$l=[Console]::In.ReadLine();if($null -eq $l){break};[Console]::Out.Write(($l -replace \'^e\',\'r\')+"`r`n")}\r',
 
   openPage: url => WINDOWS_CLOSE_PAGE +
@@ -1219,14 +838,6 @@ const windows = {
 };
 
 const HOSTS = { linux, macos, windows };
-/** The names of the hosts, as a recording's first row and a known failure's "host" have them. */
-/**
- * The SHA-256 of the file at `path` in what a host's checksumsAndRemove
- * printed, or '' when the host had no such file. A line has a file's
- * checksum and ends with its path; a path with backslashes makes the line
- * begin with one. The file is found by its name, which the paths of one
- * command do not share.
- */
 export function checksumIn(printed, path) {
   const name = path.split(/[\\/]/).pop();
   const line = printed.split('\n').find(one => one.trimEnd().endsWith(name)) ?? '';
@@ -1235,10 +846,8 @@ export function checksumIn(printed, path) {
 
 export const HOST_NAMES = Object.keys(HOSTS);
 
-/** The host for the output of `uname -s` there. */
 export function hostFor(uname) {
   const name = uname.trim();
-  // Git for Windows is MINGW64_NT-<version>; its base, MSYS2, is MSYS_NT-<version>.
   const system = name === 'Linux' ? 'linux' : name === 'Darwin' ? 'macos'
     : /^(MINGW|MSYS)\w*_NT/.test(name) ? 'windows' : null;
   if (!system) throw new Error(`the tool cannot drive a host whose uname -s is "${name}"`);

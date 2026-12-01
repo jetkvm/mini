@@ -48,10 +48,11 @@ Node tests in `tools/integration/tests/` that call the Mini's JSON-RPC and check
 ## Combined load
 
 ```sh
-tools/combined_load/run.sh <name>
+tools/combined_load/run.sh <name>                # short (default)
+tools/combined_load/run.sh <name> --list=full    # full pairwise list
 ```
 
-Takes the Mini through the lists in `tools/combined_load/lists.jsonc` (video, audio, virtual media, uploads, OS Services, cloud, an update, ...) and checks every second against each board's `criteria.jsonc`. See [tools/combined_load/README.md](../tools/combined_load/README.md).
+Takes the Mini through the state lists in `tools/combined_load/lists.jsonc` (video, audio, virtual media, uploads, OS Services, cloud, an update, ...) and checks every second against each board's `criteria.jsonc`. See [tools/combined_load/README.md](../tools/combined_load/README.md).
 
 ## Recovering a Mini
 

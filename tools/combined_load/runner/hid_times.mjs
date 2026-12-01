@@ -1,48 +1,8 @@
 #!/usr/bin/env node
-// What became of the keys and the moves of the mouse that `hid` sent: the
-// time of each key to the Mini's answer, the keys and the moves that the
-// host did not get, and the longest time between two moves on the host.
-// The samples of `hid` have the single events of their second, and the
-// judge counts the lost keys and moves and takes the longest time between
-// two moves from them (hostInputAt), so a recording can be judged again
-// with other times. A sample has:
-//
-//   sends    [usage, sentAt]: a key that the tool sent in that second, at
-//            the time at which it asked the page for the click, on this
-//            machine's clock
-//   keys     [usage, sentAt, latencyMs]: a key that the tool judged, the
-//            time at which the page sent it, and the time from that send
-//            to the Mini's message that lists the key as down, both on the
-//            page's clock; null when no such message came within
-//            KEY_ANSWER_MS
-//   moves    [x, sentAt, movement]: the place of a move of the mouse, the
-//            time at which the page sent it, and the number of the hand's
-//            movement that it is part of
-//   reports  [what, hostMs, readAt]: a line of the host's key watch,
-//            "p<usage>" for a key, "m<x>" for a move to x and "." for its
-//            beat; for a move the time at which the host got it, on the
-//            host's clock, else null; and this machine's clock when the
-//            tool read the line
-//
-// The page runs in this machine's browser, so its clock is this machine's.
-// The host's clock is not this machine's, and no time of the host is
-// compared with a time of this machine. A key or a move of the host belongs
-// to its send by what it is: a move has its own place, and a key comes
-// again only after the other keys of HID_KEYS, later than KEY_LOST_MS. The
-// times of the host are only compared with each other.
-//
-//   node tools/combined_load/runner/hid_times.mjs <recording.jsonl> [--all]
-//
-// prints, for each time that hid was on, the median and the slowest time of
-// a key to the Mini's answer, the keys without an answer, the lost keys and
-// moves, and the longest time between two moves on the host; and each key
-// whose answer took more than 100 ms, each lost key, and each time of more
-// than 100 ms between two moves on the host. --all prints every key.
 import { fileURLToPath } from 'node:url';
 import { HID_KEYS } from './hosts.mjs';
 import { HOST_LINE_GRACE_MS, KEY_ANSWER_MS, KEY_LOST_MS, MOVE_LOST_MS, readRows } from './judge.mjs';
 
-/** One line of a host's key watch and the time it was read, as a report, or null for another line. */
 export function parseReport(line, readAt) {
   const [what, time] = line.trim().split(' ');
   if (what !== '.' && !/^[pm]\d+$/.test(what)) return null;
@@ -50,32 +10,6 @@ export function parseReport(line, readAt) {
   return [what, hostMs, readAt];
 }
 
-/**
- * In the page, before it loads (page.addInitScript): keeps each message of
- * the Mini that says which keys are down, with the page's clock at its
- * arrival, in window.__combinedLoadKeyStates as [at, keys]. The page sends
- * nothing for it. The message comes on the "hidrpc" data channel as bytes:
- * 0x33, the modifier, then the keys; the data is a Blob or an ArrayBuffer.
- * While the HID RPC handshake is not complete the Mini sends it on the "rpc"
- * channel as the JSON-RPC notification keysDownState with { modifier, keys }.
- * The Mini sends it after the USB has taken the key report
- * (components/jetkvm_hid_input/jetkvm_hid_input.c note_keyboard_changed,
- * components/webrtc_transport/webrtc_transport.c publish_keyboard_change).
- * The page's channels are known only to the page, so the script takes each
- * channel as the page makes it. While no switch takes the messages, the
- * newest 1000 are kept.
- *
- * window.__combinedLoadKeys.press(usage) presses a key through the page's
- * own handler of a key and returns the page's clock at the press. The key
- * stays down until a message lists it, and goes up at once in the handler
- * of that message, or after holdMs without one. A key that goes up before
- * the Mini has read the keyboard's state is in no message: the Mini reads
- * the state after the USB has taken the reports, and then has the keys
- * after the release. While the key is down the page's handler sends its
- * keepalives, which keep the Mini from releasing the key itself after
- * 100 ms (JETKVM_HID_INPUT_KEYPRESS_RELEASE_MS). releaseAll() releases the
- * keys that are down.
- */
 export function watchKeyStates(holdMs = 500) {
   const states = [];
   window.__combinedLoadKeyStates = states;
@@ -109,7 +43,6 @@ export function watchKeyStates(holdMs = 500) {
         const message = JSON.parse(event.data);
         if (message.method === 'keysDownState') keep(at, Array.from(message.params?.keys ?? []));
       } catch {
-        // Not JSON-RPC.
       }
       return;
     }
@@ -124,18 +57,6 @@ export function watchKeyStates(holdMs = 500) {
   };
 }
 
-/**
- * In the page: the hand of `hid`, which moves the mouse for movesMs and
- * rests for restsMs, again and again, until stop(). While it moves it sends
- * one move per periodMs, to places.count places in turn, places.step apart
- * from places.first on, at the height y. Its timer fires four times per
- * period, and the first tick of a period sends that period's move, so a
- * move is at most a quarter of a period late. A tick that comes after its
- * period sends one move and not the ones it missed, as a browser gives a
- * page one move per frame of its screen. take() returns the place, the
- * time and the number of the movement of each move sent since the call
- * before.
- */
 export function moveHand([periodMs, movesMs, restsMs, places, y]) {
   window.__combinedLoadMouse?.stop();
   const sent = [];
@@ -144,7 +65,6 @@ export function moveHand([periodMs, movesMs, restsMs, places, y]) {
   let count = 0;
   const timer = setInterval(() => {
     const elapsed = performance.now() - start;
-    // The periods are counted from the start of each movement.
     const movement = Math.floor(elapsed / (movesMs + restsMs));
     const inMovement = elapsed % (movesMs + restsMs);
     const now = `${movement}:${Math.floor(inMovement / periodMs)}`;
@@ -157,22 +77,6 @@ export function moveHand([periodMs, movesMs, restsMs, places, y]) {
   window.__combinedLoadMouse = { stop: () => clearInterval(timer), take: () => sent.splice(0) };
 }
 
-/**
- * The time of each key from the page's send to the Mini's message that
- * lists it as down, both on the page's clock.
- *
- *   send(usage, at)  the page sent the key at `at`
- *   states(list)     the Mini's messages of the keys that are down, as
- *                    [at, keys], in any order
- *   judge(now)       returns the keys judged by now, each once: answered,
- *                    or sent answerMs before now without an answer, as
- *                    [usage, sentAt, latencyMs], null without an answer
- *
- * A message answers each key that it lists and that was sent before it. A
- * key comes again only after the other keys, so a message is not taken for
- * the send of the key before. A message that comes after the key was judged
- * without an answer answers nothing.
- */
 export function keyAnswers({ answerMs = KEY_ANSWER_MS } = {}) {
   let sends = [];   // not yet judged, oldest first
   return {
@@ -193,21 +97,6 @@ export function keyAnswers({ answerMs = KEY_ANSWER_MS } = {}) {
   };
 }
 
-/**
- * Finds the keys that the host did not get. The host's key watch says only
- * which key the host got, without a time. A key is lost when the tool has
- * not read the host's report of it within lostMs of its send, both times on
- * this machine's clock. A key comes again only after the other keys of
- * HID_KEYS, later than lostMs, so a report read in that time is of that
- * send.
- *
- *   send(usage, at)       the tool sent the key at `at`
- *   report(usage, readAt) the tool read the host's report of the key at
- *                         readAt
- *   judge(now)            returns the keys sent lostMs or more before now
- *                         that have no report, each once, as
- *                         { usage, sentAt }
- */
 export function hostKeys({ lostMs = KEY_LOST_MS } = {}) {
   let sends = [];   // not yet judged and not reported, oldest first
   return {
@@ -223,34 +112,6 @@ export function hostKeys({ lostMs = KEY_LOST_MS } = {}) {
   };
 }
 
-/**
- * Counts the moves of the mouse that the host did not get, and takes the
- * longest time between two moves that the host got. A move has its own
- * place, so the report of a place is the report of the move that was sent
- * there, each move on its own.
- *
- *   send(x, at, movement)      the page sent a move to x at `at`, in that
- *                              movement of the hand
- *   report(x, hostMs, readAt)  a line of the watch: the host got a move to
- *                              x at hostMs on its own clock, and the tool
- *                              read the line at readAt on this one
- *   judge(now)                 judges the moves that are lostMs and the
- *                              grace old, by when the line of a move that
- *                              the host got has come: a move without a
- *                              report is lost. Returns the lost moves so
- *                              far, { mouseLost }; of the moves that this
- *                              call judged, the longest time between two
- *                              moves of one movement that the host got one
- *                              after the other, on the host's clock,
- *                              { mouseGapMs }, null without such a pair;
- *                              and the time at which the page sent the
- *                              second move of that pair, { gapAt }
- *
- * A pair can have lost moves between its two: the time between them is the
- * time in which the pointer did not move on the host. The time from the
- * last move of a movement to the first of the next has the hand's rest in
- * it, and is not taken.
- */
 export function hostMoves({ lostMs = MOVE_LOST_MS, graceMs = HOST_LINE_GRACE_MS } = {}) {
   const sends = [];            // not yet judged, oldest first
   const reports = new Map();   // place -> the newest report of it that no send has taken
@@ -264,7 +125,6 @@ export function hostMoves({ lostMs = MOVE_LOST_MS, graceMs = HOST_LINE_GRACE_MS 
       while (sends.length && sends[0].at <= now - lostMs - graceMs) {
         const send = sends.shift();
         const report = reports.get(send.x);
-        // The report of a send is one that the tool read after the send.
         if (!report || report.readAt < send.at) {
           mouseLost++;
           continue;
@@ -276,7 +136,6 @@ export function hostMoves({ lostMs = MOVE_LOST_MS, graceMs = HOST_LINE_GRACE_MS 
         }
         last = { movement: send.movement, hostMs: report.hostMs };
       }
-      // A report that no send has taken by now belongs to none.
       for (const [x, report] of reports) {
         if (report.readAt < now - 2 * (lostMs + graceMs)) reports.delete(x);
       }
@@ -285,41 +144,7 @@ export function hostMoves({ lostMs = MOVE_LOST_MS, graceMs = HOST_LINE_GRACE_MS 
   };
 }
 
-/**
- * What the host got of the keys and the moves of hid, from the events of the
- * samples (see the top of this file). samples: the samples of a recording.
- * lostMs and graceMs: the times after which the judge takes a move as lost
- * (hostMoves). Returns one entry for each time that hid was on, a list of
- * its samples in a row that have the switch's sample, and for each of them
- * { sample, first, lostKeys, mouseLost, mouseGapMs, gapAt }:
- *   first       the sample is the first of that time: no sample before it
- *               says what was there before its second
- *   lostKeys    the keys whose report the tool did not read within
- *               KEY_LOST_MS of their send, { usage, sentAt }; such a key is
- *               counted in the first sample at least KEY_LOST_MS after its
- *               send. The last sample of that time counts the keys whose
- *               KEY_LOST_MS have passed by its newest event or by the
- *               sample after that time, whichever is later; a key whose
- *               time has not passed then is not judged, as a recording that
- *               ends while hid is on, or the lines that come after hid is
- *               off, cannot say whether the host got it
- *   mouseLost   the moves that the judge of this sample took as lost
- *   mouseGapMs  of the moves that it judged, the longest time between two
- *               moves of one movement on the host's clock, null without
- *               such a pair; gapAt the time at which the page sent the
- *               second move of that pair
- * The events of all the samples of a time are taken in the order of their
- * times on this machine's clock, a send before a report at the same time,
- * and at each sample those up to its time, as the tool would have had them
- * then; at its last sample, all of them. A move is taken from the page up to
- * one key period after its send, and so can be in the sample after its time.
- * A sample of that time without
- * the switch's sample has no entry: what was judged at its time is in the
- * next entry, as a count that grows is.
- */
 export function hostInput(samples, { lostMs = MOVE_LOST_MS, graceMs = HOST_LINE_GRACE_MS, keyLostMs = KEY_LOST_MS } = {}) {
-  // Each time that hid was on, with the time of the sample after it, null
-  // when the samples end with hid on.
   const runs = [];
   let run = null;
   for (const sample of samples) {
@@ -352,8 +177,6 @@ export function hostInput(samples, { lostMs = MOVE_LOST_MS, graceMs = HOST_LINE_
     for (const sample of run) {
       const end = sample === run.at(-1) ? Infinity : sample.t;
       while (next < events.length && events[next][0] <= end) events[next++][2]();
-      // The last sample judges the keys up to the newest time that the
-      // recording knows of this time of hid.
       lostKeys.push(...host.judge(end === Infinity ? Math.max(sample.t, events.at(-1)?.[0] ?? sample.t, offAt ?? sample.t) : end));
       const { mouseLost, mouseGapMs, gapAt } = mouse.judge(sample.t);
       if (mouseGapMs !== null && (gap === null || mouseGapMs > gap.ms)) gap = { ms: mouseGapMs, at: gapAt };
@@ -368,13 +191,6 @@ export function hostInput(samples, { lostMs = MOVE_LOST_MS, graceMs = HOST_LINE_
   }).filter(entries => entries.length);
 }
 
-/**
- * The judge's measures of what the host got, for each sample of hid:
- * Map(sample -> { keysLost, mouseMovesLost, mouseGapMs }), from hostInput()
- * with its times. The first sample of a time that hid was on counts no lost
- * key or move, as a count that grows has nothing to grow from there; a
- * sample without a pair of moves has no mouseGapMs.
- */
 export function hostInputAt(samples, times = {}) {
   return new Map(hostInput(samples, times).flat().map(({ sample, first, lostKeys, mouseLost, mouseGapMs }) => [sample, {
     keysLost: first ? undefined : lostKeys.length,
@@ -383,20 +199,6 @@ export function hostInputAt(samples, times = {}) {
   }]));
 }
 
-/**
- * rows: the rows of a recording. Returns one entry for each time that hid
- * was on, { from, to }, the times of its first and its last sample, with:
- *   keys       the judged keys, { usage, sentAt, latencyMs }
- *   lostKeys   the keys whose report the tool did not read within
- *              KEY_LOST_MS of their send, { usage, sentAt }
- *   moves      the count of the moves that the page sent
- *   lostMoves  for each sample in which moves were lost, { t, count }
- *   gaps       for each sample with a pair of moves, the longest time
- *              between two moves on the host, { gapMs, at }, at being the
- *              send of the second move
- * as the judge takes them (hostInput). The moves sent in the last seconds of
- * such a time are not judged.
- */
 export function hidTimes(rows) {
   return hostInput(rows.filter(row => row.state && !row.change)).map(run => ({
     from: run[0].sample.t,

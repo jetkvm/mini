@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Builds this checkout for a bench, installs the image on the bench's Mini,
-# and runs the lists.
+# and runs the combined-load list (`short` by default; `--list=full` for all).
 #
 #   tools/combined_load/run.sh <bench> [runner/run.mjs options]
 #
-# <bench> is a file in tools/benches/ (name without .env) or a path to
-# one. runner/build.mjs builds the image; run.mjs installs it if the Mini runs
-# another build. --plain-cloud builds and runs without TLS to the mock cloud.
-# The image and the recordings go to .e2e-out/combined-load/<bench>/.
+# <bench> is a file in tools/benches/ (name without .env) or a path to one.
+# --plain-cloud builds and runs without TLS to the mock cloud.
+# Output goes to .e2e-out/combined-load/<bench>/.
 set -euo pipefail
 if [ $# -lt 1 ]; then
     sed -n 2,10p "$0" >&2

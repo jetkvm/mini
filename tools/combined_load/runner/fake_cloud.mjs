@@ -1,11 +1,3 @@
-// A stand-in for JetKVM Cloud: the sign-in and name pages an adoption passes,
-// the login's key set, the token exchange, the Mini's WebSocket and device
-// removal. session() relays the signaling of one browser session to the Mini
-// and back, as cloud-api's webrtc-signaling.ts does.
-//
-// The Mini must run a bench build that takes its keys from this server
-// (JETKVM_MOCK_CLOUD_JWKS_URL) and trusts the e2e test CA. The server's TLS
-// certificate is signed with that CA at start, which needs openssl 3.
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import fs from 'node:fs';
@@ -19,28 +11,10 @@ import { fileURLToPath } from 'node:url';
 const CLIENT_ID = 'combined-load.apps.googleusercontent.com';
 const WEBSOCKET_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const base64url = value => Buffer.from(value).toString('base64url');
-// The name page of a device: where the Mini's /adopt page sends the browser
-// after the registration, under the cloud's app address, with the version
-// of the cloud's UI before it when the Mini's answer names one.
 const NAME_PAGE = /^(\/v\/[^/]+)?\/devices\/[^/]+\/setup$/;
 
-// The e2e test CA, mock-cloud-ca.pem and mock-cloud-ca.key: the only
-// authority besides the public ones that a bench build trusts.
 const TEST_CA = fileURLToPath(new URL('../../../frontend/jetkvm-ui/e2e/mini/mock-cloud-ca', import.meta.url));
 
-/**
- * A new key and a certificate chain for a server at `host`, valid for 2 days:
- * { key, cert } as PEM, the server's certificate first. `host` is a name or
- * an address as a URL has it, so an IPv6 address can be in brackets.
- *
- * A Mini that checks the chain does the same work as for api.jetkvm.com: one
- * ECDSA P-256 and one ECDSA P-384 signature on the certificates, and a P-256
- * signature of the server's key on the handshake. api.jetkvm.com has a P-256
- * key in a certificate signed by a P-256 intermediate, which a P-384 root
- * signed. The test CA's key is P-256, so here the P-384 key is the
- * intermediate's: the test CA signs the intermediate, and the intermediate
- * signs the server's P-256 key.
- */
 export function serverCertificate(urlHost) {
   const host = urlHost.replace(/^\[(.*)\]$/, '$1');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'combined-load-'));
@@ -66,17 +40,6 @@ export function serverCertificate(urlHost) {
   }
 }
 
-/**
- * jwksUrl: where the Mini's build fetches the keys, on this machine; the
- * cloud listens on its port. With `tls` the cloud is https and wss only, and
- * a request without TLS is refused. Without it the cloud is http and ws, for
- * a build that fetches the keys over http, and still takes TLS.
- *
- * Returns the cloud: its `url`, `signInPage()` for the browser that adopts
- * the Mini, `adoption()` for the Mini's /cloud/register, `connected()`,
- * `socketAt()`, `handshakes()`, `asked()`, `session()`, `drop()`,
- * `problem()` and `close()`.
- */
 export function startFakeCloud(jwksUrl, { tls = true } = {}) {
   const { hostname, port } = new URL(jwksUrl);
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -98,20 +61,17 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
   let appVersion = null;    // the version that the Mini's newest WebSocket named
   let toBrowser = null;     // takes the Mini's answer and candidates of the session that session() relays
 
-  // A login that this cloud signed, for the account that adopts the Mini.
   const login = () => {
     const now = Math.floor(Date.now() / 1000);
     const head = `${base64url(JSON.stringify({ alg: 'RS256', kid, typ: 'JWT' }))}.` +
       base64url(JSON.stringify({ iss: 'https://accounts.google.com', aud: CLIENT_ID, sub: 'combined-load', iat: now, exp: now + 3600 }));
     return `${head}.${base64url(sign('sha256', Buffer.from(head), privateKey))}`;
   };
-  // A token to exchange and a login.
   const adoption = () => {
     tempToken = randomBytes(16).toString('hex');
     problem = null;
     return { token: tempToken, oidcGoogle: login(), clientId: CLIENT_ID };
   };
-  // One text message to the Mini, as a server sends it: one frame, no mask.
   const sendText = text => {
     const payload = Buffer.from(text);
     let header;
@@ -129,8 +89,6 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
     socket.write(Buffer.concat([header, payload]));
   };
 
-  // The TLS handshake of each connection, until its first request says whose
-  // it is: the Mini's handshakes are counted, the browser's are not.
   const uncounted = new WeakMap();
   const fromTheMini = request => {
     const ms = uncounted.get(request.socket);
@@ -144,7 +102,6 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
     response.writeHead(status, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify(body));
   };
-  // A request without TLS to the https cloud: the Mini's build has an http:// URL for the keys.
   const withoutTls = request => {
     if (!tls || request.socket.encrypted) return false;
     problem = `the Mini asked for ${request.method} ${request.url} without TLS: its build fetches the keys over http`;
@@ -152,15 +109,12 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
   };
   const answer = (request, response) => {
     const { pathname, searchParams } = new URL(request.url, 'http://localhost');
-    // The two pages are for the browser; every other request is the Mini's.
     const page = request.method === 'GET' && (pathname === '/signup' || NAME_PAGE.test(pathname));
     if (!page) fromTheMini(request);
     else uncounted.delete(request.socket);
     if (withoutTls(request)) {
       json(response, 400, { message: 'This cloud takes https only' });
     } else if (page && pathname === '/signup') {
-      // The sign-in page: to the address in returnTo, the Mini's /adopt
-      // page, with what that page reads from its address.
       const returnTo = searchParams.get('returnTo');
       if (!URL.canParse(returnTo ?? '')) return json(response, 400, { message: 'No returnTo' });
       const { token, oidcGoogle, clientId } = adoption();
@@ -193,7 +147,6 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
     }
   };
 
-  // The Mini's WebSocket: accepted with its token, and its pings answered.
   const upgrade = (request, connection) => {
     connection.on('error', () => {});
     const key = request.headers['sec-websocket-key'];
@@ -212,7 +165,6 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
     connection.on('data', chunk => {
       heardAt = Date.now();
       buffer = Buffer.concat([buffer, chunk]);
-      // A frame from a client: 2 bytes, an extended length, a 4-byte mask, the payload.
       for (;;) {
         if (buffer.length < 2) return;
         const short = buffer[1] & 0x7f;
@@ -229,7 +181,6 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
         if (opcode === 0x9 && payload.length < 126) connection.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload]));
         if (opcode === 0x8) return connection.destroy();
         if (opcode > 0x2) continue;
-        // A text message or a part of one: the Mini's signaling.
         fragments.push(payload);
         if (!last) continue;
         const text = Buffer.concat(fragments).toString('utf8');
@@ -238,7 +189,6 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
         try {
           message = JSON.parse(text);
         } catch {
-          // not signaling
         }
         if (message?.type === 'answer' || message?.type === 'new-ice-candidate') toBrowser?.({ type: message.type, data: message.data });
       }
@@ -246,8 +196,6 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
     connection.on('close', () => { if (socket === connection) socket = null; });
   };
 
-  // One port for both: a connection whose first byte starts a TLS handshake
-  // record (0x16) goes to the HTTPS server, any other to the HTTP server.
   const plainServer = http.createServer(answer);
   const tlsServer = https.createServer(serverCertificate(hostname), answer);
   for (const server of [plainServer, tlsServer]) server.on('upgrade', upgrade);
@@ -256,7 +204,6 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
   tlsServer.on('secureConnection', connection => {
     uncounted.set(connection, Date.now() - connections.get(peer(connection))?.at);
   });
-  // The Mini ends a handshake when it does not accept the certificate.
   tlsServer.on('tlsClientError', error => { problem = `a TLS handshake with the Mini failed: ${error.message}`; });
   const listener = net.createServer(connection => {
     const client = peer(connection);
@@ -271,8 +218,6 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
     });
   });
 
-  // A Mini that restarts does not close its socket. The cloud pings it every
-  // second; a socket whose Mini has not answered for 5 s is not connected.
   const pinger = setInterval(() => { if (socket?.writable) socket.write(Buffer.from([0x89, 0x00])); }, 1000);
   const SILENT_MS = 5000;
 
@@ -280,11 +225,6 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
   const url = `${tls ? 'https' : 'http'}://${hostname}:${port}`;
   return {
     url,
-    /**
-     * The address of the sign-in page as the "Adopt" button of the Mini's
-     * settings page makes it, for the Mini with this ID at this address:
-     * the page sends the browser to the Mini's /adopt page.
-     */
     signInPage(deviceId, miniUrl) {
       const returnTo = new URL(miniUrl);
       returnTo.pathname = '/adopt';
@@ -292,40 +232,12 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
       returnTo.hash = '';
       return `${url}/signup?deviceId=${deviceId}&returnTo=${returnTo.toString()}`;
     },
-    /** Whether a path of this cloud is the name page of a device, with or without the version of the cloud's UI before it. */
     isNamePage: pathname => NAME_PAGE.test(pathname),
-    /** What the Mini's POST /cloud/register takes: a token to exchange and a login this cloud signed. */
     adoption,
-    /** Whether the Mini's WebSocket is open and the Mini has answered on it in the last 5 s. */
     connected: () => socket !== null && Date.now() - heardAt < SILENT_MS,
-    /** When the cloud accepted the Mini's newest WebSocket, or null before the first. */
     socketAt: () => socketAt,
-    /**
-     * The TLS handshakes that the Mini completed: how many, and how long the
-     * last one took, from the Mini's TCP connection to the end of the
-     * handshake. That time is the Mini's: this machine's part is short. A
-     * handshake counts when its connection makes its first request, and
-     * the handshakes of the browser that asks for the two pages do not.
-     */
     handshakes: () => ({ handshakes, handshakeMs }),
-    /**
-     * What the Mini has asked of this cloud: how often it fetched the key
-     * set (keyFetches) and exchanged an adoption token (tokenExchanges), how
-     * many of its WebSockets the cloud accepted (sockets), and the version
-     * that the newest of them named in X-App-Version (appVersion), which is
-     * null before the first socket and for a socket without that header.
-     */
     asked: () => ({ keyFetches, tokenExchanges, sockets, appVersion }),
-    /**
-     * Relays the signaling of one browser session. `browser` takes the Mini's
-     * messages for the browser, { type: 'answer' | 'new-ice-candidate', data }.
-     * Returns what the browser sends: offer(sd, iceServers) with the `sd` of
-     * the browser's offer message and the URLs of the STUN servers that the
-     * cloud gives the Mini (the cloud gives it no TURN login), candidate(data)
-     * with the data of a new-ice-candidate message, and close(). The offer
-     * carries a login of the account that adopted the Mini, as the cloud adds
-     * it. A new session takes the place of the one before it.
-     */
     session(browser) {
       toBrowser = browser;
       const toMini = (type, data) => {
@@ -338,9 +250,7 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
         close: () => { if (toBrowser === browser) toBrowser = null; },
       };
     },
-    /** Closes the Mini's WebSocket without a close frame, as a cloud that loses the connection does. */
     drop: () => { socket?.destroy(); },
-    /** Why a request since the last adoption() did not get to the cloud, or null. */
     problem: () => problem,
     close: () => { clearInterval(pinger); for (const { connection } of connections.values()) connection.destroy(); listener.close(); },
   };

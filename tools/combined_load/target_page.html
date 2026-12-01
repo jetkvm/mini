@@ -3,60 +3,9 @@
 <head>
 <meta charset="utf-8">
 <title>JetKVM combined load: target page</title>
-<!--
-  What the target computer shows and plays during a run of
-  tools/combined_load. The tool serves this file and opens it in
-  a browser window on the target computer. The file loads nothing else.
-
-  Picture: a dark page with one moving part, 960 by 540 pixels, at the
-  window's upper left corner:
-    - Eight coloured boxes, 60 by 50 pixels, one below the other. Each one
-      travels to the right at its own speed, 4 to 18 pixels per frame, and
-      starts again at the left. Their colours change with every frame.
-    - The lower left corner of the moving part has the frame number, and
-      the lower right corner the state of the sound.
-  The page draws one frame for each frame of the screen, and every frame
-  differs from the one before. Where the boxes are depends only on the
-  frame's number.
-
-  Noise picture: when the tool asks for it, the window takes the whole
-  screen and shows, behind the moving part, a still picture with the fine
-  detail of a photo: fractal value noise in each colour channel, from fixed
-  seeds, so every run shows the same pixels. Without it the window is dark
-  and has the size and the place that it was opened with.
-
-  Sound, through Web Audio. The page is silent until the tool asks for the
-  sound, and it chooses only the Mini's USB audio output, never the output
-  that the target computer has selected:
-    - A sine tone of 220 Hz at a gain of 0.05 (-26 dBFS), without end.
-    - A sine beep of 1000 Hz at a gain of 0.25 (-12 dBFS), 100 ms long, that
-      starts on each whole second of the page's clock. The first and the
-      last 5 ms of the 100 ms are a linear ramp from and to silence.
-  The page finds the Mini's output by its name among the browser's audio
-  outputs. Its audio context starts without an output device, and gets the
-  Mini's output and nothing else. Without that output, or when the browser
-  does not take it, the page stays silent. When the computer's audio
-  devices change, the sound ends at once and starts again only on the
-  Mini's output: a browser moves the sound of an output that has left to
-  the computer's selected output, and the page ends it some tens of
-  milliseconds after that. The browser needs to be started for this (Chromium:
-  --autoplay-policy=no-user-gesture-required for sound without a click,
-  --use-fake-ui-for-media-stream for the names of the outputs, and
-  --unsafely-treat-insecure-origin-as-secure=<the tool's server> because a
-  browser gives its audio outputs to a secure page only). The corner says
-  "sound off", "sound on" or "no Mini audio".
-
-  Once per second the page sends what it shows to the tool, as JSON, to
-  /target-page/report on the server it came from. The answer says whether
-  the tool wants the sound and the noise picture: {"sound": true, "noise":
-  false}. The page also keeps a request
-  to /target-page/sound open, which the tool answers in the same way as soon
-  as it wants the sound on or off; the page then reports at once.
--->
 <style>
   html, body { margin: 0; background: #202020; overflow: hidden; }
   canvas { display: block; }
-  /* The noise picture lies over the page's background and under the moving part. */
   #noise { position: fixed; left: 0; top: 0; z-index: 0; display: none; }
   #picture { position: relative; z-index: 1; }
 </style>
@@ -65,9 +14,6 @@
 <canvas id="noise"></canvas>
 <canvas id="picture" width="960" height="540"></canvas>
 <script id="content">
-// What the picture and the sound are. Nothing here touches the document, so
-// the tool's unit tests run this block alone.
-
 const WIDTH = 960;
 const HEIGHT = 540;
 const BACKGROUND = '#202020';
@@ -80,9 +26,6 @@ const BEEP_GAIN = 0.25;
 const BEEP_SECONDS = 0.1;
 const BEEP_RAMP_SECONDS = 0.005;
 
-// The boxes of frame number n: box i moves (i + 2) * 2 pixels to the right
-// with each frame and starts again at the left after 900 pixels; its hue
-// turns by 3 degrees with each frame.
 function boxes(n) {
   return Array.from({ length: BOXES }, (unused, i) => ({
     x: (n * (i + 2) * 2) % 900, y: 20 + i * 62, width: 60, height: 50,
@@ -90,9 +33,6 @@ function boxes(n) {
   }));
 }
 
-// The noise picture: fractal value noise, with features from 128 pixels wide
-// down to 2, in each colour channel. noisePixels(width, height) returns the
-// picture's RGBA bytes, the same for the same size in every run.
 const NOISE_OCTAVES = 7;
 const NOISE_PERSISTENCE = 0.8;
 const NOISE_CHANNELS = [[330, 11], [300, 23], [360, 37]];
@@ -133,12 +73,6 @@ function noisePixels(width, height) {
   return pixels;
 }
 
-// The Mini's USB audio output among the browser's devices
-// (MediaDevices.enumerateDevices), or null: an audio output whose name has
-// the Mini's USB manufacturer or product name. The entries "default" and
-// "communications" stand for whatever output the computer has selected, also
-// when that is the Mini's at the moment, so they are never taken. A browser
-// that does not give the names has no device to take.
 const MINI_AUDIO_NAME = /JetKVM|USB Emulation Device/i;
 function miniAudioOutput(devices) {
   return devices.find(device => device.kind === 'audiooutput' && MINI_AUDIO_NAME.test(device.label) &&
@@ -149,8 +83,6 @@ function miniAudioOutput(devices) {
 const canvas = document.getElementById('picture');
 const context = canvas.getContext('2d', { alpha: false });
 
-// The sound. While it plays, `audio` is an audio context whose output is
-// miniAudio; without the sound there is no audio context.
 let audio = null;
 let beep = null;
 let miniAudio = null;
@@ -162,10 +94,6 @@ function stopSound() {
   beep = null;
 }
 
-// Starts the sound on this output and on no other. The audio context starts
-// without an output device and is then given the Mini's; it gets its tone
-// only after that. A browser that does not do either step would play on the
-// computer's selected output, so nothing is played then.
 async function startSound(device) {
   let context = null;
   try {
@@ -193,8 +121,6 @@ async function startSound(device) {
   }
 }
 
-// Makes the sound what the tool wants and the Mini's output allows. One
-// call at a time: a call during another one is taken up when that ends.
 let settling = null;
 function settleSound() {
   settling = (settling ?? Promise.resolve()).then(async () => {
@@ -204,25 +130,14 @@ function settleSound() {
     if (soundWanted && miniAudio && !audio) await startSound(miniAudio);
   }).catch(() => undefined);
 }
-// The Mini's output leaves when the Mini leaves USB, and comes back. When
-// the computer's audio devices change in any way, the sound ends at once,
-// and starts again only when the Mini's output is there.
 navigator.mediaDevices?.addEventListener('devicechange', () => {
   stopSound();
   settleSound();
 });
 
-// The beeps are put on the audio clock a little ahead of time, each at the
-// time at which the page's clock reaches its second. The browser says which
-// sample leaves the output at which time only after the output has played
-// for a moment, and not exactly at first; a beep that is placed before that
-// would leave the output late by the output's latency. So no beep is placed
-// in the first second of sound, nor in the second one unless the browser
-// says that time, and each beep is placed at most 0.6 s ahead.
 let nextBeep = 1;
 function scheduleBeeps(startedAt) {
   if (!audio) return;
-  // The audio clock at a time of performance.now().
   const output = audio.getOutputTimestamp();
   if (audio.currentTime < (output.performanceTime > 0 ? 1 : 2)) return;
   const audioTimeAt = output.performanceTime > 0
@@ -241,15 +156,9 @@ function scheduleBeeps(startedAt) {
 
 settleSound();
 
-// The noise picture, in the screen's own pixels. While the tool wants it,
-// the page's window takes the whole screen, which a window that the browser
-// opened as an app may do by itself, and the picture is drawn for the size
-// that the window then has, and again when that size changes. Without it
-// the window goes back to the size and the place that it had.
 const noise = document.getElementById('noise');
 let noiseShown = false;
 let noiseSize = '';
-// The picture is drawn for the window's size of this moment.
 let noiseDrawn = false;
 let windowBefore = null;
 function drawNoise() {
@@ -273,10 +182,6 @@ function wantNoise(wanted) {
     windowBefore = { x: window.screenX, y: window.screenY, width: window.outerWidth, height: window.outerHeight };
     window.moveTo(screen.availLeft ?? 0, screen.availTop ?? 0);
     window.resizeTo(screen.availWidth, screen.availHeight);
-    // The window gets its new size a moment later, with a resize event,
-    // at which the picture is drawn. A window that keeps its size gets
-    // none: it is drawn after 3 s, and the tool then sees a window that is
-    // smaller than the screen.
     noiseDrawn = false;
     setTimeout(drawNoise, 3000);
   } else if (windowBefore) {
@@ -307,8 +212,6 @@ requestAnimationFrame(draw);
 
 setInterval(() => scheduleBeeps(startedAt), 250);
 
-// What the page shows and plays, to the tool. The answer says whether the
-// tool wants the sound.
 let drawnPerSecond = 0;
 function report() {
   const now = performance.now();
@@ -316,22 +219,14 @@ function report() {
     method: 'POST',
     body: JSON.stringify({
       seconds: (now - startedAt) / 1000,
-      // The computer's clock, in ms, at that time of the page's clock. The
-      // beeps are on the whole seconds of the page's clock, so the two say
-      // when each beep is on the computer's clock.
       clock: Date.now(),
       framesPerSecond: drawnPerSecond,
-      // The window and the moving part in the screen's own pixels.
       width: Math.round(window.innerWidth * window.devicePixelRatio),
       height: Math.round(window.innerHeight * window.devicePixelRatio),
       pictureWidth: Math.round(WIDTH * window.devicePixelRatio),
       pictureHeight: Math.round(HEIGHT * window.devicePixelRatio),
-      // The name of the Mini's audio output, or null without one, and
-      // whether the sound plays on it.
       audioOutput: miniAudio?.label ?? null,
       sound: Boolean(audio),
-      // Whether the noise picture is drawn behind the moving part, and the size of
-      // the screen in its own pixels, which the window has with the picture.
       noise: noiseShown && noiseDrawn,
       screenWidth: Math.round(screen.width * window.devicePixelRatio),
       screenHeight: Math.round(screen.height * window.devicePixelRatio),
@@ -339,9 +234,6 @@ function report() {
   }).then(response => response.json());
 }
 
-// Takes the tool's wish for the sound, and reports at once what the sound
-// then is. Also when the sound is wanted and does not play: the Mini's
-// output can have come since.
 function wantSound(wanted) {
   if (Boolean(wanted) === soundWanted && Boolean(audio) === soundWanted) return;
   soundWanted = Boolean(wanted);
@@ -349,8 +241,6 @@ function wantSound(wanted) {
   settling.then(report).catch(() => undefined);
 }
 
-// A timer, not a frame: it also runs when the browser draws no frames,
-// which the tool must learn.
 let reportedFrames = 0;
 let reportedAt = startedAt;
 setInterval(() => {
@@ -364,10 +254,6 @@ setInterval(() => {
   }).catch(() => undefined);
 }, 1000);
 
-// The tool's wish for the sound also comes without a wait: the page keeps
-// one request open, which the tool answers when its wish is not the one
-// that the request names, and after 10 seconds at the latest. The tool
-// turns the sound off this way before the Mini leaves USB.
 (async () => {
   for (;;) {
     try {

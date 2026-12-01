@@ -1,7 +1,5 @@
-// Known failures of the Ethernet Mini. Format: runner/judge.mjs.
+// Ethernet Mini known failures.
 [
-  // A mount that re-enumerates USB ends the OS Services session: service
-  // video, the clipboard round, the file transfer and the terminal drop out.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/268",
     "while": { "osVideo": true },
@@ -51,8 +49,6 @@
     "tolerateSeconds": 8
   },
 
-  // The same on a macOS host: the file transfer stays under its floor and
-  // clipboard rounds are slow for a few seconds after a mount.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/268",
     "host": "macos",
@@ -76,8 +72,6 @@
     "tolerateSeconds": 6
   },
 
-  // While the host reads a mount from a URL beside a terminal and a file
-  // transfer, the terminal (and on macOS the file transfer) is under its floor.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/269",
     "while": { "osTerminal": true, "osFiles": true },
@@ -98,7 +92,6 @@
     "recoverySeconds": 3
   },
 
-  // The same on a macOS host: keys are late and video drops below its rate.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/269",
     "host": "macos",
@@ -112,7 +105,6 @@
     "issue": "https://github.com/jetkvm/kvm-mini/issues/269",
     "host": "macos",
     "while": { "osTerminal": true, "osFiles": true, "httpMountCdrom": true },
-    // The 5 s percentile stays high 5 s after the late keys.
     "measure": ["keyLatencyP95Ms", "keyLatencyMaxMs"],
     "tolerateSeconds": 10,
     "recoverySeconds": 3
@@ -138,12 +130,10 @@
     "issue": "https://github.com/jetkvm/kvm-mini/issues/269",
     "host": "macos",
     "while": { "osTerminal": true, "osFiles": true, "httpMountDisk": true },
-    // The 5 s percentile stays high 5 s after the late keys.
     "measure": ["keyLatencyP95Ms", "keyLatencyMaxMs"],
     "tolerateSeconds": 8
   },
 
-  // Linux host: clipboard rounds are slow after the disk mount from a URL.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/268",
     "host": "linux",
@@ -153,7 +143,6 @@
     "tolerateSeconds": 6
   },
 
-  // macOS host: sound beside the session slows the file transfer and keys.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/326",
     "host": "macos",
@@ -167,7 +156,6 @@
     "issue": "https://github.com/jetkvm/kvm-mini/issues/326",
     "host": "macos",
     "while": { "audio": true, "hid": true, "osFiles": true },
-    // The 5 s percentile stays high 5 s after the late keys.
     "measure": ["keyLatencyP95Ms", "keyLatencyMaxMs"],
     "tolerateSeconds": 8,
     "recoverySeconds": 3
@@ -180,8 +168,6 @@
     "max": 2,
     "tolerateSeconds": 2
   },
-  // macOS host: when the sound starts, video freezes once and the browser
-  // conceals part of a second of sound.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/326",
     "host": "macos",
@@ -200,7 +186,6 @@
     "tolerateSeconds": 2,
     "recoverySeconds": 17
   },
-  // Linux host: sound beside the session has a concealed second.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/326",
     "host": "linux",
@@ -210,7 +195,6 @@
     "tolerateSeconds": 2
   },
 
-  // Linux host: the file transfer is under its floor after the TF CD-ROM mount.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/268",
     "host": "linux",
@@ -219,8 +203,6 @@
     "tolerateSeconds": 6
   },
 
-  // macOS host: service video beside a terminal and a file transfer drops
-  // its rate and freezes once after a mount.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/349",
     "host": "macos",
@@ -238,8 +220,6 @@
     "tolerateSeconds": 2
   },
 
-  // The disk mount from a URL beside a terminal and a file transfer ends the
-  // session, so it takes longer to settle.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/268",
     "change": { "httpMountDisk": true },
@@ -247,7 +227,6 @@
     "max": 9
   },
 
-  // An upload to the TF card freezes video and leaves gaps in the sound.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/240",
     "while": { "upload": true },
@@ -264,7 +243,6 @@
     "tolerateSeconds": 18,
     "recoverySeconds": 5
   },
-  // macOS host: video is under its rate during an upload.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/240",
     "host": "macos",
@@ -274,8 +252,6 @@
     "tolerateSeconds": 6
   },
 
-  // At 1080p30 the encoder takes longer than a frame beside a terminal, a
-  // file transfer, an upload or an HTTPS mount.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/287",
     "andOneOf": ["osTerminal", "osFiles"],
@@ -299,8 +275,6 @@
     "tolerateSeconds": 23,
     "recoverySeconds": 3
   },
-  // macOS host: HDMI video is under its rate beside a terminal and a file
-  // transfer, and while the host reads an HTTPS mount.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/287",
     "host": "macos",
@@ -318,8 +292,6 @@
     "tolerateSeconds": 14,
     "recoverySeconds": 4
   },
-  // The max covers the second of an update check's handshake, which stalls
-  // the picture.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/287",
     "while": { "httpsMountDisk": true },
@@ -336,8 +308,6 @@
     "tolerateSeconds": 8
   },
 
-  // One long HDMI encoder call in the sample where a switch to service video
-  // starts. Values up to 35 ms belong to the encoder entries above.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/296",
     "change": { "osVideo": true },
@@ -348,8 +318,6 @@
     "tolerateSeconds": 2
   },
 
-  // Known fault, Linux host: a key or mouse move is late at the start of a
-  // switch to service video. The run still fails.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/364",
     "host": "linux",
@@ -360,7 +328,6 @@
     "max": 2,
     "tolerateSeconds": 2
   },
-  // After a restart the MQTT reconnect lands as the keys start and delays one.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/425",
     "change": { "hid": true },
@@ -371,15 +338,12 @@
     "recoverySeconds": 3
   },
 
-  // An update download beside a host reading an HTTPS mount slows the light
-  // terminal's round trips.
   {
     "issue": "https://github.com/jetkvm/kvm-mini/issues/386",
     "change": { "ota": true },
     "while": { "httpsMountDisk": true, "osTerminalLight": true },
     "measure": ["terminalLineP95Ms", "terminalLineMaxMs"],
     "max": 1500,
-    // The 5 s percentile stays high 5 s after the late lines.
     "tolerateSeconds": 65
   }
 ]
