@@ -1,12 +1,31 @@
 #!/usr/bin/env node
 // Usage: node tools/combined_load/runner/build.mjs <bench> <dir> [--version=<ver>] [--plain-cloud] [--usb-debugging-off]
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CACHE_LIMIT = '150GB';
+const MAX_DIFF_BYTES = 64 * 1024 * 1024;
+const VERSION_HASH_SPACE = 36n ** 5n;
+
+export const FIRMWARE_INPUTS = [
+  'Dockerfile',
+  'CMakeLists.txt',
+  'dependencies.lock',
+  'partitions.csv',
+  ':(glob)sdkconfig*.defaults',
+  'cmake',
+  'components',
+  'main',
+  'patches',
+  'third_party',
+  'tools/web_app',
+  'frontend/internal',
+  'frontend/jetkvm-ui',
+];
 
 export function benchFile(root, bench) {
   return fs.existsSync(bench) ? bench : path.join(root, 'tools', 'benches', `${bench}.env`);
@@ -37,15 +56,37 @@ export function outputInCheckout(root, directory) {
 }
 
 export function benchVersion(root, directory) {
-  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: MAX_DIFF_BYTES }).trim();
+  const gitRaw = (...args) => execFileSync('git', ['-C', root, ...args], { maxBuffer: MAX_DIFF_BYTES });
   const latest = git('tag', '-l', 'release/*').split('\n').map(tag => tag.replace(/^release\//, ''))
     .filter(tag => /^\d+\.\d+\.\d+$/.test(tag))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).pop();
   if (!latest) throw new Error('no release/X.Y.Z tag to count from');
   const output = outputInCheckout(root, directory);
-  return git('status', '--porcelain', '--', '.', ...(output ? [`:(exclude,literal)${output}`] : []))
-    ? `${latest}-e${Math.floor(Date.now() / 1000).toString(36).slice(-5)}`
-    : `${latest}-g${git('rev-parse', 'HEAD').slice(0, 5)}`;
+  const pathspecs = [...FIRMWARE_INPUTS, ...(output ? [`:(exclude,literal)${output}`] : [])];
+  const commit = git('log', '-n', '1', '--format=%H', '--', ...FIRMWARE_INPUTS) || git('rev-parse', 'HEAD');
+  const status = gitRaw('status', '--porcelain=v1', '-z', '--', ...pathspecs);
+  if (status.length === 0) return `${latest}-g${commit.slice(0, 5)}`;
+
+  const hash = createHash('sha256');
+  hash.update(commit).update('\0');
+  hash.update(gitRaw('diff', '--binary', 'HEAD', '--', ...pathspecs)).update('\0');
+  const untracked = gitRaw('ls-files', '--others', '--exclude-standard', '-z', '--', ...pathspecs)
+    .toString('utf8').split('\0').filter(Boolean).sort();
+  for (const rel of untracked) {
+    const full = path.join(root, rel);
+    const stat = fs.lstatSync(full);
+    hash.update(rel).update('\0');
+    if (stat.isSymbolicLink()) {
+      hash.update('L\0').update(fs.readlinkSync(full)).update('\0');
+    } else if (stat.isFile()) {
+      hash.update('F\0').update(String(stat.mode & 0o777)).update('\0').update(fs.readFileSync(full)).update('\0');
+    } else {
+      hash.update('O\0').update(String(stat.mode)).update('\0');
+    }
+  }
+  const tag = (BigInt(`0x${hash.digest('hex').slice(0, 12)}`) % VERSION_HASH_SPACE).toString(36).padStart(5, '0');
+  return `${latest}-e${tag}`;
 }
 
 const run = (args, stdio = ['ignore', 2, 2]) => spawnSync('docker', args, { stdio }).status === 0;

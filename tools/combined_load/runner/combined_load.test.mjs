@@ -10,7 +10,7 @@ import net from 'node:net';
 import { test } from 'node:test';
 import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
-import { benchBuildArguments, benchVersion, outputInCheckout } from './build.mjs';
+import { FIRMWARE_INPUTS, benchBuildArguments, benchVersion, outputInCheckout } from './build.mjs';
 import { beepClock, beepDelayMs, beepDetector, levelBetween, pageSound, playsTrack, toneFinder } from './audio.mjs';
 import { SETTLE_CAP_SECONDS, SETTLE_CONFIRM_SECONDS, allOff, drive, settledAt, stripVariable, until, validateList, withoutVariables } from './driver.mjs';
 import { httpsCalls, httpsSwitch } from './https.mjs';
@@ -5574,29 +5574,90 @@ test('the build has the bench file\'s board, setup code and cloud key URL, and U
   assert.throws(() => benchBuildArguments({ JETKVM_SKU: 'jetkvm' }, false), /JETKVM_SKU "jetkvm"/);
 });
 
-test('the build does not take the files of its output directory for changes of the checkout', t => {
+test('benchVersion tracks firmware inputs deterministically and ignores non-firmware changes', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'combined-load-version-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const git = (...args) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], { encoding: 'utf8' });
-  fs.writeFileSync(path.join(root, 'main.c'), 'int main;\n');
+  const write = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), text);
+  };
+  write('main/main.c', 'int main;\n');
+  write('tools/combined_load/lists.jsonc', '{}');
   git('init', '-q');
-  git('add', 'main.c');
+  git('add', '.');
   git('commit', '-q', '-m', 'first');
   git('tag', 'release/0.5.9');
   git('tag', 'release/0.5.11');
-  const commit = `0.5.11-g${git('rev-parse', 'HEAD').stdout.slice(0, 5)}`;
-  assert.match(commit, /^0\.5\.11-g[0-9a-f]{5}$/);
-  fs.mkdirSync(path.join(root, 'results', 'walk'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'results', 'jetkvm-mini.bin'), 'image');
-  fs.writeFileSync(path.join(root, 'results', 'walk', 'recording.json'), '{}');
-  assert.equal(benchVersion(root, path.join(root, 'results')), commit);
-  assert.equal(outputInCheckout(root, path.join(root, 'results', 'walk')), 'results/walk');
+  const fwCommit = `0.5.11-g${git('rev-parse', 'HEAD').stdout.slice(0, 5)}`;
+  assert.match(fwCommit, /^0\.5\.11-g[0-9a-f]{5}$/);
+
+  // Uncommitted and committed non-firmware edits keep the firmware commit version.
+  write('tools/combined_load/lists.jsonc', '{"short":[]}');
+  write('README.md', 'docs\n');
+  assert.equal(benchVersion(root, path.join(root, 'results')), fwCommit);
+  git('add', 'tools/combined_load/lists.jsonc', 'README.md');
+  git('commit', '-q', '-m', 'tools only');
+  assert.equal(benchVersion(root, path.join(root, 'results')), fwCommit);
+
+  // Output directory inside a firmware input is excluded.
+  write('main/results/jetkvm-mini.bin', 'image');
+  assert.equal(outputInCheckout(root, path.join(root, 'main', 'results')), 'main/results');
+  assert.equal(benchVersion(root, path.join(root, 'main', 'results')), fwCommit);
   assert.match(benchVersion(root, path.join(root, 'other')), /^0\.5\.11-e[0-9a-z]{5}$/);
-  assert.match(benchVersion(root, path.join(os.tmpdir(), 'elsewhere')), /^0\.5\.11-e[0-9a-z]{5}$/);
   assert.equal(outputInCheckout(root, path.join(os.tmpdir(), 'elsewhere')), undefined);
   assert.equal(outputInCheckout(root, root), undefined);
-  fs.writeFileSync(path.join(root, 'main.c'), 'int main = 1;\n');
+  fs.rmSync(path.join(root, 'main', 'results'), { recursive: true, force: true });
+
+  // Tracked firmware edit produces a stable content-hashed version that changes on further edits.
+  write('main/main.c', 'int main = 1;\n');
+  const dirty1 = benchVersion(root, path.join(root, 'results'));
+  assert.match(dirty1, /^0\.5\.11-e[0-9a-z]{5}$/);
+  assert.equal(benchVersion(root, path.join(root, 'results')), dirty1);
+  write('main/main.c', 'int main = 2;\n');
+  const dirty2 = benchVersion(root, path.join(root, 'results'));
+  assert.match(dirty2, /^0\.5\.11-e[0-9a-z]{5}$/);
+  assert.notEqual(dirty2, dirty1);
+
+  // Untracked firmware file changes the hash, and reverting returns to fwCommit.
+  write('components/extra.c', 'void f(void) {}\n');
+  const dirty3 = benchVersion(root, path.join(root, 'results'));
+  assert.notEqual(dirty3, dirty2);
+  write('components/extra.c', 'void f(void) { return; }\n');
+  assert.notEqual(benchVersion(root, path.join(root, 'results')), dirty3);
+  fs.rmSync(path.join(root, 'components'), { recursive: true, force: true });
+  write('main/main.c', 'int main;\n');
+  assert.equal(benchVersion(root, path.join(root, 'results')), fwCommit);
+
+  // sdkconfig*.defaults and Dockerfile changes are tracked as firmware inputs.
+  write('sdkconfig.wifi.defaults', 'CONFIG_FOO=y\n');
   assert.match(benchVersion(root, path.join(root, 'results')), /^0\.5\.11-e[0-9a-z]{5}$/);
+});
+
+test('Dockerfile ui and firmware COPY inputs are all covered by FIRMWARE_INPUTS', () => {
+  const dockerfile = fs.readFileSync(path.join(here, '..', '..', '..', 'Dockerfile'), 'utf8');
+  const lines = dockerfile.replace(/\\\n/g, ' ').split('\n');
+  let stage = null;
+  const sources = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    const from = line.match(/^FROM\s+\S+(?:\s+AS\s+(\S+))?/i);
+    if (from) { stage = from[1] ?? null; continue; }
+    if (stage !== 'ui' && stage !== 'firmware') continue;
+    if (!/^COPY\s+/i.test(line)) continue;
+    const tokens = line.replace(/^COPY\s+/i, '').split(/\s+/).filter(Boolean);
+    if (tokens.some(token => token.startsWith('--from='))) continue;
+    const paths = tokens.filter(token => !token.startsWith('--'));
+    sources.push(...paths.slice(0, -1));
+  }
+  assert.ok(sources.length > 0);
+  const covered = source => FIRMWARE_INPUTS.some(entry => {
+    const pattern = entry.replace(/^:\(glob\)/, '');
+    return source === pattern || source.startsWith(`${pattern}/`);
+  });
+  for (const source of sources) {
+    assert.ok(covered(source), `Dockerfile COPY source "${source}" must be in FIRMWARE_INPUTS`);
+  }
 });
 
 test('the build runs on the bench file\'s build host, and on this machine\'s Docker for a bench file without one', t => {

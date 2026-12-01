@@ -19,8 +19,9 @@ FROM node:22.21.1-bookworm-slim AS ui
 WORKDIR /src/frontend/jetkvm-ui
 COPY frontend/jetkvm-ui/package.json frontend/jetkvm-ui/package-lock.json ./
 RUN npm ci
-# The whole directory: public/sse.html is a link to ../../internal/logging.
-COPY frontend /src/frontend
+# public/sse.html is a link to ../../internal/logging.
+COPY frontend/internal /src/frontend/internal
+COPY frontend/jetkvm-ui /src/frontend/jetkvm-ui
 RUN npm run build:device -- --outDir dist-p4
 
 FROM espressif/idf:v6.0.2 AS firmware
@@ -29,7 +30,14 @@ ENV IDF_CCACHE_ENABLE=1 CCACHE_DIR=/ccache CCACHE_BASEDIR=/src CCACHE_NOHASHDIR=
     CCACHE_COMPILERCHECK=content CCACHE_MAXSIZE=8G \
     IDF_COMPONENT_CACHE_PATH=/component-cache
 WORKDIR /src
-COPY . .
+COPY CMakeLists.txt dependencies.lock partitions.csv sdkconfig*.defaults ./
+COPY cmake cmake
+COPY components components
+COPY main main
+COPY patches patches
+COPY third_party third_party
+COPY tools/web_app tools/web_app
+COPY frontend/jetkvm-ui/e2e/mini/mock-cloud-ca.pem frontend/jetkvm-ui/e2e/mini/mock-cloud-ca.pem
 COPY --from=ui /src/frontend/jetkvm-ui/dist-p4 frontend/jetkvm-ui/dist-p4
 ARG VERSION
 ARG BOARD
