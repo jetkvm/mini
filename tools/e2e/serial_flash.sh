@@ -5,11 +5,11 @@
 #   tools/e2e/serial_flash.sh <bench> <directory>
 #
 # <directory> is the output of tools/combined_load/runner/build.mjs, built for
-# the bench's JETKVM_SKU. The debugger is on JETKVM_COMBINED_LOAD_HOST, else
-# JETKVM_REMOTE_HOST (Linux, macOS, or Windows with Git sh over SSH). With
-# several Espressif ports, a MAC in a comment of the bench file picks one.
-# esptool 5.4.0 is installed in the remote home when missing. Fails unless
-# the Mini then reports the image's version.
+# the bench's JETKVM_SKU. The debugger is on JETKVM_DEBUGGER_HOST, else
+# JETKVM_COMBINED_LOAD_HOST, else JETKVM_REMOTE_HOST (Linux, macOS, or Windows
+# with Git sh over SSH). With several Espressif ports, a MAC in a comment of
+# the bench file picks one. esptool 5.4.0 is installed in the remote home when
+# missing. Fails unless the Mini then reports the image's version.
 set -euo pipefail
 if [ $# -ne 2 ]; then
     sed -n 2,12p "$0" >&2
@@ -27,10 +27,10 @@ set -a
 . "$bench"
 set +a
 : "${JETKVM_URL:?the bench file must set JETKVM_URL}"
-host="${JETKVM_COMBINED_LOAD_HOST:-${JETKVM_REMOTE_HOST:-}}"
+host="${JETKVM_DEBUGGER_HOST:-${JETKVM_COMBINED_LOAD_HOST:-${JETKVM_REMOTE_HOST:-}}}"
 if [ -z "$host" ]; then
-    echo "no serial flash on $(basename "$bench" .env): the bench file has no JETKVM_COMBINED_LOAD_HOST" \
-        "or JETKVM_REMOTE_HOST, the PC with the Mini's debugger" >&2
+    echo "no serial flash on $(basename "$bench" .env): the bench file has no JETKVM_DEBUGGER_HOST," \
+        "JETKVM_COMBINED_LOAD_HOST or JETKVM_REMOTE_HOST, the PC with the Mini's debugger" >&2
     exit 2
 fi
 args="$directory/flasher_args.json"

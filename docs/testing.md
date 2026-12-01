@@ -23,6 +23,8 @@ The device suites share one bench file describing the Mini under test:
 1. Copy `tools/benches/example.env` to `tools/benches/<name>.env` and fill it in.
 2. Insert a TF card in the Mini and put it in no-password mode.
 
+The bench files are not in git; each machine that runs the tools keeps its own. Before a run, check that the bench's Mini answers at `JETKVM_URL` and that its debugger is on the host the file names: rigs get moved.
+
 Each runner builds the current source (with Docker, on `JETKVM_BUILD_HOST` if set), installs it on the Mini if it runs another build, and restores the Mini's settings afterwards. Tests that check the controlled computer build the remote agent (`frontend/e2e/remote-agent`, needs Go) and start it there over SSH.
 
 ## End-to-end
