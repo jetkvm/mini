@@ -1032,6 +1032,10 @@ function check(what, index, line, variables, keys) {
   const fail = text => { throw new Error(`${what} ${index + 1}: ${text}: ${JSON.stringify(line)}`); };
   const unknownKey = Object.keys(line).find(key => !keys.includes(key));
   if (unknownKey) fail(`unknown key "${unknownKey}"`);
+  // A "while" that is no object would match every state.
+  if (line.while !== undefined && (typeof line.while !== 'object' || line.while === null || Array.isArray(line.while))) {
+    fail('"while" is an object of variables');
+  }
   const unknown = [...Object.keys(line.while ?? {}), ...Object.keys(line.change ?? {})].find(name => !variables.includes(name));
   if (unknown) fail(`unknown variable "${unknown}"`);
   if (line.change && (Object.keys(line.change).length !== 1 || typeof Object.values(line.change)[0] !== 'boolean')) {

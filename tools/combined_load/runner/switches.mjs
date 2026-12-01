@@ -1714,7 +1714,8 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
       page, rpc,
       hasSession: () => switches.video.isOn(),
       ownRpc: async use => {
-        const context = await page.context().browser().newContext();
+        // As the tool's page: a bench address can be the Mini's HTTPS port.
+        const context = await page.context().browser().newContext({ ignoreHTTPSErrors: true });
         try {
           const own = await context.newPage();
           await own.goto(url, { waitUntil: 'domcontentloaded' });
@@ -1737,6 +1738,19 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
       if (page.url().startsWith('http')) await page.goto(miniUrl(), { waitUntil: 'domcontentloaded' });
     },
   });
+
+  // A bench whose address is the Mini's HTTPS port needs that port for the
+  // whole run, for the page, the stats and the calls; the switch would close
+  // it before each list. There https is not available, so the lists with it
+  // are left out, and off() leaves the TLS setting as it is.
+  if (new URL(url).protocol === 'https:') {
+    switches.https = {
+      available: async () => false,
+      on: async () => { throw new Error('https is not available on a bench whose address is the Mini\'s HTTPS port'); },
+      off: async () => {},
+      isOn: async () => false,
+    };
+  }
 
   // In the order of VARIABLES, which is the order the driver uses.
   const ordered = Object.fromEntries(VARIABLES.map(name => [name, switches[name]]));

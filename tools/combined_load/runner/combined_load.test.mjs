@@ -258,6 +258,12 @@ test('a change has the limit of the rule for its state, and the Wi-Fi board give
     assert.deepEqual([changeLimit(criteria, [], { mount: false }, { mount: false }), changeLimit(criteria, [], { mount: false }, { https: true, mount: false })], [1, 3]);
   }
   assert.throws(() => validateCriteria({ changeTakesAtMost: [{ change: { mount: false }, while: { noSuchVariable: true }, max: 3 }] }, VARIABLES), /noSuchVariable/);
+  // A "while" that is no object would match every state, and is refused; a rule without one is valid.
+  for (const condition of [false, null, [], 'https']) {
+    assert.throws(() => validateCriteria({ changeTakesAtMost: [{ change: { tailscale: false }, while: condition, max: 3 }] }, VARIABLES),
+      /"while" is an object of variables/);
+  }
+  validateCriteria({ changeTakesAtMost: [{ change: { tailscale: false }, max: 3 }] }, VARIABLES);
   const wifi = readJsonc(path.join(here, '..', 'wifi', 'criteria.jsonc'));
   assert.deepEqual([changeLimit(wifi, [], { tailscale: false }, { video: true, tailscale: false }),
     changeLimit(wifi, [], { tailscale: false }, { video: true, https: true, tailscale: false })], [2, 3]);
@@ -2456,14 +2462,19 @@ test('the https switch opens the Mini\'s HTTPS port and moves the page to it, an
 
 test('the calls of the https switch wait for the session of the tool\'s page after a load, and go through a page of their own when it has none', async () => {
   // The tool's page of a test: where it is, and after how many questions it has its session.
-  const tool = (at, { sessionAfter = 0, call = async method => `page ${method}` } = {}) => {
-    const seen = { at, asked: 0, own: 0, waited: 0 };
+  const tool = (at, { sessionAfter = 0, call = async method => `page ${method}`, ownFails = false } = {}) => {
+    const seen = { at, asked: 0, own: 0, waited: 0, atOwn: null };
     let clock = 0;
     seen.calls = httpsCalls({
       page: { url: () => seen.at, goto: async address => { seen.at = address; } },
       rpc: call,
       hasSession: async () => seen.asked++ >= sessionAfter,
-      ownRpc: async use => { seen.own++; return use(async method => `own ${method}`); },
+      ownRpc: async use => {
+        seen.own++;
+        seen.atOwn = seen.at;
+        if (ownFails) throw new Error('the page of the calls has no session');
+        return use(async method => `own ${method}`);
+      },
       wait: async ms => { clock += ms; seen.waited += ms; }, now: () => clock,
     });
     return seen;
@@ -2477,14 +2488,19 @@ test('the calls of the https switch wait for the session of the tool\'s page aft
   const loaded = tool('http://192.0.2.7/', { sessionAfter: 4 });
   assert.equal(await ask(loaded.calls), 'page getTLSState');
   assert.deepEqual([loaded.own, loaded.waited, loaded.at], [0, 1000, 'http://192.0.2.7/']);
-  // No session in 30 s: the tool's page leaves the Mini, so that the page of the calls gets the session.
+  // No session in 30 s: the tool's page leaves the Mini, so that the page of the calls gets the session,
+  // and loads the Mini again after the calls.
   const never = tool('https://192.0.2.7/', { sessionAfter: Infinity });
   assert.equal(await ask(never.calls), 'own getTLSState');
-  assert.deepEqual([never.own, never.waited, never.at], [1, 30_000, 'about:blank']);
+  assert.deepEqual([never.own, never.waited, never.atOwn, never.at], [1, 30_000, 'about:blank', 'https://192.0.2.7/']);
   // The page loses its RPC channel in the call: the same way. Another failure is the call's own.
   const lost = tool('http://192.0.2.7/', { call: async method => { throw new Error(`${method}: RPC data channel not available`); } });
   assert.equal(await ask(lost.calls), 'own getTLSState');
-  assert.deepEqual([lost.own, lost.at], [1, 'about:blank']);
+  assert.deepEqual([lost.own, lost.atOwn, lost.at], [1, 'about:blank', 'http://192.0.2.7/']);
+  // Calls that fail on the page of their own fail the switch, and the tool's page shows nothing.
+  const failed = tool('http://192.0.2.7/', { sessionAfter: Infinity, ownFails: true });
+  await assert.rejects(ask(failed.calls), /the page of the calls has no session/);
+  assert.equal(failed.at, 'about:blank');
   const refused = tool('http://192.0.2.7/', { call: async () => { throw new Error('setTLSState: TLS service busy'); } });
   await assert.rejects(ask(refused.calls), /TLS service busy/);
   assert.deepEqual([refused.own, refused.at], [0, 'http://192.0.2.7/']);
@@ -2848,14 +2864,14 @@ test('the cloud\'s certificate names its address, and the test CA vouches for it
 });
 
 // A server with a certificate as the Mini makes its own: self-signed, no CA,
-// for the address 127.0.0.1. Resolves with { url, close }.
-async function selfSignedServer() {
+// for the address 127.0.0.1, or with the names of san. Resolves with { url, close }.
+async function selfSignedServer(san = 'DNS:jetkvm.local,IP:127.0.0.1') {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'combined-load-test-'));
   try {
     const made = spawnSync('openssl', ['req', '-new', '-x509', '-noenc', '-days', '2', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
       '-keyout', path.join(directory, 'key.pem'), '-out', path.join(directory, 'cert.pem'), '-subj', '/CN=jetkvm.local/O=JetKVM',
       '-addext', 'basicConstraints=critical,CA:FALSE', '-addext', 'keyUsage=digitalSignature',
-      '-addext', 'subjectAltName=DNS:jetkvm.local,IP:127.0.0.1'], { stdio: ['ignore', 'ignore', 'pipe'] });
+      '-addext', `subjectAltName=${san}`], { stdio: ['ignore', 'ignore', 'pipe'] });
     assert.equal(made.status, 0, String(made.stderr));
     const server = https.createServer({ key: fs.readFileSync(path.join(directory, 'key.pem')), cert: fs.readFileSync(path.join(directory, 'cert.pem')) },
       (request, response) => response.end('{}'));
@@ -2871,10 +2887,13 @@ test('trustCertificateOf: the tool\'s requests accept the one self-signed certif
     const before = tls.getCACertificates('default');
     const mini = await selfSignedServer();
     const other = await selfSignedServer();
+    // A certificate that also names another host would make this process trust it for that host.
+    const foreign = await selfSignedServer('DNS:jetkvm.local,DNS:os-services.jetkvm.com,IP:127.0.0.1');
     t.after(() => {
       tls.setDefaultCACertificates(before);
       mini.close();
       other.close();
+      foreign.close();
     });
     // Each request on a connection of its own: a kept connection has passed its check.
     const fetched = address => fetch(address, { headers: { Connection: 'close' } }).then(response => response.status, error => error.cause?.code ?? error.message);
@@ -2885,6 +2904,9 @@ test('trustCertificateOf: the tool\'s requests accept the one self-signed certif
     // An http address needs nothing and changes nothing.
     assert.equal(await trustCertificateOf(`http://127.0.0.1:${mini.port}/`), false);
     assert.equal(await fetched(mini.url), 'DEPTH_ZERO_SELF_SIGNED_CERT');
+    await assert.rejects(trustCertificateOf(foreign.url), /names DNS:os-services\.jetkvm\.com: the tool trusts only a certificate that names the Mini/);
+    assert.equal(await fetched(foreign.url), 'DEPTH_ZERO_SELF_SIGNED_CERT');
+    assert.equal(tls.getCACertificates('default').length, before.length);
 
     assert.equal(await trustCertificateOf(mini.url), true);
     assert.equal(await fetched(mini.url), 200);

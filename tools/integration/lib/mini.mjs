@@ -141,7 +141,9 @@ export async function connect() {
     };
     const leave = async () => {
       await page.goto('about:blank');
-      await until(async () => (await fetch(new URL('/webrtc/stats', url), { signal: AbortSignal.timeout(5000) })).json(),
+      // Through the page's requests, as status(): a test can make the Mini
+      // make its self-signed certificate again, which fetch() does not trust.
+      await until(async () => (await page.request.get(new URL('/webrtc/stats', url).href, { timeout: 5000 })).json(),
         stats => stats.sessionActive === false && stats.peerConnected === false, 15);
     };
     await open();

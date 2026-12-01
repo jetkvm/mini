@@ -23,7 +23,9 @@ const notFound = error => /not found/i.test(error.message);
  * take the Mini's one session away, and both would be without it. When the
  * page gets no session in sessionMs, or loses its RPC channel in the call,
  * the tool's page leaves the Mini and a page of its own carries the calls
- * from their start again; they set a state and can be made twice.
+ * from their start again; they set a state and can be made twice. The tool's
+ * page then loads the Mini again, so that a switch that is done has the
+ * page that its state needs.
  */
 export function httpsCalls({ page, rpc, hasSession, ownRpc, wait = sleep, now = Date.now, sessionMs = 30_000 }) {
   const noChannel = error => /RPC data channel not available|has no RPC channel/.test(error.message);
@@ -37,7 +39,11 @@ export function httpsCalls({ page, rpc, hasSession, ownRpc, wait = sleep, now = 
           if (!noChannel(error)) throw error;
         }
       }
+      const back = page.url();
       await page.goto('about:blank');
+      const result = await ownRpc(use);
+      await page.goto(back, { waitUntil: 'domcontentloaded' });
+      return result;
     }
     return ownRpc(use);
   };

@@ -111,9 +111,13 @@ export async function diagnostics(url) {
  * fetch and https requests to the Mini pass their certificate check. The
  * Mini's certificate is self-signed, and its check stays on: the name or
  * address in the URL must be one that the certificate names, and no other
- * self-signed certificate is accepted. A page of the tool's browser needs a
- * context with ignoreHTTPSErrors. Does nothing for an http address, and
- * returns whether it added a certificate.
+ * self-signed certificate is accepted. The certificate becomes a trusted
+ * root of this process, so it must name nothing but the Mini: the address of
+ * the URL, IP addresses, and names of one label or under .local, as the
+ * Mini's own certificate has. A certificate that names another host could
+ * then pass for that host. A page of the tool's browser needs a context with
+ * ignoreHTTPSErrors. Does nothing for an http address, and returns whether
+ * it added a certificate.
  */
 export async function trustCertificateOf(url) {
   const { protocol, hostname, port } = new URL(url);
@@ -123,12 +127,25 @@ export async function trustCertificateOf(url) {
   }
   const certificate = await new Promise((resolve, reject) => {
     const socket = tls.connect({ host: hostname, port: Number(port) || 443, rejectUnauthorized: false, timeout: 10_000 }, () => {
-      resolve(socket.getPeerX509Certificate().toString());
+      resolve(socket.getPeerX509Certificate());
       socket.destroy();
     });
     socket.on('timeout', () => socket.destroy(new Error(`${hostname} did not complete a TLS handshake in 10 s`)));
     socket.on('error', reject);
   });
-  tls.setDefaultCACertificates([...tls.getCACertificates('default'), certificate]);
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const names = (certificate.subjectAltName ?? '').split(', ').filter(Boolean);
+  // Entries other than DNS names (IP addresses) cannot name another host.
+  const theMini = entry => {
+    if (!entry.startsWith('DNS:')) return true;
+    const name = entry.slice(4).toLowerCase();
+    return name === host || !name.includes('.') || name.endsWith('.local');
+  };
+  const other = names.filter(entry => !theMini(entry));
+  if (names.length === 0 || other.length > 0) {
+    throw new Error(`the certificate of ${hostname} names ${other.length ? other.join(', ') : 'no host'}: ` +
+      'the tool trusts only a certificate that names the Mini');
+  }
+  tls.setDefaultCACertificates([...tls.getCACertificates('default'), certificate.toString()]);
   return true;
 }

@@ -53,9 +53,15 @@ const setting = mode => ({ state: { mode, certificate: '', privateKey: '' } });
 // was found, also when the test fails with the port open.
 async function portClosed(t) {
   const mini = await connect();
-  const { hostname } = new URL(mini.url);
+  const { hostname, protocol } = new URL(mini.url);
   const closed = () => secureGet(hostname, '/device/status').then(() => false, error => error.code === 'ECONNREFUSED');
   let found = null;
+  if (protocol === 'https:') {
+    // The test reaches the Mini on its HTTP port while it closes the HTTPS port.
+    await mini.close();
+    t.skip('the bench reaches the Mini on its HTTPS port, which this test closes');
+    return null;
+  }
   t.after(async () => {
     try {
       if (found === null) return;

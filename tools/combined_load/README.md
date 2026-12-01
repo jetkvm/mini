@@ -18,14 +18,14 @@ node tools/combined_load/runner/run.mjs <bench> --image=<file> [--install] [--li
 
 `--without=ota` skips the update; `--without=upload,tfMountCdrom,tfMountDisk` suits a Mini without a TF card. `--without=https` leaves the list over HTTPS out. Set `JETKVM_SENDER_URL` and `JETKVM_SENDER_SHA256` to test your own OS Services sender build.
 
-Requirements: the Mini in no-password mode with a TF card (1.1 GiB free); a host reachable over SSH (`JETKVM_REMOTE_HOST` or `JETKVM_COMBINED_LOAD_HOST`) with a signed-in desktop, `curl`, `python3` and Chrome; on the machine running the tool, Chrome, `frontend/jetkvm-ui/node_modules`, `docker buildx` and OpenSSL 3. `runner/hosts.mjs` has the per-OS host details.
+Requirements: the Mini in no-password mode with a TF card (1.1 GiB free); a host reachable over SSH (`JETKVM_REMOTE_HOST` or `JETKVM_COMBINED_LOAD_HOST`) with a signed-in desktop, `curl`, `python3` and Chrome; on the machine running the tool, Chrome, `frontend/jetkvm-ui/node_modules`, `docker buildx`, OpenSSL 3 and, for `walkHttps` or a bench address with `https://`, Node.js 22.19 or newer (`tls.setDefaultCACertificates`). `runner/hosts.mjs` has the per-OS host details.
 
 ## Lists
 
 `lists.jsonc` has the lists, each as its states.
 
 - `walk`: one walk through every two things a user can have at once, with the page over HTTP.
-- `walkHttps`: the heaviest states of the walk and its series of update checks with `https` on, for a user who has turned the Mini's HTTPS mode on. The run sets the mode to Self-signed, and the page, its signaling socket, the second tab, the page over the tailnet and the upload go to port 443. The rules are the same; the tool's own stats requests stay on HTTP. A Mini whose firmware has no HTTPS port leaves the list out, which is no failure. A Mini with a custom certificate is refused: set its HTTPS mode to Disabled or Self-signed first. After a run the mode is Disabled.
+- `walkHttps`: the heaviest states of the walk and its series of update checks with `https` on, for a user who has turned the Mini's HTTPS mode on. The run sets the mode to Self-signed, and the page, its signaling socket, the second tab, the page over the tailnet and the upload go to port 443. The rules are the same; the tool's own stats requests stay on HTTP. A Mini whose firmware has no HTTPS port leaves the list out, which is no failure. A Mini with a custom certificate is refused: set its HTTPS mode to Disabled or Self-signed first. After a run the mode is Disabled. On a bench whose address is the Mini's HTTPS port the list is left out, because the run needs that port open.
 
 ## Criteria and known failures
 
