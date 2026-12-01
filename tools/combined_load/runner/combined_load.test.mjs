@@ -6883,3 +6883,16 @@ test('the Mini\'s first status message on MQTT is timed from when the Mini got t
   restart[5].loads.mqtt = null;
   assert.deepEqual(values(restart, 1.5), [[2, 6000]]);
 });
+
+test('the walk refuses a bench address over HTTPS and names the list for the page over HTTPS', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'combined-load-test-'));
+  try {
+    const bench = path.join(directory, 'secure.env');
+    fs.writeFileSync(bench, 'JETKVM_URL=https://192.0.2.7\nJETKVM_REMOTE_HOST=user@192.0.2.8\n');
+    const result = spawnSync(process.execPath, [path.join(here, 'run.mjs'), bench, '--image=none.bin'], { encoding: 'utf8' });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /the walk needs the Mini's HTTP address in JETKVM_URL; the list walkHttps runs the page over HTTPS/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

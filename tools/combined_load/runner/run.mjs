@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { benchFile as findBenchFile, readBench } from './build.mjs';
 import { allOff as turnAllOff, drive, until, validateList, withoutVariables } from './driver.mjs';
 import { BOARDS, EXIT, changeLimit, changeLine, expand, judge, readJsonc, readRows, report, secondsNotNormal, toolVersion, validateCriteria, validateKnown } from './judge.mjs';
-import { hardwareVideoDecoders, launchBrowser, trustCertificateOf } from './page.mjs';
+import { hardwareVideoDecoders, launchBrowser } from './page.mjs';
 import { startRecorder, taskStacksRow, toolLink } from './recorder.mjs';
 import { MOUNTS, VARIABLES, createSwitches, senderOverride } from './switches.mjs';
 import { SENDER_PROTOCOL_ERROR, senderLogCommands } from '../../integration/lib/sender_host.mjs';
@@ -47,6 +47,12 @@ const url = bench.JETKVM_URL;
 const remoteHost = bench.JETKVM_COMBINED_LOAD_HOST || bench.JETKVM_REMOTE_HOST;
 if (!url || !remoteHost) {
   console.error(`${benchFile} must set JETKVM_URL and JETKVM_REMOTE_HOST or JETKVM_COMBINED_LOAD_HOST`);
+  process.exit(2);
+}
+// The lists set the page's transport themselves (https), and the limits of a
+// state with https off are those of a page over HTTP.
+if (new URL(url).protocol === 'https:') {
+  console.error(`${benchFile}: the walk needs the Mini's HTTP address in JETKVM_URL; the list walkHttps runs the page over HTTPS`);
   process.exit(2);
 }
 
@@ -120,16 +126,6 @@ try {
   sender = senderOverride(process.env);
 } catch (e) {
   console.error(e.message);
-  process.exit(2);
-}
-
-// A bench with the Mini's HTTPS address: the page, its signaling socket, the
-// upload and the tool's own requests go over TLS, to the Mini's self-signed
-// certificate.
-try {
-  await trustCertificateOf(url);
-} catch (e) {
-  console.error(`the certificate of ${url} cannot be read: ${e.message}`);
   process.exit(2);
 }
 
