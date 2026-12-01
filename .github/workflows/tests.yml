@@ -99,13 +99,18 @@ jobs:
           # the frontend job builds the real one.
           mkdir -p frontend/jetkvm-ui/dist-p4
           echo '<!doctype html><title>host tests</title>' > frontend/jetkvm-ui/dist-p4/index.html
-          echo "::group::idf.py reconfigure"
-          idf.py -B build-ci reconfigure || idf.py -B build-ci reconfigure
-          echo "::endgroup::"
-          export SDKCONFIG="$(ls build-ci/sdkconfig.jetkvm-*)"
-          export JETKVM_TEST_TOOLCHAIN_BIN="$(dirname "$(command -v riscv32-esp-elf-objcopy)")"
           failed=0
-          tools/run_all_tests.sh firmware || failed=1
+          echo "::group::idf.py reconfigure"
+          if idf.py -B build-ci reconfigure || idf.py -B build-ci reconfigure; then
+            echo "::endgroup::"
+            export SDKCONFIG="$(ls build-ci/sdkconfig.jetkvm-*)"
+            export JETKVM_TEST_TOOLCHAIN_BIN="$(dirname "$(command -v riscv32-esp-elf-objcopy)")"
+            tools/run_all_tests.sh firmware || failed=1
+          else
+            echo "::endgroup::"
+            echo "::error::idf.py reconfigure failed"
+            failed=1
+          fi
           wait "$tools_tests" || failed=1
           cat tools-tests.log
           exit "$failed"
