@@ -542,8 +542,10 @@ static bool origin_allowed(httpd_req_t *req, bool required)
     char host[256], origin[272], expected[272];
     if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
         httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK) return false;
-    snprintf(expected, sizeof(expected), "%s://%s", secure_connection(req) ? "https" : "http", host);
-    return strcmp(origin, expected) == 0;
+    snprintf(expected, sizeof(expected), "https://%s", host);
+    if (strcmp(origin, expected) == 0) return true;
+    snprintf(expected, sizeof(expected), "http://%s", host);
+    return !secure_connection(req) && strcmp(origin, expected) == 0;
 }
 /* A login over HTTPS gets its token in a cookie of another name, with the
  * Secure flag, which a browser sends over HTTPS only. Upstream has one

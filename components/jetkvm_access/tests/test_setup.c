@@ -666,14 +666,20 @@ int main(void) {
     check_host("[2001:db8::10]", true); check_host("[2001:db8::10]:80", true);
     check_host("2001:db8::10", false); check_host("[2001:db8::11]", false);
     check_host("[2001:db8::10", false); check_host("192.0.2.10", false);
-    /* One server has the HTTP and the HTTPS port. The Origin of a page is
-     * https:// on a connection of the HTTPS port and http:// on the other,
-     * and each connection refuses the other scheme. */
+    /* One server has the HTTP and the HTTPS port. A connection of the HTTP
+     * port takes http:// and https:// with the Host: a reverse proxy that
+     * ends TLS connects to it. A connection of the HTTPS port takes https://
+     * only. */
     assert(request("/device", HTTP_GET, "", "http://mini.local", NULL) == 200);
-    assert(request("/device", HTTP_GET, "", "https://mini.local", NULL) == 403);
+    assert(request("/device", HTTP_GET, "", "https://mini.local", NULL) == 200);
+    assert(request("/device", HTTP_GET, "", "https://evil.example", NULL) == 403);
+    httpd_req_t proxied_socket = {.handle = (void *)1, .uri = "/webrtc/signaling/client",
+        .method = HTTP_GET, .origin = "https://mini.local"};
+    assert(jetkvm_access_check_request(&proxied_socket, true) == ESP_OK);
     tls_connection = true;
     assert(request("/device", HTTP_GET, "", "https://mini.local", NULL) == 200);
     assert(request("/device", HTTP_GET, "", "http://mini.local", NULL) == 403);
+    assert(request("/device", HTTP_GET, "", "https://evil.example", NULL) == 403);
     tls_connection = false;
     server_ip = "192.0.2.10"; check_refusal();
     /* With a password after setup the Host is not checked: a page under
