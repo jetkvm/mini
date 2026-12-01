@@ -123,7 +123,7 @@ export async function trustCertificateOf(url) {
   const { protocol, hostname, port } = new URL(url);
   if (protocol !== 'https:') return false;
   if (typeof tls.setDefaultCACertificates !== 'function') {
-    throw new Error('an https address of the Mini needs Node.js 22.19 or newer (tls.setDefaultCACertificates)');
+    throw new Error('an https address of the Mini needs Node.js 22.19 or a later 22.x release, or 24.5 or later (tls.setDefaultCACertificates)');
   }
   const certificate = await new Promise((resolve, reject) => {
     const socket = tls.connect({ host: hostname, port: Number(port) || 443, rejectUnauthorized: false, timeout: 10_000 }, () => {

@@ -18,7 +18,7 @@ node tools/combined_load/runner/run.mjs <bench> --image=<file> [--install] [--li
 
 `--without=ota` skips the update; `--without=upload,tfMountCdrom,tfMountDisk` suits a Mini without a TF card. `--without=https` leaves the list over HTTPS out. Set `JETKVM_SENDER_URL` and `JETKVM_SENDER_SHA256` to test your own OS Services sender build.
 
-Requirements: the Mini in no-password mode with a TF card (1.1 GiB free); a host reachable over SSH (`JETKVM_REMOTE_HOST` or `JETKVM_COMBINED_LOAD_HOST`) with a signed-in desktop, `curl`, `python3` and Chrome; on the machine running the tool, Chrome, `frontend/jetkvm-ui/node_modules`, `docker buildx`, OpenSSL 3 and, for `walkHttps`, Node.js 22.19 or newer (`tls.setDefaultCACertificates`). `runner/hosts.mjs` has the per-OS host details.
+Requirements: the Mini in no-password mode with a TF card (1.1 GiB free); a host reachable over SSH (`JETKVM_REMOTE_HOST` or `JETKVM_COMBINED_LOAD_HOST`) with a signed-in desktop, `curl`, `python3` and Chrome; on the machine running the tool, Chrome, `frontend/jetkvm-ui/node_modules`, `docker buildx`, OpenSSL 3 and, for `walkHttps`, Node.js 22.19 or a later 22.x release, or 24.5 or later (`tls.setDefaultCACertificates`). `runner/hosts.mjs` has the per-OS host details.
 
 ## Lists
 
