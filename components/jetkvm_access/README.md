@@ -26,7 +26,7 @@ This component owns local authentication: onboarding, the password, the session 
 ## Behind a reverse proxy
 
 - The proxy ends TLS and connects to port 80. The browser sends `Origin: https://<Host>`, which port 80 takes.
-- The proxy must pass the browser's `Host` header unchanged, because the `Origin` check compares with it. Traefik does this by default. nginx sends the upstream address unless the configuration has `proxy_set_header Host $host;`.
+- The proxy must pass the browser's `Host` header unchanged, because the `Origin` check compares with it. Traefik does this by default. nginx sends the upstream address unless the configuration has `proxy_set_header Host $http_host;`.
 - The login cookie on this path has no `Secure` flag, because the Mini sees an HTTP connection.
 - With no password, the Mini answers only to its own names. Add the name of the proxy in Settings > Access > Other Names for This KVM, or set a password.
 - Alternatively, with the TLS mode `self-signed` or `custom`, the proxy can connect to port 443.
