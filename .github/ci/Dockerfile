@@ -33,7 +33,11 @@ RUN rm -rf /opt/esp/idf/.git /opt/esp/idf/docs /opt/esp/idf/examples \
 
 FROM ubuntu:24.04
 ARG DEBIAN_FRONTEND=noninteractive
-RUN apt-get update \
+# The Ubuntu mirror of GitHub's hosted runners, which reach it when
+# archive.ubuntu.com is slow or down.
+RUN sed -i 's#http://\(archive\|security\)\.ubuntu\.com#http://azure.archive.ubuntu.com#' \
+        /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
         bison bzip2 ca-certificates ccache check curl flex git gperf lcov \
         libbsd-dev libffi-dev libncurses-dev libusb-1.0-0-dev make \

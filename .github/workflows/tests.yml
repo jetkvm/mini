@@ -120,14 +120,14 @@ jobs:
       - run: npm ci
         env:
           HUSKY: 0
-      # The checks are independent, so they run side by side; each one's
-      # output is printed whole when all have ended.
+      # The checks run side by side; each one's output is printed whole when
+      # all have ended. Lint and the build both write the generated
+      # localization files, so they run one after the other.
       - name: Lint, build, typecheck and unit-test
         shell: bash
         run: |
           checks=(
-            "npm run lint"
-            "npm run build:device -- --outDir dist-p4"
+            "npm run lint && npm run build:device -- --outDir dist-p4"
             "npx tsc -p tsconfig.e2e.json --noEmit"
             "npx oxlint --deny-warnings e2e"
             "npx oxfmt --check e2e/mini"
