@@ -5,6 +5,7 @@ python3 "$root/components/jetkvm_access/tests/test_setup.py"
 python3 "$root/components/jetkvm_access/tests/test_tls_boot.py"
 python3 "$root/components/jetkvm_access/tests/test_tls_set_state.py"
 python3 "$root/components/jetkvm_access/tests/test_tls_names.py"
+python3 "$root/components/jetkvm_access/tests/test_tls_refresh.py"
 python3 "$root/components/jetkvm_access/tests/test_http_recovery.py"
 binary="$(mktemp)"
 trap 'rm -f "$binary"' EXIT

@@ -18,6 +18,8 @@ sockets and with the address sanitizer:
     only the bytes that have arrived. The server task also serves the HTTP
     port: a client of the HTTPS port that sends nothing must not hold it;
   - a handshake that fails or loses its client closes its session;
+  - a connection whose TLS session cannot be made is a session that ends at
+    its first bytes, so that the server closes its socket once;
   - a session has the configuration's order of key-exchange groups before
     its handshake starts;
   - a certificate context that was stopped or replaced stays until its last
@@ -27,6 +29,10 @@ sockets and with the address sanitizer:
 Part 3 runs the real httpd_sess_process() of httpd_sess.c: the bytes of a
 session that is not open yet go to its step function and not to the request
 parser, and the first bytes after the step that opens it are a request.
+
+Part 4 runs the real create_secure_context() of https_server.c: when the copy
+of the certificate or of the key cannot be made, the session tickets that it
+made before are freed too.
 """
 from pathlib import Path
 import os
@@ -471,6 +477,7 @@ static void esp_tls_cfg_server_session_tickets_free(esp_tls_cfg_server_t *cfg) {
 static httpd_ssl_ctx_t *s_listener_ctx;
 @SSL_BIO_RECV_HANDSHAKE@
 @SSL_LISTENER_STEP@
+@SSL_LISTENER_REFUSE@
 @SSL_LISTENER_OPEN@
 @SSL_FREE_CONTEXT@
 @SSL_UNLISTEN@
@@ -555,9 +562,15 @@ int main(void)
     assert(step(FD(2)) == ESP_ERR_NOT_FINISHED);
     close(CLIENT(2));
     assert(step(FD(2)) == ESP_FAIL && !is_open(FD(2)) && tls_sessions == 1);
-    /* A TLS session that cannot be made is no session. */
+    /* A TLS session that cannot be made: the open function succeeds, since
+     * after a failed open the server would close the admitted socket twice
+     * (its close function, then httpd_accept_conn()). The session has no TLS
+     * and ends at the first bytes of its client. */
     s_init_result = ESP_FAIL;
-    assert(accept_on(FD(3), false) == ESP_FAIL && !is_open(FD(3)) && tls_sessions == 1);
+    assert(accept_on(FD(3), false) == ESP_OK && is_open(FD(3)) && tls_sessions == 1);
+    assert(sessions[slot(FD(3))].transport == NULL);
+    assert(write(CLIENT(3), "a", 1) == 1 && step(FD(3)) == ESP_FAIL && !is_open(FD(3)) && tls_sessions == 1);
+    assert(read(FD(3), (char[1]){0}, 1) == 1);
     s_init_result = ESP_OK;
     /* A connection that the open function of the configuration refuses is
      * no session, and nothing of TLS is made for it: the refusal comes
@@ -646,6 +659,93 @@ int main(void)
 }
 '''
 
+CONTEXT_HARNESS = COMMON + r'''
+#define CONFIG_ESP_TLS_SERVER_SESSION_TICKETS 1
+#define ESP_ERR_NOT_SUPPORTED 0x106
+/* Every block that the code under test allocates must be freed. A malloc()
+ * can be made to fail. */
+static long blocks;
+static int s_fail_malloc_at;
+static void *counted_malloc(size_t size)
+{
+    if (s_fail_malloc_at && --s_fail_malloc_at == 0) return NULL;
+    blocks++;
+    return malloc(size);
+}
+static void *counted_calloc(size_t count, size_t size) { blocks++; return calloc(count, size); }
+static void counted_free(void *block) { if (block) blocks--; free(block); }
+#define malloc counted_malloc
+#define calloc counted_calloc
+#define free counted_free
+typedef struct {
+    void *userdata, *alpn_protos, *ciphersuites_list, *ticket_ctx;
+    int tls_handshake_timeout_ms, tls_version;
+    const unsigned char *cacert_buf, *servercert_buf, *serverkey_buf;
+    size_t cacert_bytes, servercert_bytes, serverkey_bytes;
+    bool use_secure_element;
+} esp_tls_cfg_server_t;
+typedef void esp_https_server_user_cb(void *argument);
+struct httpd_ssl_config {
+    bool session_tickets, use_secure_element, use_ecdsa_peripheral;
+    void *ssl_userdata, *alpn_protos, *ciphersuites_list;
+    int tls_handshake_timeout_ms, tls_version;
+    esp_https_server_user_cb *user_cb;
+    const unsigned char *cacert_pem, *servercert, *prvtkey_pem;
+    size_t cacert_len, servercert_len, prvtkey_len;
+};
+@SSL_CTX_TYPE@
+/* As in the SDK: the ticket context holds keys of its own, and its free
+ * function frees them and not the context. An init that fails leaves
+ * nothing. */
+typedef struct { void *keys; } ticket_ctx_t;
+static esp_err_t s_tickets_init_result;
+static esp_err_t esp_tls_cfg_server_session_tickets_init(esp_tls_cfg_server_t *cfg)
+{
+    if (s_tickets_init_result != ESP_OK) return s_tickets_init_result;
+    ticket_ctx_t *ticket = calloc(1, sizeof(*ticket));
+    ticket->keys = calloc(1, 32);
+    cfg->ticket_ctx = ticket;
+    return ESP_OK;
+}
+static void esp_tls_cfg_server_session_tickets_free(esp_tls_cfg_server_t *cfg)
+{
+    if (cfg->ticket_ctx) free(((ticket_ctx_t *)cfg->ticket_ctx)->keys);
+}
+@CREATE_CONTEXT@
+static void free_made(httpd_ssl_ctx_t *ssl_ctx)
+{
+    esp_tls_cfg_server_t *cfg = ssl_ctx->tls_cfg;
+    free((void *)cfg->servercert_buf);
+    free((void *)cfg->serverkey_buf);
+    esp_tls_cfg_server_session_tickets_free(cfg);
+    free(cfg->ticket_ctx);
+    free(cfg);
+}
+int main(void)
+{
+    static const unsigned char cert[] = "cert", key[] = "key";
+    struct httpd_ssl_config config = {.session_tickets = true, .servercert = cert, .servercert_len = sizeof(cert),
+                                      .prvtkey_pem = key, .prvtkey_len = sizeof(key)};
+    httpd_ssl_ctx_t ssl_ctx = {0}, *pointer = &ssl_ctx;
+    /* A context that is made holds the certificate, the key and the tickets. */
+    assert(create_secure_context(&config, &pointer) == ESP_OK && blocks == 5);
+    free_made(&ssl_ctx);
+    assert(blocks == 0);
+    /* The copy of the certificate, then that of the key cannot be made: the
+     * tickets that were made before are freed with the rest. */
+    for (int at = 1; at <= 2; at++) {
+        s_fail_malloc_at = at;
+        assert(create_secure_context(&config, &pointer) == ESP_ERR_NO_MEM);
+        assert(blocks == 0);
+    }
+    /* Tickets that cannot be made leave nothing to free. */
+    s_tickets_init_result = ESP_ERR_NO_MEM;
+    assert(create_secure_context(&config, &pointer) == ESP_ERR_NO_MEM && blocks == 0);
+    puts("ok");
+    return 0;
+}
+'''
+
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     # The pristine SDK components, whether or not configure already patched the tree.
@@ -670,12 +770,16 @@ with tempfile.TemporaryDirectory() as directory:
            .replace('@SSL_CLOSE@', function(https, 'static void httpd_ssl_close('))
            .replace('@SSL_BIO_RECV_HANDSHAKE@', function(https, 'static int httpd_ssl_bio_recv_handshake('))
            .replace('@SSL_LISTENER_STEP@', function(https, 'static esp_err_t httpd_ssl_listener_step('))
+           .replace('@SSL_LISTENER_REFUSE@', function(https, 'static esp_err_t httpd_ssl_listener_refuse('))
            .replace('@SSL_LISTENER_OPEN@', function(https, 'static esp_err_t httpd_ssl_listener_open('))
            .replace('@SSL_FREE_CONTEXT@', function(https, 'static void free_secure_context(void *ctx)\n{'))
            .replace('@SSL_UNLISTEN@', function(https, 'esp_err_t httpd_ssl_unlisten('))
            .replace('@SSL_LISTEN@', function(https, 'esp_err_t httpd_ssl_listen(')))
     step = STEP_HARNESS.replace('@SESS_PROCESS@', function(sess, 'esp_err_t httpd_sess_process('))
-    for name, source in (('loop', loop), ('tls', tls), ('step', step)):
+    context = (CONTEXT_HARNESS
+               .replace('@SSL_CTX_TYPE@', block(https, 'typedef struct httpd_ssl_ctx {', '} httpd_ssl_ctx_t;'))
+               .replace('@CREATE_CONTEXT@', function(https, 'static esp_err_t create_secure_context(')))
+    for name, source in (('loop', loop), ('tls', tls), ('step', step), ('context', context)):
         c = work / f'{name}.c'
         c.write_text(source)
         subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
@@ -685,4 +789,5 @@ with tempfile.TemporaryDirectory() as directory:
 print('Second listener: each port has its open function, a closed port closes only its sessions, '
       'a replaced port is not accepted on with the old select() result, '
       'a handshake does not wait for its client and goes on in steps, '
-      'and a certificate context lives as long as its last session: PASS')
+      'a certificate context lives as long as its last session, '
+      'and a failed context frees its session tickets: PASS')

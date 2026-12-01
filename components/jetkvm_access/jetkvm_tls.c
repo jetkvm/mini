@@ -24,6 +24,8 @@
 #include "psa/crypto.h"
 
 #define TLS_MAGIC 0x314c544aU
+/* 2024-01-01: a clock before it is not set yet. */
+#define CLOCK_SET 1704067200
 static const char *TAG = "local_tls";
 static SemaphoreHandle_t s_mutex;
 static jetkvm_tls_config_t *s_config;
@@ -150,7 +152,7 @@ static bool self_signed(jetkvm_tls_config_t *config)
      * mDNS name and its IPv4 address. A self-signed certificate still
      * requires the browser's trust decision, but not for a wrong name too. */
     time_t now = time(NULL);
-    if (now < 1704067200) return false;
+    if (now < CLOCK_SET) return false;
     char before[16], after[16];
     struct tm tm;
     time_t start = now - 86400, end = now + (time_t)3650 * 86400;
@@ -353,12 +355,25 @@ void jetkvm_tls_stop(void)
  * was made; with another address or host name every connection would fail
  * the name check. The worker makes the certificate again then. */
 static atomic_bool s_refreshing;
+/* A change that is being applied refuses another one, and a certificate
+ * needs the date, which can come after the address at boot. The worker tries
+ * again then, once a second for up to REFRESH_TRIES seconds. */
+#define REFRESH_TRIES 300
 static void refresh_worker(void *arg)
 {
     (void)arg;
     char error[64] = "";
-    if (!set_state("self-signed", "", "", error, sizeof(error), (void *)&REFRESH_NAMES))
-        ESP_LOGW(TAG, "The self-signed certificate was not made again: %s", error);
+    for (int tries = 1; !set_state("self-signed", "", "", error, sizeof(error), (void *)&REFRESH_NAMES); ++tries) {
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        bool stopping = s_stopping;
+        xSemaphoreGive(s_mutex);
+        bool later = !strcmp(error, "TLS service busy") || time(NULL) < CLOCK_SET;
+        if (stopping || !later || tries >= REFRESH_TRIES) {
+            ESP_LOGW(TAG, "The self-signed certificate was not made again: %s", error);
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
     atomic_store(&s_refreshing, false);
     vTaskDeleteWithCaps(NULL);
 }

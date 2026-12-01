@@ -326,7 +326,7 @@
      /** Enable secure element for server session */
      bool use_secure_element;
  
-@@ -255,6 +262,46 @@
+@@ -255,6 +262,47 @@
   */
  esp_err_t httpd_ssl_stop(httpd_handle_t handle);
  
@@ -348,7 +348,8 @@
 + * other sessions of both ports are served in between. So
 + * tls_handshake_timeout_ms is not used. A connection that does not complete
 + * its handshake is a session without a request, which the server's LRU purge
-+ * closes when it needs the slot. This needs mbedTLS (CONFIG_ESP_TLS_USING_MBEDTLS).
++ * closes when it needs the slot. This needs mbedTLS (CONFIG_ESP_TLS_USING_MBEDTLS);
++ * without it the function returns ESP_ERR_NOT_SUPPORTED and opens no port.
 + *
 + * Call this function and httpd_ssl_unlisten() in the server task
 + * (httpd_queue_work()), and call httpd_ssl_unlisten() before httpd_stop().
@@ -403,7 +404,7 @@
      ESP_LOGD(TAG, "Secure socket closed");
      http_dispatch_event_to_event_loop(HTTPS_SERVER_EVENT_DISCONNECTED, NULL, 0);
  }
-@@ -272,6 +284,130 @@
+@@ -272,6 +284,144 @@
      return ESP_FAIL;
  }
  
@@ -470,6 +471,14 @@
 +    return ESP_OK;
 +}
 +
++/* The step of a connection that got no TLS session: it closes the session */
++static esp_err_t httpd_ssl_listener_refuse(httpd_handle_t server, int sockfd)
++{
++    (void)server;
++    (void)sockfd;
++    return ESP_FAIL;
++}
++
 +/* A new connection of the HTTPS port: its TLS session, with no handshake yet */
 +static esp_err_t httpd_ssl_listener_open(httpd_handle_t server, int sockfd)
 +{
@@ -496,7 +505,13 @@
 +            esp_tls_server_session_delete(tls);
 +        }
 +        free(transport_ctx);
-+        return last_error.last_error;
++        /* The hook admitted the connection, so the server's close function
++         * would close it, and httpd_accept_conn() once more after a failed
++         * open: the second close() could reach a socket that another task
++         * opened under the same number. The session opens without TLS and
++         * ends at its first bytes, through the server's close only. */
++        httpd_sess_set_open_step(server, sockfd, httpd_ssl_listener_refuse);
++        return ESP_OK;
 +    }
 +    transport_ctx->tls = tls;
 +    transport_ctx->global_ctx = global_ctx;
@@ -534,7 +549,7 @@
  /**
   * Tear down the HTTPD global transport context
   *
-@@ -293,6 +429,12 @@
+@@ -293,6 +443,12 @@
          free((void *)cfg->serverkey_buf);
      }
      esp_tls_cfg_server_session_tickets_free(cfg);
@@ -547,7 +562,38 @@
      free(cfg);
      free(ssl_ctx);
  }
-@@ -487,6 +629,60 @@
+@@ -303,6 +459,7 @@
+         return ESP_ERR_INVALID_ARG;
+     }
+     esp_err_t ret = ESP_OK;
++    bool tickets = false;
+     esp_tls_cfg_server_t *cfg = (esp_tls_cfg_server_t *)calloc(1, sizeof(esp_tls_cfg_server_t));
+     if (!cfg) {
+         ret = ESP_ERR_NO_MEM;
+@@ -315,6 +472,7 @@
+             ESP_LOGE(TAG, "Failed to init session ticket support. error: %s", esp_err_to_name(ret));
+             goto exit;
+         }
++        tickets = true;
+     }
+ 
+     cfg->userdata = config->ssl_userdata;
+@@ -424,6 +582,14 @@
+     if (cfg) {
+         free((void *) cfg->servercert_buf);
+         free((void *) cfg->cacert_buf);
++        /* A failure after the ticket context was made: free it as
++         * free_secure_context() does. A failed init has freed its own. */
++        if (tickets) {
++            esp_tls_cfg_server_session_tickets_free(cfg);
++#if defined(CONFIG_ESP_TLS_SERVER_SESSION_TICKETS)
++            free(cfg->ticket_ctx);
++#endif
++        }
+     }
+     free(cfg);
+     return ret;
+@@ -487,6 +653,64 @@
      return ESP_OK;
  }
  
@@ -578,6 +624,10 @@
 +    if (!server || !config) {
 +        return ESP_ERR_INVALID_ARG;
 +    }
++#if !CONFIG_ESP_TLS_USING_MBEDTLS
++    /* Its connections would all fail: no port that looks like HTTPS */
++    return ESP_ERR_NOT_SUPPORTED;
++#endif
 +    esp_err_t ret = httpd_ssl_unlisten(server);
 +    if (ret != ESP_OK) {
 +        return ret;
