@@ -38,13 +38,14 @@ static void xSemaphoreGive(void *mutex) { (void)mutex; assert(--held == 0); }
 static const char REFRESH_NAMES = 0;
 /* The answers of set_state(), one per call: NULL is success. */
 static const char *answers[400];
-static int calls, delays, deleted;
+static int calls, delays, deleted, clock_set_in_call = -1;
 static time_t now;
 static time_t mock_time(time_t *t) { (void)t; return now; }
 #define time mock_time
 static bool set_state(const char *mode, const char *certificate, const char *key, char *error, size_t capacity, void *ctx)
 {
     assert(!strcmp(mode, "self-signed") && !*certificate && !*key && ctx == &REFRESH_NAMES && held == 0);
+    if (calls == clock_set_in_call) now = CLOCK_SET + 1;
     const char *answer = answers[calls++];
     if (answer) snprintf(error, capacity, "%s", answer);
     return answer == NULL;
@@ -77,6 +78,12 @@ int main(void)
     answers[0] = UNDATED; answers[1] = UNDATED; answers[2] = UNDATED; answers[3] = NULL;
     run(0);
     assert(calls == 4 && delays == 3 && warnings == 0);
+    /* The clock is set during a try that failed for want of it: one more. */
+    answers[0] = UNDATED; answers[1] = NULL;
+    clock_set_in_call = 0;
+    run(0);
+    assert(calls == 2 && delays == 1 && warnings == 0);
+    clock_set_in_call = -1;
     /* A failure with the clock set is not tried again. */
     answers[0] = UNDATED; answers[1] = NULL;
     run(CLOCK_SET + 1);

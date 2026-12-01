@@ -363,11 +363,14 @@ static void refresh_worker(void *arg)
 {
     (void)arg;
     char error[64] = "";
-    for (int tries = 1; !set_state("self-signed", "", "", error, sizeof(error), (void *)&REFRESH_NAMES); ++tries) {
+    for (int tries = 1;; ++tries) {
+        /* Read before the try: a clock that is set during it gets one more. */
+        bool undated = time(NULL) < CLOCK_SET;
+        if (set_state("self-signed", "", "", error, sizeof(error), (void *)&REFRESH_NAMES)) break;
         xSemaphoreTake(s_mutex, portMAX_DELAY);
         bool stopping = s_stopping;
         xSemaphoreGive(s_mutex);
-        bool later = !strcmp(error, "TLS service busy") || time(NULL) < CLOCK_SET;
+        bool later = !strcmp(error, "TLS service busy") || undated;
         if (stopping || !later || tries >= REFRESH_TRIES) {
             ESP_LOGW(TAG, "The self-signed certificate was not made again: %s", error);
             break;
