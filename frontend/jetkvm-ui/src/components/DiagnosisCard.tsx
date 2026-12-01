@@ -9,7 +9,7 @@ import { cx } from "@/cva.config";
 import { questionNames, type CardAction, type Diagnosis, type Step } from "@/diagnosis/diagnose";
 import { m } from "@localizations/messages.js";
 
-const ISSUE_URL = "https://github.com/jetkvm/kvm/issues/new/choose";
+const ISSUE_URL = "https://github.com/jetkvm/mini/issues/new";
 const FIRST_TIMED_QUESTION = 3;
 
 const stepsHeading = {
