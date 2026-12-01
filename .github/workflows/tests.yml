@@ -13,27 +13,76 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  host:
-    name: Host tests
+  # The image of the Host tests job (.github/ci/Dockerfile), tagged with a
+  # hash of its Dockerfile. It is built and pushed only when no image has that
+  # tag; otherwise this job only looks it up. A pull request from a fork
+  # cannot push, so one that changes the Dockerfile fails here.
+  ci-image:
+    name: CI image
     runs-on: ubuntu-24.04
-    container:
-      image: espressif/idf:v6.0.2
-      # The runner logs in to Docker Hub with the two secrets before it pulls
-      # the image: Docker Hub limits the pulls without a login per address,
-      # and the hosted runners share their addresses. A run that has no
-      # secrets (a pull request from a fork) gets an empty map and pulls
-      # without a login. The map is built here because the runner rejects the
-      # job when `username` or `password` is an empty string.
-      credentials: >-
-        ${{ fromJSON(secrets.DOCKERHUB_USERNAME && secrets.DOCKERHUB_TOKEN
-        && format('{{"username":{0},"password":{1}}}', toJSON(secrets.DOCKERHUB_USERNAME), toJSON(secrets.DOCKERHUB_TOKEN))
-        || '{}') }}
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install host test dependencies
+        with:
+          sparse-checkout: .github/ci
+      - name: Name the image
+        id: image
+        shell: bash
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends libssl-dev zlib1g-dev iproute2 nodejs jq xorriso genisoimage
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-ci:$(sha256sum .github/ci/Dockerfile | cut -c1-16)"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Look for the image
+        id: found
+        run: |
+          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE exists"
+          fi
+      # Docker Hub limits the pulls without a login per address, and the
+      # hosted runners share their addresses.
+      - if: steps.found.outputs.found != 'true' && env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build and push the image
+        if: steps.found.outputs.found != 'true'
+        run: |
+          docker build -t "$IMAGE" .github/ci
+          docker push "$IMAGE"
+
+  host:
+    name: Host tests
+    needs: ci-image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.ci-image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      # The managed components as the component manager downloads them, with
+      # the project's patches applied, which the configure step finds applied.
+      - uses: actions/cache@v4
+        with:
+          path: managed_components
+          key: managed-components-${{ hashFiles('dependencies.lock', 'patches/*.patch', '**/idf_component.yml') }}
       - name: Configure the firmware
         # Downloads the managed components, applies the project's patches and
         # writes the sdkconfig that the static tests read. A fresh build
@@ -41,8 +90,6 @@ jobs:
         shell: bash
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          python3 -m pip install --quiet pillow pyserial jinja2
           # components/web_app refuses to configure without a built UI. The
           # host tests do not read it, so a placeholder page is enough here;
           # the frontend job builds the real one.
@@ -73,20 +120,34 @@ jobs:
       - run: npm ci
         env:
           HUSKY: 0
-      - name: Lint and build the device UI
+      # The checks are independent, so they run side by side; each one's
+      # output is printed whole when all have ended.
+      - name: Lint, build, typecheck and unit-test
+        shell: bash
         run: |
-          npm run lint
-          npm run build:device -- --outDir dist-p4
-      - name: Typecheck and lint the e2e suite
-        run: |
-          npx tsc -p tsconfig.e2e.json --noEmit
-          npx oxlint --deny-warnings e2e
-          npx oxfmt --check e2e/mini
-      - name: Unit-test the e2e video watch
-        run: node --test e2e/helpers/video-freeze.unit.ts
-      - name: Unit-test the upload time estimate
-        run: node --test tests/upload-eta.mjs
-      - name: Unit-test the display schedule menu
-        run: node --test tests/display-schedule.mjs
-      - name: Unit-test the connection diagnosis
-        run: node --test tests/connection-diagnosis.mjs
+          checks=(
+            "npm run lint"
+            "npm run build:device -- --outDir dist-p4"
+            "npx tsc -p tsconfig.e2e.json --noEmit"
+            "npx oxlint --deny-warnings e2e"
+            "npx oxfmt --check e2e/mini"
+            "node --test e2e/helpers/video-freeze.unit.ts"
+            "node --test tests/upload-eta.mjs"
+            "node --test tests/display-schedule.mjs"
+            "node --test tests/connection-diagnosis.mjs"
+          )
+          logs="$(mktemp -d)"
+          pids=()
+          for i in "${!checks[@]}"; do
+            bash -c "${checks[$i]}" > "$logs/$i" 2>&1 &
+            pids+=($!)
+          done
+          failed=0
+          for i in "${!checks[@]}"; do
+            if wait "${pids[$i]}"; then status=ok; else status=FAIL; failed=1; fi
+            echo "::group::$status: ${checks[$i]}"
+            cat "$logs/$i"
+            echo "::endgroup::"
+            [ "$status" = ok ] || echo "::error::failed: ${checks[$i]}"
+          done
+          exit "$failed"
