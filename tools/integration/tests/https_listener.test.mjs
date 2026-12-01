@@ -33,7 +33,8 @@ async function internalFree(mini) {
 // { status, certificate, resumed, group }, group being the one of a full
 // handshake's key exchange; rejects when the port refuses.
 const secureGet = (hostname, pathname, agent = new https.Agent({ keepAlive: false, maxCachedSessions: 0 })) => new Promise((resolve, reject) => {
-  const request = https.get({ hostname, port: 443, path: pathname, rejectUnauthorized: false, agent, timeout: 10_000,
+  // A socket takes an IPv6 address without the brackets of a URL.
+  const request = https.get({ hostname: hostname.replace(/^\[|\]$/g, ''), port: 443, path: pathname, rejectUnauthorized: false, agent, timeout: 10_000,
     ecdhCurve: 'X25519:prime256v1:secp384r1' }, answer => {
     const certificate = answer.socket.getPeerCertificate();
     const resumed = answer.socket.isSessionReused();
@@ -165,7 +166,7 @@ test('a client of port 443 that sends nothing does not hold port 80', { timeout:
   if (!bench) return;
   const { mini, hostname } = bench;
   await bench.open();
-  const silent = net.connect({ host: hostname, port: 443 });
+  const silent = net.connect({ host: hostname.replace(/^\[|\]$/g, ''), port: 443 });
   silent.on('error', () => undefined);
   try {
     await once(silent, 'connect');
