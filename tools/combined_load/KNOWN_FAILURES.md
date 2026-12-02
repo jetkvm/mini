@@ -34,27 +34,30 @@ To reproduce, run `tools/combined_load/run.sh <bench> --list=full` and look at t
 
 <a id="kf-268"></a>
 
-## kf-268: A mount that re-enumerates USB ends the OS Services session and stops service video for 6 s
+## kf-268: A mount for a host that does not poll the drive ends the OS Services session and stops service video for 6 s
 
 ### Problem
 
-When a user mounts an image while the browser shows service video, video stops for about 6 s and the OS Services session ends and comes back. The terminal and file transfer pause, a file in transfer and the clipboard round fail, and about 0.8 s of keys and mouse moves are lost. Then video has a few freezes of about 0.3 s. With HDMI capture as the source, a mount does not stop video. An unmount never does.
+The Mini gives the host a CD-ROM drive and a disk drive at all times, and a mount is a medium change of the drive of the image's type. A host that polls the drive finds the new medium, and USB and the OS Services session stay as they are.
+
+When the host has not polled the drive in the last 3 s, the Mini enumerates again so that the host finds the image. The host then removes all of the Mini's USB interfaces, OS Services included. Service video stops for about 6 s, the terminal and file transfer pause, a file in transfer and the clipboard round fail, and about 0.8 s of keys and mouse moves are lost.
+
+Known cases:
+
+- A computer in its boot firmware, and a suspended host.
+- macOS: after the Mini unmounts a CD-ROM that the Mac did not eject, the next CD-ROM image needs a re-enumeration.
 
 To reproduce, run `tools/combined_load/run.sh <bench> --list=full` and look at mount changes (`tfMountCdrom`, `tfMountDisk`, `httpMountDisk`, `httpsMountDisk`) while `osVideo` is on.
 
-### Cause
-
-The Mini is one USB device with eight interfaces, one of them mass storage with a single drive. The host learns from `INQUIRY` whether the drive is a CD-ROM drive or a disk, and learns a new type only by enumerating again. So a mount that changes the type calls `jetkvm_usb_service_reenumerate()`, and the host removes all eight interfaces, OS Services included. A disk mount re-enumerates even with the same type, because macOS stops asking a disk drive for its medium after it has had one. Only a CD-ROM image into a CD-ROM drive that the host polls is a medium change without re-enumeration.
-
-With a Linux PC as host, the USB outage is about 0.8 s. The sender takes the rest: about 2 s until systemd restarts it, and about 4 s until it registers video again. With a Windows PC as host, a re-enumerating mount takes about 3 s.
-
 ### What is known
 
-A proposed change gives the host a CD-ROM drive and a disk drive at all times and rejects the host's medium lock. With it, the session stayed up for every mount of the walk on Linux, macOS and Windows. One macOS case remains: after the Mini unmounts a CD-ROM that the Mac did not eject, the next CD-ROM image needs a re-enumeration.
+With a Linux PC as host, a full walk on each board had no breach that these entries tolerate: every mount kept the session.
+
+When the Mini does enumerate again, the USB outage on a Linux PC is about 0.8 s, and the sender takes the rest: about 2 s until systemd restarts it, and about 4 s until it registers video again. With a Windows PC as host, a re-enumerating mount takes about 3 s.
 
 ### Next steps
 
-- Review and measure that change on all three host systems.
+- Run the full walk with a macOS host and with a Windows host, and remove the entries that no longer occur.
 - Make the sender reconnect and register video faster after a re-enumeration.
 
 <a id="kf-269"></a>
@@ -453,7 +456,7 @@ To reproduce, run `tools/combined_load/run.sh <bench> --list=full` with HTTPS on
 
 ### Problem
 
-A mount that re-enumerates USB ends the OS Services session ([kf-268](#kf-268)). The session usually comes back in 6 to 10 s. In 2 of 39 full walks it did not come back: service video stayed off, the terminal and the file transfer sent nothing, and the clipboard round stayed wrong. It happened once on each board, after `tfMountCdrom on` and after `httpMountDisk on`, with a Linux PC as host.
+A mount that re-enumerates USB ends the OS Services session ([kf-268](#kf-268)). The session usually comes back in 6 to 10 s. In 2 of 39 full walks, from before the Mini had two drives, it did not come back: service video stayed off, the terminal and the file transfer sent nothing, and the clipboard round stayed wrong. It happened once on each board, after `tfMountCdrom on` and after `httpMountDisk on`, with a Linux PC as host.
 
 In both walks the host's kernel log has the USB disconnect of the Mini at the mount and a new enumeration 2 s later. Which side then fails to start the session again, the sender or the Mini, is not known.
 
@@ -464,4 +467,4 @@ To reproduce, run `tools/combined_load/run.sh <bench> --list=full` several times
 ### Next steps
 
 - Keep the sender's log and the Mini's console of such a walk, and find which side does not reconnect.
-- Check whether the change proposed in [kf-268](#kf-268), which removes the re-enumeration, removes this fault too.
+- Check whether the fault still occurs now that a mount keeps USB for a host that polls the drive ([kf-268](#kf-268)).
