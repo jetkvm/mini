@@ -497,6 +497,8 @@ static void msc_retain_block_count(uint32_t generation, uint32_t block_count)
     portEXIT_CRITICAL(&s_state_lock);
 }
 
+static void msc_forget_host_asks_locked(void);
+
 /* Called with s_state_lock held. Keep cumulative counters, but never carry a
  * partially observed BOT command across a detach/re-enumeration boundary. */
 static void reset_msc_read_timing_locked(void)
@@ -1048,13 +1050,14 @@ static esp_err_t build_descriptor_bank(
         error = copy_usb_string(bank->string_storage[STRING_SERIAL],
                                 configuration->serial_number);
     }
-    /* Without a configured serial number the device reports the device ID
-     * as its serial number: Windows makes a drive of the second logical unit
-     * only for a device with one, and fails to enumerate a 2.1 device whose
-     * serial number string is empty. The configuration keeps it empty. */
+    /* With mass storage and without a configured serial number, the device
+     * reports the device ID as its serial number: Windows makes a drive of
+     * the second logical unit only for a device with one, and fails to
+     * enumerate a 2.1 device whose serial number string is empty. The
+     * configuration keeps it empty. */
     const char *serial_number = bank->string_storage[STRING_SERIAL];
-    if (error == ESP_OK && serial_number[0] == '\0' &&
-        default_serial_number()[0] != '\0') {
+    if (error == ESP_OK && configuration->mass_storage &&
+        serial_number[0] == '\0' && default_serial_number()[0] != '\0') {
         serial_number = default_serial_number();
         bank->string_descriptors[STRING_SERIAL] = serial_number;
     }
@@ -1256,6 +1259,7 @@ static void tinyusb_event_callback(tinyusb_event_t *event, void *arg)
     switch (event->id) {
     case TINYUSB_EVENT_ATTACHED:
         reset_msc_read_timing_locked();
+        msc_forget_host_asks_locked();
         s_ctx.state.connected = tud_connected();
         s_ctx.state.mounted = true;
         s_ctx.state.suspended = false;
@@ -1265,6 +1269,7 @@ static void tinyusb_event_callback(tinyusb_event_t *event, void *arg)
         break;
     case TINYUSB_EVENT_DETACHED:
         reset_msc_read_timing_locked();
+        msc_forget_host_asks_locked();
         s_ctx.state.connected = tud_connected();
         s_ctx.state.mounted = false;
         s_ctx.state.suspended = false;
@@ -1337,13 +1342,18 @@ uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
  * drive never changes its type. A mounted image is the medium of the drive of
  * its type, and the other drive is empty. A mount or an unmount is a change
  * of the medium, as in a card reader: the drive reports it, and the USB
- * device stays as it is. */
-#define MSC_LUN_CDROM 0U
+ * device stays as it is.
+ *
+ * Some boot firmware reads the first logical unit only, so the first unit is
+ * the drive of the image that is mounted when the driver starts, and the
+ * CD-ROM drive when nothing is mounted. msc_drive_start() sets it before
+ * TinyUSB runs; it stays for that enumeration. */
 #define MSC_LUN_COUNT 2U
+static uint8_t s_msc_cdrom_lun;
 
 static jetkvm_virtual_media_mode_t msc_lun_mode(uint8_t lun)
 {
-    return lun == MSC_LUN_CDROM ? JETKVM_VIRTUAL_MEDIA_MODE_CDROM :
+    return lun == s_msc_cdrom_lun ? JETKVM_VIRTUAL_MEDIA_MODE_CDROM :
                                   JETKVM_VIRTUAL_MEDIA_MODE_DISK;
 }
 
@@ -1367,7 +1377,7 @@ static uint32_t s_msc_event_generation;
  * Only a host that asks finds a new medium in a drive that it keeps.
  * s_msc_found[lun] is the last medium that the host found in the drive, and
  * s_msc_found_ms[lun] when it found it. Under s_state_lock; not asked since
- * the last TinyUSB start. */
+ * the last TinyUSB start or since the host attached. */
 #define MSC_HOST_ASKS_WITHIN_MS 3000U
 #define MSC_HOST_KEEPS_ASKING_MS 1000U
 static bool s_msc_asked[MSC_LUN_COUNT];
@@ -1375,6 +1385,14 @@ static uint32_t s_msc_asked_ms[MSC_LUN_COUNT];
 static uint32_t s_msc_asked_generation[MSC_LUN_COUNT];
 static uint32_t s_msc_found[MSC_LUN_COUNT];
 static uint32_t s_msc_found_ms[MSC_LUN_COUNT];
+
+/* Called with s_state_lock held, at a TinyUSB start and when a host attaches
+ * or detaches: what one host asked says nothing about the next one. */
+static void msc_forget_host_asks_locked(void)
+{
+    memset(s_msc_asked, 0, sizeof(s_msc_asked));
+    memset(s_msc_found, 0, sizeof(s_msc_found));
+}
 
 /* drive_generation: the generation of the medium in the drive, or 0. */
 static void msc_host_asked(uint8_t lun, uint32_t drive_generation)
@@ -1425,7 +1443,7 @@ static uint32_t msc_drive_generation(uint8_t lun)
  * jetkvm_virtual_media_capacity() reports it for the drive's type. */
 static uint16_t msc_drive_block_size(uint8_t lun)
 {
-    return lun == MSC_LUN_CDROM ? 2048U : JETKVM_VIRTUAL_MEDIA_BLOCK_SIZE;
+    return lun == s_msc_cdrom_lun ? 2048U : JETKVM_VIRTUAL_MEDIA_BLOCK_SIZE;
 }
 
 /* The generation of the medium in the drive when the host has been told of
@@ -1459,7 +1477,7 @@ uint32_t tud_msc_inquiry2_cb(uint8_t lun,
         return 0U;
     }
     response->peripheral_device_type =
-        lun == MSC_LUN_CDROM ? 0x05U : 0x00U;
+        lun == s_msc_cdrom_lun ? 0x05U : 0x00U;
     response->is_removable = 1U;
     memcpy(response->vendor_id, "JetKVM  ", sizeof(response->vendor_id));
     memcpy(response->product_id, "Virtual Media   ",
@@ -2001,7 +2019,7 @@ int32_t tud_msc_scsi_cb(uint8_t lun, const uint8_t scsi_command[16],
          * NOTIFICATION, and takes UNIT ATTENTION as a changed medium, on
          * which it opens the drive. The CD-ROM drive gives that answer once
          * for each medium that came or went, and else rejects the command. */
-        if (scsi_command[0] == 0x4aU && lun == MSC_LUN_CDROM) {
+        if (scsi_command[0] == 0x4aU && lun == s_msc_cdrom_lun) {
             const uint32_t generation = msc_drive_generation(lun);
             msc_host_asked(lun, generation);
             if (generation != s_msc_event_generation) {
@@ -2014,7 +2032,7 @@ int32_t tud_msc_scsi_cb(uint8_t lun, const uint8_t scsi_command[16],
         /* macOS reads the TOC to find the data track; without it, the disc
          * has no partition to mount. */
         if (scsi_command[0] == 0x43U && buffer != NULL &&
-            lun == MSC_LUN_CDROM) {
+            lun == s_msc_cdrom_lun) {
             uint32_t block_count = 0U;
             uint16_t block_size = 0U;
             tud_msc_capacity_cb(lun, &block_count, &block_size);
@@ -2223,9 +2241,11 @@ static void msc_drive_start(void)
     const uint32_t generation = jetkvm_virtual_media_medium_generation();
     jetkvm_virtual_media_state_t state = {0};
     (void)jetkvm_virtual_media_get_state(&state);
+    s_msc_cdrom_lun =
+        state.image_mounted && state.mode == JETKVM_VIRTUAL_MEDIA_MODE_DISK ?
+            1U : 0U;
     portENTER_CRITICAL(&s_state_lock);
-    memset(s_msc_asked, 0, sizeof(s_msc_asked));
-    memset(s_msc_found, 0, sizeof(s_msc_found));
+    msc_forget_host_asks_locked();
     portEXIT_CRITICAL(&s_state_lock);
     s_msc_drive_found = state.image_mounted ? state.medium_generation : 0U;
     s_msc_drive_found_mode = state.mode;
@@ -2234,7 +2254,7 @@ static void msc_drive_start(void)
         __atomic_store_n(&s_msc_host_generation[lun],
                          msc_drive_generation(lun), __ATOMIC_RELEASE);
     }
-    s_msc_event_generation = msc_drive_generation(MSC_LUN_CDROM);
+    s_msc_event_generation = msc_drive_generation(s_msc_cdrom_lun);
 }
 
 bool jetkvm_usb_hid_drive_takes_medium(bool cdrom_image)
@@ -2244,7 +2264,7 @@ bool jetkvm_usb_hid_drive_takes_medium(bool cdrom_image)
      * least 1 s after it found its last medium there, or after that medium
      * was gone (a mount needs an empty drive, so that medium's unmount was
      * the next generation). */
-    const uint8_t lun = cdrom_image ? MSC_LUN_CDROM : MSC_LUN_CDROM + 1U;
+    const uint8_t lun = cdrom_image ? s_msc_cdrom_lun : 1U - s_msc_cdrom_lun;
     const uint32_t generation = jetkvm_virtual_media_medium_generation();
     const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
     portENTER_CRITICAL(&s_state_lock);

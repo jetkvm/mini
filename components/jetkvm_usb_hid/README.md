@@ -31,7 +31,7 @@ Interface and TinyUSB instance numbers are assigned densely in that order, and e
 
 ## Virtual-media drive
 
-The MSC interface has two logical units that the host has at all times: a CD-ROM drive (unit 0) and a removable disk drive (unit 1). They expose only the mounted image, never the whole TF card. Local disk images whose size is a multiple of 512 bytes are writable; CD-ROM and HTTP images are read-only.
+The MSC interface has two logical units that the host has at all times: a CD-ROM drive and a removable disk drive. Some boot firmware reads the first unit only, so the first unit is the drive of the image that is mounted when the USB driver starts, and the CD-ROM drive when nothing is mounted. The drives expose only the mounted image, never the whole TF card. Local disk images whose size is a multiple of 512 bytes are writable; CD-ROM and HTTP images are read-only.
 
 The host reads each unit's type from `INQUIRY` at enumeration and never asks again, so a unit never changes its type. A mounted image is the medium of the drive of its type, and the other drive is empty. Unmounting leaves both drives present without a medium.
 
@@ -39,7 +39,7 @@ A mount is a medium change, as when a card goes into a card reader. The USB devi
 
 The drives reject `PREVENT ALLOW MEDIUM REMOVAL` with the prevent bits set, because the user removes the medium on the Mini, whatever the host asks. macOS stops polling a drive whose medium it has locked, and keeps polling a drive that rejects the lock.
 
-Windows makes a drive of unit 1 only for a device with a USB serial number string. A device whose USB configuration has no serial number therefore reports its device ID, in upper case, as its serial number; the configuration keeps the empty value.
+Windows makes a drive of the second unit only for a device with a USB serial number string. A device with mass storage whose USB configuration has no serial number therefore reports its device ID, in upper case, as its serial number; the configuration keeps the empty value.
 
 The drive reports each medium change once with UNIT ATTENTION 28h, and the host reads the capacity again. Linux sends `TEST UNIT READY` to a CD-ROM drive only when the drive is opened; its poll sends `GET EVENT STATUS NOTIFICATION`, which the CD-ROM drive answers with the same UNIT ATTENTION once per change. Each mount and unmount advances the medium generation in `jetkvm_virtual_media`. Until the host has seen the current generation, `READ(10)`, `WRITE(10)` and `READ CAPACITY` fail, so a command meant for a previous image never touches the new one.
 

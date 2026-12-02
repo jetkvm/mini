@@ -169,6 +169,39 @@ test('a disk image whose size is not a whole number of 512-byte blocks mounts, a
   assert.ok(Date.now() - startedAt <= 60_000, 'the test takes 60 seconds at most');
 });
 
+// The Mini's drives on the host as "<SCSI type>@<logical unit>": type 0 is a
+// disk drive, type 5 a CD-ROM drive.
+const UNITS = 'for d in /sys/bus/scsi/devices/*:*:*:*; do [ "$(tr -d " " < $d/vendor 2>/dev/null)" = JetKVM ] && ' +
+  'echo "$(cat $d/type)@${d##*:}"; done | sort | tr "\\n" " "; true';
+
+test('the first logical unit is the drive of the image that is mounted when USB turns on', { timeout: 300_000 }, async t => {
+  const filename = `integration-first-unit-${Date.now()}.img`;
+  const found = await bench(t, [filename]);
+  if (!found) return;
+  const { host, mini } = found;
+  const data = randomBytes(MIB);
+  await upload(mini, filename, data);
+  const hostHas = (units, what) => until(async () => (await host.exec(UNITS)).trim(), have => have === units, 45)
+    .catch(e => assert.fail(`${what} within 45 seconds: ${e.message}`));
+  const usbOffAndOn = async () => {
+    await mini.rpc('setUsbEmulationState', { enabled: false });
+    await mini.rpc('setUsbEmulationState', { enabled: true });
+    await host.inputDevices(INPUT_DEVICES, 30);
+  };
+
+  // The order is from the last time that USB turned on.
+  await usbOffAndOn();
+  await hostHas('0@1 5@0', 'with nothing mounted, the CD-ROM drive is unit 0');
+  await mini.rpc('mountWithStorage', { filename, mode: 'Disk' }, 60_000);
+  await hostReads(host, data, 'the host reads the image after the mount');
+  await usbOffAndOn();
+  await hostHas('0@0 5@1', 'with a disk image mounted, the disk drive is unit 0');
+  await hostReads(host, data, 'the host reads the image from unit 0');
+  await mini.rpc('unmountImage', {}, 60_000);
+  await usbOffAndOn();
+  await hostHas('0@1 5@0', 'after the unmount, the CD-ROM drive is unit 0 again');
+});
+
 // PREVENT MEDIUM REMOVAL (eject -i on) stands in for a disc mounted on the
 // host. The drive rejects the lock.
 test('an unmount succeeds after the host has asked to lock the CD-ROM drive', { timeout: 300_000 }, async t => {

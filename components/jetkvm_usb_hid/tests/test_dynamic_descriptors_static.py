@@ -154,8 +154,8 @@ for forbidden in (
 
 # Windows fails to enumerate a USB 2.1 device (OS Services) whose serial
 # number string is empty, and makes a drive of the second logical unit only
-# for a device with a serial number. Without a configured one the device
-# reports its device ID, and never an empty string.
+# for a device with a serial number. Without a configured one a device with
+# mass storage reports its device ID, and never an empty string.
 bank_builder = body("build_descriptor_bank")
 assert "default_serial_number()" in bank_builder, \
     "an empty serial number must fall back to the device ID"
