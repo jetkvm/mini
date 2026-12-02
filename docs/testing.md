@@ -56,6 +56,16 @@ tools/combined_load/run.sh <name> --list=full    # full pairwise list
 
 Takes the Mini through the state lists in `tools/combined_load/lists.jsonc` (video, audio, virtual media, uploads, OS Services, cloud, an update, ...) and checks every second against each board's `criteria.jsonc`. See [tools/combined_load/README.md](../tools/combined_load/README.md).
 
+## Picture under load
+
+```sh
+node tools/sprites/sprites.mjs <mini url> <ssh login of its host> 1280x720@60 <sprites> [qpMax] [rateKbps]
+```
+
+Measures the stream for 15 seconds while the host shows `tools/sprites/sprites.html` full screen: moving sprites beside static text, the same pictures on each run. Prints one JSON line (rate target, sent rate, frame rates, mean QP, share of frames at QP 50 or more) and writes a crop of the static text as PNG. Use it to compare encoder settings and firmware builds.
+
+The host must run Linux with GNOME and Chromium or Chrome, and accept an SSH key login; the tool sets its display mode and puts it back afterwards. The machine that runs the tool needs Chrome and `frontend/jetkvm-ui/node_modules`. `qpMax` (maximum QP) and `rateKbps` (rate target) override the encoder, 0 keeps the firmware's value. They need a bench build (`CONFIG_JETKVM_VIDEO_TUNING`, which `build.mjs` turns on); with a value other than 0, other firmware makes the tool stop with an error.
+
 ## Recovering a Mini
 
 A Mini that won't boot or update can be written over its USB debugger:

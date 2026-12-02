@@ -24,6 +24,7 @@
 #include "jetkvm_memory_owners.h"
 #include "jetkvm_memory_policy.h"
 #include "jetkvm_usb_service.h"
+#include "jetkvm_video_tuning.h"
 #include "jetkvm_virtual_media.h"
 #include "playout_delay.h"
 #include "webrtc_transport.h"
@@ -201,6 +202,8 @@ static void add_video_encode(cJSON *root)
     cJSON_AddNumberToObject(object, "idrEncodeMaxUs", encode.idr_encode_max_us);
     add_u64(object, "handoffUs", encode.handoff_us);
     cJSON_AddNumberToObject(object, "handoffMaxUs", encode.handoff_max_us);
+    add_u64(object, "qpX100Sum", encode.qp_x100_sum);
+    cJSON_AddNumberToObject(object, "coarseFrames", encode.coarse_frames);
     cJSON_AddItemToObject(root, "videoEncode", object);
 }
 
@@ -1811,6 +1814,13 @@ esp_err_t webrtc_stats_json_create_bitrate(cJSON **root_out)
     cJSON_AddNumberToObject(root, "psramMinimum", stats.psram_minimum);
     add_guest_video(root);
     add_video_encode(root);
+#if CONFIG_JETKVM_VIDEO_TUNING
+    cJSON *tuning = cJSON_AddObjectToObject(root, "videoTuning");
+    if (tuning) {
+        cJSON_AddNumberToObject(tuning, "qpMax", jetkvm_video_tuning_qp_max());
+        cJSON_AddNumberToObject(tuning, "rateKbps", jetkvm_video_tuning_rate_kbps());
+    }
+#endif
     add_hdmi_receiver(root);
     add_audio(root);
     static const char *const phase_names[WEBRTC_PEER_PHASE_COUNT] = {

@@ -138,7 +138,7 @@ static struct {
     uint32_t pending_sync, last_completed_sync;
     bool last_completed_success;
     int encode_result;
-    uint32_t encoded_length;
+    uint32_t encoded_length, frame_qp_x100;
     int64_t now_us;
     app_h264_frame_meta_t committed_meta;
 } state;
@@ -250,6 +250,12 @@ static esp_h264_err_t esp_h264_enc_set_bitrate(int *base, uint32_t bitrate)
     ++state.bitrate_updates;
     if (state.bitrate_result != ESP_H264_ERR_OK) return state.bitrate_result;
     state.applied_bitrate = bitrate;
+    return ESP_H264_ERR_OK;
+}
+static esp_h264_err_t esp_h264_enc_hw_get_frame_qp_x100(void *encoder, uint32_t *qp_x100)
+{
+    assert(encoder == &encoder_param && !lock_depth && state.encodes > 0);
+    *qp_x100 = state.frame_qp_x100;
     return ESP_H264_ERR_OK;
 }
 static esp_h264_err_t esp_h264_enc_force_idr(int *base)
@@ -470,6 +476,7 @@ int main(void)
     /* A successful IDR and P frame both use the lease throughout encoding. */
     ctx = reset();
     state.pending_sync = 41;
+    state.frame_qp_x100 = 5000;
     encode(&ctx, 2);
     assert(state.encodes == 1 && state.commits == 1 && state.cancels == 0);
     assert(ctx.metrics.encode_frames == 1 && ctx.metrics.sink_frames == 1);
@@ -482,12 +489,14 @@ int main(void)
            (uint32_t)(state.committed_meta.encode_start_timestamp_us - 90000));
     assert(ctx.timing_window.idr_encode_count == 1 && ctx.timing_window.idr_encode_us[0] == 1000);
     assert(ctx.timing_window.p_encode_count == 0);
-    /* The totals since boot take the same frame: its type, its encode time
-     * and its handoff. */
+    /* The totals since boot take the same frame: its type, its encode time,
+     * its handoff and its QP. */
     assert(idr_frames_since_reset() == 1 && p_frames_since_reset() == 0);
     assert(s_video_encode_totals.idr_encode_us - totals_at_reset.idr_encode_us == 1000);
     assert(s_video_encode_totals.p_encode_us == totals_at_reset.p_encode_us);
     assert(s_video_encode_totals.handoff_us - totals_at_reset.handoff_us == 10000);
+    assert(s_video_encode_totals.qp_x100_sum - totals_at_reset.qp_x100_sum == 5000);
+    assert(s_video_encode_totals.coarse_frames - totals_at_reset.coarse_frames == 1);
     assert(state.complete_sync == 1 && state.last_completed_sync == 41);
     assert(state.last_completed_success && ctx.h264_sync_idr_generation == 0);
     assert(state.committed_meta.sequence == 1 && state.committed_meta.capture_sequence == 2);
@@ -499,6 +508,7 @@ int main(void)
     assert(state.committed_meta.width == 1920 && state.committed_meta.height == 1080);
     assert(state.committed_meta.fps == 30 && state.committed_meta.keyframe);
     assert(!state.committed_meta.encode_overlapped_capture);
+    state.frame_qp_x100 = 2850;
     encode(&ctx, 4);
     assert(state.commits == 2 && state.cancels == 0 && state.force_idr == 1);
     assert(!state.committed_meta.keyframe && state.committed_meta.sync_idr_generation == 0);
@@ -507,6 +517,8 @@ int main(void)
     assert(s_video_encode_totals.p_encode_us - totals_at_reset.p_encode_us ==
            (uint64_t)(state.committed_meta.encode_done_timestamp_us -
                       state.committed_meta.encode_start_timestamp_us));
+    assert(s_video_encode_totals.qp_x100_sum - totals_at_reset.qp_x100_sum == 7850);
+    assert(s_video_encode_totals.coarse_frames - totals_at_reset.coarse_frames == 1);
 
     /* Encoder errors and empty output retire/requeue sync and restart the
      * reference chain. Failed output never reaches the consuming commit. */
@@ -515,9 +527,11 @@ int main(void)
         ctx = reset();
         state.pending_sync = 41;
         state.encode_result = failures[i];
+        state.frame_qp_x100 = 5100;
         if (state.encode_result == ESP_H264_ERR_OK) state.encoded_length = 0;
         encode(&ctx, 2);
         assert(ctx.metrics.encode_overflows == (i < 2));
+        assert(s_video_encode_totals.qp_x100_sum == totals_at_reset.qp_x100_sum);
         assert_recoverable_failure(&ctx);
     }
 
@@ -560,7 +574,7 @@ int main(void)
         assert(state.commits == 2 && state.cancels == 0 && !state.force_next_idr);
         if (pending) assert(state.last_completed_success && state.pending_sync == 0);
     }
-    puts("Encoder output leases: bitrate retune/retry, skip before IDR, DMA ownership, cancellation, reference recovery: PASS");
+    puts("Encoder output leases: bitrate retune/retry, skip before IDR, DMA ownership, cancellation, reference recovery, frame QP: PASS");
 }
 """
 
