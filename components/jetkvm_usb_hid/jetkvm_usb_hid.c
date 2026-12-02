@@ -360,6 +360,9 @@ typedef struct __attribute__((packed)) {
 #define PEN_PRESSURE 512U
 /* A pen that hovers this long without a report leaves range. */
 #define PEN_HOVER_US (INT64_C(1500) * 1000)
+/* A lift that fails is tried again this often, this many times. */
+#define PEN_HOVER_RETRY_US (INT64_C(250) * 1000)
+#define PEN_HOVER_RETRIES 4U
 
 typedef struct __attribute__((packed)) {
     uint8_t flags;
@@ -372,6 +375,8 @@ static pen_report_t s_pen;
 /* When the last pen report was queued, so that a hover callback that waited
  * for the report mutex does not end a newer hover. */
 static int64_t s_pen_report_us;
+/* Lifts tried again since the hover timer was armed. Under s_state_lock. */
+static uint8_t s_pen_hover_retries;
 
 typedef struct __attribute__((packed)) {
     int8_t wheel_y;
@@ -2844,6 +2849,21 @@ static esp_err_t queue_pen_locked(uint8_t instance, uint8_t flags, uint16_t x,
     return error;
 }
 
+/* Tries a failed lift again, a few times. The checks of pen_hover_ended()
+ * still apply, so a retry can't end a newer hover or a press. */
+static void pen_hover_retry(void)
+{
+    portENTER_CRITICAL(&s_state_lock);
+    const bool again = s_pen_hover_retries < PEN_HOVER_RETRIES;
+    if (again) {
+        s_pen_hover_retries++;
+    }
+    portEXIT_CRITICAL(&s_state_lock);
+    if (again) {
+        (void)esp_timer_start_once(s_pen_hover_timer, PEN_HOVER_RETRY_US);
+    }
+}
+
 /* The hover is over: the pen leaves range unless it is pressed. */
 static void pen_hover_ended(void *arg)
 {
@@ -2851,7 +2871,11 @@ static void pen_hover_ended(void *arg)
     const uint8_t instance =
         active_instance_for_function(HID_FUNCTION_ABSOLUTE_MOUSE);
     report_deadline_t deadline;
-    if (!pen_active() || lock_instance(instance, &deadline) != ESP_OK) {
+    if (!pen_active()) {
+        return;
+    }
+    if (lock_instance(instance, &deadline) != ESP_OK) {
+        pen_hover_retry();
         return;
     }
     const int64_t now = esp_timer_get_time();
@@ -2860,10 +2884,14 @@ static void pen_hover_ended(void *arg)
     /* A report after the one that armed this timer restarted it. */
     const bool hovered = now - s_pen_report_us >= PEN_HOVER_US;
     portEXIT_CRITICAL(&s_state_lock);
+    esp_err_t error = ESP_OK;
     if (pen.flags == PEN_IN_RANGE && hovered) {
-        (void)queue_pen_locked(instance, 0U, pen.x, pen.y, &deadline);
+        error = queue_pen_locked(instance, 0U, pen.x, pen.y, &deadline);
     }
     xSemaphoreGive(s_report_mutex[instance]);
+    if (error != ESP_OK) {
+        pen_hover_retry();
+    }
 }
 
 /* A press and a move are in range. A release lifts the pen at once, so that
@@ -2891,6 +2919,9 @@ static esp_err_t pen_report(uint8_t instance, uint8_t buttons, uint16_t x,
     if (s_pen_hover_timer != NULL) {
         (void)esp_timer_stop(s_pen_hover_timer);
         if (flags == PEN_IN_RANGE) {
+            portENTER_CRITICAL(&s_state_lock);
+            s_pen_hover_retries = 0U;
+            portEXIT_CRITICAL(&s_state_lock);
             (void)esp_timer_start_once(s_pen_hover_timer, PEN_HOVER_US);
         }
     }
