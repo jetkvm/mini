@@ -11,8 +11,9 @@ const WIDTH = 1920;
 const HEIGHT = 1080;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// A mount that changes the drive type re-enumerates USB, ending the OS
-// Services session; a CD-ROM image on a CD-ROM drive does not.
+// The host has the Mini's CD-ROM drive and disk drive at all times, so a
+// mount of either type is a new medium of a drive, and USB and the OS
+// Services session stay as they are.
 describe('OS Services service video and a mount', () => {
   let mini;
   let host;
@@ -113,27 +114,26 @@ describe('OS Services service video and a mount', () => {
   };
   after(() => cleanup(), { timeout: 300_000 });
 
-  // Four mounts are more than the Mini's limit of three switches to service
-  // video in two minutes, which is for switches that fail and not for the
-  // Mini's own returns to USB.
-  step('mounts that change the type of the drive take the Mini off USB and back, and service video returns after each', { timeout: 600_000 }, async () => {
+  step('mounts of either type keep USB and service video', { timeout: 600_000 }, async () => {
     await videoOn();
     try {
-      for (const mode of ['Disk', 'CDROM', 'Disk', 'CDROM']) {
-        const { switches } = await serviceVideo();
-        const { mountCount } = await hostUsb();
-        if (mode === 'CDROM') {
-          await mountCdrom();
-        } else {
-          await mini.rpc('unmountImage');
-          await mini.rpc('mountWithHTTP', { url: server.url, mode }, 60_000);
-        }
-        await until(hostUsb, now => now.mountCount > mountCount, 60);
-        const back = await until(async () => ({ error: (await videoState(mini)).osServices.videoError, switches: (await serviceVideo()).switches }),
-          now => now.error !== undefined || now.switches > switches, 60);
-        assert.equal(back.error, undefined, `the Mini's service video error after the mount as ${mode}`);
-        await showsServiceVideo();
+      const before = { usb: await hostUsb(), switches: (await serviceVideo()).switches };
+      for (const mode of ['Disk', 'CDROM', 'CDROM', 'Disk', 'Disk', 'CDROM']) {
+        await mini.rpc('unmountImage').catch(() => undefined);
+        await mini.rpc('mountWithHTTP', { url: server.url, mode }, 60_000);
+        await until(medium, now => now?.type === (mode === 'CDROM' ? 'rom' : 'disk'), 45)
+          .catch(error => assert.fail(`the host has the image as ${mode} within 45 s: ${error.message}`));
+        const usb = await hostUsb();
+        assert.equal(usb.configured, true, `the host keeps the Mini configured after the mount as ${mode}`);
+        assert.equal(usb.mountCount, before.usb.mountCount, `the host does not configure the Mini again for the mount as ${mode}`);
+        const video = await serviceVideo();
+        assert.equal(video.source, 'guest', `the video source after the mount as ${mode}`);
+        assert.equal(video.switches, before.switches, `switches of the video source after the mount as ${mode}`);
+        // The Mini keeps USB for the next image only when the host has asked
+        // the drive again after it found this one; a polling host does within 2 s.
+        await sleep(3000);
       }
+      assert.equal((await videoState(mini)).osServices.videoError, undefined, 'the Mini\'s service video error');
     } finally {
       await mini.rpc('unmountImage', {}, 30_000).catch(() => undefined);
     }
@@ -148,7 +148,6 @@ describe('OS Services service video and a mount', () => {
     const dd = (await host.exec('sudo -n true 2>/dev/null && for dd in gnudd dd; do ' +
       '"$dd" --version 2>/dev/null | head -n 1 | grep -v uutils | grep -q coreutils && { echo "$dd"; break; }; done; true')).trim();
     if (!dd) return t.skip(`${host.login} needs sudo without a password and GNU dd to read the CD-ROM`);
-    // The drive is a CD-ROM drive once a CD-ROM image has been mounted.
     await mountCdrom();
     await videoOn();
     await mini.rpc('unmountImage');

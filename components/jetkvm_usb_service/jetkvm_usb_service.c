@@ -843,7 +843,7 @@ jetkvm_usb_service_reenumerate(void)
 jetkvm_usb_service_configuration_result_t
 jetkvm_usb_service_present_medium(bool cdrom_image)
 {
-    if (cdrom_image && jetkvm_usb_hid_cdrom_drive_takes_medium()) {
+    if (jetkvm_usb_hid_drive_takes_medium(cdrom_image)) {
         return JETKVM_USB_SERVICE_CONFIGURATION_COMPLETED;
     }
     return jetkvm_usb_service_reenumerate();

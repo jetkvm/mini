@@ -153,12 +153,16 @@ for forbidden in (
     assert forbidden not in SOURCE, f"target HID component touches forbidden {forbidden}"
 
 # Windows fails to enumerate a USB 2.1 device (OS Services) whose serial
-# number string is empty, so an empty serial number reports no string.
+# number string is empty, and makes a drive of the second logical unit only
+# for a device with a serial number. Without a configured one the device
+# reports its device ID, and never an empty string.
 bank_builder = body("build_descriptor_bank")
+assert "default_serial_number()" in bank_builder, \
+    "an empty serial number must fall back to the device ID"
 assert re.search(
-    r"\.iSerialNumber\s*=\s*configuration->serial_number\[0\]\s*!=\s*'\\0'\s*\?\s*"
+    r"\.iSerialNumber\s*=\s*serial_number\[0\]\s*!=\s*'\\0'\s*\?\s*"
     r"STRING_SERIAL\s*:\s*0", bank_builder
-), "an empty serial number must give iSerialNumber 0"
+), "an empty serial number string must give iSerialNumber 0"
 
 # The configuration descriptor names the configuration string, and an empty
 # configuration string gives iConfiguration 0, as for the serial number.

@@ -33,9 +33,8 @@ function quote(value: string): string {
 }
 
 /**
- * Mount the image as the Mini's CD-ROM and wait for the host to see it;
- * returns the host's block device. A mount re-enumerates the Mini's USB
- * device on the host.
+ * Mount the image as the Mini's CD-ROM and wait for the host to have the
+ * CD-ROM drive; returns the host's block device.
  */
 export async function mountHttpsImage(page: Page): Promise<string> {
   await callJsonRpc(page, "unmountImage").catch(() => undefined);

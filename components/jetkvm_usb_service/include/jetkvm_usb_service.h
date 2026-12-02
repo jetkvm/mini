@@ -112,13 +112,12 @@ jetkvm_usb_service_configuration_result_t
 jetkvm_usb_service_reenumerate(void);
 
 /**
- * Make the host find the image that has just been mounted. A CD-ROM image is
- * a new medium of a drive that the host has as a CD-ROM drive and asks for
- * its medium: the drive reports the change, and the USB device stays as it
- * is. Every other mount re-enumerates as jetkvm_usb_service_reenumerate()
- * does: a change of the drive's type needs it on every host, and macOS stops
- * asking a drive that has had a medium, so it finds the next image only in a
- * drive that it has enumerated again.
+ * Make the host find the image that has just been mounted. The image is a new
+ * medium of the drive of its type, the CD-ROM drive or the disk drive, which
+ * the host has all the time: when the host asks that drive for its medium,
+ * the drive reports the change and the USB device stays as it is. A host
+ * that does not ask, such as a computer in its boot firmware, finds the image
+ * only after a re-enumeration as jetkvm_usb_service_reenumerate() does.
  */
 jetkvm_usb_service_configuration_result_t
 jetkvm_usb_service_present_medium(bool cdrom_image);

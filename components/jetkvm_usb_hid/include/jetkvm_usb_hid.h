@@ -190,16 +190,15 @@ esp_err_t jetkvm_usb_hid_set_descriptor_configuration(
 esp_err_t jetkvm_usb_hid_init(void);
 
 /*
- * True when the host finds a CD-ROM image that has just been mounted as a
- * new medium of the drive that it has. Two things must hold. The host has
- * the virtual-media drive as a CD-ROM drive: the target-port driver runs
- * with mass storage, and the enumeration it started with presented a CD-ROM
- * drive (a CD-ROM image was mounted then, or nothing). And the host asks the
- * drive for its medium: it has asked in the last 3 s, and since the drive
- * was last emptied. Every other mount needs a re-enumeration, which presents
- * the drive again.
+ * True when the host finds an image that has just been mounted as a new
+ * medium of the drive of its type, the CD-ROM drive or the disk drive. Two
+ * things must hold: the target-port driver runs with mass storage, and the
+ * host asks that drive for its medium: it has asked in the last 3 s, and it
+ * has found the new medium already or asked again after it found the drive's
+ * last medium. A host in its boot firmware or a suspended host does not ask;
+ * the mount then needs a re-enumeration.
  */
-bool jetkvm_usb_hid_cdrom_drive_takes_medium(void);
+bool jetkvm_usb_hid_drive_takes_medium(bool cdrom_image);
 
 /* Best-effort release of all keys/buttons followed by driver teardown. */
 esp_err_t jetkvm_usb_hid_deinit(void);

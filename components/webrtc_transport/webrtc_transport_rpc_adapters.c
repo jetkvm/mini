@@ -351,9 +351,9 @@ rpc_format_virtual_media_storage_adapter(jetkvm_control_storage_space_t *space,
     }
 }
 
-/* The host gets the mounted image as a new medium of its CD-ROM drive, or
- * as a drive that it enumerates again. A mount that the host cannot be given
- * is taken back. */
+/* The host gets the mounted image as a new medium of the drive of its type,
+ * or after it enumerates the device again. A mount that the host cannot be
+ * given is taken back. */
 static jetkvm_virtual_media_change_result_t
 present_mounted_medium(jetkvm_control_virtual_media_mode_t mode)
 {

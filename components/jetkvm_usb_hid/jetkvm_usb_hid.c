@@ -9,7 +9,9 @@
 #include "jetkvm_virtual_media.h"
 #include "cdrom_toc.h"
 #include "keyboard_rollover.h"
+#include "jetkvm_identity.h"
 
+#include <ctype.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -818,6 +820,24 @@ compiled_default_descriptor_configuration(void)
     };
 }
 
+/* The device ID in upper case, or empty when it cannot be read. */
+static const char *default_serial_number(void)
+{
+    static char serial_number[JETKVM_DEVICE_ID_CAPACITY];
+    static bool read;
+    if (!read) {
+        if (jetkvm_device_id_get(serial_number, sizeof(serial_number)) !=
+            ESP_OK) {
+            serial_number[0] = '\0';
+        }
+        for (size_t i = 0U; serial_number[i] != '\0'; ++i) {
+            serial_number[i] = (char)toupper((unsigned char)serial_number[i]);
+        }
+        read = true;
+    }
+    return serial_number;
+}
+
 static esp_err_t copy_usb_string(
     char destination[USB_STRING_STORAGE_CAPACITY], const char *source)
 {
@@ -1028,6 +1048,16 @@ static esp_err_t build_descriptor_bank(
         error = copy_usb_string(bank->string_storage[STRING_SERIAL],
                                 configuration->serial_number);
     }
+    /* Without a configured serial number the device reports the device ID
+     * as its serial number: Windows makes a drive of the second logical unit
+     * only for a device with one, and fails to enumerate a 2.1 device whose
+     * serial number string is empty. The configuration keeps it empty. */
+    const char *serial_number = bank->string_storage[STRING_SERIAL];
+    if (error == ESP_OK && serial_number[0] == '\0' &&
+        default_serial_number()[0] != '\0') {
+        serial_number = default_serial_number();
+        bank->string_descriptors[STRING_SERIAL] = serial_number;
+    }
     if (error == ESP_OK) {
         error = copy_usb_string(bank->string_storage[STRING_KEYBOARD],
                                 "JetKVM Keyboard");
@@ -1042,7 +1072,7 @@ static esp_err_t build_descriptor_bank(
     }
     if (error == ESP_OK) {
         error = copy_usb_string(bank->string_storage[STRING_MSC_CDROM],
-                                "JetKVM Virtual CD-ROM");
+                                "JetKVM Virtual Media");
     }
     if (error == ESP_OK) {
         error = copy_usb_string(
@@ -1102,10 +1132,7 @@ static esp_err_t build_descriptor_bank(
         .bcdDevice = CONFIG_TINYUSB_DESC_BCD_DEVICE,
         .iManufacturer = STRING_MANUFACTURER,
         .iProduct = STRING_PRODUCT,
-        /* Windows fails to enumerate a 2.1 device whose serial number
-         * string is empty, so a device without one reports none. */
-        .iSerialNumber = configuration->serial_number[0] != '\0' ?
-                             STRING_SERIAL : 0,
+        .iSerialNumber = serial_number[0] != '\0' ? STRING_SERIAL : 0,
         .bNumConfigurations = 1,
     };
 
@@ -1304,61 +1331,79 @@ uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
     }
 }
 
-/* The type of the virtual-media drive as the host has it (sr or sd). The
- * host learns it from INQUIRY when it enumerates the device and does not ask
- * again, so this changes only before a TinyUSB start: it is then the type of
- * the mounted image, and CD-ROM with nothing mounted. An unmount leaves the
- * drive on the host with its type and without a medium. A medium of the other
- * type is not in the drive: its mount re-enumerates USB, and until then the
- * drive is empty. */
-static jetkvm_virtual_media_mode_t s_msc_enumerated_mode;
+/* The virtual-media interface has two drives that the host has all the time:
+ * a CD-ROM drive and a removable disk drive. The host learns a drive's type
+ * from INQUIRY when it enumerates the device and does not ask again, so a
+ * drive never changes its type. A mounted image is the medium of the drive of
+ * its type, and the other drive is empty. A mount or an unmount is a change
+ * of the medium, as in a card reader: the drive reports it, and the USB
+ * device stays as it is. */
+#define MSC_LUN_CDROM 0U
+#define MSC_LUN_COUNT 2U
 
-/* The medium generation that the host has been told of, or 0. The host can
- * read, write and size the medium only while this is the mounted medium.
- * After a mount it is not: the host first gets "medium may have changed" and
- * reads the new capacity. A command that the host sends for the previous
- * image then fails and never reaches the new one. */
-static uint32_t s_msc_host_generation;
+static jetkvm_virtual_media_mode_t msc_lun_mode(uint8_t lun)
+{
+    return lun == MSC_LUN_CDROM ? JETKVM_VIRTUAL_MEDIA_MODE_CDROM :
+                                  JETKVM_VIRTUAL_MEDIA_MODE_DISK;
+}
 
-/* The medium generation in the drive, or 0 for an empty drive, at the last
- * GET EVENT STATUS NOTIFICATION that reported a change. */
+/* The medium generation that the host has been told of in each drive, or 0.
+ * The host can read, write and size the medium only while this is the
+ * mounted medium. After a mount it is not: the host first gets "medium may
+ * have changed" and reads the new capacity. A command that the host sends for
+ * the previous image then fails and never reaches the new one. */
+static uint32_t s_msc_host_generation[MSC_LUN_COUNT];
+
+/* The medium generation in the CD-ROM drive, or 0 for an empty drive, at the
+ * last GET EVENT STATUS NOTIFICATION that reported a change. */
 static uint32_t s_msc_event_generation;
 
-/* When the host last asked the drive for its medium, with TEST UNIT READY or
+/* When the host last asked each drive for its medium, with TEST UNIT READY or
  * GET EVENT STATUS NOTIFICATION, and the medium generation at that time.
  * Linux and Windows ask a drive every second or two, with and without a
- * medium. macOS asks an empty drive twice per second and stops once the drive
- * has a medium, also after that medium is gone; a computer in its boot
- * firmware and a suspended host do not ask either. Only a host that asks
- * finds a new medium in a drive that it keeps. Under s_state_lock; not asked
- * since the last TinyUSB start. */
+ * medium, and so does macOS for the disk drive. macOS stops asking the
+ * CD-ROM drive once it has found a medium in it, also after that medium is
+ * gone, and a computer in its boot firmware and a suspended host do not ask.
+ * Only a host that asks finds a new medium in a drive that it keeps.
+ * s_msc_found[lun] is the last medium that the host found in the drive, and
+ * s_msc_found_ms[lun] when it found it. Under s_state_lock; not asked since
+ * the last TinyUSB start. */
 #define MSC_HOST_ASKS_WITHIN_MS 3000U
-static bool s_msc_asked;
-static uint32_t s_msc_asked_ms;
-static uint32_t s_msc_asked_generation;
+#define MSC_HOST_KEEPS_ASKING_MS 1000U
+static bool s_msc_asked[MSC_LUN_COUNT];
+static uint32_t s_msc_asked_ms[MSC_LUN_COUNT];
+static uint32_t s_msc_asked_generation[MSC_LUN_COUNT];
+static uint32_t s_msc_found[MSC_LUN_COUNT];
+static uint32_t s_msc_found_ms[MSC_LUN_COUNT];
 
-static void msc_host_asked(void)
+/* drive_generation: the generation of the medium in the drive, or 0. */
+static void msc_host_asked(uint8_t lun, uint32_t drive_generation)
 {
     const uint32_t generation = jetkvm_virtual_media_medium_generation();
     const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
     portENTER_CRITICAL(&s_state_lock);
-    s_msc_asked = true;
-    s_msc_asked_ms = now_ms;
-    s_msc_asked_generation = generation;
+    s_msc_asked[lun] = true;
+    s_msc_asked_ms[lun] = now_ms;
+    s_msc_asked_generation[lun] = generation;
+    if (drive_generation != 0U && drive_generation != s_msc_found[lun]) {
+        s_msc_found[lun] = drive_generation;
+        s_msc_found_ms[lun] = now_ms;
+    }
     portEXIT_CRITICAL(&s_state_lock);
 }
 
-/* What the drive holds, as of medium generation s_msc_drive_looked: the
- * generation of its medium, or 0 when it is empty. */
+/* The mounted medium as of medium generation s_msc_drive_looked: its
+ * generation, or 0 when nothing is mounted, and its type. */
 static uint32_t s_msc_drive_looked;
 static uint32_t s_msc_drive_found;
+static jetkvm_virtual_media_mode_t s_msc_drive_found_mode;
 
 /* The generation of the medium in the drive, or 0 for an empty drive. A host
- * asks the drive every second or two, so this takes the medium lock only
- * when the generation has advanced since it last looked: what the drive
- * holds changes with the generation only. For TinyUSB's task, and for the
- * USB owner before it starts TinyUSB. */
-static uint32_t msc_drive_generation(void)
+ * asks each drive every second or two, so this takes the medium lock only
+ * when the generation has advanced since it last looked: what the drives
+ * hold changes with the generation only. For TinyUSB's task, and for the USB
+ * owner before it starts TinyUSB. */
+static uint32_t msc_drive_generation(uint8_t lun)
 {
     const uint32_t generation = jetkvm_virtual_media_medium_generation();
     if (generation != s_msc_drive_looked) {
@@ -1367,52 +1412,54 @@ static uint32_t msc_drive_generation(void)
             return 0U;
         }
         s_msc_drive_found =
-            state.image_mounted && state.mode == s_msc_enumerated_mode ?
-                state.medium_generation : 0U;
+            state.image_mounted ? state.medium_generation : 0U;
+        s_msc_drive_found_mode = state.mode;
         /* A state newer than this generation is looked up once more. */
         s_msc_drive_looked = generation;
     }
-    return s_msc_drive_found;
+    return s_msc_drive_found_mode == msc_lun_mode(lun) ? s_msc_drive_found :
+                                                         0U;
 }
 
 /* The block size of every medium of the drive, as
  * jetkvm_virtual_media_capacity() reports it for the drive's type. */
-static uint16_t msc_drive_block_size(void)
+static uint16_t msc_drive_block_size(uint8_t lun)
 {
-    return s_msc_enumerated_mode == JETKVM_VIRTUAL_MEDIA_MODE_CDROM ?
-               2048U : JETKVM_VIRTUAL_MEDIA_BLOCK_SIZE;
+    return lun == MSC_LUN_CDROM ? 2048U : JETKVM_VIRTUAL_MEDIA_BLOCK_SIZE;
 }
 
 /* The generation of the medium in the drive when the host has been told of
  * it, else 0. Takes no lock: READ(10) asks for every endpoint fragment. */
 static uint32_t msc_host_medium(uint8_t lun)
 {
-    if (lun != 0U) {
+    if (lun >= MSC_LUN_COUNT) {
         return 0U;
     }
     const uint32_t generation = jetkvm_virtual_media_medium_generation();
-    return generation == __atomic_load_n(&s_msc_host_generation,
+    return generation == __atomic_load_n(&s_msc_host_generation[lun],
                                          __ATOMIC_ACQUIRE) ? generation : 0U;
 }
 
-/* The number of logical units: one. TinyUSB answers GET MAX LUN with this
- * number minus one, and stalls the request when it is 0. Windows clears that
- * stall with CLEAR_FEATURE(ENDPOINT_HALT) for endpoint 0, which TinyUSB does
- * not answer, and waits 5 s for it three times before it starts the drive. */
+/* The number of logical units. TinyUSB answers GET MAX LUN with this number
+ * minus one; with 0 it would stall the request, which Windows clears with a
+ * CLEAR_FEATURE for endpoint 0 that TinyUSB does not answer. Windows makes a
+ * drive of a unit other than the first only for a device with a serial
+ * number string. */
 uint8_t tud_msc_get_maxlun_cb(void)
 {
-    return 1U;
+    return MSC_LUN_COUNT;
 }
 
 uint32_t tud_msc_inquiry2_cb(uint8_t lun,
                              scsi_inquiry_resp_t *response,
                              uint32_t buffer_size)
 {
-    if (lun != 0U || response == NULL || buffer_size < sizeof(*response)) {
+    if (lun >= MSC_LUN_COUNT || response == NULL ||
+        buffer_size < sizeof(*response)) {
         return 0U;
     }
     response->peripheral_device_type =
-        s_msc_enumerated_mode == JETKVM_VIRTUAL_MEDIA_MODE_CDROM ? 0x05U : 0x00U;
+        lun == MSC_LUN_CDROM ? 0x05U : 0x00U;
     response->is_removable = 1U;
     memcpy(response->vendor_id, "JetKVM  ", sizeof(response->vendor_id));
     memcpy(response->product_id, "Virtual Media   ",
@@ -1430,32 +1477,34 @@ void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8],
     memcpy(product_rev, "1.0 ", 4U);
 }
 
-/* Set before each TinyUSB start; the TinyUSB task clears it. A host that
- * kept the device across a re-enumeration can still have a previous
- * capacity. */
-static bool s_msc_started;
+/* Set for each drive before each TinyUSB start; the TinyUSB task clears it.
+ * A host that kept the device across a re-enumeration can still have a
+ * previous capacity. */
+static bool s_msc_started[MSC_LUN_COUNT];
 
 bool tud_msc_test_unit_ready_cb(uint8_t lun)
 {
-    if (lun == 0U) {
-        msc_host_asked();
+    if (lun >= MSC_LUN_COUNT) {
+        tud_msc_set_sense(lun, SCSI_SENSE_ILLEGAL_REQUEST, 0x25U, 0x00U);
+        return false;
     }
-    const uint32_t generation = lun == 0U ? msc_drive_generation() : 0U;
+    const uint32_t generation = msc_drive_generation(lun);
+    msc_host_asked(lun, generation);
     const bool ready = generation != 0U;
-    const bool changed = ready && generation != s_msc_host_generation;
+    const bool changed = ready && generation != s_msc_host_generation[lun];
     if (changed) {
-        __atomic_store_n(&s_msc_host_generation, generation,
+        __atomic_store_n(&s_msc_host_generation[lun], generation,
                          __ATOMIC_RELEASE);
     }
     if (!ready) {
         tud_msc_set_sense(lun, SCSI_SENSE_NOT_READY, 0x3aU, 0x00U);
         return false;
     }
-    if (changed || s_msc_started) {
+    if (changed || s_msc_started[lun]) {
         /* "Medium may have changed" makes the host read the capacity again
          * and drop what it kept of the previous medium, as after a card
          * swap. */
-        s_msc_started = false;
+        s_msc_started[lun] = false;
         tud_msc_set_sense(lun, SCSI_SENSE_UNIT_ATTENTION, 0x28U, 0x00U);
         return false;
     }
@@ -1502,7 +1551,7 @@ bool tud_msc_start_stop_cb(uint8_t lun, uint8_t power_condition,
                            bool start, bool load_eject)
 {
     (void)power_condition;
-    if (lun != 0U) {
+    if (lun >= MSC_LUN_COUNT) {
         return false;
     }
     /* An empty drive has nothing to eject or to flush, and neither has a
@@ -1523,6 +1572,24 @@ bool tud_msc_start_stop_cb(uint8_t lun, uint8_t power_condition,
         }
     }
     return true;
+}
+
+/* The drives cannot lock their medium: the user mounts and unmounts images
+ * on the Mini, whatever the host asks, as a card is taken out of a card
+ * reader. So a drive rejects the host's request to lock it. macOS stops
+ * asking a drive whose lock it holds, and would not find the medium gone or
+ * the next one; a drive that rejects the lock it keeps asking, as it asks a
+ * card reader. Linux and Windows go on without the lock. */
+bool tud_msc_prevent_allow_medium_removal_cb(uint8_t lun,
+                                             uint8_t prohibit_removal,
+                                             uint8_t control)
+{
+    (void)control;
+    if (lun < MSC_LUN_COUNT && prohibit_removal == 0U) {
+        return true;
+    }
+    tud_msc_set_sense(lun, SCSI_SENSE_ILLEGAL_REQUEST, 0x24U, 0x00U);
+    return false;
 }
 
 static int32_t msc_read(uint8_t lun, uint32_t lba, uint32_t offset,
@@ -1559,7 +1626,7 @@ static int32_t msc_read(uint8_t lun, uint32_t lba, uint32_t offset,
     portEXIT_CRITICAL(&s_state_lock);
 
     const uint32_t generation = msc_host_medium(lun);
-    const uint16_t block_size = msc_drive_block_size();
+    const uint16_t block_size = msc_drive_block_size(lun);
     uint32_t block_count = msc_block_count(generation);
     if (generation != 0U && block_count == 0U) {
         uint32_t refreshed_count = 0U;
@@ -1756,7 +1823,7 @@ void tud_msc_read10_complete_cb(uint8_t lun)
 {
     int64_t completed_us = esp_timer_get_time();
     portENTER_CRITICAL(&s_state_lock);
-    if (lun == 0U && s_msc_read_command_active &&
+    if (s_msc_read_command_active &&
         completed_us >= s_msc_command_started_us) {
         uint32_t elapsed_us =
             (uint32_t)(completed_us - s_msc_command_started_us);
@@ -1780,7 +1847,7 @@ void tud_msc_read10_complete_cb(uint8_t lun)
 
 void tud_msc_write10_complete_cb(uint8_t lun)
 {
-    if (lun != 0U) {
+    if (lun >= MSC_LUN_COUNT) {
         return;
     }
     int64_t completed_us = esp_timer_get_time();
@@ -1804,7 +1871,7 @@ void tud_msc_scsi_complete_cb(uint8_t lun,
                               const uint8_t scsi_command[16])
 {
     (void)scsi_command;
-    if (lun != 0U) {
+    if (lun >= MSC_LUN_COUNT) {
         return;
     }
     portENTER_CRITICAL(&s_state_lock);
@@ -1832,7 +1899,7 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
     portEXIT_CRITICAL(&s_state_lock);
 
     const uint32_t generation = msc_host_medium(lun);
-    const uint16_t block_size = msc_drive_block_size();
+    const uint16_t block_size = msc_drive_block_size(lun);
     uint32_t block_count = msc_block_count(generation);
     if (generation != 0U && block_count == 0U) {
         uint32_t refreshed_count = 0U;
@@ -1889,7 +1956,7 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
 int32_t tud_msc_scsi_cb(uint8_t lun, const uint8_t scsi_command[16],
                         void *buffer, uint16_t buffer_size)
 {
-    if (lun == 0U && scsi_command != NULL) {
+    if (lun < MSC_LUN_COUNT && scsi_command != NULL) {
         /* Linux normally probes MODE SENSE(6), which TinyUSB handles. Some
          * hosts prefer MODE SENSE(10), so report the same caching page here. */
         if (scsi_command[0] == 0x5aU && buffer != NULL && buffer_size > 0U) {
@@ -1929,18 +1996,14 @@ int32_t tud_msc_scsi_cb(uint8_t lun, const uint8_t scsi_command[16],
             tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x0cU, 0x00U);
             return -1;
         }
-        if (scsi_command[0] == SCSI_CMD_PREVENT_ALLOW_MEDIUM_REMOVAL) {
-            return 0;
-        }
         /* Linux sends TEST UNIT READY to a CD-ROM drive only when the drive
          * is opened. Its poll, every 2 s, sends GET EVENT STATUS
          * NOTIFICATION, and takes UNIT ATTENTION as a changed medium, on
          * which it opens the drive. The CD-ROM drive gives that answer once
          * for each medium that came or went, and else rejects the command. */
-        if (scsi_command[0] == 0x4aU &&
-            s_msc_enumerated_mode == JETKVM_VIRTUAL_MEDIA_MODE_CDROM) {
-            msc_host_asked();
-            const uint32_t generation = msc_drive_generation();
+        if (scsi_command[0] == 0x4aU && lun == MSC_LUN_CDROM) {
+            const uint32_t generation = msc_drive_generation(lun);
+            msc_host_asked(lun, generation);
             if (generation != s_msc_event_generation) {
                 s_msc_event_generation = generation;
                 tud_msc_set_sense(lun, SCSI_SENSE_UNIT_ATTENTION, 0x28U,
@@ -1951,7 +2014,7 @@ int32_t tud_msc_scsi_cb(uint8_t lun, const uint8_t scsi_command[16],
         /* macOS reads the TOC to find the data track; without it, the disc
          * has no partition to mount. */
         if (scsi_command[0] == 0x43U && buffer != NULL &&
-            s_msc_enumerated_mode == JETKVM_VIRTUAL_MEDIA_MODE_CDROM) {
+            lun == MSC_LUN_CDROM) {
             uint32_t block_count = 0U;
             uint16_t block_size = 0U;
             tud_msc_capacity_cb(lun, &block_count, &block_size);
@@ -2149,48 +2212,51 @@ esp_err_t jetkvm_usb_hid_set_descriptor_configuration(
     return select_descriptor_configuration(configuration);
 }
 
-/* Before TinyUSB starts: record the drive type that this enumeration
- * presents, and return the name of the MSC interface, which only a CD-ROM
- * drive has. A host that enumerates the device learns the drive's medium from
- * the first commands, so it has the mounted medium from the start.
- * Linux keeps a device across a port reset when its descriptors are
- * unchanged. usb-storage resets the port when a command fails during the
- * re-enumeration detach; that reset can consume the connect change, and the
- * host then keeps the previous SCSI device type (sd or sr). A different
- * configuration descriptor makes Linux drop and re-probe the device. */
-static uint8_t msc_drive_start(void)
+/* Before TinyUSB starts: a host that enumerates the device learns each
+ * drive's medium from the first commands, so it has the mounted medium from
+ * the start. */
+static void msc_drive_start(void)
 {
-    s_msc_started = true;
+    for (uint8_t lun = 0U; lun < MSC_LUN_COUNT; ++lun) {
+        s_msc_started[lun] = true;
+    }
     const uint32_t generation = jetkvm_virtual_media_medium_generation();
     jetkvm_virtual_media_state_t state = {0};
     (void)jetkvm_virtual_media_get_state(&state);
     portENTER_CRITICAL(&s_state_lock);
-    s_msc_enumerated_mode = state.mode;
-    s_msc_asked = false;
+    memset(s_msc_asked, 0, sizeof(s_msc_asked));
+    memset(s_msc_found, 0, sizeof(s_msc_found));
     portEXIT_CRITICAL(&s_state_lock);
     s_msc_drive_found = state.image_mounted ? state.medium_generation : 0U;
+    s_msc_drive_found_mode = state.mode;
     s_msc_drive_looked = generation;
-    __atomic_store_n(&s_msc_host_generation, s_msc_drive_found,
-                     __ATOMIC_RELEASE);
-    s_msc_event_generation = s_msc_drive_found;
-    return state.mode == JETKVM_VIRTUAL_MEDIA_MODE_CDROM ?
-               STRING_MSC_CDROM : 0U;
+    for (uint8_t lun = 0U; lun < MSC_LUN_COUNT; ++lun) {
+        __atomic_store_n(&s_msc_host_generation[lun],
+                         msc_drive_generation(lun), __ATOMIC_RELEASE);
+    }
+    s_msc_event_generation = msc_drive_generation(MSC_LUN_CDROM);
 }
 
-bool jetkvm_usb_hid_cdrom_drive_takes_medium(void)
+bool jetkvm_usb_hid_drive_takes_medium(bool cdrom_image)
 {
-    /* A mount needs an empty drive, so the generation before the one of a
-     * mounted image is the one of the empty drive. A host that asked then, or
-     * later, asks a drive in the state that this one was in. */
+    /* The host asked the drive in the last 3 s, and it has found the new
+     * medium already or asks a drive with a medium too: it asked again at
+     * least 1 s after it found its last medium there, or after that medium
+     * was gone (a mount needs an empty drive, so that medium's unmount was
+     * the next generation). */
+    const uint8_t lun = cdrom_image ? MSC_LUN_CDROM : MSC_LUN_CDROM + 1U;
     const uint32_t generation = jetkvm_virtual_media_medium_generation();
     const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
     portENTER_CRITICAL(&s_state_lock);
+    const bool keeps_asking =
+        s_msc_found[lun] == 0U || s_msc_found[lun] == generation ||
+        (int32_t)(s_msc_asked_generation[lun] - s_msc_found[lun]) > 0 ||
+        s_msc_asked_ms[lun] - s_msc_found_ms[lun] >= MSC_HOST_KEEPS_ASKING_MS;
     const bool takes =
         s_ctx.state.initialized && !s_ctx.stopping &&
         s_descriptor_banks[s_active_descriptor_bank].mass_storage &&
-        s_msc_enumerated_mode == JETKVM_VIRTUAL_MEDIA_MODE_CDROM &&
-        s_msc_asked && generation - s_msc_asked_generation <= 1U &&
-        now_ms - s_msc_asked_ms <= MSC_HOST_ASKS_WITHIN_MS;
+        s_msc_asked[lun] && keeps_asking &&
+        now_ms - s_msc_asked_ms[lun] <= MSC_HOST_ASKS_WITHIN_MS;
     portEXIT_CRITICAL(&s_state_lock);
     return takes;
 }
@@ -2259,24 +2325,7 @@ esp_err_t jetkvm_usb_hid_init(void)
     hid_descriptor_bank_t *descriptor_bank =
         &s_descriptor_banks[descriptor_bank_index];
     if (descriptor_bank->mass_storage) {
-        /* The initializing flag keeps select_descriptor_configuration() away
-         * from this bank while the descriptors are rebuilt. */
-        descriptor_bank->mass_storage_string = msc_drive_start();
-        error = build_configuration_descriptor(
-            descriptor_bank, HID_FS_POLL_INTERVAL,
-            descriptor_bank->full_speed_configuration);
-        if (error == ESP_OK) {
-            error = build_configuration_descriptor(
-                descriptor_bank, HID_HS_POLL_INTERVAL,
-                descriptor_bank->high_speed_configuration);
-        }
-        if (error != ESP_OK) {
-            portENTER_CRITICAL(&s_state_lock);
-            s_ctx.initializing = false;
-            s_ctx.state.last_error = error;
-            portEXIT_CRITICAL(&s_state_lock);
-            return error;
-        }
+        msc_drive_start();
     }
     /* esp_tinyusb prints a 23-line device descriptor table (about 2 KB) on
      * every install, and every USB enable and re-enumeration installs it. */

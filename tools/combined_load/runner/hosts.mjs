@@ -103,8 +103,10 @@ export const HID_KEYS = [
 ];
 const usageByCode = code => `{${HID_KEYS.map(key => `${key[code]}: ${key.usage}`).join(', ')}}`;
 
+// The evdev names have the Mini's USB serial number, when it has one, after
+// the product's name.
 const LINUX_KEY_WATCHER = `
-import select, struct, time
+import glob, select, struct, time
 keys = ${usageByCode('linux')}
 base = "/dev/input/by-id/usb-JetKVM_USB_Emulation_Device-"
 names = ["event-kbd", "if01-event-mouse", "if02-event-mouse"]
@@ -117,7 +119,8 @@ while True:
     for name in names:
         if name not in devices:
             try:
-                devices[name] = open(base + name, "rb", buffering=0)
+                found = glob.glob(base[:-1] + "_*-" + name) or [base + name]
+                devices[name] = open(found[0], "rb", buffering=0)
             except OSError:
                 pass
     if not devices:
