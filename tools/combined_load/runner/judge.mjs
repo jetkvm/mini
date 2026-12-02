@@ -5,10 +5,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beepDelayMs, levelBetween, middleTone } from './audio.mjs';
-import { SETTLE_CAP_SECONDS, settledAt } from './driver.mjs';
+import { CHANGE_FINISH_SECONDS, SETTLE_CAP_SECONDS, settledAt } from './driver.mjs';
 import { hostInputAt } from './hid_times.mjs';
 import { HOST_NAMES } from './hosts.mjs';
 import { settingLines } from './settings.mjs';
+
+// The tasks whose heap blocks belong to one feature, and the variables that turn the feature on.
+// A task name that ends in * is the start of a name. Tasks that several features use are in no list.
+export const MEMORY_FEATURES = {
+  video: { switches: ['video'], tasks: ['webrtc_peer'] },
+  mqtt: { switches: ['mqtt'], tasks: ['mqtt_task', 'mqtt_manager'] },
+  cloud: { switches: ['cloud'], tasks: ['jk_cloud', 'jk_cloud_ws', 'jk_cloud_svc', 'jk_cloud_rpc'] },
+  https: { switches: ['https'], tasks: ['local_tls', 'local_tls_names'] },
+  tailscale: { switches: ['tailscale'], tasks: ['jk_tailscale', 'ml_*'] },
+  osServices: { switches: ['osServices'], tasks: ['os_services', 'osvc_update', 'jk_guest_rpc'] },
+  storage: { switches: ['upload', 'httpMountDisk', 'httpMountCdrom', 'httpsMountDisk', 'tfMountDisk', 'tfMountCdrom'],
+    tasks: ['http_upload', 'tf_upload_write', 'usb_msc_read', 'jk_media_rpc'] },
+  update: { switches: ['updateCheck', 'ota'], tasks: ['jk_update_rpc', 'jetkvm_ota'] },
+};
+const keptMeasure = feature => `${feature}MemoryKeptBytes`;
+const keptFeature = Object.fromEntries(Object.keys(MEMORY_FEATURES).map(feature => [keptMeasure(feature), feature]));
 
 const measures = {
   statsResponsesPerSecond: sample => (sample.device ? 1 : 0),
@@ -190,7 +206,8 @@ const measures = {
   tlsReserveMin: (sample, previous, lastDevice, last, held, restarting, lost, reserve) => reserve,
   updateChecksFailed: (sample, previous, lastDevice, last) =>
     eventsSince(sample.loads?.updateCheck, last.loads.updateCheck, 'checks', ([, , error]) => error !== null),
-  memoryLostBytes: (sample, previous, lastDevice, last, held, restarting, lost) => lost,
+  ...Object.fromEntries(Object.keys(MEMORY_FEATURES).map(feature =>
+    [keptMeasure(feature), (sample, previous, lastDevice, last, held, restarting, kept) => kept?.[feature]?.bytes])),
 };
 
 function tlsReserveAt(samples) {
@@ -221,32 +238,65 @@ function tlsReserveAt(samples) {
   return reserve;
 }
 
-const SETTLED_BEFORE_MS = 10_000;
-const SERIES_CHECKS = 5;
+// lwIP holds the control block of a closed TCP connection for 2 minutes (TIME_WAIT), in the name of the task that
+// opened the connection.
+export const MEMORY_KEPT_AFTER_SECONDS = 125;
 
-function memoryLostAt(samples) {
-  const lost = new Map();
-  const on = sample => Object.keys(sample.state).filter(name => sample.state[name]).sort().join();
-  const runs = [];
+function memoryAt(samples, changes) {
+  // sample -> { feature: { bytes, tasks } } for each feature that has been off for MEMORY_KEPT_AFTER_SECONDS after
+  // it was on: the bytes that its tasks hold over lowest
+  const kept = new Map();
+  const features = Object.entries(MEMORY_FEATURES).map(([name, feature]) => ({ name, ...feature,
+    changes: changes.filter(change => feature.switches.includes(Object.keys(change.change)[0])),
+    lowest: undefined,     // the fewest bytes of its tasks in an answer while it was off, since the Mini started
+    wasOn: false,          // it was on since the Mini started
+    offSince: undefined,   // the time from which it has been off
+    wasOnInWalk: false,
+    peak: undefined,       // the most that its tasks' highest counts since the Mini started add up to
+    turnedOff: false,
+    kept: undefined }));   // the most bytes that it kept
+  const ofFeature = (feature, task) => feature.tasks.some(name => (name.endsWith('*') ? task.startsWith(name.slice(0, -1)) : task === name));
+  let clock;
+  let notCounted = 0;
+  let counted = false;
   for (const sample of samples) {
-    if (runs.at(-1)?.on === on(sample)) runs.at(-1).samples.push(sample);
-    else runs.push({ on: on(sample), samples: [sample] });
+    for (const feature of features) {
+      if (feature.switches.some(name => sample.state[name])) feature.offSince = undefined;
+      else feature.offSince ??= Math.max(sample.t, ...feature.changes.filter(change => change.startedAt <= sample.t).slice(-1).map(switchedAt));
+    }
+    const owners = sample.counters?.owners;
+    if (!owners) continue;
+    counted = true;
+    if (sample.counters.nowMs < clock) for (const feature of features) Object.assign(feature, { lowest: undefined, wasOn: false });
+    clock = sample.counters.nowMs;
+    notCounted = (owners.dropped ?? 0) + (owners.skipped ?? 0);
+    const asked = sample.t - (sample.counters.answerMs ?? 0);
+    const row = {};
+    for (const feature of features) {
+      const held = Object.entries(owners.tasks).filter(([task]) => ofFeature(feature, task));
+      const sum = key => held.reduce((bytes, [, task]) => bytes + task[key], 0);
+      const [internal, psram] = [sum('internal'), sum('psram')];
+      const peak = { internal: sum('internalPeak'), psram: sum('psramPeak') };
+      if (!feature.peak || peak.internal + peak.psram > feature.peak.internal + feature.peak.psram) feature.peak = peak;
+      if (feature.offSince === undefined) {
+        feature.wasOn = true;
+        feature.wasOnInWalk = true;
+        continue;
+      }
+      if (asked < feature.offSince) continue;
+      feature.turnedOff ||= feature.wasOn;
+      if (feature.wasOn && feature.lowest !== undefined && asked - feature.offSince >= MEMORY_KEPT_AFTER_SECONDS * 1000) {
+        const tasks = held.filter(([, task]) => task.internal + task.psram > 0)
+          .map(([task, { internal: inside, psram: outside }]) => `${task} ${inside + outside}`).join(', ');
+        row[feature.name] = { bytes: internal + psram - feature.lowest, tasks };
+        feature.kept = Math.max(feature.kept ?? -Infinity, row[feature.name].bytes);
+      }
+      feature.lowest = Math.min(feature.lowest ?? Infinity, internal + psram);
+    }
+    kept.set(sample, row);
   }
-  const answers = list => list.map(sample => sample.counters).filter(counters => typeof counters?.freeInternal === 'number');
-  runs.forEach((series, index) => {
-    const [before, after] = [runs[index - 1], runs[index + 1]];
-    const beside = ['https', 'mqtt'].filter(name => series.samples[0].state[name]).map(name => `${name},`).join('');
-    if (series.on !== `${beside}updateCheck,video` || before?.on !== `${beside}video` || after?.on !== `${beside}video`) return;
-    const from = answers(before.samples.filter(sample => sample.t > series.samples[0].t - SETTLED_BEFORE_MS));
-    const to = answers(after.samples);
-    const clock = list => list.find(sample => sample.device)?.device.nowMs;
-    if (clock(after.samples) < clock(before.samples)) return;
-    const settled = list => Math.max(...list.map(counters => counters.freeInternal));
-    const admitted = counters => counters?.tlsAdmissions?.['ota-download']?.admitted ?? 0;
-    const measured = from.length && to.length && admitted(to.at(-1)) - admitted(from.at(-1)) >= SERIES_CHECKS;
-    lost.set(after.samples.at(-1), measured ? settled(from) - settled(to) : Infinity);
-  });
-  return lost;
+  return { kept, counted, notCounted, features: features.filter(feature => feature.wasOnInWalk)
+    .map(({ name, peak, kept: bytes, turnedOff }) => ({ name, peak, kept: bytes, turnedOff })) };
 }
 
 function mqttAt(samples) {
@@ -579,46 +629,50 @@ const switchedAt = change => (typeof change.switchSeconds === 'number' ? change.
 
 function changeRule(criteria, change, state) {
   const size = line => Object.keys(line.while ?? {}).length;
-  return (criteria.changeTakesAtMost ?? [])
+  return (criteria.changes ?? [])
     .filter(line => sameChange(line.change, change) && holds(line.while ?? {}, state ?? {}))
     .reduce((best, line) => (best === undefined || size(line) > size(best) ? line : best), undefined);
 }
 
-export function changeLimit(criteria, known, change, state, host) {
-  const rule = changeRule(criteria, change, state);
-  const entries = expand(known).filter(entry => entry.change && entry.measure === undefined &&
-    (entry.host === undefined || entry.host === host) && sameChange(entry.change, change) && holds(entry.while ?? {}, state));
-  const limits = [rule?.max, ...entries.map(entry => entry.max)].filter(limit => typeof limit === 'number');
-  return limits.length ? Math.max(...limits) : undefined;
+export function finishSeconds(criteria, change, state) {
+  return changeRule(criteria, change, state)?.finishSeconds ?? CHANGE_FINISH_SECONDS;
 }
 
-export function changeLine(row, max) {
+export function changeLine(row) {
   const seconds = `${row.seconds.toFixed(1)} s`;
   const outcome = row.error ?? (row.unfinished ? `not finished after ${seconds}: ${row.unfinished}`
     : row.unsettled ? `did not settle in ${(row.seconds - row.switchSeconds).toFixed(0)} s: ${row.unsettled}`
       : row.endedBy ? `ended by ${row.endedBy} on, off after ${seconds}`
-        : `settled after ${seconds}${row.seconds > max ? `, limit ${max} s` : ''}`);
+        : `settled after ${seconds}`);
   return `${changeName(row.change)}: ${outcome}`;
 }
 
+const RULE_PARTS = ['breakage', 'usability'];
+
 export function validateCriteria(criteria, variables) {
-  const unknownPart = Object.keys(criteria).find(key => !['everySecond', 'changeTakesAtMost'].includes(key));
+  const unknownPart = Object.keys(criteria).find(key => ![...RULE_PARTS, 'changes'].includes(key));
   if (unknownPart) throw new Error(`criteria: unknown part "${unknownPart}"`);
-  (criteria.everySecond ?? []).forEach((line, index) => checkLists('everySecond rule', index, line));
-  expand(criteria.everySecond ?? []).forEach((line, index) => {
-    const fail = check('everySecond rule', index, line, variables, ['while', 'measure', 'min', 'max', 'failAfterSeconds', 'windowSeconds']);
-    if (!(line.measure in measures)) fail(`unknown measure "${line.measure}"`);
-    if (typeof line.min !== 'number' && typeof line.max !== 'number') fail('no min or max');
-    if (PERCENTILES.includes(line.measure) !== (line.windowSeconds !== undefined)) {
-      fail(`"windowSeconds" belongs to a rule of ${PERCENTILES.join(' or ')}, and such a rule has it`);
+  for (const part of RULE_PARTS) {
+    (criteria[part] ?? []).forEach((line, index) => checkLists(`${part} rule`, index, line));
+    expand(criteria[part] ?? []).forEach((line, index) => {
+      const fail = check(`${part} rule`, index, line, variables, ['while', 'measure', 'min', 'max', 'failAfterSeconds', 'windowSeconds']);
+      if (!(line.measure in measures)) fail(`unknown measure "${line.measure}"`);
+      if (typeof line.min !== 'number' && typeof line.max !== 'number') fail('no min or max');
+      if (PERCENTILES.includes(line.measure) !== (line.windowSeconds !== undefined)) {
+        fail(`"windowSeconds" belongs to a rule of ${PERCENTILES.join(' or ')}, and such a rule has it`);
+      }
+      if (line.windowSeconds !== undefined && !(Number.isInteger(line.windowSeconds) && line.windowSeconds >= 1)) {
+        fail('"windowSeconds" is a whole number of seconds, 1 or more');
+      }
+    });
+  }
+  (criteria.changes ?? []).forEach((line, index) => {
+    const fail = check('changes rule', index, line, variables, ['change', 'while', 'finishSeconds', 'pauses', 'pauseSeconds']);
+    if (!line.change) fail('no change');
+    if (line.pauses === undefined && line.finishSeconds === undefined) fail('no pauses or finishSeconds');
+    if (line.finishSeconds !== undefined && !(typeof line.finishSeconds === 'number' && line.finishSeconds > 0)) {
+      fail('"finishSeconds" is a number of seconds, more than 0');
     }
-    if (line.windowSeconds !== undefined && !(Number.isInteger(line.windowSeconds) && line.windowSeconds >= 1)) {
-      fail('"windowSeconds" is a whole number of seconds, 1 or more');
-    }
-  });
-  (criteria.changeTakesAtMost ?? []).forEach((line, index) => {
-    const fail = check('changeTakesAtMost rule', index, line, variables, ['change', 'while', 'max', 'pauses', 'pauseSeconds']);
-    if (!line.change || typeof line.max !== 'number') fail('no change or max');
     if (line.pauses !== undefined && !Array.isArray(line.pauses)) fail('"pauses" is a list of measures');
     const unknown = (line.pauses ?? []).find(measure => !(measure in measures));
     if (unknown !== undefined) fail(`unknown measure "${unknown}"`);
@@ -628,27 +682,20 @@ export function validateCriteria(criteria, variables) {
   });
 }
 
-export function validateKnown(known, variables) {
+export function validateKnown(known, variables, criteria = null) {
+  const breaks = criteria && new Set(expand(criteria.breakage ?? []).map(line => line.measure));
   known.forEach((entry, index) => checkLists('known failure', index, entry));
   expand(known).forEach((entry, index) => {
     const fail = check('known failure', index, entry, variables, ['issue', 'host', 'fails', 'change', 'while', 'min', 'max', 'measure', 'tolerateSeconds', 'recoverySeconds']);
     if (entry.fails !== undefined && entry.fails !== true) fail('"fails" is true, or the entry has no "fails"');
     if (typeof entry.issue !== 'string' || !entry.issue) fail('no issue');
     if (entry.host !== undefined && !HOST_NAMES.includes(entry.host)) fail(`"host" is one of ${HOST_NAMES.join(', ')}`);
-    if (entry.change !== undefined && entry.measure === undefined) {
-      if (typeof entry.max !== 'number' || entry.min !== undefined) {
-        fail('an entry with "change" and no "measure" is for the time the change takes: it has "max", in seconds, and no "min"');
-      }
-      if (entry.tolerateSeconds !== undefined || entry.recoverySeconds !== undefined) {
-        fail('an entry with "change" and no "measure" is for the time the change takes; "tolerateSeconds" and "recoverySeconds" belong to an entry with "measure"');
-      }
-    } else {
-      const form = entry.change !== undefined ? 'an entry with "change" and "measure" is for that measure during the change: ' : '';
-      if (!entry.while && !entry.change) fail('no while or change');
-      if (!(entry.measure in measures)) fail(`${form}unknown measure "${entry.measure}"`);
-      if (typeof entry.tolerateSeconds !== 'number') fail(`${form}no tolerateSeconds`);
-      if (entry.recoverySeconds !== undefined && typeof entry.recoverySeconds !== 'number') fail(`${form}recoverySeconds is not a number`);
-    }
+    if (!entry.while && !entry.change) fail('no while or change');
+    if (entry.measure === undefined) fail('no measure');
+    if (!(entry.measure in measures)) fail(`unknown measure "${entry.measure}"`);
+    if (breaks && !breaks.has(entry.measure)) fail(`no breakage rule judges "${entry.measure}", so the entry tolerates nothing`);
+    if (typeof entry.tolerateSeconds !== 'number') fail('no tolerateSeconds');
+    if (entry.recoverySeconds !== undefined && typeof entry.recoverySeconds !== 'number') fail('recoverySeconds is not a number');
   });
 }
 
@@ -690,6 +737,8 @@ export function secondsNotNormal(rows, criteria, allKnown = []) {
   return examine(rows, criteria, allKnown).seconds;
 }
 
+const excess = (line, value) => Math.max((line.min ?? -Infinity) - value, value - (line.max ?? Infinity));
+
 function examine(rows, criteria, allKnown, again = false) {
   const host = rows.find(row => row.run)?.run.host ?? undefined;
   const known = expand(allKnown).filter(entry => entry.host === undefined || entry.host === host);
@@ -701,16 +750,8 @@ function examine(rows, criteria, allKnown, again = false) {
     if (missing) throw new Error(`the recording's row of the change ${changeName(change.change)} at ${change.t} has no "${missing}"`);
   }
   const samples = rows.filter(isSample);
-  const lines = expand(criteria.everySecond ?? []);
-  const failures = [];
-  const undecided = [];
-  const knownBreaches = [];
-  const cameUp = new Set();   // entries whose situation was in the recording
-  const seconds = [];         // per sample: the measures that are not normal in its second
-  const occurred = new Set();  // entries with "fails" whose breach an entry without it covered
+  const [breakage, usability] = RULE_PARTS.map(part => expand(criteria[part] ?? []));
   const walkAgain = [];        // changes that the recording cannot judge under these rules
-  const ruleCameUp = new Set(); // rules whose state was in the recording
-  const hasValue = new Set();  // measures with a value in a sample of the recording
 
   const reportedMs = measure => reportsMs[measure] ?? 1000;
   const answeredAt = answerTimes(samples);
@@ -727,37 +768,15 @@ function examine(rows, criteria, allKnown, again = false) {
   const duringItsChange = (entry, sample) => changes.some(change => sameChange(entry.change, change.change) &&
     holds(entry.while ?? {}, change.state ?? {}) && change.startedAt < sample.t &&
     sample.t - 1000 < switchedAt(change) + (entry.recoverySeconds ?? 0) * 1000);
-  const ruleOf = {};      // measure -> the rule that judged it in the sample before
-  const ruleSince = {};   // measure -> the time of the sample from which ruleOf has judged it
-  const broken = {};      // measure -> consecutive samples outside the limit
-  const reported = {};    // measure -> the current breach is in failures
-  const covered = {};     // measure -> the current breach's row in knownBreaches
-  const named = {};       // measure -> the current breach's row in failures, while an entry with "fails" names it
   const byMeasure = list => {
     const each = new Map();
     for (const one of list) each.set(one.measure, [...(each.get(one.measure) ?? []), one]);
     return measure => each.get(measure) ?? [];
   };
-  const linesFor = byMeasure(lines);
-  const knownFor = byMeasure(known);
-  const lastHeld = new Map();   // entry -> the time of the last sample whose state it names
-  const streak = new Map();     // entry -> consecutive samples of the breach in which it applied
-  const endStreaks = measure => { for (const entry of knownFor(measure)) streak.delete(entry); };
-  const endBreach = measure => {
-    broken[measure] = 0;
-    endStreaks(measure);
-    reported[measure] = false;
-    covered[measure] = null;
-    named[measure] = null;
-  };
-  const tied = new Set();
-  let previous = null;
-  let lastDevice = null;
-  const lastOf = {};      // measure -> the newest reports before this sample: { video, peer, device, counters, loads }
-  const holdExpected = sample => selectLine(lines, 'audioPausedByUpload', sample)?.line?.min >= 1;
+  const holdExpected = sample => selectLine(breakage, 'audioPausedByUpload', sample)?.line?.min >= 1;
   const soundHeldOff = soundHeldOffAt(samples, holdExpected);
   const restarting = restartingAt(samples);
-  const memoryLost = memoryLostAt(samples);
+  const memory = memoryAt(samples, changes);
   const tlsReserve = tlsReserveAt(samples);
   const longestReportMs = Math.max(1000, ...Object.values(reportsMs));
   const mqtt = mqttAt(samples);
@@ -766,153 +785,221 @@ function examine(rows, criteria, allKnown, again = false) {
   const keyframes = keyframesAt(samples);
   const hostInput = hostInputAt(samples);
   const timesOf = { key: keyTimesAt(samples), line: lineTimesAt(samples, restarting) };
-  const windowOf = new Map(PERCENTILES.map(measure => [measure, []]));
-  const ruleFrom = new Map();   // measure -> { line, samples }
-  const windowAt = new Map(PERCENTILES.map(measure => [measure, new Map()]));
-  const longestWindowMs = Math.max(0, ...lines.filter(line => line.windowSeconds).map(line => line.windowSeconds * 1000));
   const answerOf = measure => KINDS[TIMED[measure]].answerMs;
   const timesFor = (measure, sample) => timesOf[TIMED[measure]].get(sample).map(ms => ms ?? answerOf(measure));
-  const percentileOf = (measure, sample, paused, line) => {
-    const window = windowOf.get(measure);
-    window.push({ t: sample.t, times: paused ? [] : timesOf[TIMED[measure]].get(sample), line });
-    while (window.length && window[0].t <= sample.t - longestWindowMs) window.shift();
-    const run = ruleFrom.get(measure);
-    const count = paused ? 0 : run && run.line === line ? run.samples + 1 : 1;
-    ruleFrom.set(measure, { line, samples: count });
-    if (!line || count < line.windowSeconds) return undefined;
-    const times = window.filter(one => one.line === line && one.t > sample.t - line.windowSeconds * 1000).flatMap(one => one.times);
-    if (!times.length) return undefined;
-    windowAt.get(measure).set(sample.t, times);
-    return percentile95(times.map(ms => ms ?? answerOf(measure)));
-  };
-  for (const sample of samples) {
-    const notNormal = [];
-    const normal = [];
-    seconds.push({ t: sample.t, notNormal, normal });
-    const switching = changes.filter(change => change.startedAt < sample.t && sample.t - longestReportMs < pauseEnd(change));
-    for (const [measure, f] of Object.entries(measures)) {
-      const last = lastOf[measure] ??= { video: undefined, device: undefined, counters: undefined, loads: {} };
-      for (const name of Object.keys(last.loads)) if (!sample.state[name]) delete last.loads[name];
-      const selected = selectLine(linesFor(measure), measure, sample);
-      const after = conditionAtAnswer.includes(measure) ? stateAtAnswer(sample) : null;
-      const otherRuleAtAnswer = after !== null && selected?.line !== selectLine(linesFor(measure), measure, { state: after })?.line;
-      const paused = switching.some(change => pausesOf(change).includes(measure) &&
-        sample.t - reportedMs(measure) < pauseEnd(change));
-      const times = measure in TIMED ? timesFor(measure, sample) : undefined;
-      const p95 = PERCENTILES.includes(measure) ? percentileOf(measure, sample, paused, selected?.line) : undefined;
-      const value = otherRuleAtAnswer ? undefined : f(sample, previous, lastDevice, last, soundHeldOff.has(sample), restarting.has(sample), memoryLost.get(sample), tlsReserve.get(sample), mqtt.get(sample), sessionGone.get(sample), decodedShare.get(sample), keyframes.get(sample), times, p95, hostInput.get(sample));
-      if (value !== undefined) hasValue.add(measure);
-      for (const line of linesFor(measure)) if (holds(line.while ?? {}, sample.state)) ruleCameUp.add(line);
-      if (paused) {
-        if (!sample.browser?.video) last.video = last.peer = undefined;
-        if (!sample.device) last.device = undefined;
-        if (!sample.counters) last.counters = undefined;
-        for (const name of Object.keys(last.loads)) if (!sample.loads?.[name]) delete last.loads[name];
-      }
-      if (sample.browser?.video) {
-        last.video = sample.browser.video;
-        last.peer = sample.browser.peer;
-      }
-      if (sample.device) last.device = sample.device;
-      if (sample.counters) last.counters = sample.counters;
-      for (const [name, load] of Object.entries(sample.loads ?? {})) if (load) last.loads[name] = load;
-      if (selected?.line !== ruleOf[measure]) {
-        if (measure in ruleOf) ruleSince[measure] = sample.t;
-        ruleOf[measure] = selected?.line;
-        endBreach(measure);
-      }
-      if (paused) {
-        broken[measure] = 0;
-        endStreaks(measure);
-        continue;
-      }
-      const entries = knownFor(measure);
-      for (const entry of entries) {
-        if (entry.change ? !duringItsChange(entry, sample) : !holds(entry.while, sample.state)) continue;
-        if (!entry.change) lastHeld.set(entry, sample.t);
-        cameUp.add(entry);
-      }
-      if (!selected) normal.push(measure);
-      if (value === undefined && selected && sample.device && fromAnswer.has(measure)) endBreach(measure);
-      if (value === undefined || !selected) continue;
-      if (windowed.includes(measure) && sample.t - reportedMs(measure) < (ruleSince[measure] ?? -Infinity)) continue;
-      if (selected.tie) {
-        const key = JSON.stringify(selected.tie);
-        if (!tied.has(key)) undecided.push({ t: sample.t, measure, state: sample.state, lines: selected.tie });
-        tied.add(key);
-        continue;
-      }
-      const { line } = selected;
-      const applying = entries.filter(entry => (entry.change ? duringItsChange(entry, sample) : lastHeld.has(entry) &&
-        sample.t - lastHeld.get(entry) <= (entry.recoverySeconds ?? 0) * 1000));
-      if (withinLimit(line, value)) {
-        normal.push(measure);
-        endBreach(measure);
-        continue;
-      }
-      broken[measure] = (broken[measure] ?? 0) + 1;
-      for (const entry of entries) streak.set(entry, applying.includes(entry) ? (streak.get(entry) ?? 0) + 1 : 0);
-      const tolerating = applying.filter(entry => streak.get(entry) <= entry.tolerateSeconds && withinLimit(entry, value));
-      if (tolerating.length) normal.push(measure);
-      else if (broken[measure] >= Math.max(1, line.failAfterSeconds ?? 0)) notNormal.push({ measure, value });
-      if (broken[measure] <= (line.failAfterSeconds ?? 0)) continue;
-      const faults = tolerating.filter(entry => entry.fails);
-      if (reported[measure]) {
-        const failure = named[measure];
-        if (failure && faults.length === 0) {
-          failure.worseThan = [...new Set([...failure.worseThan, ...failure.faults])];
-          failure.faults = [];
-          named[measure] = null;
-        } else if (failure) {
-          failure.faults = [...new Set([...failure.faults, ...faults])];
-          failure.worseThan = failure.worseThan.filter(entry => !faults.includes(entry));
+
+  const everySecond = (lines, entriesOfPart) => {
+    const failures = [];
+    const undecided = [];
+    const knownBreaches = [];
+    const cameUp = new Set();   // entries whose situation was in the recording
+    const seconds = [];         // per sample: the measures that are not normal in its second
+    const occurred = new Set();  // entries with "fails" whose breach an entry without it covered
+    const ruleCameUp = new Set(); // rules whose state was in the recording
+    const hasValue = new Set();  // measures with a value in a sample of the recording
+    const spans = new Map();     // failure -> { until, worst }: the breach's last second and its value furthest from the limit
+    const speeds = new Map(SPEED_MEASURES.map(measure => [measure, []]));  // measure -> its values in the seconds that a rule judged
+    const ruleOf = {};      // measure -> the rule that judged it in the sample before
+    const ruleSince = {};   // measure -> the time of the sample from which ruleOf has judged it
+    const broken = {};      // measure -> consecutive samples outside the limit
+    const reported = {};    // measure -> the current breach is in failures
+    const covered = {};     // measure -> the current breach's row in knownBreaches
+    const named = {};       // measure -> the current breach's row in failures, while an entry with "fails" names it
+    const open = {};        // measure -> the current breach's row in failures
+    const peak = {};        // measure -> the current breach's value furthest from the limit: { value, t, state }
+    const linesFor = byMeasure(lines);
+    const knownFor = byMeasure(entriesOfPart);
+    const lastHeld = new Map();   // entry -> the time of the last sample whose state it names
+    const streak = new Map();     // entry -> consecutive samples of the breach in which it applied
+    const endStreaks = measure => { for (const entry of knownFor(measure)) streak.delete(entry); };
+    const endBreach = measure => {
+      broken[measure] = 0;
+      endStreaks(measure);
+      reported[measure] = false;
+      covered[measure] = null;
+      named[measure] = null;
+      open[measure] = null;
+      peak[measure] = null;
+    };
+    const tied = new Set();
+    let previous = null;
+    let lastDevice = null;
+    const lastOf = {};      // measure -> the newest reports before this sample: { video, peer, device, counters, loads }
+    const windowOf = new Map(PERCENTILES.map(measure => [measure, []]));
+    const ruleFrom = new Map();   // measure -> { line, samples }
+    const windowAt = new Map(PERCENTILES.map(measure => [measure, new Map()]));
+    const longestWindowMs = Math.max(0, ...lines.filter(line => line.windowSeconds).map(line => line.windowSeconds * 1000));
+    const percentileOf = (measure, sample, paused, line) => {
+      const window = windowOf.get(measure);
+      window.push({ t: sample.t, times: paused ? [] : timesOf[TIMED[measure]].get(sample), line });
+      while (window.length && window[0].t <= sample.t - longestWindowMs) window.shift();
+      const run = ruleFrom.get(measure);
+      const count = paused ? 0 : run && run.line === line ? run.samples + 1 : 1;
+      ruleFrom.set(measure, { line, samples: count });
+      if (!line || count < line.windowSeconds) return undefined;
+      const times = window.filter(one => one.line === line && one.t > sample.t - line.windowSeconds * 1000).flatMap(one => one.times);
+      if (!times.length) return undefined;
+      windowAt.get(measure).set(sample.t, times);
+      return percentile95(times.map(ms => ms ?? answerOf(measure)));
+    };
+    for (const sample of samples) {
+      const notNormal = [];
+      const normal = [];
+      seconds.push({ t: sample.t, notNormal, normal });
+      const switching = changes.filter(change => change.startedAt < sample.t && sample.t - longestReportMs < pauseEnd(change));
+      for (const [measure, f] of Object.entries(measures)) {
+        const last = lastOf[measure] ??= { video: undefined, device: undefined, counters: undefined, loads: {} };
+        for (const name of Object.keys(last.loads)) if (!sample.state[name]) delete last.loads[name];
+        const selected = selectLine(linesFor(measure), measure, sample);
+        const after = conditionAtAnswer.includes(measure) ? stateAtAnswer(sample) : null;
+        const otherRuleAtAnswer = after !== null && selected?.line !== selectLine(linesFor(measure), measure, { state: after })?.line;
+        const paused = switching.some(change => pausesOf(change).includes(measure) &&
+          sample.t - reportedMs(measure) < pauseEnd(change));
+        const times = measure in TIMED ? timesFor(measure, sample) : undefined;
+        const p95 = PERCENTILES.includes(measure) ? percentileOf(measure, sample, paused, selected?.line) : undefined;
+        const value = otherRuleAtAnswer ? undefined : f(sample, previous, lastDevice, last, soundHeldOff.has(sample), restarting.has(sample), memory.kept.get(sample), tlsReserve.get(sample), mqtt.get(sample), sessionGone.get(sample), decodedShare.get(sample), keyframes.get(sample), times, p95, hostInput.get(sample));
+        if (value !== undefined) hasValue.add(measure);
+        for (const line of linesFor(measure)) if (holds(line.while ?? {}, sample.state)) ruleCameUp.add(line);
+        if (paused) {
+          if (!sample.browser?.video) last.video = last.peer = undefined;
+          if (!sample.device) last.device = undefined;
+          if (!sample.counters) last.counters = undefined;
+          for (const name of Object.keys(last.loads)) if (!sample.loads?.[name]) delete last.loads[name];
         }
-        continue;
-      }
-      const lastChange = changes.filter(change => change.startedAt <= sample.t).at(-1) ?? null;
-      const covering = tolerating.filter(entry => !entry.fails);
-      if (covering.length) {
-        if (!covered[measure]) {
-          covered[measure] = { t: sample.t, entries: [], measure, value, state: sample.state, lastChange };
-          knownBreaches.push(covered[measure]);
+        if (sample.browser?.video) {
+          last.video = sample.browser.video;
+          last.peer = sample.browser.peer;
         }
-        covered[measure].seconds = broken[measure];
-        for (const entry of covering) if (!covered[measure].entries.includes(entry)) covered[measure].entries.push(entry);
-        faults.forEach(entry => occurred.add(entry));
-        continue;
+        if (sample.device) last.device = sample.device;
+        if (sample.counters) last.counters = sample.counters;
+        for (const [name, load] of Object.entries(sample.loads ?? {})) if (load) last.loads[name] = load;
+        if (selected?.line !== ruleOf[measure]) {
+          if (measure in ruleOf) ruleSince[measure] = sample.t;
+          ruleOf[measure] = selected?.line;
+          endBreach(measure);
+        }
+        if (paused) {
+          broken[measure] = 0;
+          endStreaks(measure);
+          continue;
+        }
+        const entries = knownFor(measure);
+        for (const entry of entries) {
+          if (entry.change ? !duringItsChange(entry, sample) : !holds(entry.while, sample.state)) continue;
+          if (!entry.change) lastHeld.set(entry, sample.t);
+          cameUp.add(entry);
+        }
+        if (!selected) normal.push(measure);
+        if (value === undefined && selected && sample.device && fromAnswer.has(measure)) endBreach(measure);
+        if (value === undefined || !selected) continue;
+        if (windowed.includes(measure) && sample.t - reportedMs(measure) < (ruleSince[measure] ?? -Infinity)) continue;
+        speeds.get(measure)?.push(value);
+        if (selected.tie) {
+          const key = JSON.stringify(selected.tie);
+          if (!tied.has(key)) undecided.push({ t: sample.t, measure, state: sample.state, lines: selected.tie });
+          tied.add(key);
+          continue;
+        }
+        const { line } = selected;
+        const applying = entries.filter(entry => (entry.change ? duringItsChange(entry, sample) : lastHeld.has(entry) &&
+          sample.t - lastHeld.get(entry) <= (entry.recoverySeconds ?? 0) * 1000));
+        if (withinLimit(line, value)) {
+          normal.push(measure);
+          endBreach(measure);
+          continue;
+        }
+        broken[measure] = (broken[measure] ?? 0) + 1;
+        if (!peak[measure] || excess(line, value) > excess(line, peak[measure].value)) peak[measure] = { value, t: sample.t, state: sample.state };
+        for (const entry of entries) streak.set(entry, applying.includes(entry) ? (streak.get(entry) ?? 0) + 1 : 0);
+        const tolerating = applying.filter(entry => streak.get(entry) <= entry.tolerateSeconds && withinLimit(entry, value));
+        if (tolerating.length) normal.push(measure);
+        else if (broken[measure] >= Math.max(1, line.failAfterSeconds ?? 0)) notNormal.push({ measure, value });
+        if (broken[measure] <= (line.failAfterSeconds ?? 0)) continue;
+        const faults = tolerating.filter(entry => entry.fails);
+        if (reported[measure]) {
+          if (open[measure]) spans.set(open[measure], { until: sample.t, worst: peak[measure] });
+          const failure = named[measure];
+          if (failure && faults.length === 0) {
+            failure.worseThan = [...new Set([...failure.worseThan, ...failure.faults])];
+            failure.faults = [];
+            named[measure] = null;
+          } else if (failure) {
+            failure.faults = [...new Set([...failure.faults, ...faults])];
+            failure.worseThan = failure.worseThan.filter(entry => !faults.includes(entry));
+          }
+          continue;
+        }
+        const lastChange = changes.filter(change => change.startedAt <= sample.t).at(-1) ?? null;
+        const covering = tolerating.filter(entry => !entry.fails);
+        if (covering.length) {
+          if (!covered[measure]) {
+            covered[measure] = { t: sample.t, entries: [], measure, value, state: sample.state, lastChange };
+            knownBreaches.push(covered[measure]);
+          }
+          covered[measure].seconds = broken[measure];
+          for (const entry of covering) if (!covered[measure].entries.includes(entry)) covered[measure].entries.push(entry);
+          faults.forEach(entry => occurred.add(entry));
+          continue;
+        }
+        reported[measure] = true;
+        const failure = {
+          t: sample.t, measure, value, line, state: sample.state, lastChange, faults,
+          worseThan: [...new Set([...(covered[measure]?.entries ?? []), ...applying])].filter(entry => !faults.includes(entry)),
+          from: sample.t - (broken[measure] - 1) * 1000,
+        };
+        failures.push(failure);
+        spans.set(failure, { until: sample.t, worst: peak[measure] });
+        open[measure] = failure;
+        named[measure] = faults.length ? failure : null;
+        if (covered[measure]) knownBreaches.splice(knownBreaches.indexOf(covered[measure]), 1);
       }
-      reported[measure] = true;
-      const failure = {
-        t: sample.t, measure, value, line, state: sample.state, lastChange, faults,
-        worseThan: [...new Set([...(covered[measure]?.entries ?? []), ...applying])].filter(entry => !faults.includes(entry)),
-        from: sample.t - (broken[measure] - 1) * 1000,
-      };
-      failures.push(failure);
-      named[measure] = faults.length ? failure : null;
-      if (covered[measure]) knownBreaches.splice(knownBreaches.indexOf(covered[measure]), 1);
+      previous = sample;
+      if (sample.device) lastDevice = sample.device;
     }
-    previous = sample;
-    if (sample.device) lastDevice = sample.device;
-  }
+    const timedDetail = (measure, t, line) => {
+      const kind = TIMED[measure];
+      const raw = PERCENTILES.includes(measure) ? windowAt.get(measure).get(t) ?? []
+        : samples.filter(sample => sample.t === t).flatMap(sample => timesOf[kind].get(sample));
+      if (!raw.length) return undefined;
+      const { one, many, answerMs } = KINDS[kind];
+      const times = raw.map(ms => ms ?? answerMs);
+      const over = times.filter(ms => ms > line.max).length;
+      const unanswered = raw.filter(ms => ms === null).length;
+      return `${PERCENTILES.includes(measure) ? `the last ${line.windowSeconds} s: ` : ''}${raw.length} ${raw.length === 1 ? one : many}, ` +
+        `${over} over ${line.max} ms, ${unanswered} without an answer within ${answerMs / 1000} s, slowest ${Number(Math.max(...times).toFixed(1))} ms`;
+    };
+    for (const row of [...failures, ...knownBreaches]) {
+      if (!(row.measure in TIMED)) continue;
+      const line = row.line ?? selectLine(lines, row.measure, { state: row.state })?.line;
+      if (line) row.detail = timedDetail(row.measure, row.t, line);
+    }
+    for (const row of [...failures, ...knownBreaches]) {
+      const feature = keptFeature[row.measure];
+      const tasks = feature && memory.kept.get(samples.find(sample => sample.t === row.t))?.[feature]?.tasks;
+      if (tasks) row.detail = `its tasks now hold: ${tasks}`;
+    }
+    const noData = lines.filter(line => ruleCameUp.has(line) && !hasValue.has(line.measure) && !(line.measure in keptFeature));
+    return { failures, undecided, knownBreaches, cameUp, seconds, occurred, spans, noData, speeds };
+  };
+
+  const broke = everySecond(breakage, known);
+  const slowed = everySecond(usability, []);
+  const { failures, knownBreaches, cameUp, occurred, seconds } = broke;
+  const undecided = [...broke.undecided, ...slowed.undecided];
 
   const judgedChanges = [];
-  const changeKnown = [];
   for (const [index, change] of changes.entries()) {
-    const max = changeRule(criteria, change.change, change.state)?.max;
     if (change.error) {
       failures.push({ t: change.t, change, text: change.error, from: change.startedAt });
       continue;
     }
-    const entries = known.filter(k => k.change && k.measure === undefined && sameChange(k.change, change.change) && holds(k.while ?? {}, change.state ?? {}));
-    entries.forEach(entry => cameUp.add(entry));
     if (change.unfinished) {
-      const limits = [max, ...entries.map(entry => entry.max)].filter(limit => typeof limit === 'number');
-      const limit = limits.length ? Math.max(...limits) : undefined;
-      if (again && limit > change.seconds) {
-        walkAgain.push({ t: change.t, change, limit, movedOn: change.startedAt + change.seconds * 1000 });
+      const max = finishSeconds(criteria, change.change, change.state);
+      if (again && max > change.seconds) {
+        walkAgain.push({ t: change.t, change, limit: max, movedOn: change.startedAt + change.seconds * 1000 });
         continue;
       }
-      failures.push({ t: change.t, change, max, value: change.seconds, unfinished: change.unfinished, worseThan: entries, from: change.startedAt });
+      failures.push({ t: change.t, change, max, value: change.seconds, unfinished: change.unfinished, from: change.startedAt });
       continue;
     }
     const settled = change.endedBy ? { seconds: change.seconds } : settling(changes, index, seconds);
@@ -925,39 +1012,9 @@ function examine(rows, criteria, allKnown, again = false) {
       continue;
     }
     if (settled.unsettled) {
-      failures.push({ t: change.t, change: judged, max, value: settled.seconds, unsettled: settled.unsettled,
-        settleEnd: settled.settleEnd, worseThan: entries, from: change.startedAt });
-      continue;
+      failures.push({ t: change.t, change: judged, value: settled.seconds, unsettled: settled.unsettled,
+        settleEnd: settled.settleEnd, from: change.startedAt });
     }
-    if (max === undefined || settled.seconds <= max) continue;
-    const tolerating = entries.filter(entry => settled.seconds <= entry.max);
-    const covering = tolerating.filter(entry => !entry.fails);
-    if (covering.length) {
-      changeKnown.push({ t: change.t, entries: covering, change: judged, max, seconds: settled.seconds });
-      tolerating.forEach(entry => occurred.add(entry));
-    } else {
-      failures.push({ t: change.t, change: judged, max, value: settled.seconds, faults: tolerating,
-        worseThan: entries.filter(entry => !tolerating.includes(entry)), from: change.startedAt });
-    }
-  }
-  knownBreaches.unshift(...changeKnown);
-
-  const timedDetail = (measure, t, line) => {
-    const kind = TIMED[measure];
-    const raw = PERCENTILES.includes(measure) ? windowAt.get(measure).get(t) ?? []
-      : samples.filter(sample => sample.t === t).flatMap(sample => timesOf[kind].get(sample));
-    if (!raw.length) return undefined;
-    const { one, many, answerMs } = KINDS[kind];
-    const times = raw.map(ms => ms ?? answerMs);
-    const over = times.filter(ms => ms > line.max).length;
-    const unanswered = raw.filter(ms => ms === null).length;
-    return `${PERCENTILES.includes(measure) ? `the last ${line.windowSeconds} s: ` : ''}${raw.length} ${raw.length === 1 ? one : many}, ` +
-      `${over} over ${line.max} ms, ${unanswered} without an answer within ${answerMs / 1000} s, slowest ${Number(Math.max(...times).toFixed(1))} ms`;
-  };
-  for (const row of [...failures, ...knownBreaches]) {
-    if (!(row.measure in TIMED)) continue;
-    const line = row.line ?? selectLine(lines, row.measure, { state: row.state })?.line;
-    if (line) row.detail = timedDetail(row.measure, row.t, line);
   }
 
   for (const row of rows.filter(row => row.senderLog)) {
@@ -986,9 +1043,22 @@ function examine(rows, criteria, allKnown, again = false) {
     failure.offNetwork = link.off.filter(t => t >= failure.from - LINK_SHOWS_FOR_MS && t <= failure.t);
   }
   const settings = rows.find(row => row.run)?.run.settings;
-  const noData = lines.filter(line => ruleCameUp.has(line) && !hasValue.has(line.measure));
+  const noData = [...broke.noData, ...slowed.noData];
+  const glitches = slowed.failures.map(glitch => {
+    const { until, worst } = slowed.spans.get(glitch);
+    return { t: glitch.from, seconds: Math.round((until - glitch.from) / 1000) + 1, measure: glitch.measure, line: glitch.line, worst };
+  });
+  const speeds = [...broke.speeds].filter(([, values]) => values.length).map(([measure, values]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return { measure, seconds: sorted.length, median: sorted[Math.floor((sorted.length - 1) / 2)], lowest: sorted[0] };
+  });
+  const { list, board } = rows.find(row => row.run)?.run ?? {};
   return { result, outcome, unnamed, faultIssues, failures, undecided, known: knownBreaches, notOccurred, host, load, link, settings, packetsLost,
-    walkAgain, noData, changes: judgedChanges, seconds };
+    walk: { list, board, seconds: samples.length },
+    walkAgain, noData, changes: judgedChanges, ...(usability.length ? { usability: { seconds: samples.length, glitches } } : {}),
+    ...(speeds.length ? { speeds } : {}),
+    ...(memory.counted ? { memory: { features: memory.features, notCounted: memory.notCounted } }
+      : breakage.some(line => line.measure in keptFeature) ? { memory: null } : {}), seconds };
 }
 
 function settling(changes, index, seconds) {
@@ -1045,13 +1115,69 @@ export function toolVersionNotes(recorded, current) {
 }
 
 const issueNumber = entry => Number(entry.issue.match(/(\d+)\/?$/)?.[1]);
+const issueLabel = entry => entry.issue.match(/#(kf-\d+)$/)?.[1] ?? `#${issueNumber(entry)}`;
 
 const describeState = state => Object.entries(state).filter(([, value]) => value)
   .map(([name, value]) => (value === true ? name : `${name}=${value}`)).join(' + ') || 'idle';
 
-export function report({ result, outcome = result, unnamed, faultIssues = [], failures, undecided, known = [], notOccurred = [], host, load = {}, link = {}, settings, packetsLost = [], walkAgain = [], noData = [], toolNotes = [] }, startedAt) {
-  const at = t => `${((t - startedAt) / 1000).toFixed(0)} s`;
-  const out = [host === undefined
+const SLOWEST_CHANGES = 3;
+const SPEED_MEASURES = ['terminalBytesPerSecond', 'fileBytesPerSecond', 'mountReadBytesPerSecond', 'uploadBytesPerSecond'];
+
+function usabilityLines({ glitches }, at) {
+  if (!glitches.length) return ['USABILITY  no glitch'];
+  const plural = count => `${count} ${count === 1 ? 'glitch' : 'glitches'}`;
+  const total = list => list.reduce((sum, glitch) => sum + glitch.seconds, 0);
+  const byRule = new Map();
+  for (const glitch of glitches) byRule.set(glitch.line, [...(byRule.get(glitch.line) ?? []), glitch]);
+  const rules = [...byRule].sort(([, a], [, b]) => total(b) - total(a)).map(([line, list]) => {
+    const { value, t, state } = list.map(glitch => glitch.worst).reduce((a, b) => (excess(line, b.value) > excess(line, a.value) ? b : a));
+    const limit = value < (line.min ?? -Infinity) ? `under ${line.min}` : `over ${line.max}`;
+    return [`${line.measure} ${limit}`, list.length, total(list), `${Number(value.toFixed(1))} at ${at(t)} in state ${describeState(state)}`];
+  });
+  return [`USABILITY  ${plural(glitches.length)}, ${total(glitches)} s in total`,
+    ...table([['rule', 'glitches', 'seconds', 'worst'], ...rules]).map(row => `           ${row}`)];
+}
+
+// rows[0] has the headings. A column of numbers is aligned to the right.
+const table = rows => {
+  const widths = rows[0].map((cell, column) => Math.max(...rows.map(row => String(row[column]).length)));
+  const numbers = rows[0].map((cell, column) => rows.slice(1).every(row => /^-?[\d.]+$/.test(String(row[column]))));
+  return rows.map(row => row.map((cell, column) => String(cell)[numbers[column] ? 'padStart' : 'padEnd'](widths[column])).join('  ').trimEnd());
+};
+
+function speedLines(speeds) {
+  const kib = bytes => Math.round(bytes / 1024);
+  return ['SPEEDS  in KiB per second, over the seconds in which each transfer ran',
+    ...table([['transfer', 'median', 'lowest', 'seconds'],
+      ...speeds.map(({ measure, seconds, median, lowest }) => [measure, kib(median), kib(lowest), seconds])]).map(row => `        ${row}`)];
+}
+
+function memoryLines(memory) {
+  if (!memory) return ['MEMORY  the Mini gave no memory counts per task: its image is without CONFIG_JETKVM_MEMORY_OWNERS'];
+  const kib = bytes => (bytes / 1024).toFixed(1);
+  return ['MEMORY  per feature: the peak of its tasks in KiB, and the bytes that they kept after it turned off',
+    ...table([['feature', 'internal', 'PSRAM', 'kept'],
+      ...memory.features.map(({ name, peak, kept, turnedOff }) => [name, kib(peak.internal), kib(peak.psram),
+        kept !== undefined ? `${kept}` : `not judged: ${turnedOff ? `it was not off for ${MEMORY_KEPT_AFTER_SECONDS} s` : 'it did not turn off'}`])])
+      .map(row => `        ${row}`),
+    ...(memory.notCounted ? [`        the Mini did not count ${memory.notCounted} blocks, so the counts are not exact`] : [])];
+}
+
+function changesLine(changes) {
+  const slowest = [...changes].sort((a, b) => b.seconds - a.seconds).slice(0, SLOWEST_CHANGES)
+    .map(change => `${changeName(change.change)} ${change.seconds.toFixed(1)} s`);
+  return `CHANGES  ${changes.length}, slowest: ${slowest.join(', ')}`;
+}
+
+export function report({ result, outcome = result, unnamed, faultIssues = [], failures, undecided, known = [], notOccurred = [], host, load = {}, link = {}, settings, packetsLost = [], walkAgain = [], noData = [], toolNotes = [], usability, speeds, memory, walk = { seconds: 0 }, changes = [] }, startedAt) {
+  const at = t => {
+    const seconds = Math.round((t - startedAt) / 1000);
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  };
+  const length = walk.seconds < 60 ? `${walk.seconds} s` : `${Math.floor(walk.seconds / 60)} min ${walk.seconds % 60} s`;
+  const out = [`WALK  ${[walk.list && `list ${walk.list}`, walk.board && `${walk.board} board`, length].filter(Boolean).join(', ')}` +
+    '; times are minutes:seconds from the start of the walk',
+  host === undefined
     ? 'HOST  none in the recording: no known failure with "host" applies'
     : `HOST  ${host}`];
   if (load.highest !== undefined) {
@@ -1062,7 +1188,7 @@ export function report({ result, outcome = result, unnamed, faultIssues = [], fa
     if (last && t - last[1] <= 1500) last[1] = t;
     else list.push([t, t]);
     return list;
-  }, []).map(([from, to]) => (from === to ? at(from) : `${at(from).replace(' s', '')} to ${at(to)}`)).join(', ');
+  }, []).map(([from, to]) => (from === to ? at(from) : `${at(from)} to ${at(to)}`)).join(', ');
   if (link.off?.length) {
     out.push(`LINK  the machine that ran the tool was off the network at ${spans(link.off)}` +
       `${link.interface ? `: its interface ${link.interface} lost its link or its address` : ''}`);
@@ -1086,8 +1212,6 @@ export function report({ result, outcome = result, unnamed, faultIssues = [], fa
     return each.length ? [`not normal after the switch, which was done after ${change.switchSeconds.toFixed(1)} s: ${each.join('; ')}`] : [];
   };
   const detail = f => (f.detail ? ` (${f.detail})` : '');
-  const took = (change, seconds) => (change.endedBy
-    ? `ended by ${change.endedBy} on, off after ${seconds.toFixed(1)} s` : `settled after ${seconds.toFixed(1)} s`);
   for (const f of failures) {
     const worse = (f.worseThan ?? []).map(entry => `worse than the known failure ${entry.issue}: ${JSON.stringify(entry)}`);
     if (f.senderLog) {
@@ -1096,26 +1220,30 @@ export function report({ result, outcome = result, unnamed, faultIssues = [], fa
         : `the sender's log has ${protocolErrors.length} ${protocolErrors.length === 1 ? 'line' : 'lines'} of a protocol error`,
       ...protocolErrors.slice(0, 5), ...(protocolErrors.length > 5 ? [`and ${protocolErrors.length - 5} more`] : []));
     } else if (f.change) {
-      const limit = f.max === undefined ? '' : `, limit ${f.max} s`;
       add('FAIL', `${changeName(f.change.change)} ` +
         (f.text ? `failed: ${f.text}`
-          : f.unfinished ? `was not finished after ${f.value.toFixed(1)} s${limit}: ${f.unfinished}`
-            : f.unsettled ? `did not settle ${f.settleEnd}${limit}: ${f.unsettled}`
-              : `${took(f.change, f.value)}${limit}`) + fault(f),
-      `at ${at(f.t)} in state ${describeState(f.change.state ?? {})}`, ...waitedFor(f.change), ...lostNear(f), ...busy(f), ...offNetwork(f), ...worse);
+          : f.unfinished ? `was not finished after ${f.value.toFixed(1)} s: ${f.unfinished}`
+            : `did not settle ${f.settleEnd}: ${f.unsettled}`),
+      `at ${at(f.t)} in state ${describeState(f.change.state ?? {})}`, ...waitedFor(f.change), ...lostNear(f), ...busy(f), ...offNetwork(f));
     } else {
       add('FAIL', `${f.measure} is ${Number(f.value.toFixed(1))} for more than ${f.line.failAfterSeconds ?? 0} s${detail(f)}` + fault(f),
         `at ${at(f.t)} in state ${describeState(f.state)}`, ...lastChange(f), ...lostNear(f), ...busy(f), ...offNetwork(f), `rule: ${JSON.stringify(f.line)}`, ...worse);
     }
   }
+  const events = [];   // the known breaches of the same sections after the same change
   for (const k of known) {
-    if (k.change) {
-      add('KNOWN', `${changeName(k.change.change)} ${took(k.change, k.seconds)}, limit ${k.max} s`,
-        `at ${at(k.t)} in state ${describeState(k.change.state ?? {})}`, ...waitedFor(k.change), ...issues(k));
-    } else {
-      add('KNOWN', `${k.measure} is ${Number(k.value.toFixed(1))} for ${k.seconds} s${detail(k)}`,
-        `at ${at(k.t)} in state ${describeState(k.state)}`, ...lastChange(k), ...issues(k));
-    }
+    const key = JSON.stringify([issues(k), k.lastChange?.startedAt ?? null]);
+    const event = events.find(one => one.key === key);
+    if (event) event.breaches.push(k);
+    else events.push({ key, breaches: [k] });
+  }
+  for (const { breaches } of events) {
+    const [first] = breaches;
+    const width = Math.max(...breaches.map(k => at(k.t).length));
+    add('KNOWN', `${first.entries.map(issueLabel).filter((label, index, all) => all.indexOf(label) === index).join(', ')}: ` +
+      `${breaches.length} ${breaches.length === 1 ? 'breach' : 'breaches'}${first.lastChange ? ` after ${changeName(first.lastChange.change)}` : ''}`,
+    ...breaches.map(k => `${at(k.t).padStart(width)}  ${k.measure} is ${Number(k.value.toFixed(1))} for ${k.seconds} s${detail(k)}`),
+    `in state ${describeState(first.state)}`, ...issues(first));
   }
   for (const w of walkAgain) {
     add('WALK AGAIN', `${changeName(w.change.change)} ` + (w.limit === undefined
@@ -1124,8 +1252,11 @@ export function report({ result, outcome = result, unnamed, faultIssues = [], fa
       `; the walk moved on at ${at(w.movedOn)}`, `at ${at(w.t)} in state ${describeState(w.change.state ?? {})}`);
   }
   for (const line of toolNotes) add('NOTE', line);
-  for (const entry of notOccurred) {
-    add('NOTE', 'a known failure did not occur in this run', entry.issue, JSON.stringify(entry));
+  if (notOccurred.length) {
+    const counts = new Map();
+    for (const entry of notOccurred) counts.set(issueLabel(entry), (counts.get(issueLabel(entry)) ?? 0) + 1);
+    add('NOTE', `${notOccurred.length} known-failure ${notOccurred.length === 1 ? 'entry' : 'entries'} did not occur in this run: ` +
+      [...counts].map(([label, count]) => (count > 1 ? `${label} (${count})` : label)).join(', '));
   }
   for (const line of noData) {
     add('NOTE', `the recording has no data for the rule of ${line.measure}`, JSON.stringify(line));
@@ -1134,6 +1265,10 @@ export function report({ result, outcome = result, unnamed, faultIssues = [], fa
     add('UNDECIDED', `${u.measure} in state ${describeState(u.state)} at ${at(u.t)}: these rules apply equally;`,
       'add a rule that names the variables of both', ...u.lines.map(line => JSON.stringify(line)));
   }
+  if (usability) out.push(...usabilityLines(usability, at));
+  if (speeds) out.push(...speedLines(speeds));
+  if (memory !== undefined) out.push(...memoryLines(memory));
+  if (changes.length) out.push(changesLine(changes));
   if (outcome === 'walk again') {
     out.push(`WALK AGAIN  ${walkAgain.length} ${walkAgain.length === 1 ? 'change' : 'changes'} that the recording cannot judge` +
       `${faultIssues.length ? `, and known faults: ${faultIssues.map(n => `#${n}`).join(', ')}` : ''}`);
@@ -1162,7 +1297,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   import('./switches.mjs').then(({ VARIABLES }) => {
     for (const [file, validate, content] of [[table, validateCriteria, criteria], [knownFile, validateKnown, known]]) {
       try {
-        validate(content, VARIABLES);
+        validate(content, VARIABLES, criteria);
       } catch (e) {
         console.error(`${file}: ${e.message}`);
         process.exit(2);

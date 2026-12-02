@@ -43,8 +43,7 @@ export async function allOff(switches, names, { strict = false, noVideo = 'no vi
   return left;
 }
 
-const CHANGE_MARGIN_MS = 5000;
-const CHANGE_WITHOUT_RULE_MS = 180_000;
+export const CHANGE_FINISH_SECONDS = 60;
 
 export const SETTLE_CONFIRM_SECONDS = 2;
 export const SETTLE_CAP_SECONDS = 60;
@@ -93,8 +92,7 @@ export async function drive(list, switches, state, record, stopped = () => false
     let error = null;
     let unfinished = null;
     state[name] = on;
-    const limit = limitSeconds({ [name]: on }, { ...state });
-    const end = startedAt + (limit === undefined ? CHANGE_WITHOUT_RULE_MS : limit * 1000 + CHANGE_MARGIN_MS);
+    const end = startedAt + (limitSeconds({ [name]: on }, { ...state }) ?? CHANGE_FINISH_SECONDS) * 1000;
     try {
       await (on ? switches[name].on() : switches[name].off());
       if ((await waitUntil(async () => (await switches[name].isOn()) === on, end)) !== true) {

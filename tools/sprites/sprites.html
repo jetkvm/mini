@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>sprites</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a5fd0; cursor: none; }
+  canvas { position: absolute; left: 0; top: 0; }
+  #count { position: absolute; left: 8px; bottom: 6px; font: 14px monospace; color: #fff; }
+</style>
+<canvas id="desk"></canvas>
+<canvas id="win"></canvas>
+<div id="count"></div>
+<script type="module">
+// ?n=<sprites>&hz=<display rate>. Positions depend on the frame number only,
+// so each run shows the same pictures in the same order.
+const query = new URLSearchParams(location.search);
+const N = Number(query.get("n") ?? 5000);
+const LATE_MS = 1500 / Number(query.get("hz") ?? 60);
+let seed = 76;
+const rand = () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+// The browser loads the page before its window is full screen.
+while (innerWidth !== screen.width || innerHeight !== screen.height) await new Promise(requestAnimationFrame);
+const W = innerWidth, H = innerHeight;
+const desk = document.getElementById("desk"), win = document.getElementById("win");
+desk.width = W; desk.height = H;
+
+// Static part: a desktop with text of several sizes, as the legibility probe.
+const d = desk.getContext("2d");
+d.fillStyle = "#0a5fd0"; d.fillRect(0, 0, W, H);
+d.fillStyle = "#fff";
+[11, 13, 16].forEach((size, row) => {
+  d.font = size + "px sans-serif";
+  for (let i = 0; i < 6; i++) d.fillText("Corbeille Edge B6SKALE " + size + "px", 10, 24 + row * 150 + i * 22);
+});
+
+// Moving part: a black window over the middle, as in issue 76.
+const X = Math.round(W * 0.19), Y = Math.round(H * 0.13);
+win.width = Math.round(W * 0.75); win.height = Math.round(H * 0.79);
+win.style.left = X + "px"; win.style.top = Y + "px";
+const c = win.getContext("2d");
+
+const palette = ["#f4a13a", "#ffffff", "#c9581c", "#2d2d6e", "#e8d44d", "#3aa655"];
+const kinds = Array.from({ length: 8 }, () => {
+  const s = document.createElement("canvas"); s.width = 24; s.height = 32;
+  const g = s.getContext("2d");
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 3; x++) {
+    if (rand() < 0.3) continue;
+    g.fillStyle = palette[Math.floor(rand() * palette.length)];
+    g.fillRect(x * 4, y * 4, 4, 4); g.fillRect(20 - x * 4, y * 4, 4, 4);
+  }
+  return s;
+});
+const sprites = Array.from({ length: N }, () => ({
+  x: rand() * 1e4, y: rand() * 1e4, vx: 2 + rand() * 9, vy: 2 + rand() * 9, kind: kinds[Math.floor(rand() * 8)],
+}));
+const bounce = (v, m) => m - Math.abs((v % (2 * m)) - m);
+
+// A frame is late when it comes more than 1.5 display periods after the last.
+let frame = 0, late = 0, last = 0;
+const count = document.getElementById("count");
+function draw(now) {
+  if (frame > 30 && now - last > LATE_MS) late++;
+  last = now;
+  c.fillStyle = "#000"; c.fillRect(0, 0, win.width, win.height);
+  for (const s of sprites) {
+    c.drawImage(s.kind, bounce(s.x + s.vx * frame, win.width - 24), bounce(s.y + s.vy * frame, win.height - 32));
+  }
+  frame++;
+  if (frame % 30 === 0) {
+    count.textContent = `n=${N} frames=${frame} late=${late}`;
+    document.title = `${count.textContent} size=${Math.round(W * devicePixelRatio)}x${Math.round(H * devicePixelRatio)}`;
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>

@@ -1,6 +1,6 @@
 # Combined load
 
-Runs several Mini features at once (video, audio, virtual media, uploads, OS Services, cloud, MQTT, Tailscale, an update, ...) and checks every second that each still meets its criteria.
+Runs several Mini features at once (video, audio, virtual media, uploads, OS Services, cloud, MQTT, Tailscale, an update, ...) and checks every second that none of them breaks. It also counts how often and for how long the Mini is slow enough for a person to notice.
 
 ## Running
 
@@ -25,25 +25,77 @@ Requirements: the Mini in no-password mode with a TF card (1.1 GiB free); a host
 
 `lists.jsonc` defines two lists:
 
-- `short` (default): 5 packed states covering peak contention across HDMI, `osVideo`, cloud, MQTT, OS Services, HID, mounts, audio, packet loss, upload, Tailscale, and HTTPS (no OTA, no 67 s leak series).
-- `full`: pairwise coverage of every two features a user can combine, beside both HDMI and `osVideo`. First half runs over HTTP (including the `memoryLostBytes` / `tlsReserveMin` update-check series and takeover); second half turns HTTPS (`self-signed` on port 443) on from the Tailscale block through the final OTA.
+- `short` (default): 5 packed states covering peak contention across HDMI, `osVideo`, cloud, MQTT, OS Services, HID, mounts, audio, packet loss, upload, Tailscale, and HTTPS (no OTA). It ends with everything off for 135 s, so that the memory that each feature keeps is judged.
+- `full`: pairwise coverage of every two features a user can combine, beside both HDMI and `osVideo`. First half runs over HTTP (including the `tlsReserveMin` update-check series and takeover); second half turns HTTPS (`self-signed` on port 443) on from the Tailscale block through the final OTA.
 
 Give the Mini's HTTP address in `JETKVM_URL` (the lists enable HTTPS themselves). A Mini with a custom certificate is refused; a Mini without the `tls` capability falls back to HTTP. After a run, HTTPS mode is Disabled.
 
 ## Criteria and known failures
 
-- `<board>/criteria.jsonc`: per-second limits (`everySecond`) and how long each change may take to settle (`changeTakesAtMost`).
-- `<board>/known-failures.jsonc`: breaches tolerated while an open issue describes them. An entry with `"fails": true` still fails the run, and the report names its issue.
+`<board>/criteria.jsonc` has three parts:
+
+- `breakage`: a breach fails the walk. Something stops, is lost, is wrong or does not fit in memory. Examples: the Mini restarts, a key does not reach the host, a file arrives corrupt, video shows no frame for more than 5 s.
+- `usability`: a breach is a glitch that a person notices. Examples: video under 20 fps, a freeze over 500 ms, a key that takes over 150 ms. A glitch does not fail the walk. The report counts the glitches and their seconds for each rule.
+- `changes`: the measures that a change pauses while it switches. A change has 60 s to finish, or the `finishSeconds` of its rule. The time that a change takes fails no walk; the report names the three slowest changes.
+
+A walk fails on a breach of a breakage rule, on a change that fails, does not finish or does not settle in 60 s, and on a protocol error in the sender's log.
+
+Pointer moves travel over an unreliable data channel, so the walk does not fail on single lost moves. It fails when the host gets fewer than half of the moves of a second.
+
+`<board>/known-failures.jsonc` has the breaches of breakage rules that the walk tolerates while a section of `KNOWN_FAILURES.md` or an open issue describes them. An entry with `"fails": true` still fails the run, and the report names its section or issue. No entry tolerates a glitch.
 
 ```jsonc
-{ "issue": "https://github.com/jetkvm/kvm-mini/issues/<n>",
-  "while": { "osTerminal": true, "osFiles": true },
-  "measure": "framesPerSecond", "tolerateSeconds": 16, "recoverySeconds": 2 }
+{ "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-<n>",
+  "while": { "osVideo": true, "httpMountDisk": true },
+  "measure": "serviceVideo", "tolerateSeconds": 12 }
 ```
+
+## Memory per feature
+
+A bench build counts the heap bytes that each task has allocated and not freed (`components/jetkvm_memory_owners`), and the stats answer gives the counts. `MEMORY_FEATURES` in `runner/judge.mjs` names the tasks of each feature. The walk checks two things:
+
+- Fit: with everything on, the free memory stays over the floors (`freeInternalLowWater`, `freeDmaLowWater`, `freePsramLowWater`). The report gives the peak of each feature: the sum of the highest counts that its tasks had since the Mini started. The tasks can have their highest counts at different times, so the peak is an upper limit.
+- Give back: after a feature turns off, its tasks hold no more bytes than the fewest that they held while it was off before (`<feature>MemoryKeptBytes`).
+
+Limits of the check:
+
+- It judges a feature from 125 s after it turned off. lwIP holds the control block of a closed TCP connection for 2 minutes.
+- A feature may keep up to 1023 bytes. For example, a settings write can add a 128-byte index block to NVS, which counts for the task that wrote.
+- Tasks that several features use (`httpd`, `tcpip`, `main`, ...) belong to no feature, and the check does not judge them.
+- After a restart of the Mini, a feature is judged from the second time it is off.
+- The count costs about 400 KiB of PSRAM and a table access for each allocation and free. A release build has no count.
 
 ## Report
 
 Each list writes `recording.jsonl` and `report.txt` under `.e2e-out/combined-load/`. Exit status: 0 all passed, 1 a list failed or is undecided, 2 a list did not run, 3 only known failures.
+
+The first line names the list, the board and the length of the walk. Times in the report are minutes:seconds from the start of the walk. Failures, known breaches and notes come next. The report ends with the usability summary, the transfer speeds, the memory per feature, the slowest changes and the result:
+
+```text
+WALK  list short, wifi board, 6 min 15 s; times are minutes:seconds from the start of the walk
+KNOWN  kf-268: 3 breaches after tfMountCdrom on
+       1:17  serviceVideo is 0 for 6 s
+       1:18  filesFailed is 1 for 1 s
+       1:18  clipboardWrong is 1 for 2 s
+       in state video + mqtt + cloud + osServices + hid + osVideo + osTerminal + osFiles + osClipboard + tfMountCdrom
+       https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268
+NOTE  9 known-failure entries did not occur in this run: kf-272, kf-268 (3), kf-317 (4), kf-240
+USABILITY  2 glitches, 7 s in total
+           rule                      glitches  seconds  worst
+           framesPerSecond under 20         1        6  0 at 1:18 in state video + mqtt + ...
+           freezeMs over 500                1        1  5969 at 1:23 in state video + mqtt + ...
+SPEEDS  in KiB per second, over the seconds in which each transfer ran
+        transfer                 median  lowest  seconds
+        terminalBytesPerSecond      368       0       63
+        fileBytesPerSecond          168       0       56
+MEMORY  per feature: the peak of its tasks in KiB, and the bytes that they kept after it turned off
+        feature     internal   PSRAM  kept
+        video           15.0  1546.2     0
+        mqtt             4.8    70.5     0
+        cloud           10.3   172.7   128
+CHANGES  44, slowest: tailscale on 7.7 s, osVideo off 5.3 s, httpsMountDisk on 4.9 s
+PASS
+```
 
 After each list the tool turns every variable off, retrying any failed switch once from a fresh page load. A last line `LEFT ON` names anything still on afterwards.
 

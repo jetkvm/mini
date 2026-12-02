@@ -6,9 +6,12 @@
 #
 #   docker buildx build --build-arg VERSION=<PROJECT_VER> --build-arg BOARD=<ethernet|wifi> \
 #       [--build-arg MOCK_CLOUD_JWKS_URL=<url>] [--build-arg WIFI_SETUP_LOG_CODE=1] \
-#       [--build-arg USB_DEBUGGING=1] --output type=local,dest=<dir> .
+#       [--build-arg USB_DEBUGGING=1] [--build-arg MEMORY_OWNERS=1] \
+#       [--build-arg VIDEO_TUNING=1] --output type=local,dest=<dir> .
 #
 # USB_DEBUGGING=1 keeps the USB Serial/JTAG port on by default.
+# MEMORY_OWNERS=1 counts heap bytes per task (components/jetkvm_memory_owners).
+# VIDEO_TUNING=1 lets /webrtc/stats set encoder toggles (tools/sprites).
 #
 # <dir> gets jetkvm-mini.bin (the update image) plus what
 # tools/e2e/serial_flash.sh writes over USB: bootloader.bin,
@@ -44,18 +47,33 @@ ARG BOARD
 ARG MOCK_CLOUD_JWKS_URL=
 ARG WIFI_SETUP_LOG_CODE=0
 ARG USB_DEBUGGING=0
+ARG MEMORY_OWNERS=0
+ARG VIDEO_TUNING=0
 # A fresh tree's first configure stops once and asks for another run
 # (CMakeLists.txt). The Component Manager does not lock its cache, so only one
 # configure at a time may hold it.
 RUN --mount=type=cache,target=/component-cache,sharing=locked \
     . "$IDF_PATH/export.sh" > /dev/null && \
     defaults=() && \
+    : > /tmp/bench.defaults && \
     case "$USB_DEBUGGING" in \
         0) ;; \
-        1) echo CONFIG_JETKVM_USB_DEBUGGING_DEFAULT_ON=y > /tmp/usb_debugging.defaults && \
-           defaults=("-DSDKCONFIG_DEFAULTS=/src/sdkconfig.defaults;/tmp/usb_debugging.defaults") ;; \
+        1) echo CONFIG_JETKVM_USB_DEBUGGING_DEFAULT_ON=y >> /tmp/bench.defaults ;; \
         *) echo "USB_DEBUGGING must be 0 or 1" >&2; exit 1 ;; \
     esac && \
+    case "$MEMORY_OWNERS" in \
+        0) ;; \
+        1) echo CONFIG_JETKVM_MEMORY_OWNERS=y >> /tmp/bench.defaults ;; \
+        *) echo "MEMORY_OWNERS must be 0 or 1" >&2; exit 1 ;; \
+    esac && \
+    case "$VIDEO_TUNING" in \
+        0) ;; \
+        1) echo CONFIG_JETKVM_VIDEO_TUNING=y >> /tmp/bench.defaults ;; \
+        *) echo "VIDEO_TUNING must be 0 or 1" >&2; exit 1 ;; \
+    esac && \
+    if [ -s /tmp/bench.defaults ]; then \
+        defaults=("-DSDKCONFIG_DEFAULTS=/src/sdkconfig.defaults;/tmp/bench.defaults"); \
+    fi && \
     configure() { \
         idf.py -B /build -DSDKCONFIG=/build/sdkconfig -DPROJECT_VER="$VERSION" \
             -DJETKVM_BOARD_VARIANT="$BOARD" -DJETKVM_WIFI_SETUP_LOG_CODE="$WIFI_SETUP_LOG_CODE" \

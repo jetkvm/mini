@@ -11,6 +11,15 @@ export const ALLOCATION_FAILURES = ['memoryBudget.controlAllocationFailures', 'm
   'memoryBudget.lvglAllocationFailures', 'peerMemoryArena.allocationFailures', 'peerMemoryArena.beginFailures',
   'usbHid.uploadWrite.stagingAllocationFailures', 'ethernetRx.pbufAllocationFailures'];
 
+export function memoryOwners(answer) {
+  const rows = answer?.memoryOwners?.owners;
+  if (!Array.isArray(rows)) return undefined;
+  const { dropped, skipped, peakUsed, slots } = answer.memoryOwners;
+  return { dropped, skipped, peakUsed, slots,
+    tasks: Object.fromEntries(rows.map(([name, internal, psram, blocks, internalPeak, psramPeak]) =>
+      [name, { internal, psram, blocks, internalPeak, psramPeak }])) };
+}
+
 export function memoryCounters(answer, { nowMs, answerMs } = {}) {
   const budget = answer?.memoryBudget;
   if (!budget) return null;
@@ -36,6 +45,7 @@ export function memoryCounters(answer, { nowMs, answerMs } = {}) {
     freeDmaLowWater: number(answer.internalDmaHeapMinimum),
     freePsramLowWater: number(answer.psramMinimum),
     freeInternal: number(answer.internalHeapFree),
+    owners: memoryOwners(answer),
   };
 }
 

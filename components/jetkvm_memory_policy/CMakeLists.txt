@@ -3,4 +3,5 @@ idf_component_register(
     INCLUDE_DIRS "include"
     LDFRAGMENTS "linker.lf"
     REQUIRES espressif__cjson freertos heap log esp_timer
+    PRIV_REQUIRES jetkvm_memory_owners
 )

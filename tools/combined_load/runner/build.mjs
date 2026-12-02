@@ -47,6 +47,8 @@ export function benchBuildArguments(bench, plainCloud, usbDebugging = true) {
     WIFI_SETUP_LOG_CODE: bench.JETKVM_WIFI_SSID ? '1' : '0',
     MOCK_CLOUD_JWKS_URL: plainCloud ? keys : keys.replace(/^http:/, 'https:'),
     USB_DEBUGGING: usbDebugging ? '1' : '0',
+    MEMORY_OWNERS: '1',
+    VIDEO_TUNING: '1',
   };
 }
 

@@ -11,11 +11,14 @@
 # The suites run side by side, JOBS at a time (default: the number of CPUs),
 # the slowest first. Each one has its own TMPDIR, and its output is printed
 # whole when it ends, so the log reads as if they ran one after another.
+# A suite that runs longer than SUITE_TIMEOUT seconds (default: 300) is
+# stopped and fails.
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 jobs="${JOBS:-$(nproc)}"
+suite_timeout="${SUITE_TIMEOUT:-300}"
 group="${1:-all}"
 case "$group" in
     all|tools|firmware) ;;
@@ -88,7 +91,7 @@ start() {
     (
         export TMPDIR="$work/tmp.$i"
         begun=$SECONDS
-        bash -c "${commands[$i]}" > "$work/$i.log" 2>&1
+        timeout --kill-after=10 "$suite_timeout" bash -c "${commands[$i]}" > "$work/$i.log" 2>&1
         echo $? > "$work/$i.status"
         echo $((SECONDS - begun)) > "$work/$i.seconds"
     ) &
@@ -110,8 +113,12 @@ for i in "${!labels[@]}"; do
     echo "== ${labels[$i]}"
     cat "$work/$i.log"
     took="$(cat "$work/$i.seconds" 2>/dev/null) s"
-    if [ "$(cat "$work/$i.status" 2>/dev/null)" = 0 ]; then
+    status="$(cat "$work/$i.status" 2>/dev/null)"
+    if [ "$status" = 0 ]; then
         echo "-- ok: ${labels[$i]} ($took)"
+    elif [ "$status" = 124 ]; then
+        echo "-- FAIL: ${labels[$i]} (timed out after ${suite_timeout} s)"
+        failed=1
     else
         echo "-- FAIL: ${labels[$i]} ($took)"
         failed=1
