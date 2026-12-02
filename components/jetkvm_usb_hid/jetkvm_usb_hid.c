@@ -2259,11 +2259,11 @@ static void msc_drive_start(void)
 
 bool jetkvm_usb_hid_drive_takes_medium(bool cdrom_image)
 {
-    /* The host asked the drive in the last 3 s, and it has found the new
-     * medium already or asks a drive with a medium too: it asked again at
-     * least 1 s after it found its last medium there, or after that medium
-     * was gone (a mount needs an empty drive, so that medium's unmount was
-     * the next generation). */
+    /* The host is not suspended, it asked the drive in the last 3 s, and it
+     * has found the new medium already or asks a drive with a medium too: it
+     * asked again at least 1 s after it found its last medium there, or after
+     * that medium was gone (a mount needs an empty drive, so that medium's
+     * unmount was the next generation). */
     const uint8_t lun = cdrom_image ? s_msc_cdrom_lun : 1U - s_msc_cdrom_lun;
     const uint32_t generation = jetkvm_virtual_media_medium_generation();
     const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
@@ -2274,6 +2274,7 @@ bool jetkvm_usb_hid_drive_takes_medium(bool cdrom_image)
         s_msc_asked_ms[lun] - s_msc_found_ms[lun] >= MSC_HOST_KEEPS_ASKING_MS;
     const bool takes =
         s_ctx.state.initialized && !s_ctx.stopping &&
+        !s_ctx.state.suspended &&
         s_descriptor_banks[s_active_descriptor_bank].mass_storage &&
         s_msc_asked[lun] && keeps_asking &&
         now_ms - s_msc_asked_ms[lun] <= MSC_HOST_ASKS_WITHIN_MS;
@@ -2346,6 +2347,32 @@ esp_err_t jetkvm_usb_hid_init(void)
         &s_descriptor_banks[descriptor_bank_index];
     if (descriptor_bank->mass_storage) {
         msc_drive_start();
+        /* Linux keeps a device across a port reset when its descriptors are
+         * unchanged, and with it the SCSI type of each logical unit.
+         * usb-storage resets the port when a command fails during the
+         * re-enumeration detach, and that reset can consume the connect
+         * change. The MSC interface has its name only when the CD-ROM drive
+         * is the first unit, so the other order has another configuration
+         * descriptor and Linux probes the device again. The initializing
+         * flag keeps select_descriptor_configuration() away from this bank
+         * while the descriptors are rebuilt. */
+        descriptor_bank->mass_storage_string =
+            s_msc_cdrom_lun == 0U ? STRING_MSC_CDROM : 0U;
+        error = build_configuration_descriptor(
+            descriptor_bank, HID_FS_POLL_INTERVAL,
+            descriptor_bank->full_speed_configuration);
+        if (error == ESP_OK) {
+            error = build_configuration_descriptor(
+                descriptor_bank, HID_HS_POLL_INTERVAL,
+                descriptor_bank->high_speed_configuration);
+        }
+        if (error != ESP_OK) {
+            portENTER_CRITICAL(&s_state_lock);
+            s_ctx.initializing = false;
+            s_ctx.state.last_error = error;
+            portEXIT_CRITICAL(&s_state_lock);
+            return error;
+        }
     }
     /* esp_tinyusb prints a 23-line device descriptor table (about 2 KB) on
      * every install, and every USB enable and re-enumeration installs it. */
