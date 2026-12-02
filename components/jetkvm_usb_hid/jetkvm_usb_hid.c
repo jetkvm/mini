@@ -2903,6 +2903,25 @@ static esp_err_t pen_report(uint8_t instance, uint8_t buttons, uint16_t x,
     return error;
 }
 
+/* The caller owns s_report_mutex[instance]. Waits until the host has read the
+ * last report, so that a report on another interface comes after it: the
+ * host polls each interface on its own. */
+static esp_err_t wait_report_read_locked(uint8_t instance,
+                                         const report_deadline_t *deadline)
+{
+    while (!tud_hid_n_ready(instance)) {
+        if (!reports_allowed()) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        const TickType_t remaining = report_deadline_remaining(deadline);
+        if (remaining == 0 ||
+            xSemaphoreTake(s_report_complete[instance], remaining) != pdTRUE) {
+            return tud_hid_n_ready(instance) ? ESP_OK : ESP_ERR_TIMEOUT;
+        }
+    }
+    return ESP_OK;
+}
+
 /* The hybrid's buttons, after the position, so that a press is at its
  * position and a release ends where the drag ended. */
 static esp_err_t hybrid_buttons(uint8_t buttons)
@@ -2931,28 +2950,36 @@ esp_err_t jetkvm_usb_hid_absolute_mouse_report(int32_t x,
         .x = (uint16_t)clamp_absolute_coordinate(x),
         .y = (uint16_t)clamp_absolute_coordinate(y),
     };
+    portENTER_CRITICAL(&s_state_lock);
+    const uint8_t held = s_ctx.relative_buttons;
+    portEXIT_CRITICAL(&s_state_lock);
+    /* A hybrid press goes out only after the host has read its position. */
+    const bool press = hybrid && ((buttons & 0x1fU) & ~held) != 0U;
     report_deadline_t deadline;
     esp_err_t error = lock_instance(instance, &deadline);
-    if (error != ESP_OK) {
-        record_error(error);
-        return error;
-    }
-    error = pen_active() ?
-        pen_report(instance, report.buttons, report.x, report.y, &deadline) :
-        queue_report_locked(instance, ABSOLUTE_REPORT_ID_POINTER, &report,
-                            sizeof(report), &deadline);
     if (error == ESP_OK) {
-        portENTER_CRITICAL(&s_state_lock);
-        s_ctx.absolute_pointer = report;
-        portEXIT_CRITICAL(&s_state_lock);
+        error = pen_active() ?
+            pen_report(instance, report.buttons, report.x, report.y, &deadline) :
+            queue_report_locked(instance, ABSOLUTE_REPORT_ID_POINTER, &report,
+                                sizeof(report), &deadline);
+        if (error == ESP_OK) {
+            portENTER_CRITICAL(&s_state_lock);
+            s_ctx.absolute_pointer = report;
+            portEXIT_CRITICAL(&s_state_lock);
+            if (press) {
+                error = wait_report_read_locked(instance, &deadline);
+            }
+        }
+        xSemaphoreGive(s_report_mutex[instance]);
     }
-    xSemaphoreGive(s_report_mutex[instance]);
     if (error != ESP_OK) {
         record_error(error);
     }
-    /* A press needs its position. A release does not wait for one. */
-    if (hybrid && (error == ESP_OK || buttons == 0U)) {
-        const esp_err_t button_error = hybrid_buttons(buttons & 0x1fU);
+    if (hybrid) {
+        /* Without its position, a button can only be released. */
+        const uint8_t wanted = error == ESP_OK ? buttons & 0x1fU :
+                                                 buttons & held;
+        const esp_err_t button_error = hybrid_buttons(wanted);
         error = error == ESP_OK ? button_error : error;
     }
     return error;
