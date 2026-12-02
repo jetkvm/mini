@@ -729,7 +729,8 @@ class ReleaseConfigTests(unittest.TestCase):
             'ESP_HOSTED_ENABLED': True, 'MBEDTLS_CERTIFICATE_BUNDLE': True,
             'MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE': False,
             'JETKVM_VIRTUAL_MEDIA_HTTP_DIAGNOSTIC_DISCARD': False,
-            'JETKVM_USB_DEBUGGING_DEFAULT_ON': False, **(config or {})}))
+            'JETKVM_USB_DEBUGGING_DEFAULT_ON': False,
+            'JETKVM_MEMORY_OWNERS': False, **(config or {})}))
         return release_config.differences(REPOSITORY, self.build, 'wifi', ['ethernet', 'wifi'])
 
     def test_a_release_configuration_has_no_differences(self):
@@ -755,6 +756,10 @@ class ReleaseConfigTests(unittest.TestCase):
     def test_usb_debugging_on_by_default_is_named(self):
         self.assertEqual(self.differences(config={'JETKVM_USB_DEBUGGING_DEFAULT_ON': True}),
                          ['CONFIG_JETKVM_USB_DEBUGGING_DEFAULT_ON=y is set, which only a bench build may have'])
+
+    def test_the_memory_count_per_task_is_named(self):
+        self.assertEqual(self.differences(config={'JETKVM_MEMORY_OWNERS': True}),
+                         ['CONFIG_JETKVM_MEMORY_OWNERS=y is set, which only a bench build may have'])
 
     def test_the_bench_factory_mac_is_named(self):
         self.assertEqual(self.differences(config={'JETKVM_BENCH_CUSTOM_MAC': True}),

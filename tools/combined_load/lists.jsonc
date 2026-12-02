@@ -1,7 +1,7 @@
 // Combined-load state lists. Each list starts from all variables off.
 {
   // Default fast check: peak contention across the mutually-exclusive buckets,
-  // no OTA and no 67 s leak series.
+  // no OTA.
   "short": [
     { "state": { "video": true, "mqtt": true, "cloud": true, "osServices": true, "osTerminalLight": true, "hid": true, "httpsMountDisk": true, "updateCheck": true },
       "holdSeconds": 15 },
@@ -12,10 +12,13 @@
     { "state": { "https": true, "video": true, "mqtt": true, "upload": true },
       "holdSeconds": 10 },
     { "state": { "https": true, "video": true, "tailscale": true, "hid": true, "osServices": true, "osTerminalLight": true, "httpsMountDisk": true, "updateCheck": true },
-      "holdSeconds": 15 }
+      "holdSeconds": 15 },
+    // All off for longer than the 125 s after which a feature's kept memory is judged.
+    { "state": {},
+      "holdSeconds": 135 }
   ],
 
-  // Full pairwise coverage: first half over HTTP (including the memoryLostBytes
+  // Full pairwise coverage: first half over HTTP (including the tlsReserveMin
   // update-check series and takeover), second half over HTTPS from Tailscale
   // through the final OTA.
   "full": [

@@ -21,6 +21,7 @@
 #include "jetkvm_ethernet_stats.h"
 #include "jetkvm_flash_read_mode.h"
 #include "jetkvm_hid_input.h"
+#include "jetkvm_memory_owners.h"
 #include "jetkvm_memory_policy.h"
 #include "jetkvm_usb_service.h"
 #include "jetkvm_virtual_media.h"
@@ -706,6 +707,8 @@ static esp_err_t stats_json_create(cJSON **root_out, bool detailed)
     if (root == NULL) {
         return ESP_ERR_NO_MEM;
     }
+    /* First, so that the counts do not have the rest of this answer. */
+    jetkvm_memory_owners_add_json(root);
     add_heap_detail_source(root, "memoryDetails", stats.memory_details_cached,
                             stats.memory_details_sample_timestamp_us);
     add_heap_detail_source(root, "peerMemoryDetails", stats.memory_details_cached,

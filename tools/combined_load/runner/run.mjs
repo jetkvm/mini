@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { benchFile as findBenchFile, readBench } from './build.mjs';
 import { allOff as turnAllOff, drive, stripVariable, until, validateList, withoutVariables } from './driver.mjs';
-import { BOARDS, EXIT, changeLimit, changeLine, expand, judge, readJsonc, readRows, report, secondsNotNormal, toolVersion, validateCriteria, validateKnown } from './judge.mjs';
+import { BOARDS, EXIT, changeLine, expand, finishSeconds, judge, readJsonc, readRows, report, secondsNotNormal, toolVersion, validateCriteria, validateKnown } from './judge.mjs';
 import { hardwareVideoDecoders, launchBrowser } from './page.mjs';
 import { startRecorder, taskStacksRow, toolLink } from './recorder.mjs';
 import { MOUNTS, VARIABLES, createSwitches, senderOverride } from './switches.mjs';
@@ -76,7 +76,7 @@ if (empty !== undefined) {
   process.exit(2);
 }
 validateCriteria(criteria, VARIABLES);
-validateKnown(known, VARIABLES);
+validateKnown(known, VARIABLES, criteria);
 const SETTLE_LOOKS_BACK_MS = 60_000 + 1000 *
   Math.max(0, ...expand(known).map(entry => (entry.tolerateSeconds ?? 0) + (entry.recoverySeconds ?? 0)));
 
@@ -182,9 +182,9 @@ async function run(name) {
       return judged.seconds;
     };
     completed = await drive(list, driven, state, row => {
-      console.log(changeLine(row, changeLimit(criteria, [], row.change, row.state, host)));
+      console.log(changeLine(row));
       recorder.record(row);
-    }, () => interrupted, (change, at) => changeLimit(criteria, known, change, at, host), secondsSoFar);
+    }, () => interrupted, (change, at) => finishSeconds(criteria, change, at), secondsSoFar);
     if (senderLog) {
       recorder.record({ senderLog: await hostExec(senderLog.log(logSince), 60_000).then(output => {
         const entries = senderLog.entries(output, logSince);

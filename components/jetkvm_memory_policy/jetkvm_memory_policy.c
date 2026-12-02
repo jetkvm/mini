@@ -16,6 +16,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "jetkvm_memory_owners.h"
 #include "multi_heap.h"
 
 typedef struct {
@@ -93,6 +94,7 @@ void *jetkvm_memory_policy_control_alloc(size_t size)
         atomic_fetch_add_explicit(&s_control_allocation_failures, 1U,
                                   memory_order_relaxed);
     }
+    jetkvm_memory_owners_note_alloc(memory, size);
     return memory;
 }
 
@@ -108,17 +110,21 @@ void *jetkvm_memory_policy_control_realloc(void *memory, size_t size)
     if (s_control_heap == NULL) {
         return NULL;
     }
+    uint64_t taken = jetkvm_memory_owners_take(memory);
     void *resized = multi_heap_realloc(s_control_heap, memory, size);
     if (resized == NULL) {
         atomic_fetch_add_explicit(&s_control_allocation_failures, 1U,
                                   memory_order_relaxed);
+        jetkvm_memory_owners_put_back(memory, taken);
     }
+    jetkvm_memory_owners_note_alloc(resized, size);
     return resized;
 }
 
 void jetkvm_memory_policy_control_free(void *memory)
 {
     if (memory != NULL && s_control_heap != NULL) {
+        jetkvm_memory_owners_note_free(memory);
         multi_heap_free(s_control_heap, memory);
     }
 }
@@ -133,6 +139,7 @@ void *jetkvm_memory_policy_lvgl_alloc(size_t size)
         atomic_fetch_add_explicit(&s_lvgl_allocation_failures, 1U,
                                   memory_order_relaxed);
     }
+    jetkvm_memory_owners_note_alloc(memory, size);
     return memory;
 }
 
@@ -148,17 +155,21 @@ void *jetkvm_memory_policy_lvgl_realloc(void *memory, size_t size)
     if (s_lvgl_heap == NULL) {
         return NULL;
     }
+    uint64_t taken = jetkvm_memory_owners_take(memory);
     void *resized = multi_heap_realloc(s_lvgl_heap, memory, size);
     if (resized == NULL) {
         atomic_fetch_add_explicit(&s_lvgl_allocation_failures, 1U,
                                   memory_order_relaxed);
+        jetkvm_memory_owners_put_back(memory, taken);
     }
+    jetkvm_memory_owners_note_alloc(resized, size);
     return resized;
 }
 
 void jetkvm_memory_policy_lvgl_free(void *memory)
 {
     if (memory != NULL && s_lvgl_heap != NULL) {
+        jetkvm_memory_owners_note_free(memory);
         multi_heap_free(s_lvgl_heap, memory);
     }
 }
