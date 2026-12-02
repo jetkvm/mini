@@ -200,13 +200,11 @@ describe('the Mini updates the OS Services sender on the host', () => {
     assert.deepEqual(only(ended.guestUpdate, 'phase', 'version', 'available', 'error'),
       { phase: 'done', version: target.version, available: false, error: undefined }, 'the Mini\'s update state');
     assert.equal(ended.osServices.sender?.version, target.version, 'the version that the sender reports');
-    // The sender's service runs the new program in a new process. The Linux
-    // package is the program itself.
+    // The sender's service runs the new program in a new process.
     const now = { ...await host.sender(), programSum: await host.programSum() };
     assert.equal(now.running, true, 'the sender runs');
     assert.notEqual(now.pid, before.pid, 'the sender\'s process is a new one');
     assert.notEqual(now.programSum, before.programSum, 'the sender\'s program was replaced');
-    if (host.system === 'linux') assert.equal(now.programSum, target.sha256, 'the sender\'s program is the package');
 
     const seen = await updates(updateSince);
     // Before the start the Mini can still report the end of the update before.

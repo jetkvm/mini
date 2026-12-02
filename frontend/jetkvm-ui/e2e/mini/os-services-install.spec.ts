@@ -44,9 +44,9 @@ import {
 // button's menu:
 //
 //   1. the Mini saves the offline ISO to its TF card, then mounts it;
-//   2. the test mounts the disc as above and opens the disc's Linux AppImage
-//      in the user's graphical session, as a double-click does, from a copy
-//      in the home folder if the disc is mounted noexec;
+//   2. the test mounts the disc as above and follows the disc's README for
+//      Linux: it copies the .tar.gz to the home folder, extracts it and opens
+//      the AppImage in the user's graphical session, as a double-click does;
 //   3. the sender cannot open the KVM and asks "Allow USB access?". The
 //      test installs the access that "Allow USB Access" installs through
 //      pkexec, the AppImage with --install-linux-access, with sudo: pkexec
@@ -330,20 +330,11 @@ test.describe("OS Services install from the installer disc (Mini)", () => {
 
     let image = "";
     let opened = 0;
-    await test.step("the desktop mounts the disc; the user opens the AppImage", async () => {
+    await test.step("the desktop mounts the disc; the user extracts and opens the AppImage", async () => {
       const mountRequested = Date.now();
       const mountPoint = await host.discMountPoint(DISC_LIMIT_MS);
       times.disc = Date.now() - mountRequested;
-      image = await host.appImage(mountPoint);
-      if (!(await host.allowsPrograms(mountPoint))) {
-        // A noexec mount, such as Debian's /etc/fstab line for /dev/sr0,
-        // cannot run the AppImage where it is; the user copies it first.
-        test.info().annotations.push({
-          type: "disc",
-          description: `${mountPoint} is mounted noexec; the AppImage runs from a copy in the home folder`,
-        });
-        image = await host.copyToHome(image);
-      }
+      image = await host.extractAppImage(mountPoint);
       opened = Date.now();
       run = await host.open(image);
       const exit = await host.opened(run, 30_000);

@@ -328,36 +328,33 @@ export class InstallerHost {
     return { files, links };
   }
 
-  /** Whether programs on the mount at `mountPoint` can run (no noexec). */
-  async allowsPrograms(mountPoint: string): Promise<boolean> {
-    const options = await this.target.text(`findmnt -rn -o OPTIONS -T ${quote(mountPoint)}`);
-    return !options.trim().split(",").includes("noexec");
-  }
-
   /**
-   * Copies `image` to a folder of the user's, as install.md's first step
-   * says, and returns the copy. The folder goes with restore().
+   * Follows the disc's README for Linux: copies the one .tar.gz to a folder
+   * of the user's, extracts it there and returns the AppImage it held. The
+   * folder goes with restore().
    */
-  async copyToHome(image: string): Promise<string> {
-    return (
+  async extractAppImage(mountPoint: string): Promise<string> {
+    const found = (
+      await this.target.text(`ls -1 ${quote(mountPoint)}/*_linux-x86_64.tar.gz`)
+    ).trim();
+    const archives = found.split("\n").filter(Boolean);
+    if (archives.length !== 1)
+      throw new Error(`${mountPoint} holds ${archives.length} Linux archives: ${found}`);
+    const images = (
       await this.target.text(
         PATHS +
-          'mkdir -p "$dir/app" && ' +
-          `cp ${quote(image)} "$dir/app/" && chmod 755 "$dir/app/$(basename ${quote(image)})" && ` +
-          `echo "$dir/app/$(basename ${quote(image)})"`,
+          'rm -rf "$dir/app" && mkdir -p "$dir/app" && ' +
+          `cp ${quote(archives[0])} "$dir/app/" && ` +
+          `tar -xzf "$dir/app/$(basename ${quote(archives[0])})" -C "$dir/app" && ` +
+          'ls -1 "$dir"/app/*.AppImage',
         { timeoutMs: 60_000 },
       )
-    ).trim();
-  }
-
-  /** The Linux AppImage on the disc. */
-  async appImage(mountPoint: string): Promise<string> {
-    const found = (
-      await this.target.text(`ls -1 ${quote(mountPoint)}/*_linux-x86_64.AppImage`)
-    ).trim();
-    const images = found.split("\n").filter(Boolean);
+    )
+      .trim()
+      .split("\n")
+      .filter(Boolean);
     if (images.length !== 1)
-      throw new Error(`${mountPoint} holds ${images.length} Linux AppImages: ${found}`);
+      throw new Error(`${archives[0]} holds ${images.length} AppImages: ${images.join(", ")}`);
     return images[0];
   }
 
