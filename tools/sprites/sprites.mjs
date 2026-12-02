@@ -110,8 +110,17 @@ try {
     hostLate,
   }));
 } finally {
-  await browser?.close();
-  if (tunable) await setTuning({ qpMax: 0, rateKbps: 0 });
-  host("close");
-  host("mode", ...modeFound.split(" "));
+  for (const step of [
+    () => browser?.close(),
+    () => tunable && setTuning({ qpMax: 0, rateKbps: 0 }),
+    () => host("close"),
+    () => host("mode", ...modeFound.split(" ")),
+  ]) {
+    try {
+      await step();
+    } catch (e) {
+      console.error(`cleanup: ${e.message}`);
+      process.exitCode = 1;
+    }
+  }
 }

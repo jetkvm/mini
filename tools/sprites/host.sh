@@ -28,6 +28,10 @@ modes = next(m for m in monitors if m[0][0] == connector)[1]
 current = next(m for m in modes if m[6].get("is-current"))
 print(current[1], current[2], round(current[3]))
 if len(sys.argv) > 3:
+    in_use = [(c[0], logical[2]) for logical in logicals for c in logical[5]]
+    if len(in_use) != 1 or in_use[0][1] != 1.0:
+        sys.exit("a mode change needs one display in use, at a scale of 100 %; this host has " +
+                 ", ".join("%s at %d %%" % (name, round(scale * 100)) for name, scale in in_use))
     wanted, rate = (int(sys.argv[1]), int(sys.argv[2])), float(sys.argv[3])
     fit = sorted((m for m in modes if (m[1], m[2]) == wanted), key=lambda m: abs(m[3] - rate))
     if not fit:

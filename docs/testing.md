@@ -64,7 +64,7 @@ node tools/sprites/sprites.mjs <mini url> <ssh login of its host> 1280x720@60 <s
 
 Measures the stream for 15 seconds while the host shows `tools/sprites/sprites.html` full screen: moving sprites beside static text, the same pictures on each run. Prints one JSON line (rate target, sent rate, frame rates, mean QP, share of frames at QP 50 or more) and writes a crop of the static text as PNG. Use it to compare encoder settings and firmware builds.
 
-The host must run Linux with GNOME and Chromium or Chrome, and accept an SSH key login; the tool sets its display mode and puts it back afterwards. The machine that runs the tool needs Chrome and `frontend/jetkvm-ui/node_modules`. `qpMax` (maximum QP) and `rateKbps` (rate target) override the encoder, 0 keeps the firmware's value. They need a bench build (`CONFIG_JETKVM_VIDEO_TUNING`, which `build.mjs` turns on); with a value other than 0, other firmware makes the tool stop with an error.
+The host must run Linux with GNOME and Chromium or Chrome, and accept an SSH key login; the tool sets its display mode and puts it back afterwards. The host must have one display in use, at a scale of 100 %; the tool refuses to change the mode of a host with more. The machine that runs the tool needs Chrome and `frontend/jetkvm-ui/node_modules`. `qpMax` (maximum QP) and `rateKbps` (rate target) override the encoder, 0 keeps the firmware's value. They need a bench build (`CONFIG_JETKVM_VIDEO_TUNING`, which `build.mjs` turns on); with a value other than 0, other firmware makes the tool stop with an error.
 
 ## Recovering a Mini
 
