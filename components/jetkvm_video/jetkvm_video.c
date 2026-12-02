@@ -173,7 +173,6 @@
 #define VIDEO_STATS_INTERVAL_US     (2 * 1000 * 1000)
 #define VIDEO_HEAP_INTERVAL_US      (30 * 1000 * 1000)
 #define VIDEO_TIMING_WINDOW_SAMPLES 96
-#define H264_1080P_TARGET_BITRATE_BPS 7000000U
 #define H264_TARGET_BITRATE_MAX_BPS   12000000U
 #define H264_QUALITY_QP_MIN           28U
 #define VIDEO_SLEEP_UPSTREAM_DEFAULT_SECONDS 60
@@ -1911,10 +1910,7 @@ static uint8_t h264_mode_fps(uint16_t width, uint16_t height, uint16_t detected_
 static uint32_t h264_target_bitrate(uint16_t width, uint16_t height,
                                     uint8_t fps, uint32_t quality_permille)
 {
-    uint32_t bitrate = (uint32_t)(((uint64_t)width * height * fps * 4U) / 30U);
-    if (width == 1920 && height == 1080 && fps == 30) {
-        bitrate = H264_1080P_TARGET_BITRATE_BPS;
-    }
+    uint32_t bitrate = (uint32_t)(((uint64_t)width * height * fps * 13U) / 60U);
     /* Auto adapts below the High rate; its ceiling is High. */
     if (quality_permille == JETKVM_VIDEO_QUALITY_AUTO_PERMILLE) {
         quality_permille = JETKVM_VIDEO_QUALITY_MAX_PERMILLE;

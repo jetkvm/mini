@@ -52,9 +52,9 @@ timing_window = re.search(
     r"typedef struct \{(?:(?!typedef struct).)*?\} video_timing_window_t;", source, re.S
 )[0]
 timing_samples = re.search(r"^#define VIDEO_TIMING_WINDOW_SAMPLES\s+[^\n]+", source, re.M)[0]
-bitrate_defines = "\n".join(re.search(
-    r"^#define " + name + r"\s+[^\n]+", source, re.M
-)[0] for name in ("H264_1080P_TARGET_BITRATE_BPS", "H264_TARGET_BITRATE_MAX_BPS"))
+bitrate_defines = re.search(
+    r"^#define H264_TARGET_BITRATE_MAX_BPS\s+[^\n]+", source, re.M
+)[0]
 # The totals since boot have one writer and one reader, and nothing sets
 # them back: a new mode or a restart of capture leaves them as they are.
 assert source.count("s_video_encode_totals") == 3
@@ -289,13 +289,13 @@ static app_ctx_t reset(void)
     state.encoded_length = 16;
     state.now_us = 99000;
     state.quality_permille = 1000;
-    state.applied_bitrate = 7000000;
+    state.applied_bitrate = 12000000;
     return (app_ctx_t) {
         .h264_enc = &encoder_param,
         .h264_output_buf = NULL, /* Ordinary YUV encoding has no fallback. */
         .h264_output_len = 512,
         .h264_width = 1920, .h264_height = 1080, .h264_fps = 30, .h264_gop = 15,
-        .h264_bitrate = 7000000,
+        .h264_bitrate = 12000000,
     };
 }
 static void encode(app_ctx_t *ctx, uint32_t capture_sequence)
@@ -343,10 +343,12 @@ static void assert_recoverable_failure(app_ctx_t *ctx)
 int main(void)
 {
     /* Existing quality formula, including its floor, cap and integer rounding. */
-    assert(h264_target_bitrate(1920, 1080, 30, 1000) == 7000000);
-    assert(h264_target_bitrate(1920, 1080, 30, 500) == 3500000);
-    assert(h264_target_bitrate(1280, 720, 60, 1000) == 7372800);
-    assert(h264_target_bitrate(1280, 720, 59, 733) == 5314191);
+    assert(h264_target_bitrate(1920, 1080, 30, 1000) == 12000000);
+    assert(h264_target_bitrate(1920, 1080, 30, 500) == 6739200);
+    assert(h264_target_bitrate(1920, 1080, 30, 100) == 1347840);
+    assert(h264_target_bitrate(1280, 720, 60, 1000) == 11980800);
+    assert(h264_target_bitrate(1280, 720, 30, 1000) == 5990400);
+    assert(h264_target_bitrate(1280, 720, 59, 733) == 8635561);
     assert(h264_target_bitrate(640, 480, 30, 500) == 1000000);
     assert(h264_target_bitrate(3840, 2160, 60, 1000) == 12000000);
 
@@ -377,12 +379,12 @@ int main(void)
     assert(state.force_idr == 0 && state.encodes == 0 && state.reserves == 0);
     state.network_ceiling = 0;
     assert(h264_hw_update_quality(&ctx));
-    assert(ctx.h264_bitrate == 7000000 && state.applied_bitrate == 7000000);
+    assert(ctx.h264_bitrate == 12000000 && state.applied_bitrate == 12000000);
     state.network_ceiling = 1800000;
     state.quality_permille = 1000;
     assert(h264_hw_update_quality(&ctx));
     assert(!state.adaptive);
-    assert(ctx.h264_bitrate == 7000000 && state.applied_bitrate == 7000000);
+    assert(ctx.h264_bitrate == 12000000 && state.applied_bitrate == 12000000);
 
     /* Changing quality updates the existing encoder before its next frame.
      * Repeated/clamped values need no SDK write, reference reset or new IDR. */
@@ -391,7 +393,7 @@ int main(void)
     assert(state.bitrate_updates == 0 && state.param_reads == 0);
     state.quality_permille = 500;
     encode(&ctx, 2);
-    assert(ctx.h264_bitrate == 3500000 && state.applied_bitrate == 3500000);
+    assert(ctx.h264_bitrate == 6739200 && state.applied_bitrate == 6739200);
     assert(state.bitrate_updates == 1 && state.force_idr == 0);
     assert(ctx.h264_enc == &encoder_param && ctx.h264_gop == 15);
     assert(!state.committed_meta.keyframe && state.commits == 2);
@@ -399,14 +401,14 @@ int main(void)
     assert(state.bitrate_updates == 1 && state.commits == 3);
     state.quality_permille = 1000;
     encode(&ctx, 4);
-    assert(ctx.h264_bitrate == 7000000 && state.applied_bitrate == 7000000);
+    assert(ctx.h264_bitrate == 12000000 && state.applied_bitrate == 12000000);
     assert(state.bitrate_updates == 2 && state.force_idr == 0);
-    state.quality_permille = 100;
+    state.quality_permille = 900;
     encode(&ctx, 5);
-    assert(ctx.h264_bitrate == 1000000 && state.bitrate_updates == 3);
-    state.quality_permille = 101;
+    assert(ctx.h264_bitrate == 12000000 && state.bitrate_updates == 2);
+    state.quality_permille = 100;
     encode(&ctx, 6);
-    assert(ctx.h264_bitrate == 1000000 && state.bitrate_updates == 3);
+    assert(ctx.h264_bitrate == 1347840 && state.bitrate_updates == 3);
 
     /* A failed lookup/set does not reserve an AU, encode with an unconfirmed
      * preference, consume sync state, or mutate the cached applied bitrate.
@@ -421,11 +423,11 @@ int main(void)
         assert_never_started(&ctx);
         assert(state.reserves == 0 && state.cancels == 0);
         assert(ctx.metrics.encode_failures == 1 && ctx.metrics.encode_attempts == 0);
-        assert(ctx.h264_bitrate == 7000000 && state.applied_bitrate == 7000000);
+        assert(ctx.h264_bitrate == 12000000 && state.applied_bitrate == 12000000);
         assert(state.pending_sync == 41 && state.bitrate_updates == !lookup_failure);
         state.param_result = state.bitrate_result = ESP_H264_ERR_OK;
         encode(&ctx, 3);
-        assert(ctx.h264_bitrate == 3500000 && state.applied_bitrate == 3500000);
+        assert(ctx.h264_bitrate == 6739200 && state.applied_bitrate == 6739200);
         assert(state.commits == 1 && state.committed_meta.sync_idr_generation == 41);
         assert(state.force_idr == 1 && state.last_completed_success);
     }
