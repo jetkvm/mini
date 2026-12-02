@@ -766,6 +766,10 @@ typedef struct {
     /* Sum and longest over the P and IDR frames together. */
     uint64_t handoff_us;
     uint32_t handoff_max_us;
+    /* Sum of each frame's average QP in hundredths, and the frames whose
+     * average QP is 50 or more. */
+    uint64_t qp_x100_sum;
+    uint32_t coarse_frames;
 } webrtc_transport_video_encode_t;
 
 /**

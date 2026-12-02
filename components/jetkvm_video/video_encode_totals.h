@@ -1,4 +1,4 @@
-/* Encode times of the hardware H.264 encoder since boot, for /webrtc/stats.
+/* Encode times and QP of the hardware H.264 encoder since boot, for /webrtc/stats.
  * No lock and no clock of its own: the caller holds the lock of the video
  * metrics and gives the time. */
 #pragma once
@@ -13,6 +13,8 @@
  * a full window without a frame, the next frame starts a new one. */
 #define VIDEO_ENCODE_LONGEST_WINDOW_US (2 * 1000 * 1000)
 
+#define VIDEO_ENCODE_COARSE_QP_X100 5000U
+
 typedef struct {
     uint32_t p_encode_us;
     uint32_t idr_encode_us;
@@ -26,16 +28,20 @@ typedef struct {
     uint64_t p_encode_us;
     uint64_t idr_encode_us;
     uint64_t handoff_us;
+    uint64_t qp_x100_sum;
+    uint32_t coarse_frames;
     int64_t window_end_us;
     video_encode_longest_t current;
     video_encode_longest_t previous;
 } video_encode_totals_t;
 
-/* One encoded frame: now_us is the end of its encode. */
+/* One encoded frame: now_us is the end of its encode, qp_x100 its average
+ * QP in hundredths. */
 static inline void video_encode_totals_add(video_encode_totals_t *totals,
                                            int64_t now_us, bool keyframe,
                                            uint32_t encode_us,
-                                           uint32_t handoff_us)
+                                           uint32_t handoff_us,
+                                           uint32_t qp_x100)
 {
     if (now_us >= totals->window_end_us) {
         if (now_us - totals->window_end_us < VIDEO_ENCODE_LONGEST_WINDOW_US) {
@@ -63,6 +69,10 @@ static inline void video_encode_totals_add(video_encode_totals_t *totals,
     totals->handoff_us += handoff_us;
     if (handoff_us > totals->current.handoff_us) {
         totals->current.handoff_us = handoff_us;
+    }
+    totals->qp_x100_sum += qp_x100;
+    if (qp_x100 >= VIDEO_ENCODE_COARSE_QP_X100) {
+        totals->coarse_frames++;
     }
 }
 

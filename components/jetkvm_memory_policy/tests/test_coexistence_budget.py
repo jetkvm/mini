@@ -191,7 +191,7 @@ assert evaluate(
 ) == 1024
 assert evaluate(
     "JETKVM_MEMORY_LWIP_TCP_MBOX_ALL_SOCKETS_BYTES", policy
-) == 16384
+) == 32768
 assert evaluate(
     "JETKVM_MEMORY_LWIP_TCPIP_MBOX_AB_PAYLOAD_MAX_BYTES", policy
 ) == 389_632

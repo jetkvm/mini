@@ -36,6 +36,7 @@
 #include "jetkvm_memory_policy.h"
 #include "jetkvm_timing_log.h"
 #include "jetkvm_usb_service.h"
+#include "jetkvm_video_tuning.h"
 #include "playout_delay.h"
 #include "web_app.h"
 #include "webrtc_transport.h"
@@ -615,6 +616,37 @@ static esp_err_t send_timing_log(httpd_req_t *req, char *json)
     return err;
 }
 
+#if CONFIG_JETKVM_VIDEO_TUNING
+/* ESP_OK and *value unchanged when the query has no such key. */
+static esp_err_t query_tuning_value(const char *query, const char *key,
+                                    uint32_t *value)
+{
+    char text[8];
+    const esp_err_t error = httpd_query_key_value(query, key, text, sizeof(text));
+    if (error == ESP_ERR_NOT_FOUND) {
+        return ESP_OK;
+    }
+    if (error != ESP_OK || text[0] == '\0' ||
+        strspn(text, "0123456789") != strlen(text)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *value = (uint32_t)strtoul(text, NULL, 10);
+    return ESP_OK;
+}
+
+static esp_err_t apply_video_tuning(const char *query)
+{
+    uint32_t qp_max = jetkvm_video_tuning_qp_max();
+    uint32_t rate_kbps = jetkvm_video_tuning_rate_kbps();
+    if (query_tuning_value(query, "qpMax", &qp_max) != ESP_OK ||
+        query_tuning_value(query, "rateKbps", &rate_kbps) != ESP_OK ||
+        !jetkvm_video_tuning_set(qp_max, rate_kbps)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return ESP_OK;
+}
+#endif
+
 /* The stats the query asks for, printed; NULL with *error set when they
  * could not be built. */
 static char *render_stats(const char *query, bool has_query, esp_err_t *error)
@@ -626,6 +658,14 @@ static char *render_stats(const char *query, bool has_query, esp_err_t *error)
     bool bitrate = has_query &&
         httpd_query_key_value(query, "bitrate", value, sizeof(value)) == ESP_OK &&
         strcmp(value, "1") == 0;
+#if CONFIG_JETKVM_VIDEO_TUNING
+    if (bitrate) {
+        *error = apply_video_tuning(query);
+        if (*error != ESP_OK) {
+            return NULL;
+        }
+    }
+#endif
     cJSON *root = NULL;
     *error = bitrate ? webrtc_stats_json_create_bitrate(&root) :
              detailed ? webrtc_stats_json_create_detailed(&root) :
@@ -659,6 +699,12 @@ static esp_err_t stats_handler(httpd_req_t *req)
     /* The configured priority, not the one read before: a task waiting on
      * the access guard's mutex may have lent this task its own. */
     vTaskPrioritySet(NULL, JETKVM_HTTP_SERVER_TASK_PRIORITY);
+#if CONFIG_JETKVM_VIDEO_TUNING
+    if (error == ESP_ERR_INVALID_ARG) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                   "qpMax or rateKbps is out of range");
+    }
+#endif
     if (error != ESP_OK) {
         const char *message = error == ESP_ERR_NO_MEM ?
             "no memory" : "stats unavailable";

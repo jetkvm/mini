@@ -48,6 +48,7 @@ export function benchBuildArguments(bench, plainCloud, usbDebugging = true) {
     MOCK_CLOUD_JWKS_URL: plainCloud ? keys : keys.replace(/^http:/, 'https:'),
     USB_DEBUGGING: usbDebugging ? '1' : '0',
     MEMORY_OWNERS: '1',
+    VIDEO_TUNING: '1',
   };
 }
 

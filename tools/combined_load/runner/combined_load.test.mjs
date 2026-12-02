@@ -5585,11 +5585,11 @@ test('on both boards a slow key is a glitch: a key over 150 ms once a window is 
 test('the build has the bench file\'s board, setup code and cloud key URL, USB debugging on and the memory count per task on', () => {
   const ethernet = { JETKVM_SKU: 'jetkvm-mini-ethernet', JETKVM_MOCK_CLOUD_JWKS_URL: 'http://192.168.1.102:8791/oidc/jwks' };
   assert.deepEqual(benchBuildArguments(ethernet, false),
-    { BOARD: 'ethernet', WIFI_SETUP_LOG_CODE: '0', MOCK_CLOUD_JWKS_URL: 'https://192.168.1.102:8791/oidc/jwks', USB_DEBUGGING: '1', MEMORY_OWNERS: '1' });
+    { BOARD: 'ethernet', WIFI_SETUP_LOG_CODE: '0', MOCK_CLOUD_JWKS_URL: 'https://192.168.1.102:8791/oidc/jwks', USB_DEBUGGING: '1', MEMORY_OWNERS: '1', VIDEO_TUNING: '1' });
   assert.equal(benchBuildArguments(ethernet, true).MOCK_CLOUD_JWKS_URL, 'http://192.168.1.102:8791/oidc/jwks');
   assert.equal(benchBuildArguments(ethernet, false, false).USB_DEBUGGING, '0');
   assert.deepEqual(benchBuildArguments({ JETKVM_SKU: 'jetkvm-mini-wireless', JETKVM_WIFI_SSID: 'bench' }, false),
-    { BOARD: 'wifi', WIFI_SETUP_LOG_CODE: '1', MOCK_CLOUD_JWKS_URL: '', USB_DEBUGGING: '1', MEMORY_OWNERS: '1' });
+    { BOARD: 'wifi', WIFI_SETUP_LOG_CODE: '1', MOCK_CLOUD_JWKS_URL: '', USB_DEBUGGING: '1', MEMORY_OWNERS: '1', VIDEO_TUNING: '1' });
   assert.throws(() => benchBuildArguments({ JETKVM_SKU: 'jetkvm' }, false), /JETKVM_SKU "jetkvm"/);
 });
 

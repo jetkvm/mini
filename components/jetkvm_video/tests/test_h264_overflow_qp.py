@@ -76,7 +76,7 @@ HARNESS = r'''
 #define CAP (512U * 1024U)          /* H264_OUTPUT_MIN_BYTES, the 1080p slot */
 #define QP_MIN 28                   /* H264_QUALITY_QP_MIN */
 #define QP_MAX 51
-#define BITRATE 7000000U            /* 1080p30 High */
+#define BITRATE 12000000U           /* 1080p30 High */
 #define FPS 30
 #define P_BYTES 1500U               /* static screen, cursor moves */
 

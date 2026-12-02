@@ -95,9 +95,15 @@ CONFIG_MQTT_TASK_STACK_ON_EXTERNAL_MEMORY=y
 CONFIG_WEBRTC_TRANSPORT_MAX_AU_BYTES=524288
 CONFIG_WEBRTC_TRANSPORT_RTP_POOL_BYTES=1048576
 
-# Browsers open up to six HTTP/1.1 connections, beside the HTTP server's own
-# descriptors and the WebRTC UDP socket.
-CONFIG_LWIP_MAX_SOCKETS=16
+# The sockets that can be open at once: 11 of the HTTP server (two listeners,
+# its control socket, eight connections), 6 of Tailscale while it starts, 4 of
+# two WebRTC peers during a takeover, and one each for MQTT, the cloud, an
+# update, an image mount and an OS Services download. With no socket free,
+# accept() fails and lwIP closes the connection that it has already accepted.
+CONFIG_LWIP_MAX_SOCKETS=32
+# lwIP ends the oldest connection when it has no TCP control block left, so
+# the sockets must not be able to use them up.
+CONFIG_LWIP_MAX_ACTIVE_TCP=32
 # User-provided NTP servers ahead of the public fallback.
 CONFIG_LWIP_SNTP_MAX_SERVERS=4
 # IPv6 addresses from router advertisements (SLAAC) for the ipv6_mode setting.
