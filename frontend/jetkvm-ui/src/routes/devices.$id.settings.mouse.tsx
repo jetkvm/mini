@@ -227,7 +227,9 @@ export default function SettingsMouseRoute() {
 
   const selectMode = (mode: MouseModeOption) => {
     setMouseMode(mode.pointerType ? "absolute" : "relative");
-    if (!mode.pointerType || !hasPointerTypes || mode.pointerType === pointerType) return;
+    // The selected type is sent as well. The device ignores it, unless the
+    // last change could not reconnect USB: then it tries again.
+    if (!mode.pointerType || !hasPointerTypes) return;
     void changePointerType(mode.pointerType, error =>
       notifications.error(m.mouse_mode_failed({ error })),
     );

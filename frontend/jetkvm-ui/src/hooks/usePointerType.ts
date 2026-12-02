@@ -31,14 +31,20 @@ export function usePointerType() {
   const { pointerType, changingOn, setPointerType, setChangingOn } = usePointerStore();
   const changing = changingOn !== null && changingOn === rpcDataChannel;
 
-  const readPointerType = useCallback(() => {
-    send("getPointerType", {}, (resp: JsonRpcResponse) => {
-      if (!("error" in resp)) setPointerType(resp.result as PointerType);
-    });
-  }, [send, setPointerType]);
+  // Calls done once the read has a reply, or when it could not be sent.
+  const readPointerType = useCallback(
+    async (done?: () => void) => {
+      const sent = await send("getPointerType", {}, (resp: JsonRpcResponse) => {
+        if (!("error" in resp)) setPointerType(resp.result as PointerType);
+        done?.();
+      });
+      if (!sent) done?.();
+    },
+    [send, setPointerType],
+  );
 
   useEffect(() => {
-    if (hasPointerTypes) readPointerType();
+    if (hasPointerTypes) void readPointerType();
     else setPointerType("mouse");
   }, [hasPointerTypes, rpcDataChannel, readPointerType, setPointerType]);
 
@@ -47,18 +53,24 @@ export function usePointerType() {
     async (type: PointerType, onError: (error: string) => void) => {
       if (!rpcDataChannel) return onError("not connected");
       if (usePointerStore.getState().changingOn === rpcDataChannel) return;
-      setChangingOn(rpcDataChannel);
+      const channel = rpcDataChannel;
+      // After a reconnect, a change on the new channel is not this one.
+      const done = () => {
+        if (usePointerStore.getState().changingOn === channel) setChangingOn(null);
+      };
+      setChangingOn(channel);
       const sent = await send("setPointerType", { type }, (resp: JsonRpcResponse) => {
-        setChangingOn(null);
         if ("error" in resp) {
-          // The device can have stored the type and then failed to apply it.
-          readPointerType();
+          // The device can have stored the type and then failed to apply it,
+          // so the next change waits until the type is read again.
+          void readPointerType(done);
           return onError(String(resp.error.data ?? resp.error.message));
         }
         setPointerType(resp.result as PointerType);
+        done();
       });
       if (!sent) {
-        setChangingOn(null);
+        done();
         onError("not connected");
       }
     },
