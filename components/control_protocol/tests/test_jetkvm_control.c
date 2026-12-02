@@ -2142,7 +2142,7 @@ static const char *pointer_test_set(const char *type, void *ctx)
     pointer_test_t *test = ctx;
     ++test->sets;
     if (test->error) return test->error;
-    test->type = strcmp(type, "pen") == 0 ? "pen" : "mouse";
+    test->type = strcmp(type, "hybrid") == 0 ? "hybrid" : "mouse";
     return NULL;
 }
 static void test_pointer_type(void)
@@ -2163,19 +2163,19 @@ static void test_pointer_type(void)
     const jetkvm_control_context_t worker = {
         .pointer = jetkvm_control_default_pointer_context()};
     expect_rpc_context(&worker,
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"setPointerType\",\"params\":{\"type\":\"pen\"}}",
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"pen\"}");
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"setPointerType\",\"params\":{\"type\":\"hybrid\"}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"hybrid\"}");
     /* Bad parameters change nothing. */
     display_test_error("setPointerType", "{}", -32602);
     display_test_error("setPointerType", "{\"type\":1}", -32602);
     display_test_error("setPointerType", "{\"type\":\"pen\",\"x\":1}", -32602);
     display_test_error("getPointerType", "{\"type\":\"pen\"}", -32602);
-    assert(test.sets == 1U && strcmp(test.type, "pen") == 0);
+    assert(test.sets == 1U && strcmp(test.type, "hybrid") == 0);
     test.error = "Pointer type not saved";
     expect_rpc_context(&worker,
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"setPointerType\",\"params\":{\"type\":\"mouse\"}}",
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Pointer type not saved\"}}");
-    assert(test.sets == 2U && strcmp(test.type, "pen") == 0);
+    assert(test.sets == 2U && strcmp(test.type, "hybrid") == 0);
     jetkvm_control_set_default_pointer_context(NULL);
 }
 

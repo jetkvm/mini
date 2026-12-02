@@ -1143,12 +1143,12 @@ typedef struct {
 } jetkvm_usb_debugging_context_t;
 void jetkvm_control_set_default_usb_debugging_context(const jetkvm_usb_debugging_context_t *context);
 
-/* The pointer type (components/jetkvm_pointer): "mouse" or "pen". set stores
- * and applies it and returns NULL, or the reason it could not; a change
- * presents USB again. A registered context adds the "pointer_types"
- * capability. setPointerType uses the request's context (pointer), which the
- * RPC worker fills with the default, because set writes NVS and waits for
- * USB. */
+/* The pointer type (components/jetkvm_pointer): "mouse", "pen" or "hybrid".
+ * set stores and applies it and returns NULL, or the reason it could not; a
+ * change to or from the pen presents USB again. A registered context adds the
+ * "pointer_types" capability. setPointerType uses the request's context
+ * (pointer), which the RPC worker fills with the default, because set writes
+ * NVS and waits for USB. */
 typedef struct {
     const char *(*get)(void *ctx);
     const char *(*set)(const char *type, void *ctx);

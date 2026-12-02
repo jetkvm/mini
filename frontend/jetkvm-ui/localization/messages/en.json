@@ -906,6 +906,8 @@
     "mouse_mode_android": "Android",
     "mouse_mode_android_description": "Exact position. Your device sees a pen.",
     "mouse_mode_failed": "Failed to change the mouse mode: {error}",
+    "mouse_mode_ipad": "iPad",
+    "mouse_mode_ipad_description": "Exact position. Clicks use the relative mouse.",
     "mouse_mode_relative": "Relative",
     "mouse_mode_relative_description": "Most compatible",
     "mouse_modes_description": "Choose the mouse input mode",

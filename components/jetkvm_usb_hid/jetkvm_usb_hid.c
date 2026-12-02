@@ -1378,6 +1378,12 @@ jetkvm_usb_hid_pointer_type_t jetkvm_usb_hid_get_pointer_type(void)
     return type;
 }
 
+static bool hybrid_active(void)
+{
+    return jetkvm_usb_hid_get_pointer_type() == JETKVM_USB_HID_POINTER_HYBRID &&
+           !pen_active() && active_function_enabled(HID_FUNCTION_RELATIVE_MOUSE);
+}
+
 uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
 {
     switch (active_function_for_instance(instance)) {
@@ -2897,6 +2903,17 @@ static esp_err_t pen_report(uint8_t instance, uint8_t buttons, uint16_t x,
     return error;
 }
 
+/* The hybrid's buttons, after the position, so that a press is at its
+ * position and a release ends where the drag ended. */
+static esp_err_t hybrid_buttons(uint8_t buttons)
+{
+    portENTER_CRITICAL(&s_state_lock);
+    const bool changed = s_ctx.relative_buttons != buttons;
+    portEXIT_CRITICAL(&s_state_lock);
+    return changed ? jetkvm_usb_hid_relative_mouse_report(0, 0, buttons, 0, 0) :
+                     ESP_OK;
+}
+
 esp_err_t jetkvm_usb_hid_absolute_mouse_report(int32_t x,
                                                int32_t y,
                                                uint8_t buttons)
@@ -2908,8 +2925,9 @@ esp_err_t jetkvm_usb_hid_absolute_mouse_report(int32_t x,
         return ESP_ERR_NOT_SUPPORTED;
     }
 
+    const bool hybrid = hybrid_active();
     absolute_pointer_report_t report = {
-        .buttons = buttons & 0x1fU,
+        .buttons = hybrid ? 0U : buttons & 0x1fU,
         .x = (uint16_t)clamp_absolute_coordinate(x),
         .y = (uint16_t)clamp_absolute_coordinate(y),
     };
@@ -2931,6 +2949,11 @@ esp_err_t jetkvm_usb_hid_absolute_mouse_report(int32_t x,
     xSemaphoreGive(s_report_mutex[instance]);
     if (error != ESP_OK) {
         record_error(error);
+    }
+    /* A press needs its position. A release does not wait for one. */
+    if (hybrid && (error == ESP_OK || buttons == 0U)) {
+        const esp_err_t button_error = hybrid_buttons(buttons & 0x1fU);
+        error = error == ESP_OK ? button_error : error;
     }
     return error;
 }
@@ -2957,8 +2980,10 @@ esp_err_t jetkvm_usb_hid_absolute_wheel_report(int8_t wheel_y,
 
 esp_err_t jetkvm_usb_hid_wheel_report(int8_t wheel_y, int8_t wheel_x)
 {
-    /* A pen has no wheel: the relative mouse scrolls. */
-    if (active_function_enabled(HID_FUNCTION_ABSOLUTE_MOUSE) && !pen_active()) {
+    const bool hybrid = hybrid_active();
+    /* A pen has no wheel. The hybrid's buttons and wheel are one mouse. */
+    if (active_function_enabled(HID_FUNCTION_ABSOLUTE_MOUSE) && !pen_active() &&
+        !hybrid) {
         return jetkvm_usb_hid_absolute_wheel_report(wheel_y, wheel_x);
     }
     if (active_function_enabled(HID_FUNCTION_RELATIVE_MOUSE)) {

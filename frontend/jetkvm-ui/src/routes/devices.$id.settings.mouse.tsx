@@ -211,13 +211,22 @@ export default function SettingsMouseRoute() {
     },
   ];
   if (hasPointerTypes) {
-    modes.push({
-      id: "android",
-      pointerType: "pen",
-      title: m.mouse_mode_android(),
-      description: m.mouse_mode_android_description(),
-      ...finger,
-    });
+    modes.push(
+      {
+        id: "ipad",
+        pointerType: "hybrid",
+        title: m.mouse_mode_ipad(),
+        description: m.mouse_mode_ipad_description(),
+        ...finger,
+      },
+      {
+        id: "android",
+        pointerType: "pen",
+        title: m.mouse_mode_android(),
+        description: m.mouse_mode_android_description(),
+        ...finger,
+      },
+    );
   }
 
   const isSelected = (mode: MouseModeOption) =>

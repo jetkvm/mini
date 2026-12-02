@@ -73,10 +73,14 @@ typedef enum {
     JETKVM_USB_HID_POINTER_MOUSE,
     /* An integrated pen: hover, tip, barrel button and leaving range. */
     JETKVM_USB_HID_POINTER_PEN,
+    /* The absolute mouse moves and the relative mouse has the buttons, for
+     * iPadOS, which follows the position of an absolute mouse but not its
+     * buttons. Without the relative mouse it is the absolute mouse. */
+    JETKVM_USB_HID_POINTER_HYBRID,
 } jetkvm_usb_hid_pointer_type_t;
 
-/* A change takes effect at the next enumeration
- * (jetkvm_usb_service_reenumerate). */
+/* A change to or from the pen takes effect at the next enumeration
+ * (jetkvm_usb_service_reenumerate); the others take effect at once. */
 void jetkvm_usb_hid_set_pointer_type(jetkvm_usb_hid_pointer_type_t type);
 jetkvm_usb_hid_pointer_type_t jetkvm_usb_hid_get_pointer_type(void);
 

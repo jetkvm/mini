@@ -83,6 +83,8 @@ static esp_err_t queue_report_locked(uint8_t instance, uint8_t report_id,
 }
 /* An absolute mouse, not the pen. */
 static bool pen_active(void) { return false; }
+/* Not the iPad pointer, whose wheel keeps the buttons too. */
+static bool hybrid_active(void) { return false; }
 static esp_err_t jetkvm_usb_hid_absolute_wheel_report(int8_t y, int8_t x)
 {
     (void)y;

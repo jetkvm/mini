@@ -930,7 +930,7 @@ export type Capability =
   | "tailscale" // Tailscale client
   | "os_services" // USB link to the OS Services sender on the remote host (clipboard, file drop, shell)
   | "display_buttons" // side buttons wake the local display
-  | "pointer_types" // the device can present a pen instead of the absolute mouse
+  | "pointer_types" // the device can present a pen or a hybrid mouse
   | "usb_debugging" // the USB debugging switch (the Mini's USB Serial/JTAG port)
   | "extra_hostnames" // other host names the web server answers to (getExtraHostnames)
   | "storage_download" // device downloads an image from a URL into its storage
