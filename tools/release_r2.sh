@@ -296,13 +296,22 @@ fi
 echo ">> release $version from $commit$on_branch"
 printf '   %s\n' "${r2_summary[@]}"
 
-# The previous release is the highest stable tag below X.Y.Z of this version;
-# a prerelease of X.Y.Z comes after it too, and before release/X.Y.Z.
-version_core="${version%%-*}"
-previous_release=$( { (cd "$repo_root" && git tag -l 'release/*') \
-        | sed -n 's|^release/\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)$|\1|p'
-    echo "$version_core"; } | sort -V -u \
-    | awk -v core="$version_core" '$0 == core { print previous } { previous = $0 }')
+# The previous release starts the list of changes and the generated notes of
+# the GitHub release. For a stable version it is the highest stable tag below
+# it. For a prerelease it is the highest tag of either kind below it, so a dev
+# release lists what the dev release before it lacks. A prerelease of X.Y.Z
+# comes after every release below X.Y.Z and before release/X.Y.Z; the sort key
+# says so with a fourth number, 0 and the timestamp for a prerelease and 1
+# for the stable version.
+previous_release=$( { (cd "$repo_root" && git tag -l 'release/*') | sed 's|^release/||'; echo "$version"; } \
+    | awk -v prerelease="$prerelease" '
+        /^[0-9]+\.[0-9]+\.[0-9]+$/ { print $0 ".1.0 " $0; next }
+        prerelease == "true" && /^[0-9]+\.[0-9]+\.[0-9]+-dev[0-9]+$/ {
+            split($0, part, "-dev")
+            if (length(part[2]) == 12) print part[1] ".0." part[2] " " $0
+        }' \
+    | sort -u -V -k1,1 \
+    | awk -v this="$version" '$2 == this { print previous } { previous = $2 }')
 if [[ -n "$previous_release" ]]; then
     echo "changes since release/$previous_release:"
     (cd "$repo_root" && git log --oneline "release/$previous_release..HEAD") | sed 's/^/  /'

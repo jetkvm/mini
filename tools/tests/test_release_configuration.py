@@ -295,11 +295,21 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f'{bundle} is not the bundle that a release build recorded', result.stderr)
 
-    def test_a_prerelease_lists_the_changes_since_the_previous_stable_tag(self):
-        self.env['GIT_TAGS'] = 'release/0.4.9 release/0.5.0 release/0.5.1-dev202601010000'
-        result = self.release()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('changes since release/0.5.0:\n  abcdef1 a change release/0.5.0..HEAD\n', result.stdout)
+    def test_a_prerelease_lists_the_changes_since_the_highest_tag_of_either_kind_below_it(self):
+        # VERSION is 0.5.1-dev202610090000: a later prerelease of 0.5.1, its stable version and the tags of
+        # 0.5.2 are above it.
+        above = 'release/0.5.1-dev202611010000 release/0.5.1 release/0.5.2-dev202601010000 release/0.5.2'
+        for below, previous in (('release/0.4.9 release/0.5.0', '0.5.0'),
+                                ('release/0.5.0 release/0.5.1-dev202601010000', '0.5.1-dev202601010000'),
+                                ('release/0.5.1-dev202601010000 release/0.5.1-dev202609300000 release/0.5.0',
+                                 '0.5.1-dev202609300000'),
+                                ('release/0.5.0-dev202609300000 release/0.4.9', '0.5.0-dev202609300000')):
+            with self.subTest(below=below):
+                self.env['GIT_TAGS'] = f'{below} {above}'
+                result = self.release()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f'changes since release/{previous}:\n  abcdef1 a change release/{previous}..HEAD\n',
+                              result.stdout)
 
     def test_a_release_without_an_earlier_tag_lists_no_changes(self):
         result = self.release()
@@ -615,12 +625,14 @@ class ReleaseSignatureTests(unittest.TestCase):
         self.assertIn(f'created the GitHub release release/{STABLE}', result.stdout)
 
     def test_a_prerelease_is_a_published_github_prerelease_without_signatures(self):
-        result, created, assets = self.github_release(VERSION, 'y\n')
+        tags = 'release/0.5.0 release/0.5.1-dev202601010000 release/0.5.1-dev202611010000'
+        result, created, assets = self.github_release(VERSION, 'y\n', GIT_TAGS=tags)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(assets, sorted([*(f'{sku}{full}-{VERSION}.bin' for sku in SKUS.values()
                                            for full in ('', '-full')), 'SHA256SUMS']))
         self.assertEqual(len(created), 1, created)
         self.assertIn(' --prerelease ', created[0])
+        self.assertIn(' --notes-start-tag release/0.5.1-dev202601010000 ', created[0])
 
     def test_a_failed_github_release_fails_the_run_and_prints_the_command_to_finish_it(self):
         result, created, _ = self.github_release(VERSION, 'y\n', GH_FAILS='1')
