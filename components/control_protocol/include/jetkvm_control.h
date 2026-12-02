@@ -1143,6 +1143,17 @@ typedef struct {
 } jetkvm_usb_debugging_context_t;
 void jetkvm_control_set_default_usb_debugging_context(const jetkvm_usb_debugging_context_t *context);
 
+/* The pointer type (components/jetkvm_pointer): "mouse" or "pen". set stores
+ * and applies it and returns NULL, or the reason it could not; a change
+ * presents USB again. A registered context adds the "pointer_types"
+ * capability. */
+typedef struct {
+    const char *(*get)(void *ctx);
+    const char *(*set)(const char *type, void *ctx);
+    void *ctx;
+} jetkvm_pointer_context_t;
+void jetkvm_control_set_default_pointer_context(const jetkvm_pointer_context_t *context);
+
 /* Certificates are public; get never exposes private key material. */
 typedef struct {
     bool (*get)(char *mode, size_t mode_capacity, char *certificate, size_t capacity, void *ctx);

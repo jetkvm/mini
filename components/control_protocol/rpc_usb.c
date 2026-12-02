@@ -600,6 +600,62 @@ bool rpc_set_usb_emulation_state(
     }
 }
 
+jetkvm_pointer_context_t s_default_pointer;
+
+void jetkvm_control_set_default_pointer_context(
+    const jetkvm_pointer_context_t *context)
+{
+    s_default_pointer = context ? *context : (jetkvm_pointer_context_t){ 0 };
+}
+
+static bool pointer_type_state(rpc_dispatch_result_t *dispatch)
+{
+    const char *type = s_default_pointer.get ?
+        s_default_pointer.get(s_default_pointer.ctx) : NULL;
+    if (!type) {
+        dispatch->error_code = -32603;
+        dispatch->error_message = "Internal error";
+        dispatch->error_data = "Pointer type unavailable";
+        return true;
+    }
+    dispatch->result = cJSON_CreateString(type);
+    return dispatch->result != NULL;
+}
+
+bool rpc_get_pointer_type(const jetkvm_control_context_t *context,
+                          const cJSON *params, rpc_dispatch_result_t *dispatch)
+{
+    (void)context;
+    if (!require_no_rpc_params(params, dispatch)) {
+        return true;
+    }
+    return pointer_type_state(dispatch);
+}
+
+bool rpc_set_pointer_type(const jetkvm_control_context_t *context,
+                          const cJSON *params, rpc_dispatch_result_t *dispatch)
+{
+    (void)context;
+    const cJSON *type = rpc_param(params, "type");
+    if (!cJSON_IsString(type) || !type->valuestring || params->child != type ||
+        type->next != NULL) {
+        dispatch->error_code = -32602;
+        dispatch->error_message = "Invalid params";
+        dispatch->error_data = "type must be the only parameter and must be a string";
+        return true;
+    }
+    const char *error = s_default_pointer.set ?
+        s_default_pointer.set(type->valuestring, s_default_pointer.ctx) :
+        "Pointer type unavailable";
+    if (error) {
+        dispatch->error_code = -32603;
+        dispatch->error_message = "Internal error";
+        dispatch->error_data = error;
+        return true;
+    }
+    return pointer_type_state(dispatch);
+}
+
 jetkvm_usb_debugging_context_t s_default_usb_debugging;
 
 void jetkvm_control_set_default_usb_debugging_context(

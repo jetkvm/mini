@@ -37,6 +37,7 @@ static const struct {
     { "factoryReset", QUEUE_CONTROL },
     { "deregisterDevice", QUEUE_CONTROL },
     { "setUsbEmulationState", QUEUE_CONTROL },
+    { "setPointerType", QUEUE_CONTROL },
     { "checkMountUrl", QUEUE_MEDIA },
     { "mountWithHTTP", QUEUE_MEDIA },
     { "mountWithStorage", QUEUE_MEDIA },
@@ -393,6 +394,7 @@ bool rpc_worker_defer(const uint8_t *input, size_t length,
     }
     bool reset = strcmp(name, "factoryReset") == 0;
     bool cloud = strcmp(name, "deregisterDevice") == 0;
+    bool pointer = strcmp(name, "setPointerType") == 0;
     rpc_job_t *job = jetkvm_memory_policy_control_alloc(sizeof(*job) + length + 1U);
     if (!job) return false;
     memset(job, 0, sizeof(*job));
@@ -437,9 +439,10 @@ bool rpc_worker_defer(const uint8_t *input, size_t length,
         (void)xSemaphoreGive(s_job_added[queue]);
         return true;
     }
-    /* Reset persists its intent directly to NVS, and deregistration clears
-     * the cloud configuration there. Flash writes disable cache, so those
-     * requests must execute on an internal-RAM stack. The control queue holds
+    /* Reset persists its intent directly to NVS, deregistration clears the
+     * cloud configuration there, and the pointer type is saved there. Flash
+     * writes disable cache, so those requests must execute on an
+     * internal-RAM stack. The control queue holds
      * one job, so its worker runs only the request it was started for. The
      * media worker's larger stack covers the exFAT format and HTTPS paths the
      * peer task ran; the USB owner, not this task, writes the USB
@@ -447,9 +450,9 @@ bool rpc_worker_defer(const uint8_t *input, size_t length,
      * the control worker's, covers the dispatcher, cJSON's parse and print
      * (16 levels deep at most) and the wait for the OS Services sender; the
      * request, the clipboard text and the reply are on the heap. */
-    unsigned stack_caps = (reset || cloud ? MALLOC_CAP_INTERNAL : MALLOC_CAP_SPIRAM) | MALLOC_CAP_8BIT;
+    unsigned stack_caps = (reset || cloud || pointer ? MALLOC_CAP_INTERNAL : MALLOC_CAP_SPIRAM) | MALLOC_CAP_8BIT;
     const char *task_name = reset ? "jk_reset_rpc" : cloud ? "jk_cloud_rpc" :
-        queue == QUEUE_MEDIA ? "jk_media_rpc" : queue == QUEUE_GUEST ? "jk_guest_rpc" :
+        pointer ? "jk_pointer_rpc" : queue == QUEUE_MEDIA ? "jk_media_rpc" : queue == QUEUE_GUEST ? "jk_guest_rpc" :
         queue == QUEUE_MQTT ? "jk_mqtt_rpc" : queue == QUEUE_UPDATE ? "jk_update_rpc" :
         "jk_control";
     /* The MQTT test holds the candidate settings three times over (request,
