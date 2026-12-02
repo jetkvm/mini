@@ -1,0 +1,19 @@
+menu "JetKVM memory owners"
+
+config JETKVM_MEMORY_OWNERS
+    bool "Count heap bytes per task (bench builds only)"
+    default n
+    select HEAP_USE_HOOKS
+    help
+        Count the bytes that each task has allocated and not freed, for
+        internal RAM and for PSRAM, and give the counts in the stats answer
+        (memoryOwners). tools/combined_load reads them to check that a
+        feature gives its memory back when it turns off.
+
+        Each allocation and each free then costs a table access in PSRAM,
+        and the table takes about 400 KiB of PSRAM. Bench builds set this
+        option (the Dockerfile, with the MEMORY_OWNERS build argument that
+        tools/combined_load/runner/build.mjs gives). A release leaves it
+        off, and tools/release_config.py refuses a release build with it.
+
+endmenu

@@ -59,6 +59,7 @@
 #include "jetkvm_video.h"
 #include "jetkvm_video_helpers.h"
 #include "jetkvm_video_quality.h"
+#include "jetkvm_video_tuning.h"
 #include "video_encode_totals.h"
 #include "hdmi_hpd_retry.h"
 #include "hdmi_bridge_fault.h"
@@ -173,7 +174,6 @@
 #define VIDEO_STATS_INTERVAL_US     (2 * 1000 * 1000)
 #define VIDEO_HEAP_INTERVAL_US      (30 * 1000 * 1000)
 #define VIDEO_TIMING_WINDOW_SAMPLES 96
-#define H264_1080P_TARGET_BITRATE_BPS 7000000U
 #define H264_TARGET_BITRATE_MAX_BPS   12000000U
 #define H264_QUALITY_QP_MIN           28U
 #define VIDEO_SLEEP_UPSTREAM_DEFAULT_SECONDS 60
@@ -406,6 +406,9 @@ typedef struct {
     uint8_t h264_fps;
     uint8_t h264_gop;
     uint32_t h264_bitrate;
+#if CONFIG_JETKVM_VIDEO_TUNING
+    uint8_t h264_qp_max;
+#endif
     /* The transport refused the encoder's mode; cleared by csi_destroy(). */
     bool h264_mode_refused;
     esp_h264_raw_format_t h264_pic_type;
@@ -1539,7 +1542,8 @@ static void video_metrics_record_frame(app_ctx_t *ctx,
                                        bool keyframe,
                                        bool sink_accepted,
                                        int64_t csi_dma_eof_timestamp_us,
-                                       int64_t h264_encode_start_timestamp_us)
+                                       int64_t h264_encode_start_timestamp_us,
+                                       uint32_t qp_x100)
 {
     uint32_t handoff_us = 0;
     if (h264_encode_start_timestamp_us >= csi_dma_eof_timestamp_us) {
@@ -1584,7 +1588,7 @@ static void video_metrics_record_frame(app_ctx_t *ctx,
     }
     video_encode_totals_add(&s_video_encode_totals,
                             h264_encode_start_timestamp_us + encode_time_us,
-                            keyframe, encode_time_us, handoff_us);
+                            keyframe, encode_time_us, handoff_us, qp_x100);
     portEXIT_CRITICAL(&s_video_metrics_mux);
 }
 
@@ -1604,6 +1608,8 @@ void jetkvm_video_get_encode_stats(webrtc_transport_video_encode_t *encode)
         .idr_encode_max_us = longest.idr_encode_us,
         .handoff_us = totals.handoff_us,
         .handoff_max_us = longest.handoff_us,
+        .qp_x100_sum = totals.qp_x100_sum,
+        .coarse_frames = totals.coarse_frames,
     };
 }
 
@@ -1911,10 +1917,7 @@ static uint8_t h264_mode_fps(uint16_t width, uint16_t height, uint16_t detected_
 static uint32_t h264_target_bitrate(uint16_t width, uint16_t height,
                                     uint8_t fps, uint32_t quality_permille)
 {
-    uint32_t bitrate = (uint32_t)(((uint64_t)width * height * fps * 4U) / 30U);
-    if (width == 1920 && height == 1080 && fps == 30) {
-        bitrate = H264_1080P_TARGET_BITRATE_BPS;
-    }
+    uint32_t bitrate = (uint32_t)(((uint64_t)width * height * fps * 13U) / 60U);
     /* Auto adapts below the High rate; its ceiling is High. */
     if (quality_permille == JETKVM_VIDEO_QUALITY_AUTO_PERMILLE) {
         quality_permille = JETKVM_VIDEO_QUALITY_MAX_PERMILLE;
@@ -1929,11 +1932,40 @@ static uint32_t h264_target_bitrate(uint16_t width, uint16_t height,
     return bitrate;
 }
 
+#if CONFIG_JETKVM_VIDEO_TUNING
+static void h264_hw_apply_qp_max(app_ctx_t *ctx)
+{
+    const uint32_t tuned = jetkvm_video_tuning_qp_max();
+    const uint8_t qp_max = tuned ? (uint8_t)tuned : ESP_H264_QP_MAX;
+    if (qp_max == ctx->h264_qp_max) {
+        return;
+    }
+    const uint8_t qp_min = qp_max < H264_QUALITY_QP_MIN ?
+                           qp_max : H264_QUALITY_QP_MIN;
+    if (esp_h264_enc_hw_set_qp_range(ctx->h264_enc, qp_min, qp_max) !=
+        ESP_H264_ERR_OK) {
+        ESP_LOGE(TAG, "h264hw: QP range %u-%u failed", (unsigned)qp_min,
+                 (unsigned)qp_max);
+        return;
+    }
+    ESP_LOGI(TAG, "h264hw: maximum QP %u -> %u",
+             (unsigned)ctx->h264_qp_max, (unsigned)qp_max);
+    ctx->h264_qp_max = qp_max;
+}
+#endif
+
 static bool h264_hw_update_quality(app_ctx_t *ctx)
 {
     const uint32_t quality_permille = jetkvm_video_quality_get_permille();
-    const uint32_t ceiling = h264_target_bitrate(
+    uint32_t ceiling = h264_target_bitrate(
         ctx->h264_width, ctx->h264_height, ctx->h264_fps, quality_permille);
+#if CONFIG_JETKVM_VIDEO_TUNING
+    h264_hw_apply_qp_max(ctx);
+    const uint32_t tuned_rate_kbps = jetkvm_video_tuning_rate_kbps();
+    if (tuned_rate_kbps) {
+        ceiling = tuned_rate_kbps * 1000U;
+    }
+#endif
     /* Only Auto follows receiver feedback; a manual preset is a fixed rate. */
     const bool adaptive =
         quality_permille == JETKVM_VIDEO_QUALITY_AUTO_PERMILLE;
@@ -2077,6 +2109,9 @@ static esp_err_t h264_hw_ensure(app_ctx_t *ctx, uint16_t width, uint16_t height,
     ctx->h264_fps = configured_fps;
     ctx->h264_gop = configured_gop;
     ctx->h264_bitrate = bitrate;
+#if CONFIG_JETKVM_VIDEO_TUNING
+    ctx->h264_qp_max = ESP_H264_QP_MAX;
+#endif
     ctx->h264_pic_type = pic_type;
     ctx->h264_serial_dumped = false;
     ESP_LOGI(TAG, "h264hw: ready %ux%u@%u %s gop=%u bitrate=%" PRIu32 " out=%" PRIu32,
@@ -2385,6 +2420,8 @@ static void h264_pipeline_encode_one(app_ctx_t *ctx,
         goto cancel_output;
     }
 
+    uint32_t qp_x100 = 0;
+    esp_h264_enc_hw_get_frame_qp_x100(ctx->h264_enc, &qp_x100);
     bool keyframe = out_frame.frame_type == ESP_H264_FRAME_TYPE_IDR;
     /* Only this task writes encode_frames; the frame is counted below. */
     app_h264_frame_meta_t meta = {
@@ -2409,7 +2446,7 @@ static void h264_pipeline_encode_one(app_ctx_t *ctx,
     rtc_reserved = false; /* Commit consumes the lease even when rejected. */
     video_metrics_record_frame(ctx, encode_time_us, capture_sequence,
                                out_frame.length, keyframe, sink_accepted,
-                               capture_timestamp_us, start_us);
+                               capture_timestamp_us, start_us, qp_x100);
     if (!sink_accepted) {
         goto cancel_output;
     }

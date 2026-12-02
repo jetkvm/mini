@@ -542,8 +542,10 @@ static bool origin_allowed(httpd_req_t *req, bool required)
     char host[256], origin[272], expected[272];
     if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
         httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK) return false;
-    snprintf(expected, sizeof(expected), "%s://%s", secure_connection(req) ? "https" : "http", host);
-    return strcmp(origin, expected) == 0;
+    snprintf(expected, sizeof(expected), "https://%s", host);
+    if (strcmp(origin, expected) == 0) return true;
+    snprintf(expected, sizeof(expected), "http://%s", host);
+    return !secure_connection(req) && strcmp(origin, expected) == 0;
 }
 /* A login over HTTPS gets its token in a cookie of another name, with the
  * Secure flag, which a browser sends over HTTPS only. Upstream has one
@@ -560,8 +562,14 @@ static const char *cookie_flags(httpd_req_t *req)
 }
 static bool cookie_has(httpd_req_t *req, const char *token)
 {
-    char cookie[1024];
-    if (!token[0] || httpd_req_get_hdr_value_str(req, "Cookie", cookie, sizeof(cookie)) != ESP_OK) return false;
+    size_t size = httpd_req_get_hdr_value_len(req, "Cookie") + 1;
+    if (!token[0] || size == 1) return false;
+    char *cookie = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!cookie) return false;
+    if (httpd_req_get_hdr_value_str(req, "Cookie", cookie, size) != ESP_OK) {
+        heap_caps_free(cookie);
+        return false;
+    }
     /* A client can send the Secure cookie's name over HTTP by hand; only the
      * HTTPS port takes it. */
     const size_t secure_name = secure_connection(req) ? strlen(SECURE_COOKIE_NAME) : 0;
@@ -577,7 +585,8 @@ static bool cookie_has(httpd_req_t *req, const char *token)
             jetkvm_password_equal(part + secure_name, token, 64)) match = true;
         part = end ? end + 1 : NULL;
     }
-    wipe(cookie, sizeof(cookie));
+    wipe(cookie, size);
+    heap_caps_free(cookie);
     return match;
 }
 static bool cookie_matches(httpd_req_t *req) { return cookie_has(req, s_token); }

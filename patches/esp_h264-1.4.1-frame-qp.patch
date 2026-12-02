@@ -1,0 +1,133 @@
+diff --git a/managed_components/espressif__esp_h264/hw/include/esp_h264_enc_single_hw.h b/managed_components/espressif__esp_h264/hw/include/esp_h264_enc_single_hw.h
+--- a/managed_components/espressif__esp_h264/hw/include/esp_h264_enc_single_hw.h
++++ b/managed_components/espressif__esp_h264/hw/include/esp_h264_enc_single_hw.h
+@@ -36,6 +36,35 @@
+ esp_h264_err_t esp_h264_enc_hw_new(const esp_h264_enc_cfg_hw_t *cfg, esp_h264_enc_handle_t *out_enc);
+ 
+ /**
++ * @brief  Average QP of the last frame that the encoder coded
++ *
++ * @note  Call it from the task that calls `esp_h264_enc_process`. A frame
++ *        that did not fit the output buffer does not change the value.
++ *
++ * @param[in]   enc          The encoder instance that is from `esp_h264_enc_hw_new`
++ * @param[out]  out_qp_x100  The QP sum over the frame's macroblocks times 100,
++ *                           divided by the macroblock count; 0 before the first frame
++ *
++ * @return
++ *       - ESP_H264_ERR_OK   Succeeded
++ *       - ESP_H264_ERR_ARG  Invalid arguments passed
++ */
++esp_h264_err_t esp_h264_enc_hw_get_frame_qp_x100(esp_h264_enc_handle_t enc, uint32_t *out_qp_x100);
++
++/**
++ * @brief  Change the QP range of rate control from the next frame on
++ *
++ * @param[in]  enc     The encoder instance that is from `esp_h264_enc_hw_new`
++ * @param[in]  qp_min  Minimum QP, at most `qp_max`
++ * @param[in]  qp_max  Maximum QP, at most ESP_H264_QP_MAX
++ *
++ * @return
++ *       - ESP_H264_ERR_OK   Succeeded
++ *       - ESP_H264_ERR_ARG  Invalid arguments passed, or the encoder has no rate control
++ */
++esp_h264_err_t esp_h264_enc_hw_set_qp_range(esp_h264_enc_handle_t enc, uint8_t qp_min, uint8_t qp_max);
++
++/**
+  * @brief  This function returns a pointer to the hardware-encoded parameter structure associated with the given `esp_h264_enc_t` encoder
+  *
+  * @param[in]   enc        The encoder instance that is from `esp_h264_enc_hw_new`
+diff --git a/managed_components/espressif__esp_h264/hw/src/esp_h264_enc_single_hw.c b/managed_components/espressif__esp_h264/hw/src/esp_h264_enc_single_hw.c
+--- a/managed_components/espressif__esp_h264/hw/src/esp_h264_enc_single_hw.c
++++ b/managed_components/espressif__esp_h264/hw/src/esp_h264_enc_single_hw.c
+@@ -527,3 +527,34 @@
+     }
+     return ESP_H264_ERR_ARG;
+ }
++
++esp_h264_err_t esp_h264_enc_hw_get_frame_qp_x100(esp_h264_enc_handle_t enc, uint32_t *out_qp_x100)
++{
++    if (enc == NULL || out_qp_x100 == NULL) {
++        return ESP_H264_ERR_ARG;
++    }
++    esp_h264_hw_handle_t *hw_hd = __containerof(enc, esp_h264_hw_handle_t, base);
++    esp_h264_rc_hd_t rc_hd = NULL;
++    esp_h264_enc_hw_get_rc_hd(hw_hd->param_hd, &rc_hd);
++    *out_qp_x100 = esp_h264_rc_frame_qp_x100(rc_hd);
++    return ESP_H264_ERR_OK;
++}
++
++esp_h264_err_t esp_h264_enc_hw_set_qp_range(esp_h264_enc_handle_t enc, uint8_t qp_min, uint8_t qp_max)
++{
++    if (enc == NULL || qp_min > qp_max || qp_max > ESP_H264_QP_MAX) {
++        return ESP_H264_ERR_ARG;
++    }
++    esp_h264_hw_handle_t *hw_hd = __containerof(enc, esp_h264_hw_handle_t, base);
++    esp_h264_rc_hd_t rc_hd = NULL;
++    esp_h264_enc_hw_get_rc_hd(hw_hd->param_hd, &rc_hd);
++    if (rc_hd == NULL) {
++        return ESP_H264_ERR_ARG;
++    }
++    esp_h264_mutex_t mutex;
++    esp_h264_enc_hw_get_mutex(hw_hd->param_hd, &mutex);
++    esp_h264_mutex_lock(mutex, ESP_H264_MAX_DELAY);
++    esp_h264_enc_hw_rc_set_qp(rc_hd, qp_max, qp_min);
++    esp_h264_mutex_unlock(mutex);
++    return ESP_H264_ERR_OK;
++}
+diff --git a/managed_components/espressif__esp_h264/hw/src/h264_rc.c b/managed_components/espressif__esp_h264/hw/src/h264_rc.c
+--- a/managed_components/espressif__esp_h264/hw/src/h264_rc.c
++++ b/managed_components/espressif__esp_h264/hw/src/h264_rc.c
+@@ -15,6 +15,7 @@
+     int8_t   qpm;
+     int8_t   eqp;
+     uint8_t  qp_average_frame;
++    uint32_t qp_sum_last;   /* QP sum over the macroblocks of the last frame that reached esp_h264_rc_end() */
+     uint32_t target_frame_bits;
+     uint32_t bits_per_frame;
+     uint32_t frame_bits_last[4];
+@@ -41,6 +42,15 @@
+     }
+ }
+ 
++uint32_t esp_h264_rc_frame_qp_x100(esp_h264_rc_hd_t rc_hd)
++{
++    esp_h264_rc_t *prc = (esp_h264_rc_t *)rc_hd;
++    if (prc == NULL || prc->mb_cnt == 0) {
++        return 0;
++    }
++    return (uint32_t)(((uint64_t)prc->qp_sum_last * 100U + prc->mb_cnt / 2U) / prc->mb_cnt);
++}
++
+ esp_h264_rc_hd_t esp_h264_enc_hw_rc_new(uint8_t qp_max, uint8_t qp_min, uint32_t bitrate, uint8_t fps, uint8_t mb_width, uint8_t mb_height)
+ {
+     uint32_t actual_size;
+@@ -161,6 +171,7 @@
+ 
+     mad_cur = 1.0f * frame_mad_sum / prc->mb_cnt;
+     prc->qp_average_frame = frame_qp_sum / prc->mb_cnt;
++    prc->qp_sum_last = frame_qp_sum;
+     frame_err = (int64_t)total_enc_bits - (int64_t)prc->bits_per_frame;
+     prc->ebits = CLIP3(-prc->ebits_sat_clip, prc->ebits_sat_clip, prc->ebits + frame_err);
+ 
+diff --git a/managed_components/espressif__esp_h264/hw/src/h264_rc.h b/managed_components/espressif__esp_h264/hw/src/h264_rc.h
+--- a/managed_components/espressif__esp_h264/hw/src/h264_rc.h
++++ b/managed_components/espressif__esp_h264/hw/src/h264_rc.h
+@@ -72,6 +72,17 @@
+ void esp_h264_rc_end(esp_h264_rc_hd_t rc_hd, uint32_t total_enc_bits, uint32_t frame_qp_sum, uint32_t frame_mad_sum);
+ 
+ /**
++ * @brief  Average QP of the last frame that reached esp_h264_rc_end()
++ *
++ * @param  rc_hd  Rate control handle
++ *
++ * @return The frame's QP sum over its macroblocks times 100, divided by the
++ *         macroblock count and rounded; 0 without a handle or before the
++ *         first frame
++ */
++uint32_t esp_h264_rc_frame_qp_x100(esp_h264_rc_hd_t rc_hd);
++
++/**
+  * @brief  Delete RC handle
+  *
+  * @param  rc_hd  Rate control handle

@@ -99,6 +99,7 @@ int main(void)
         .p_encode_max_us = 33490,
         .idr_frames = 7, .idr_encode_us = 192011, .idr_encode_max_us = 27743,
         .handoff_us = 4294967296ULL, .handoff_max_us = 14401,
+        .qp_x100_sum = 20400000000123ULL, .coarse_frames = 4000000000U,
     };
     webrtc_transport_set_video_encode_source(source);
     json = render();
@@ -107,7 +108,8 @@ int main(void)
         "{\"videoEncode\":{\"pFrames\":4000000000,"
         "\"pEncodeUs\":131600000000123,\"pEncodeMaxUs\":33490,"
         "\"idrFrames\":7,\"idrEncodeUs\":192011,\"idrEncodeMaxUs\":27743,"
-        "\"handoffUs\":4294967296,\"handoffMaxUs\":14401}}") == 0);
+        "\"handoffUs\":4294967296,\"handoffMaxUs\":14401,"
+        "\"qpX100Sum\":20400000000123,\"coarseFrames\":4000000000}}") == 0);
     free(json);
 
     /* Before the first frame the counters are there, at zero. */
@@ -116,7 +118,8 @@ int main(void)
     assert(strcmp(json,
         "{\"videoEncode\":{\"pFrames\":0,\"pEncodeUs\":0,\"pEncodeMaxUs\":0,"
         "\"idrFrames\":0,\"idrEncodeUs\":0,\"idrEncodeMaxUs\":0,"
-        "\"handoffUs\":0,\"handoffMaxUs\":0}}") == 0);
+        "\"handoffUs\":0,\"handoffMaxUs\":0,"
+        "\"qpX100Sum\":0,\"coarseFrames\":0}}") == 0);
     free(json);
     puts("videoEncode in /webrtc/stats: PASS");
     return 0;

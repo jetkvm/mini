@@ -12,9 +12,9 @@ import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { FIRMWARE_INPUTS, benchBuildArguments, benchVersion, outputInCheckout } from './build.mjs';
 import { beepClock, beepDelayMs, beepDetector, levelBetween, pageSound, playsTrack, toneFinder } from './audio.mjs';
-import { SETTLE_CAP_SECONDS, SETTLE_CONFIRM_SECONDS, allOff, drive, settledAt, stripVariable, until, validateList, withoutVariables } from './driver.mjs';
+import { CHANGE_FINISH_SECONDS, SETTLE_CAP_SECONDS, SETTLE_CONFIRM_SECONDS, allOff, drive, settledAt, stripVariable, until, validateList, withoutVariables } from './driver.mjs';
 import { httpsCalls, httpsSwitch } from './https.mjs';
-import { EXIT, changeLimit, changeLine, expand, judge, readJsonc, report, secondsNotNormal, toolVersion, toolVersionNotes, validateCriteria, validateKnown } from './judge.mjs';
+import { EXIT, changeLine, expand, finishSeconds, judge, readJsonc, report, secondsNotNormal, toolVersion, toolVersionNotes, validateCriteria, validateKnown } from './judge.mjs';
 import { MOUNTS, RELEASES_URL, VARIABLES, adopt, checkSenderType, mediumOnHost, noisePictureOn, otherMode, parseSize, readFirmware, senderOverride, senderToInstall, serve, updateCheckSwitch } from './switches.mjs';
 import { SESSION_MS, SOCKET_MS, USE_HERE_SHOWN_MS, firstFrame, signalingSockets, takeoverSwitch } from './takeover.mjs';
 import { serverCertificate, startFakeCloud } from './fake_cloud.mjs';
@@ -66,7 +66,8 @@ const withHid = (rows, { sends = [], moves = [], reports = [] }) => rows.map((ro
 const clipboardLoad = (row, back = true) => ({ rounds: 0, wrong: 0, corrupt: 0, ended: [[row.t - 500, 60, back]], runningSince: null, at: row.t });
 
 const VIDEO = { while: { video: true }, measure: 'framesPerSecond', min: 1, failAfterSeconds: 2 };
-const rules = (...everySecond) => ({ everySecond });
+const rules = (...breakage) => ({ breakage });
+const glitches = (rows, criteria) => judge(rows, criteria).usability.glitches.map(g => [g.measure, (g.t - T0) / 1000, g.worst.value]);
 
 test('a breach of failAfterSeconds passes; one second more fails once, with its state and last change', () => {
   assert.equal(judge(recording(20, { video: true }, { frozen: [5, 6] }), rules(VIDEO)).result, 'pass');
@@ -109,17 +110,90 @@ test('a breach of a switch\'s own measure ends when the switch goes off', () => 
 test('what happens during a pause without a report is not counted after the pause', () => {
   const rows = recording(10, { video: true }, { noPeer: [3, 4] });
   rows.forEach((row, second) => { if (row.browser) row.browser.video.totalFreezesDuration = second >= 5 ? 2 : 0; });
-  const criteria = { everySecond: [{ while: { video: true }, measure: 'freezeMs', max: 0 }],
-    changeTakesAtMost: [{ change: { source: true }, max: 5, pauses: ['freezeMs'] }] };
+  const criteria = { breakage: [{ while: { video: true }, measure: 'freezeMs', max: 0 }],
+    changes: [{ change: { source: true }, pauses: ['freezeMs'] }] };
   assert.equal(judge([...rows, change('source', true, 2, 2)], criteria).result, 'pass');
 });
 
 test('a pause of one measure does not hide what another measure counts', () => {
   const rows = recording(10, { video: true }, { noPeer: [3, 4] });
   rows.forEach((row, second) => { if (row.browser) row.browser.video.totalFreezesDuration = second >= 5 ? 2 : 0; });
-  const criteria = { everySecond: [{ while: { video: true }, measure: 'freezeMs', max: 0 }],
-    changeTakesAtMost: [{ change: { source: true }, max: 5, pauses: ['framesPerSecond'] }] };
+  const criteria = { breakage: [{ while: { video: true }, measure: 'freezeMs', max: 0 }],
+    changes: [{ change: { source: true }, pauses: ['framesPerSecond'] }] };
   assert.deepEqual(judge([...rows, change('source', true, 2, 2)], criteria).failures.map(f => f.value), [2000]);
+});
+
+const withFps = (rows, fps) => {
+  let frames = 0;
+  rows.forEach((row, second) => { frames += fps(second); row.browser.video.framesDecoded = frames; });
+  return rows;
+};
+const STOPPED = { while: { video: true }, measure: 'framesPerSecond', min: 1, failAfterSeconds: 5 };
+const SMOOTH = { while: { video: true }, measure: 'framesPerSecond', min: 20 };
+
+test('a breach of a usability rule is a glitch with its length and its worst value, and it fails no walk', () => {
+  const criteria = { breakage: [STOPPED], usability: [SMOOTH] };
+  const rows = withFps(recording(30, { video: true }), second => ({ 5: 12, 6: 4, 7: 15, 15: 18 }[second] ?? 30));
+  const verdict = judge(rows, criteria);
+  assert.deepEqual([verdict.result, verdict.failures, verdict.known], ['pass', [], []]);
+  assert.deepEqual(verdict.usability, { seconds: 30, glitches: [
+    { t: T0 + 5000, seconds: 3, measure: 'framesPerSecond', line: SMOOTH, worst: { value: 4, t: T0 + 6000, state: { video: true } } },
+    { t: T0 + 15_000, seconds: 1, measure: 'framesPerSecond', line: SMOOTH, worst: { value: 18, t: T0 + 15_000, state: { video: true } } }] });
+  assert.deepEqual(report(verdict, T0).split('\n').slice(-4), ['USABILITY  2 glitches, 4 s in total',
+    '           rule                      glitches  seconds  worst',
+    '           framesPerSecond under 20         2        4  4 at 0:06 in state video', 'PASS']);
+  assert.deepEqual(report(judge(recording(30, { video: true }), criteria), T0).split('\n').slice(-2), ['USABILITY  no glitch', 'PASS']);
+  assert.doesNotMatch(report(judge(rows, { breakage: [STOPPED] }), T0), /USABILITY/);
+});
+
+test('the report has the known breaches of one section after one change together, and one line for the entries that did not occur', () => {
+  const mount = { issue: 'https://example.test/KNOWN_FAILURES.md#kf-268', while: { mount: true }, measure: 'serviceVideo', tolerateSeconds: 12 };
+  const keys = { issue: 'https://example.test/issues/79', while: { video: true }, measure: 'keysLost', tolerateSeconds: 2 };
+  const lastChange = { change: { mount: true }, startedAt: T0 + 76_000 };
+  const state = { video: true, mount: true };
+  const known = [
+    { t: T0 + 77_000, measure: 'serviceVideo', value: 0, seconds: 6, state, lastChange, entries: [mount] },
+    { t: T0 + 78_000, measure: 'filesFailed', value: 1, seconds: 1, state, lastChange, entries: [mount] },
+    { t: T0 + 200_000, measure: 'keysLost', value: 1, seconds: 1, state: { video: true }, lastChange: null, entries: [keys] }];
+  assert.deepEqual(report({ result: 'pass', failures: [], undecided: [], known, notOccurred: [mount, mount, keys], host: 'linux',
+    walk: { list: 'short', board: 'wifi', seconds: 375 } }, T0).split('\n'), [
+    'WALK  list short, wifi board, 6 min 15 s; times are minutes:seconds from the start of the walk',
+    'HOST  linux',
+    'KNOWN  kf-268: 2 breaches after mount on',
+    '       1:17  serviceVideo is 0 for 6 s',
+    '       1:18  filesFailed is 1 for 1 s',
+    '       in state video + mount',
+    '       https://example.test/KNOWN_FAILURES.md#kf-268',
+    'KNOWN  #79: 1 breach',
+    '       3:20  keysLost is 1 for 1 s',
+    '       in state video',
+    '       https://example.test/issues/79',
+    'NOTE  3 known-failure entries did not occur in this run: kf-268 (2), #79',
+    'PASS']);
+});
+
+test('the report has the glitches of the rule with the most seconds first', () => {
+  const criteria = { usability: [SMOOTH, { while: { video: true }, measure: 'freezeMs', max: 500 }] };
+  const rows = withFps(recording(30, { video: true }), second => (second >= 20 && second <= 22 ? 5 : 30));
+  rows.forEach((row, second) => { row.browser.video.totalFreezesDuration = second >= 8 ? 0.9 : 0; });
+  assert.deepEqual(report(judge(rows, criteria), T0).split('\n').slice(-5), ['USABILITY  2 glitches, 4 s in total',
+    '           rule                      glitches  seconds  worst',
+    '           framesPerSecond under 20         1        3  5 at 0:20 in state video',
+    '           freezeMs over 500                1        1  900 at 0:08 in state video', 'PASS']);
+});
+
+test('a known failure tolerates no glitch, and an entry for a measure without a breakage rule is refused before a run', () => {
+  const criteria = { breakage: [STOPPED], usability: [SMOOTH, { while: { video: true }, measure: 'freezeMs', max: 500 }] };
+  const entry = { issue: 'https://example.test/issues/7', while: { video: true }, measure: 'framesPerSecond', min: 10, tolerateSeconds: 9 };
+  const verdict = judge(withFps(recording(30, { video: true }), second => (second >= 5 && second <= 7 ? 12 : 30)), criteria, [entry]);
+  assert.deepEqual([verdict.result, verdict.known, verdict.usability.glitches.map(g => g.seconds)], ['pass', [], [3]]);
+  validateKnown([entry], ['video'], criteria);
+  assert.throws(() => validateKnown([{ ...entry, measure: 'freezeMs' }], ['video'], criteria), /no breakage rule judges "freezeMs"/);
+});
+
+test('the report names the three changes that took longest', () => {
+  const rows = [...recording(40, { video: true }), change('mount', true, 2, 4.2), change('ota', true, 10, 9), change('mount', false, 22, 0.5), change('ota', false, 25, 1)];
+  assert.deepEqual(report(judge(rows, {}), T0).split('\n').slice(-2), ['CHANGES  4, slowest: ota on 9.0 s, mount on 4.2 s, ota off 1.0 s', 'PASS']);
 });
 
 test('a second breach after a recovery is a second failure', () => {
@@ -128,7 +202,7 @@ test('a second breach after a recovery is a second failure', () => {
 });
 
 test('a change pauses the checks it names until it is finished, and no others', () => {
-  const criteria = { everySecond: [VIDEO], changeTakesAtMost: [{ change: { osServices: true }, max: 8, pauses: ['framesPerSecond'] }] };
+  const criteria = { breakage: [VIDEO], changes: [{ change: { osServices: true }, pauses: ['framesPerSecond'] }] };
   const rows = (variable, frozen) => [change(variable, true, 10, 4), ...recording(40, { video: true }, { frozen })];
   assert.equal(judge(rows('osServices', range(11, 16)), criteria).result, 'pass');
   assert.deepEqual(judge(rows('osServices', range(11, 17)), criteria).failures.map(f => f.t), [T0 + 17000]);
@@ -136,8 +210,8 @@ test('a change pauses the checks it names until it is finished, and no others', 
 });
 
 test('a pause covers the second in which its change ends', () => {
-  const criteria = { everySecond: [{ while: { osTerminal: true }, measure: 'terminalLinesLost', max: 0 }],
-    changeTakesAtMost: [{ change: { mount: true }, max: 7, pauses: ['terminalLinesLost'] }] };
+  const criteria = { breakage: [{ while: { osTerminal: true }, measure: 'terminalLinesLost', max: 0 }],
+    changes: [{ change: { mount: true }, pauses: ['terminalLinesLost'] }] };
   const rows = late => [change('mount', true, 10, 1.6), ...recording(20, { osTerminal: true }).map((row, second) =>
     ({ ...row, loads: { osTerminal: { breaks: second === late ? [[row.t - 500, 41, 43]] : [] } } }))];
   assert.equal(judge(rows(12), criteria).result, 'pass');
@@ -145,8 +219,8 @@ test('a pause covers the second in which its change ends', () => {
 });
 
 test('pauseSeconds keeps a change\'s pause on for that long after its switch is done, and a rule without it ends the pause with the switch', () => {
-  const rule = pauseSeconds => ({ everySecond: [{ while: { osTerminal: true }, measure: 'terminalLinesLost', max: 0 }],
-    changeTakesAtMost: [{ change: { mount: true }, max: 7, pauses: ['terminalLinesLost'], ...(pauseSeconds === undefined ? {} : { pauseSeconds }) }] });
+  const rule = pauseSeconds => ({ breakage: [{ while: { osTerminal: true }, measure: 'terminalLinesLost', max: 0 }],
+    changes: [{ change: { mount: true }, pauses: ['terminalLinesLost'], ...(pauseSeconds === undefined ? {} : { pauseSeconds }) }] });
   const rows = late => [change('mount', true, 10, 1.5), ...recording(20, { osTerminal: true }).map((row, second) =>
     ({ ...row, loads: { osTerminal: { breaks: second === late ? [[row.t - 500, 41, 43]] : [] } } }))];
   assert.equal(judge(rows(14), rule(2.5)).result, 'pass');
@@ -155,13 +229,13 @@ test('pauseSeconds keeps a change\'s pause on for that long after its switch is 
   const paused = secondsNotNormal(rows(14), rule(2.5)).find(second => second.t === T0 + 14000);
   assert.deepEqual(paused.notNormal, []);
   assert.ok(!paused.normal.includes('terminalLinesLost'));
-  assert.throws(() => validateCriteria({ changeTakesAtMost: [{ change: { mount: true }, max: 7, pauseSeconds: 2 }] }, ['mount']),
+  assert.throws(() => validateCriteria({ changes: [{ change: { mount: true }, max: 7, pauseSeconds: 2 }] }, ['mount']),
     /pauseSeconds/);
 });
 
 test('a pause of lost keys reaches as far as the key is judged, and a lost mouse move as far as it is judged', () => {
-  const criteria = { everySecond: [{ while: { hid: true }, measure: 'keysLost', max: 0 }, { while: { hid: true }, measure: 'mouseMovesLost', max: 0 }],
-    changeTakesAtMost: [{ change: { mount: true }, max: 7, pauses: ['keysLost', 'mouseMovesLost'] }] };
+  const criteria = { breakage: [{ while: { hid: true }, measure: 'keysLost', max: 0 }, { while: { hid: true }, measure: 'mouseMovesLost', max: 0 }],
+    changes: [{ change: { mount: true }, pauses: ['keysLost', 'mouseMovesLost'] }] };
   const rows = (lostAt, measure) => {
     const at = T0 + lostAt * 1000 - 500;
     const events = measure === 'keys' ? { sends: [[0x04, at - 3000]] } : { moves: [[4000, at - 1300, 0]] };
@@ -197,35 +271,26 @@ test('two "while" rules that apply equally leave the run undecided', () => {
   assert.deepEqual(undecided[0].lines, lines);
 });
 
-const MOUNT_LIMIT = { changeTakesAtMost: [{ change: { mount: true }, max: 10 }] };
-
-test('a change fails on an error or on its limit', () => {
-  const samples = on => recording(20, { mount: on });
-  assert.equal(judge([change('mount', true, 0, 4.2), ...samples(true)], MOUNT_LIMIT).result, 'pass');
-  assert.equal(judge([change('mount', true, 0, 11), ...samples(true)], MOUNT_LIMIT).result, 'fail');
-  assert.equal(judge([change('mount', false, 0, 11), ...samples(false)], MOUNT_LIMIT).result, 'pass');
-  const refused = judge([change('mount', true, 0, 0.3, { error: 'Not enough memory to start the download' })], MOUNT_LIMIT);
-  assert.equal(refused.failures[0].text, 'Not enough memory to start the download');
+test('a change fails on an error, and the time that it takes fails no walk', () => {
+  assert.equal(judge([change('mount', true, 0, 11), ...recording(20, { mount: true })], {}).result, 'pass');
+  const refused = judge([change('mount', true, 0, 0.3, { error: 'Not enough memory to start the download' })], {});
+  assert.deepEqual([refused.result, refused.failures[0].text], ['fail', 'Not enough memory to start the download']);
 });
 
-test('a change has the limit of the rule for its state, and the Wi-Fi board gives "tailscale off" 3 s over HTTPS', () => {
-  const plain = { change: { mount: false }, max: 1 };
-  const overHttps = { change: { mount: false }, while: { https: true }, max: 3 };
+test('a change has the finish deadline of the rule for its state, and 60 s without a rule', () => {
+  const plain = { change: { mount: false }, finishSeconds: 90 };
+  const overHttps = { change: { mount: false }, while: { https: true }, finishSeconds: 170 };
   for (const lines of [[plain, overHttps], [overHttps, plain]]) {
-    const criteria = { changeTakesAtMost: lines };
-    const verdict = state => judge([change('mount', false, 0, 2, { state }), ...recording(20, { ...state, mount: false })], criteria).result;
-    assert.deepEqual([verdict({}), verdict({ https: true })], ['fail', 'pass']);
-    assert.deepEqual([changeLimit(criteria, [], { mount: false }, { mount: false }), changeLimit(criteria, [], { mount: false }, { https: true, mount: false })], [1, 3]);
+    const criteria = { changes: lines };
+    assert.deepEqual([finishSeconds(criteria, { mount: false }, { mount: false }), finishSeconds(criteria, { mount: false }, { https: true, mount: false }),
+      finishSeconds(criteria, { mount: true }, { mount: true })], [90, 170, CHANGE_FINISH_SECONDS]);
   }
-  assert.throws(() => validateCriteria({ changeTakesAtMost: [{ change: { mount: false }, while: { noSuchVariable: true }, max: 3 }] }, VARIABLES), /noSuchVariable/);
+  assert.throws(() => validateCriteria({ changes: [{ change: { mount: false }, while: { noSuchVariable: true }, finishSeconds: 3 }] }, VARIABLES), /noSuchVariable/);
   for (const condition of [false, null, [], 'https']) {
-    assert.throws(() => validateCriteria({ changeTakesAtMost: [{ change: { tailscale: false }, while: condition, max: 3 }] }, VARIABLES),
+    assert.throws(() => validateCriteria({ changes: [{ change: { tailscale: false }, while: condition, finishSeconds: 3 }] }, VARIABLES),
       /"while" is an object of variables/);
   }
-  validateCriteria({ changeTakesAtMost: [{ change: { tailscale: false }, max: 3 }] }, VARIABLES);
-  const wifi = readJsonc(path.join(here, '..', 'wifi', 'criteria.jsonc'));
-  assert.deepEqual([changeLimit(wifi, [], { tailscale: false }, { video: true, tailscale: false }),
-    changeLimit(wifi, [], { tailscale: false }, { video: true, https: true, tailscale: false })], [2, 3]);
+  validateCriteria({ changes: [{ change: { tailscale: false }, finishSeconds: 3 }] }, VARIABLES);
 });
 
 test('a device that does not answer fails after failAfterSeconds; a restart fails at once', () => {
@@ -265,7 +330,7 @@ test('the report has the tool machine\'s highest load and names a failure in sec
     return report(judge([{ t: T0, run: { board: 'ethernet', host: 'linux', cores: 16 } }, ...rows], rules(VIDEO)), T0).split('\n');
   };
   const quiet = frozenAt([5, 6, 7]);
-  assert.equal(quiet[1], 'LOAD  9 at most, the 1-minute load of the machine that ran the tool, which has 16 cores');
+  assert.equal(quiet[2], 'LOAD  9 at most, the 1-minute load of the machine that ran the tool, which has 16 cores');
   assert.ok(quiet.some(line => line.startsWith('FAIL  framesPerSecond')));
   assert.ok(!quiet.some(line => line.includes('tool machine busy')));
   assert.ok(frozenAt([16, 17, 18]).some(line => line.trim() === 'tool machine busy: load 9 on 16 cores'));
@@ -283,20 +348,20 @@ test('the report has the seconds in which the tool machine was off the network a
     return report(judge([{ t: T0, run: { board: 'ethernet', host: 'linux', toolInterface: 'enp2s0' } }, ...rows], rules(VIDEO)), T0).split('\n');
   };
   const during = frozenAt(range(12, 25));
-  assert.equal(during[1], 'LINK  the machine that ran the tool was off the network at 12 to 24 s: its interface enp2s0 lost its link or its address');
-  assert.ok(during.some(line => line.trim() === 'tool machine off the network: 12 to 14 s'));
-  assert.ok(frozenAt([30, 31, 32]).some(line => line.trim() === 'tool machine off the network: 20 to 24 s'));
+  assert.equal(during[2], 'LINK  the machine that ran the tool was off the network at 0:12 to 0:24: its interface enp2s0 lost its link or its address');
+  assert.ok(during.some(line => line.trim() === 'tool machine off the network: 0:12 to 0:14'));
+  assert.ok(frozenAt([30, 31, 32]).some(line => line.trim() === 'tool machine off the network: 0:20 to 0:24'));
   assert.ok(!frozenAt([5, 6, 7]).some(line => line.includes('tool machine off the network')));
   assert.ok(!frozenAt([45, 46, 47]).some(line => line.includes('tool machine off the network')));
   const blink = recording(30, { video: true }, { frozen: [10, 11, 12] });
   blink.forEach((row, second) => { row.link = { carrier: true, carrierChanges: second >= 10 ? 2 : 0, address: true }; });
-  assert.ok(report(judge(blink, rules(VIDEO)), T0).split('\n').includes('LINK  the machine that ran the tool was off the network at 10 s'));
+  assert.ok(report(judge(blink, rules(VIDEO)), T0).split('\n').includes('LINK  the machine that ran the tool was off the network at 0:10'));
   const gap = recording(30, { video: true }, { frozen: [10, 11, 12] });
   gap.forEach((row, second) => { row.link = second === 10 ? { address: true } : { carrier: true, carrierChanges: second > 10 ? 2 : 0, address: true }; });
-  assert.ok(report(judge(gap, rules(VIDEO)), T0).split('\n').includes('LINK  the machine that ran the tool was off the network at 11 s'));
+  assert.ok(report(judge(gap, rules(VIDEO)), T0).split('\n').includes('LINK  the machine that ran the tool was off the network at 0:11'));
   const address = recording(30, { video: true }, { frozen: [10, 11, 12] });
   address.forEach((row, second) => { row.link = { address: second !== 11 }; });
-  assert.ok(report(judge(address, rules(VIDEO)), T0).includes('tool machine off the network: 11 s'));
+  assert.ok(report(judge(address, rules(VIDEO)), T0).includes('tool machine off the network: 0:11'));
   assert.ok(!/LINK|off the network/.test(report(judge(recording(30, { video: true }, { frozen: [10, 11, 12] }), rules(VIDEO)), T0)));
 });
 
@@ -416,10 +481,10 @@ test('the frames encoded beside a missing answer of the Mini are in the mean of 
 
 test('the frames encoded during a pause without an answer of the Mini are not counted after the pause', () => {
   const rows = withEncoder(recording(10, { video: true }, { noDevice: [3, 4] }), second => [30, second === 3 || second === 4 ? 60 : 33, 0, 0]);
-  const criteria = { everySecond: [{ measure: 'encodeMs', max: 34 }],
-    changeTakesAtMost: [{ change: { source: true }, max: 5, pauses: ['encodeMs'] }] };
+  const criteria = { breakage: [{ measure: 'encodeMs', max: 34 }],
+    changes: [{ change: { source: true }, pauses: ['encodeMs'] }] };
   assert.equal(judge([...rows, change('source', true, 2, 2)], criteria).result, 'pass');
-  assert.deepEqual(judge(rows, { everySecond: criteria.everySecond }).failures.map(f => [f.t, f.value]), [[T0 + 5000, 51]]);
+  assert.deepEqual(judge(rows, { breakage: criteria.breakage }).failures.map(f => [f.t, f.value]), [[T0 + 5000, 51]]);
 });
 
 test('after a restart of the Mini, encodeMs is the mean of the frames since the restart', () => {
@@ -454,8 +519,8 @@ test('a pause of a longest time lasts until the Mini no longer reports the frame
     return { ...row, device: { ...row.device, videoEncode: { pEncodeMaxUs: slow ? 60_000 : 33_000, idrEncodeMaxUs: 27_000, handoffMaxUs: slow ? 60_000 : 500 } } };
   });
   for (const measure of ['encodeMaxMs', 'encodeHandoffMaxMs']) {
-    const criteria = { everySecond: [{ measure, max: 34 }],
-      changeTakesAtMost: [{ change: { source: true }, max: 5, pauses: [measure] }] };
+    const criteria = { breakage: [{ measure, max: 34 }],
+      changes: [{ change: { source: true }, pauses: [measure] }] };
     assert.equal(judge([...rows(4), change('source', true, 2, 2)], criteria).result, 'pass');
     assert.deepEqual(judge([...rows(5), change('source', true, 2, 2)], criteria).failures.map(f => [f.t, f.value]), [[T0 + 8000, 60]]);
   }
@@ -1001,40 +1066,128 @@ test('updateChecksFailed is what the count of refused or unanswered update check
   }
 });
 
-function checkSeries(seconds, from, to, free, { beside = {}, always = {}, restartAt = null, checks = 8 } = {}) {
-  const rows = recording(seconds, second => (second >= from && second <= to ? { video: true, updateCheck: true, ...always, ...beside } : { video: true, ...always }),
-    { restartAt });
+// answers: second -> { task: [internal, psram] }, the Mini's memory counts per task in that second's answer.
+function withOwners(seconds, state, answers, { restartAt = null, answerMs, notCounted = [0, 0] } = {}) {
+  const rows = recording(seconds, state, { restartAt });
   rows.forEach((row, second) => {
-    const memoryBudget = { ...FULL_STATS.memoryBudget, tlsAdmissions: [{ owner: 'ota-download', admitted: second > to ? 2 + checks : 2, denied: 0 }] };
-    row.counters = free[second] === undefined ? null
-      : memoryCounters({ ...FULL_STATS, memoryBudget, internalHeapFree: free[second] }, { nowMs: row.device.nowMs });
+    if (!answers[second]) return;
+    const owners = Object.entries(answers[second]).map(([task, [internal, psram]]) => [task, internal, psram, 1, internal, psram]);
+    row.counters = memoryCounters({ ...FULL_STATS,
+      memoryOwners: { slots: 32768, used: 10, peakUsed: 20, dropped: notCounted[0], skipped: notCounted[1], owners } },
+    { nowMs: row.device.nowMs, answerMs });
   });
   return rows;
 }
+const MQTT_KEPT = { measure: 'mqttMemoryKeptBytes', max: 0 };
+const mqttFrom = (from, to) => second => (second >= from && second <= to ? { video: true, mqtt: true } : { video: true });
+const keptBytes = (rows, rule = MQTT_KEPT) => judge(rows, rules(rule)).failures.map(f => [f.measure, (f.t - T0) / 1000, f.value]);
 
-test('memoryLostBytes is the settled free internal RAM before a series of update checks less that after it, at the end of the step after it', () => {
-  const lost = (free, options) => judge(checkSeries(40, 15, 29, free, options), rules({ measure: 'memoryLostBytes', max: -1e9 }))
-    .failures.map(f => [f.t - T0, f.value]);
-  assert.deepEqual(lost({ 2: 152_000, 7: 147_400, 12: 150_000, 17: 139_000, 22: 139_500, 27: 139_200, 31: 146_000, 36: 148_500, 39: 148_100 }),
-    [[39_000, 1500]]);
-  assert.deepEqual(lost({ 12: 150_000, 36: 150_400 }), [[39_000, -400]]);
-  assert.deepEqual(lost({ 12: 150_000, 22: 139_000 }), [[39_000, Infinity]]);
-  assert.deepEqual(lost({ 2: 150_000, 36: 148_500 }), [[39_000, Infinity]]);
-  assert.deepEqual(lost({ 12: 150_000, 36: 149_900 }, { checks: 4 }), [[39_000, Infinity]]);
-  assert.deepEqual(lost({ 12: 150_000, 36: 149_900 }, { checks: 5 }), [[39_000, 100]]);
-  assert.deepEqual(lost({ 12: 150_000, 36: 148_500 }, { beside: { httpsMountDisk: true } }), []);
-  assert.deepEqual(lost({ 12: 150_000, 36: 148_500 }, { always: { mqtt: true } }), [[39_000, 1500]]);
-  assert.deepEqual(lost({ 12: 150_000, 36: 148_500 }, { beside: { mqtt: true } }), []);
-  assert.deepEqual(lost({ 12: 150_000, 36: 148_500 }, { always: { https: true } }), [[39_000, 1500]]);
-  assert.deepEqual(lost({ 12: 150_000, 36: 148_500 }, { always: { https: true, mqtt: true } }), [[39_000, 1500]]);
-  assert.deepEqual(lost({ 12: 150_000, 36: 148_500 }, { beside: { https: true } }), []);
-  assert.deepEqual(lost({ 12: 150_000, 36: 148_500 }, { restartAt: 20 }), []);
+test('the recorder keeps the Mini\'s memory counts per task, and what the Mini did not count', () => {
+  const kept = memoryCounters({ ...FULL_STATS, memoryOwners: { slots: 32768, used: 1924, peakUsed: 3399, dropped: 2, skipped: 1,
+    owners: [['mqtt_task', 1450, 37686, 25, 3902, 68248], ['isr', 0, 0, 0, 0, 0]] } });
+  assert.deepEqual(kept.owners, { dropped: 2, skipped: 1, peakUsed: 3399, slots: 32768,
+    tasks: { mqtt_task: { internal: 1450, psram: 37686, blocks: 25, internalPeak: 3902, psramPeak: 68248 },
+      isr: { internal: 0, psram: 0, blocks: 0, internalPeak: 0, psramPeak: 0 } } });
+  assert.equal(memoryCounters(FULL_STATS).owners, undefined);
+});
+
+test('a feature keeps the bytes that its tasks hold, 125 s after it turned off, over the fewest that they held while it was off', () => {
+  const on = { mqtt_task: [1450, 37686], mqtt_manager: [100, 0], httpd: [600, 40] };
+  const idle = { mqtt_task: [16, 0], httpd: [600, 40] };
+  const after = { mqtt_task: [16, 0], mqtt_manager: [100, 0], httpd: [9000, 40] };
+  assert.deepEqual(keptBytes(withOwners(160, mqttFrom(10, 19), { 2: idle, 7: idle, 12: on, 17: on, 145: after, 150: after })),
+    [['mqttMemoryKeptBytes', 145, 100]]);
+  assert.deepEqual(keptBytes(withOwners(160, mqttFrom(10, 19), { 2: idle, 12: on, 145: idle, 150: idle })), []);
+  assert.deepEqual(keptBytes(withOwners(160, mqttFrom(10, 19), { 2: idle, 12: on, 145: {}, 150: idle })), [['mqttMemoryKeptBytes', 150, 16]]);
+  assert.deepEqual(keptBytes(withOwners(160, mqttFrom(10, 19), { 12: on, 145: after, 150: after })), []);
+});
+
+test('bytes that a feature holds in its first 125 s off are no breach: a closed TCP connection keeps its block for 2 minutes', () => {
+  const idle = { jk_update_rpc: [0, 0] };
+  const closed = { jk_update_rpc: [0, 2600] };
+  const state = second => (second >= 10 && second <= 19 ? { video: true, updateCheck: true } : { video: true });
+  const rule = { measure: 'updateMemoryKeptBytes', max: 0 };
+  assert.deepEqual(keptBytes(withOwners(160, state, { 2: idle, 12: closed, 22: closed, 80: closed, 144: closed, 150: idle }), rule), []);
+  assert.deepEqual(keptBytes(withOwners(160, state, { 2: idle, 12: closed, 22: closed, 144: closed, 145: closed }), rule),
+    [['updateMemoryKeptBytes', 145, 2600]]);
+  const off = change('updateCheck', false, 20, 5, { state: { video: true } });
+  assert.deepEqual(keptBytes([off, ...withOwners(160, state, { 2: idle, 12: closed, 149: closed })], rule), []);
+  assert.deepEqual(keptBytes([off, ...withOwners(160, state, { 2: idle, 12: closed, 150: closed })], rule), [['updateMemoryKeptBytes', 150, 2600]]);
+  assert.deepEqual(keptBytes(withOwners(160, state, { 2: idle, 12: closed, 148: closed }, { answerMs: 4000 }), rule), []);
+});
+
+test('bytes that a feature keeps after each time it turns off add up', () => {
+  const held = bytes => ({ mqtt_task: [bytes, 0] });
+  const state = second => ((second >= 10 && second <= 19) || (second >= 160 && second <= 169) ? { video: true, mqtt: true } : { video: true });
+  const rows = withOwners(310, state, { 2: held(0), 12: held(900), 150: held(16), 162: held(900), 300: held(32) });
+  assert.deepEqual(keptBytes(rows, { ...MQTT_KEPT, max: 16 }), [['mqttMemoryKeptBytes', 300, 32]]);
+});
+
+test('a restart of the Mini ends what a feature\'s tasks held before it', () => {
+  const idle = { mqtt_task: [16, 0] };
+  const kept = { mqtt_task: [600, 0] };
+  const answers = { 2: idle, 12: { mqtt_task: [1450, 37686] }, 150: kept };
+  assert.deepEqual(keptBytes(withOwners(160, mqttFrom(10, 19), answers)), [['mqttMemoryKeptBytes', 150, 584]]);
+  assert.deepEqual(keptBytes(withOwners(160, mqttFrom(10, 19), answers, { restartAt: 5 })), []);
+});
+
+test('the mounts and the upload are one feature, because the same tasks serve them', () => {
+  const idle = { usb_msc_read: [100, 260] };
+  const busy = { usb_msc_read: [1264, 37784], jk_media_rpc: [1540, 4530] };
+  const state = second => (second >= 10 && second <= 19 ? { video: true, httpsMountDisk: true }
+    : second >= 20 && second <= 34 ? { video: true, upload: true } : { video: true });
+  const rule = { measure: 'storageMemoryKeptBytes', max: 0 };
+  assert.deepEqual(keptBytes(withOwners(170, state, { 2: idle, 12: busy, 27: busy, 150: busy, 165: idle }), rule), []);
+  assert.deepEqual(keptBytes(withOwners(170, state, { 2: idle, 12: busy, 27: busy, 150: busy, 165: busy }), rule),
+    [['storageMemoryKeptBytes', 165, 44_758]]);
+});
+
+test('a task whose name starts with ml_ belongs to Tailscale', () => {
+  const state = second => (second >= 10 && second <= 19 ? { video: true, tailscale: true } : { video: true });
+  const rows = withOwners(160, state, { 2: {}, 12: { ml_coord: [1208, 630_332], jk_tailscale: [1336, 112_124] },
+    150: { ml_derp_tx: [0, 300], mlx: [0, 5000] } });
+  assert.deepEqual(keptBytes(rows, { measure: 'tailscaleMemoryKeptBytes', max: 0 }), [['tailscaleMemoryKeptBytes', 150, 300]]);
+});
+
+test('the report names the tasks of kept bytes, and gives per feature the peak of its tasks and the kept bytes', () => {
+  const video = { webrtc_peer: [5809, 1_345_826] };
+  const idle = { ...video, mqtt_task: [16, 0], local_tls: [0, 0] };
+  const on = { ...video, mqtt_task: [1450, 37686], mqtt_manager: [100, 0], local_tls: [0, 472], jk_cloud_ws: [1224, 37716] };
+  const after = { ...video, mqtt_task: [16, 0], mqtt_manager: [100, 0], local_tls: [0, 472], jk_cloud_ws: [0, 0] };
+  const state = second => (second >= 10 && second <= 19 ? { video: true, mqtt: true, cloud: true, https: true } : { video: true, https: second >= 10 });
+  const answers = { 2: idle, 12: on, 17: { ...on, mqtt_task: [1400, 30_000] }, 150: after };
+  const lines = report(judge(withOwners(160, state, answers), rules({ measure: ['mqttMemoryKeptBytes', 'cloudMemoryKeptBytes'], max: 0 })), T0).split('\n');
+  assert.equal(lines.find(line => line.startsWith('FAIL  mqtt')),
+    'FAIL  mqttMemoryKeptBytes is 100 for more than 0 s (its tasks now hold: mqtt_task 16, mqtt_manager 100)');
+  assert.deepEqual(lines.slice(lines.findIndex(line => line.startsWith('MEMORY')), -1), [
+    'MEMORY  per feature: the peak of its tasks in KiB, and the bytes that they kept after it turned off',
+    '        feature  internal   PSRAM  kept',
+    '        video         5.7  1314.3  not judged: it did not turn off',
+    '        mqtt          1.5    36.8  100',
+    '        cloud         1.2    36.8  0',
+    '        https         0.0     0.5  not judged: it did not turn off']);
+  const short = report(judge(withOwners(160, state, { 2: idle, 12: on, 100: after }), rules(MQTT_KEPT)), T0);
+  assert.match(short, /^ {8}mqtt {10}1\.5 {4}36\.8 {2}not judged: it was not off for 125 s$/m);
+});
+
+test('the report says when the Mini did not count blocks, and when it gave no counts', () => {
+  const idle = { mqtt_task: [16, 0] };
+  const rows = withOwners(160, mqttFrom(10, 19), { 2: idle, 12: { mqtt_task: [900, 0] }, 150: idle }, { notCounted: [3, 2] });
+  assert.match(report(judge(rows, rules(MQTT_KEPT)), T0), /^ {8}the Mini did not count 5 blocks, so the counts are not exact$/m);
+  const none = judge(withCounters(30, {}), rules(MQTT_KEPT));
+  assert.deepEqual([none.result, none.noData], ['pass', []]);
+  assert.match(report(none, T0), /^MEMORY {2}the Mini gave no memory counts per task: its image is without CONFIG_JETKVM_MEMORY_OWNERS$/m);
+  assert.doesNotMatch(report(judge(withCounters(30, {}), rules(VIDEO)), T0), /MEMORY/);
+});
+
+test('1 KiB or more that a feature keeps fails on both boards', () => {
+  const state = second => (second >= 10 && second <= 19 ? { video: true, cloud: true } : { video: true });
+  const rows = bytes => withOwners(160, state, { 2: { jk_cloud_ws: [0, 0] }, 12: { jk_cloud_ws: [1224, 37716] }, 150: { jk_cloud_rpc: [128, bytes - 128] } });
   for (const board of ['ethernet', 'wifi']) {
     const criteria = readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
-    const failed = free => judge(checkSeries(40, 15, 29, free), criteria).failures.map(f => [f.measure, f.t - T0, f.value]);
-    assert.deepEqual(failed({ 12: 150_000, 36: 148_977 }), [], board);
-    assert.deepEqual(failed({ 12: 150_000, 36: 148_976 }), [['memoryLostBytes', 39_000, 1024]], board);
-    assert.deepEqual(failed({ 12: 150_000 }), [['memoryLostBytes', 39_000, Infinity]], board);
+    const failed = bytes => judge(rows(bytes), criteria).failures.map(f => [f.measure, f.t - T0, f.value]);
+    assert.deepEqual(failed(1023), [], board);
+    assert.deepEqual(failed(1024), [['cloudMemoryKeptBytes', 150_000, 1024]], board);
   }
 });
 
@@ -1178,7 +1331,7 @@ test('without an answer of the Mini during a whole upload, the sound counts as h
       const pausedBy = uploading(second) ? answers(second) : [];
       row.device = pausedBy === null ? null : { ...row.device, audioPausedBy: pausedBy };
     });
-    return judge(rows, criteria ?? { everySecond: [
+    return judge(rows, criteria ?? { breakage: [
       { measure: 'audioPausedByUpload', max: 0 },
       { while: { upload: true }, measure: 'audioPausedByUpload', min: 1 },
       { while: { audio: true }, measure: 'audioConcealedMs', max: 40 },
@@ -1190,7 +1343,7 @@ test('without an answer of the Mini during a whole upload, the sound counts as h
   assert.deepEqual(run(held, { answers: () => ['upload'] }), []);
   const silentFromSecond6 = second => (uploading(second) && second > 5 ? 0 : 50);
   assert.deepEqual(run(silentFromSecond6, { answers: () => [] }), [['audioPausedByUpload', 5000, 0], ['audioConcealedMs', 6000, 1000]]);
-  const noHold = { everySecond: [{ while: { audio: true }, measure: 'audioConcealedMs', max: 40 }] };
+  const noHold = { breakage: [{ while: { audio: true }, measure: 'audioConcealedMs', max: 40 }] };
   assert.deepEqual(run(silentFromSecond6, { criteria: noHold }), [['audioConcealedMs', 6000, 1000]]);
   assert.deepEqual(run(silentFromSecond6), []);
 });
@@ -1330,29 +1483,6 @@ test('a cloud connection that is gone fails in that second, while cloud is on', 
   assert.equal(judge(rows(() => true), criteria).result, 'pass');
   assert.equal(judge(recording(10, { video: true }), criteria).result, 'pass');
   assert.deepEqual(judge(rows(second => second < 5), criteria).failures.map(f => f.t), [T0 + 5000]);
-});
-
-test('while tailscale is on, the floors of the terminal\'s and the file transfer\'s rates are 80 % of the LAN floors on Ethernet, and 60 % and 70 % on Wi-Fi, and they apply in place of them', () => {
-  for (const [board, parts] of [['ethernet', { terminalBytesPerSecond: 0.8, fileBytesPerSecond: 0.8 }], ['wifi', { terminalBytesPerSecond: 0.6, fileBytesPerSecond: 0.7 }]]) {
-    const criteria = readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
-    const rates = ['terminalBytesPerSecond', 'fileBytesPerSecond'];
-    const only = { everySecond: criteria.everySecond.filter(rule => rates.includes(rule.measure)) };
-    for (const lan of only.everySecond.filter(rule => !rule.while.tailscale)) {
-      const part = parts[lan.measure];
-      const state = { video: true, osServices: true, ...lan.while, tailscale: true };
-      const load = lan.measure === 'terminalBytesPerSecond' ? 'osTerminal' : 'osFiles';
-      const field = load === 'osTerminal' ? 'bytes' : 'bytesSent';
-      const rows = share => recording(8, state).map((row, second) => ({ ...row, loads: {
-        osTerminal: { bytes: second * 10_000_000, breaks: [] }, osFiles: { bytesSent: second * 10_000_000 },
-        [load]: { [field]: Math.round(second * lan.min * share), ...(load === 'osTerminal' ? { breaks: [] } : {}) } } }))
-        .map(row => (state.osFiles ? row : { ...row, loads: { [load]: row.loads[load] } }));
-      const at = share => judge(rows(share), only);
-      assert.equal(at(part + 0.05).result, 'pass', `${board} ${JSON.stringify(lan.while)}: just above the tunnel's part of the LAN floor passes`);
-      assert.deepEqual(at(part + 0.05).undecided, [], board);
-      assert.equal(at(part - 0.05).result, 'fail', `${board} ${JSON.stringify(lan.while)}: just under the tunnel's part of the LAN floor fails`);
-      assert.deepEqual(new Set(at(part - 0.05).failures.map(f => f.measure)), new Set([lan.measure]), board);
-    }
-  }
 });
 
 test('a Mini that leaves the tailnet, or a page that is not at its tailnet address, fails in that second, while tailscale is on', () => {
@@ -1538,43 +1668,11 @@ test('the image is served over TLS as well, to a client that trusts the test CA'
   }
 });
 
-const SLOW_MOUNT = { issue: 'https://example.test/issues/1', change: { mount: true }, while: { osServices: true }, max: 12 };
-const mount = (seconds, osServices) => [change('mount', true, 0, seconds, { state: { video: true, osServices } }),
-  ...recording(20, { video: true, osServices, mount: true })];
-
-test('a change that a known failure covers is reported as known and does not fail the run', () => {
-  const { result, failures, known, notOccurred } = judge(mount(11, true), MOUNT_LIMIT, [SLOW_MOUNT]);
-  assert.equal(result, 'pass');
-  assert.deepEqual([failures.length, notOccurred.length], [0, 0]);
-  assert.equal(known.length, 1);
-  assert.deepEqual(known[0].entries, [SLOW_MOUNT]);
-  assert.equal(known[0].seconds, 11);
-});
-
-test('a change that is worse than its known failure fails the run and names the entry', () => {
-  const { result, failures, known } = judge(mount(13, true), MOUNT_LIMIT, [SLOW_MOUNT]);
+test('a known failure covers only its own state, and one whose state is not in the recording is no note', () => {
+  const entry = { issue: 'https://example.test/issues/1', while: { ota: true }, measure: 'framesPerSecond', tolerateSeconds: 6 };
+  const { result, failures, notOccurred } = judge(recording(30, { video: true }, { frozen: range(5, 10) }), rules(VIDEO), [entry]);
   assert.equal(result, 'fail');
-  assert.deepEqual(failures[0].worseThan, [SLOW_MOUNT]);
-  assert.equal(known.length, 0);
-});
-
-test('a known failure covers only its own state', () => {
-  const { result, failures } = judge(mount(11, false), MOUNT_LIMIT, [SLOW_MOUNT]);
-  assert.equal(result, 'fail');
-  assert.deepEqual(failures[0].worseThan, []);
-});
-
-test('a known failure that did not occur where it applies is a note, and the run passes', () => {
-  const { result, failures, notOccurred } = judge(mount(4, true), MOUNT_LIMIT, [SLOW_MOUNT]);
-  assert.equal(result, 'pass');
-  assert.equal(failures.length, 0);
-  assert.deepEqual(notOccurred, [SLOW_MOUNT]);
-});
-
-test('a known failure whose situation is not in the recording is ignored', () => {
-  const { result, notOccurred } = judge(mount(4, false), MOUNT_LIMIT, [SLOW_MOUNT]);
-  assert.equal(result, 'pass');
-  assert.equal(notOccurred.length, 0);
+  assert.deepEqual([failures[0].worseThan, notOccurred], [[], []]);
 });
 
 test('a known failure of an every-second rule tolerates a breach up to its tolerateSeconds', () => {
@@ -1588,22 +1686,20 @@ test('a known failure of an every-second rule tolerates a breach up to its toler
 
 test('an entry with a host applies to a recording of that host, and to no other and to none without a host', () => {
   const frozen = { issue: 'https://example.test/issues/3', host: 'windows', while: { video: true }, measure: 'framesPerSecond', tolerateSeconds: 6 };
-  const slow = { ...SLOW_MOUNT, host: 'windows' };
-  const run = first => judge([...first, ...recording(30, { video: true }, { frozen: range(5, 10) }), ...mount(11, true)],
-    { ...rules(VIDEO), ...MOUNT_LIMIT }, [frozen, slow]);
+  const run = first => judge([...first, ...recording(30, { video: true }, { frozen: range(5, 10) })], rules(VIDEO), [frozen]);
   const onWindows = run([{ t: T0, run: { board: 'wifi', host: 'windows' } }]);
   assert.equal(onWindows.result, 'pass');
-  assert.deepEqual(onWindows.known.map(k => k.entries), [[slow], [frozen]]);
-  assert.equal(report(onWindows, T0).split('\n')[0], 'HOST  windows');
+  assert.deepEqual(onWindows.known.map(k => k.entries), [[frozen]]);
+  assert.equal(report(onWindows, T0).split('\n')[1], 'HOST  windows');
   for (const first of [[{ t: T0, run: { board: 'wifi', host: 'linux' } }], [{ t: T0, run: { board: 'wifi' } }], []]) {
     const elsewhere = run(first);
-    assert.deepEqual(elsewhere.failures.map(f => [f.measure ?? 'mount', f.worseThan]), [['framesPerSecond', []], ['mount', []]]);
+    assert.deepEqual(elsewhere.failures.map(f => [f.measure, f.worseThan]), [['framesPerSecond', []]]);
     assert.deepEqual([elsewhere.known, elsewhere.notOccurred], [[], []]);
   }
-  assert.equal(report(run([{ t: T0, run: { board: 'wifi', host: 'linux' } }]), T0).split('\n')[0], 'HOST  linux');
-  assert.match(report(run([]), T0).split('\n')[0], /^HOST {2}none in the recording/);
+  assert.equal(report(run([{ t: T0, run: { board: 'wifi', host: 'linux' } }]), T0).split('\n')[1], 'HOST  linux');
+  assert.match(report(run([]), T0).split('\n')[1], /^HOST {2}none in the recording/);
   const { host, ...everywhere } = frozen;
-  assert.deepEqual(run([{ t: T0, run: { board: 'wifi', host: 'macos' } }]).failures.map(f => f.measure ?? 'mount'), ['framesPerSecond', 'mount']);
+  assert.deepEqual(run([{ t: T0, run: { board: 'wifi', host: 'macos' } }]).failures.map(f => f.measure), ['framesPerSecond']);
   assert.equal(judge([{ t: T0, run: { host: 'macos' } }, ...recording(30, { video: true }, { frozen: range(5, 10) })], rules(VIDEO), [everywhere]).result, 'pass');
 });
 
@@ -1658,7 +1754,8 @@ test('a breach that two entries apply to is known under both, and neither is not
 });
 
 const STOP_FAULT = { issue: 'https://example.test/issues/310', fails: true, while: { ota: true }, measure: 'framesPerSecond', tolerateSeconds: 6 };
-const MOUNT_FAULT = { ...SLOW_MOUNT, issue: 'https://example.test/issues/319', fails: true, max: 14 };
+const READ = { while: { mount: true }, measure: 'mountReadBytesPerSecond', min: 1 };
+const READ_FAULT = { issue: 'https://example.test/issues/319', fails: true, while: { mount: true }, measure: 'mountReadBytesPerSecond', tolerateSeconds: 3 };
 const lastLine = verdict => report(verdict, T0).split('\n').at(-1);
 
 test('a line that an entry with "fails" matches stays a failure, and the report names the issue beside it', () => {
@@ -1666,11 +1763,7 @@ test('a line that an entry with "fails" matches stays a failure, and the report 
   assert.equal(stopped.result, 'fail');
   assert.deepEqual(stopped.failures.map(f => [f.t, f.faults, f.worseThan]), [[T0 + 7000, [STOP_FAULT], []]]);
   assert.deepEqual([stopped.known, stopped.notOccurred], [[], []]);
-  assert.equal(report(stopped, T0).split('\n')[1], 'FAIL  framesPerSecond is 0 for more than 2 s    known fault: #310');
-  const slow = judge(mount(13, true), MOUNT_LIMIT, [MOUNT_FAULT]);
-  assert.equal(slow.result, 'fail');
-  assert.deepEqual(slow.failures.map(f => [f.faults, f.worseThan]), [[[MOUNT_FAULT], []]]);
-  assert.equal(report(slow, T0).split('\n')[1], 'FAIL  mount on settled after 13.0 s, limit 10 s    known fault: #319');
+  assert.equal(report(stopped, T0).split('\n')[2], 'FAIL  framesPerSecond is 0 for more than 2 s    known fault: #310');
   const unnamed = verdict => verdict.failures.map(f => f.faults);
   assert.deepEqual(unnamed(judge(recording(30, { video: true }, { frozen: range(5, 10) }), rules(VIDEO), [STOP_FAULT])), [[]]);
   assert.deepEqual(unnamed(judge([{ t: T0, run: { host: 'linux' } }, ...recording(30, { video: true, ota: true }, { frozen: range(5, 10) })],
@@ -1678,7 +1771,6 @@ test('a line that an entry with "fails" matches stays a failure, and the report 
   const long = judge(recording(30, { video: true, ota: true }, { frozen: range(5, 11) }), rules(VIDEO), [STOP_FAULT]);
   assert.deepEqual(long.failures.map(f => [f.t, f.faults, f.worseThan]), [[T0 + 7000, [], [STOP_FAULT]]]);
   assert.doesNotMatch(report(long, T0), /known fault/);
-  assert.deepEqual(judge(mount(15, true), MOUNT_LIMIT, [MOUNT_FAULT]).failures.map(f => [f.faults, f.worseThan]), [[[], [MOUNT_FAULT]]]);
   const slowOnly = { ...STOP_FAULT, min: 1 };
   assert.deepEqual(judge(recording(30, { video: true, ota: true }, { frozen: range(5, 10) }), rules(VIDEO), [slowOnly])
     .failures.map(f => [f.faults, f.worseThan]), [[[], [slowOnly]]]);
@@ -1686,19 +1778,18 @@ test('a line that an entry with "fails" matches stays a failure, and the report 
 });
 
 test('a run ends in one of three ways: it passes, it fails with known faults only, or it fails with a line that no entry names', () => {
-  const run = (state, frozen, seconds) => judge([...recording(30, state, { frozen }), ...mount(seconds, true)],
-    { ...rules(VIDEO), ...MOUNT_LIMIT }, [STOP_FAULT, MOUNT_FAULT]);
-  const passed = run({ video: true, ota: true }, [], 4);
+  const run = (state, frozen, noRead) => judge(recording(30, { ...state, mount: true }, { frozen, noRead }), rules(VIDEO, READ), [STOP_FAULT, READ_FAULT]);
+  const passed = run({ video: true, ota: true }, [], []);
   assert.deepEqual([passed.result, passed.outcome, lastLine(passed), EXIT[passed.outcome]], ['pass', 'pass', 'PASS', 0]);
-  const faults = run({ video: true, ota: true }, range(5, 10), 13);
+  const faults = run({ video: true, ota: true }, range(5, 10), range(20, 22));
   assert.deepEqual([faults.result, faults.outcome, faults.unnamed], ['fail', 'known faults', 0]);
   assert.equal(lastLine(faults), 'FAIL  known faults only: #310, #319');
   assert.equal(EXIT[faults.outcome], 3);
-  const more = run({ video: true, ota: true }, range(5, 10), 15);
+  const more = run({ video: true, ota: true }, range(5, 10), range(20, 23));
   assert.deepEqual([more.result, more.outcome, more.unnamed], ['fail', 'fail', 1]);
   assert.equal(lastLine(more), 'FAIL  1 line that no entry names, and known faults: #310');
   assert.equal(EXIT[more.outcome], 1);
-  const plain = run({ video: true }, range(5, 10), 15);
+  const plain = run({ video: true }, range(5, 10), range(20, 23));
   assert.equal(lastLine(plain), 'FAIL  2 lines that no entry names');
   const tie = judge(recording(30, { video: true, ota: true, mount: true }, { frozen: range(5, 10) }),
     rules(VIDEO, { while: { video: true, mount: true }, measure: 'mountReadBytesPerSecond', min: 1 },
@@ -1721,10 +1812,6 @@ test('an entry without "fails" that covers a line makes it known; an entry with 
     assert.deepEqual([worse.outcome, worse.unnamed], ['fail', 1]);
     assert.deepEqual(worse.failures.map(f => [f.t, f.faults, new Set(f.worseThan)]), [[T0 + 8000, [], new Set([short, STOP_FAULT])]]);
   }
-  const took = seconds => judge(mount(seconds, true), MOUNT_LIMIT, [MOUNT_FAULT, SLOW_MOUNT]);
-  assert.deepEqual([took(11).outcome, took(11).known.map(k => k.entries), took(11).notOccurred], ['pass', [[SLOW_MOUNT]], []]);
-  assert.deepEqual([took(13).outcome, took(13).failures.map(f => [f.faults, f.worseThan])], ['known faults', [[[MOUNT_FAULT], [SLOW_MOUNT]]]]);
-  assert.deepEqual([took(15).outcome, took(15).failures[0].faults], ['fail', []]);
 });
 
 test('a failure that goes on into the state of a second entry with "fails" has both issues, and neither entry is noted as absent', () => {
@@ -1759,19 +1846,16 @@ test('judge.mjs exits with 3 for a recording that fails with known faults only, 
 const unfinishedMount = (state = { video: true, osServices: true, httpMountCdrom: true }) => [
   ...recording(30, { video: true, osServices: true }),
   { t: T0 + 14_000, change: { httpMountCdrom: true }, state, startedAt: T0 + 2000, seconds: 12, error: null, unfinished: 'httpMountCdrom is still off' }];
-const mountLimit = max => ({ changeTakesAtMost: [{ change: { httpMountCdrom: true }, max }] });
-const SLOWER_MOUNT = { issue: 'https://example.test/issues/2', change: { httpMountCdrom: true }, while: { osServices: true }, max: 20 };
+const mountLimit = seconds => ({ changes: [{ change: { httpMountCdrom: true }, finishSeconds: seconds }] });
 
-test('judged again, an unfinished change whose limit is now larger than the walk waited asks for a new walk', () => {
-  const again = (max, known = []) => judge(unfinishedMount(), mountLimit(max), known, { again: true });
+test('judged again, an unfinished change whose finish deadline is now later than the walk waited asks for a new walk', () => {
+  const again = seconds => judge(unfinishedMount(), mountLimit(seconds), [], { again: true });
   const longer = again(13);
   assert.deepEqual([longer.failures, longer.walkAgain.map(w => [w.change.change, w.limit, w.movedOn - T0])],
     [[], [[{ httpMountCdrom: true }, 13, 14_000]]]);
-  assert.match(report(longer, T0), /^WALK AGAIN {2}httpMountCdrom on was not finished after 12\.0 s, and the current limit is 13 s; the walk moved on at 14 s$/m);
-  assert.equal(again(7, [SLOWER_MOUNT]).walkAgain.length, 1);
-  assert.equal(judge(unfinishedMount({ video: true, httpMountCdrom: true }), mountLimit(7), [SLOWER_MOUNT], { again: true }).failures.length, 1);
-  for (const max of [12, 7]) {
-    const verdict = again(max);
+  assert.match(report(longer, T0), /^WALK AGAIN {2}httpMountCdrom on was not finished after 12\.0 s, and the current limit is 13 s; the walk moved on at 0:14$/m);
+  for (const seconds of [12, 7]) {
+    const verdict = again(seconds);
     assert.deepEqual([verdict.walkAgain, verdict.failures.map(f => f.unfinished)], [[], ['httpMountCdrom is still off']]);
   }
   assert.deepEqual([judge(unfinishedMount(), mountLimit(13)).walkAgain, judge(unfinishedMount(), mountLimit(13)).failures.length], [[], 1]);
@@ -1799,10 +1883,10 @@ test('judge.mjs exits with 4 for a change to walk again, and with 2 for criteria
     const again = exit(mountLimit(13), []);
     assert.equal(again.status, 4, again.stderr);
     assert.match(again.stdout, /^WALK AGAIN {2}httpMountCdrom on was not finished after 12\.0 s/m);
-    const badRule = exit({ everySecond: [{ while: { nothing: true }, measure: 'framesPerSecond', min: 1 }] }, []);
+    const badRule = exit({ breakage: [{ while: { nothing: true }, measure: 'framesPerSecond', min: 1 }] }, []);
     assert.deepEqual([badRule.status, badRule.stdout], [2, '']);
     assert.match(badRule.stderr, /criteria\.jsonc: .*nothing/);
-    const badEntry = exit(mountLimit(13), [{ ...SLOWER_MOUNT, while: { nothing: true } }]);
+    const badEntry = exit(mountLimit(13), [{ issue: 'https://example.test/issues/2', while: { nothing: true }, measure: 'framesPerSecond', tolerateSeconds: 2 }]);
     assert.deepEqual([badEntry.status, badEntry.stdout], [2, '']);
     assert.match(badEntry.stderr, /known\.jsonc: .*nothing/);
   } finally {
@@ -1959,19 +2043,12 @@ test('a breach during a change is known under the entry for the change and the e
 });
 
 test('an entry for a measure during a change applies after the change\'s own pause of that measure', () => {
-  const criteria = { everySecond: [EVERY_FRAME], changeTakesAtMost: [{ change: { cloud: true }, max: 15, pauses: ['framesPerSecond'] }] };
+  const criteria = { breakage: [EVERY_FRAME], changes: [{ change: { cloud: true }, pauses: ['framesPerSecond'] }] };
   const paused = judge(cloudOn(range(6, 9)), criteria, [AT_CLOUD_ON]);
   assert.equal(paused.result, 'pass');
   assert.deepEqual(paused.known.map(k => [k.t, k.seconds]), [[T0 + 8000, 2]]);
   assert.deepEqual(judge(cloudOn(range(6, 9)), criteria, []).failures.map(f => f.t), [T0 + 8000]);
   assert.deepEqual(judge(cloudOn(range(6, 10)), criteria, [AT_CLOUD_ON]).failures.map(f => f.t), [T0 + 10000]);
-});
-
-test('an entry for a measure during a change says nothing about how long the change takes', () => {
-  const criteria = { everySecond: [EVERY_FRAME], changeTakesAtMost: [{ change: { cloud: true }, max: 1 }] };
-  const { failures, known } = judge(cloudOn([6]), criteria, [AT_CLOUD_ON]);
-  assert.deepEqual(failures.map(f => [f.change?.change, f.worseThan]), [[{ cloud: true }, []]]);
-  assert.deepEqual(known.map(k => k.measure), ['framesPerSecond']);
 });
 
 test('"andOneOf" and a list of measures make one rule or entry each', () => {
@@ -1993,12 +2070,18 @@ test('the rules are checked before a run', () => {
   rejects(rules({ while: { vidoe: true }, measure: 'framesPerSecond', min: 1 }));
   rejects(rules({ while: { video: true }, measure: 'framesPerSecond' }));
   rejects(rules({ while: { video: true }, measure: 'framesPerSecond', min: 1, allow: 2 }));
-  rejects({ changeTakesAtMost: [{ change: { mout: true }, max: 5 }] });
-  rejects({ changeTakesAtMost: [{ change: { mount: true } }] });
-  rejects({ changeTakesAtMost: [{ change: { mount: 'on' }, max: 5 }] });
-  rejects({ changeTakesAtMost: [{ change: { mount: true }, max: 5, pauses: ['framesPerSec'] }] });
-  rejects({ changeTakesAtMost: [{ change: { mount: true }, max: 5, pauses: { framesPerSecond: 4 } }] });
-  rejects({ changes: [] });
+  rejects({ usability: [{ while: { video: true }, measure: 'framesPerSec', min: 1 }] });
+  rejects({ changes: [{ change: { mout: true }, pauses: ['framesPerSecond'] }] });
+  rejects({ changes: [{ change: { mount: true } }] });
+  rejects({ changes: [{ change: { mount: 'on' }, pauses: ['framesPerSecond'] }] });
+  rejects({ changes: [{ change: { mount: true }, pauses: ['framesPerSec'] }] });
+  rejects({ changes: [{ change: { mount: true }, pauses: { framesPerSecond: 4 } }] });
+  rejects({ changes: [{ change: { mount: true }, finishSeconds: 0 }] });
+  rejects({ changes: [{ change: { mount: true }, max: 5, pauses: ['framesPerSecond'] }] });
+  rejects({ everySecond: [] });
+  validateCriteria({ breakage: [{ while: { video: true }, measure: 'framesPerSecond', min: 1 }],
+    usability: [{ while: { video: true }, measure: 'framesPerSecond', min: 20 }],
+    changes: [{ change: { mount: true }, pauses: ['framesPerSecond'] }, { change: { video: true }, finishSeconds: 90 }] }, ['video', 'mount']);
 });
 
 test('the known failures are checked before a run', () => {
@@ -2009,34 +2092,33 @@ test('the known failures are checked before a run', () => {
   rejects({ issue: 'u', while: { osService: true }, measure: 'framesPerSecond', tolerateSeconds: 8 });
   rejects({ issue: 'u', while: { osServices: true }, measure: 'framesPerSecond' });
   const message = entry => { try { validateKnown([entry], ['video', 'mount']); } catch (error) { return error.message; } return null; };
-  assert.equal(message({ issue: 'u', change: { mount: true }, max: 12 }), null);
   assert.equal(message({ issue: 'u', change: { mount: true }, measure: 'framesPerSecond', min: 10, tolerateSeconds: 2, recoverySeconds: 1 }), null);
   assert.equal(message({ issue: 'u', change: { mount: true }, while: { video: true }, measure: ['framesPerSecond', 'freezeMs'], tolerateSeconds: 2 }), null);
-  assert.match(message({ issue: 'u', change: { mount: true }, min: 3, max: 12 }), /no "measure" is for the time the change takes/);
-  assert.match(message({ issue: 'u', change: { mount: true }, max: 12, tolerateSeconds: 2 }), /"tolerateSeconds" and "recoverySeconds" belong to an entry with "measure"/);
-  assert.match(message({ issue: 'u', change: { mount: true }, measure: 'framesPerSecond', max: 12 }), /"change" and "measure" is for that measure during the change: no tolerateSeconds/);
-  assert.match(message({ issue: 'u', change: { mount: true }, measure: 'framesPerSec', tolerateSeconds: 2 }), /during the change: unknown measure "framesPerSec"/);
-  const onHost = host => [{ issue: 'u', host, change: { osServices: false }, max: 16 }];
+  assert.match(message({ issue: 'u', change: { mount: true }, max: 12 }), /no measure/);
+  assert.match(message({ issue: 'u', change: { mount: true }, measure: 'framesPerSecond', max: 12 }), /no tolerateSeconds/);
+  assert.match(message({ issue: 'u', change: { mount: true }, measure: 'framesPerSec', tolerateSeconds: 2 }), /unknown measure "framesPerSec"/);
+  const onHost = host => [{ issue: 'u', host, change: { osServices: false }, measure: 'framesPerSecond', tolerateSeconds: 2 }];
   for (const host of ['linux', 'macos', 'windows']) validateKnown(onHost(host), ['osServices']);
   for (const host of ['Windows', 'win', 'MINGW64_NT-10.0-26300', '', null, ['windows']]) {
     assert.throws(() => validateKnown(onHost(host), ['osServices']), /"host" is one of linux, macos, windows/);
   }
-  assert.throws(() => validateCriteria({ everySecond: [{ host: 'windows', while: { video: true }, measure: 'framesPerSecond', min: 1 }] }, ['video']),
+  assert.throws(() => validateCriteria({ breakage: [{ host: 'windows', while: { video: true }, measure: 'framesPerSecond', min: 1 }] }, ['video']),
     /unknown key "host"/);
-  validateKnown([{ issue: 'u', fails: true, change: { osServices: false }, max: 16 }], ['osServices']);
+  validateKnown([{ issue: 'u', fails: true, change: { osServices: false }, measure: 'framesPerSecond', tolerateSeconds: 2 }], ['osServices']);
   validateKnown([{ issue: 'u', fails: true, while: { video: true }, measure: 'framesPerSecond', tolerateSeconds: 2 }], ['video']);
   for (const fails of [false, 'true', 1, null, 'https://example.test/issues/1']) {
-    assert.throws(() => validateKnown([{ issue: 'u', fails, change: { osServices: false }, max: 16 }], ['osServices']), /"fails" is true, or the entry has no "fails"/);
+    assert.throws(() => validateKnown([{ issue: 'u', fails, while: { video: true }, measure: 'framesPerSecond', tolerateSeconds: 2 }], ['video']), /"fails" is true, or the entry has no "fails"/);
   }
-  assert.throws(() => validateCriteria({ everySecond: [{ fails: true, while: { video: true }, measure: 'framesPerSecond', min: 1 }] }, ['video']),
+  assert.throws(() => validateCriteria({ breakage: [{ fails: true, while: { video: true }, measure: 'framesPerSecond', min: 1 }] }, ['video']),
     /unknown key "fails"/);
-  assert.throws(() => validateCriteria({ changeTakesAtMost: [{ fails: true, change: { video: true }, max: 5 }] }, ['video']), /unknown key "fails"/);
+  assert.throws(() => validateCriteria({ changes: [{ fails: true, change: { video: true }, pauses: ['framesPerSecond'] }] }, ['video']), /unknown key "fails"/);
 });
 
 test('the rules, known failures and lists in this directory are valid', () => {
   for (const board of ['ethernet', 'wifi']) {
-    validateCriteria(readJsonc(path.join(here, '..', board, 'criteria.jsonc')), VARIABLES);
-    validateKnown(readJsonc(path.join(here, '..', board, 'known-failures.jsonc')), VARIABLES);
+    const criteria = readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
+    validateCriteria(criteria, VARIABLES);
+    validateKnown(readJsonc(path.join(here, '..', board, 'known-failures.jsonc')), VARIABLES, criteria);
   }
   for (const list of Object.values(readJsonc(path.join(here, '..', 'lists.jsonc')))) validateList(list, VARIABLES);
 });
@@ -2894,7 +2976,7 @@ async function driveOnFakeClock(list, switches, criteria = {}, known = [], { sta
     }
     let outcome = null;
     drive(list, switches, state, row => rows.push({ t: Date.now(), ...row }), () => false,
-      (change, at) => changeLimit(criteria, known, change, at),
+      (change, at) => finishSeconds(criteria, change, at),
       fps && (pending => secondsNotNormal([...samples, ...rows, pending], criteria, known)))
       .then(completed => { outcome = { completed }; }, error => { outcome = { error }; });
     while (!outcome) {
@@ -2913,9 +2995,9 @@ async function driveOnFakeClock(list, switches, criteria = {}, known = [], { sta
     globalThis.setTimeout = real.setTimeout;
   }
 }
-const MOUNT_IN_7 = { changeTakesAtMost: [{ change: { video: true }, max: 4 }, { change: { mount: true }, max: 7 }] };
+const MOUNT_IN_7 = { changes: [{ change: { mount: true }, finishSeconds: 7 }] };
 
-test('a change that does not work when its limit and the margin are over is recorded as not finished, the walk goes on, and the judge reports it', async () => {
+test('a change that does not work when its finish deadline is over is recorded as not finished, the walk goes on, and the judge reports it', async () => {
   const calls = [];
   const list = [
     { state: { video: true }, holdSeconds: 0 },
@@ -2927,20 +3009,20 @@ test('a change that does not work when its limit and the margin are over is reco
   assert.equal(completed, true);
   assert.deepEqual(calls, ['video on', 'mount on', 'ota on', 'ota off', 'mount off', 'video off']);
   const mount = rows.find(row => row.change.mount === true);
-  assert.deepEqual([mount.seconds, mount.error, mount.unfinished], [12, null, 'mount is on and does not work: the host read nothing']);
+  assert.deepEqual([mount.seconds, mount.error, mount.unfinished], [7, null, 'mount is on and does not work: the host read nothing']);
   assert.deepEqual(mount.state, { video: true, mount: true });
   assert.deepEqual(rows.filter(row => row.unfinished), [mount]);
 
   const verdict = judge(recorded, MOUNT_IN_7);
   assert.equal(verdict.result, 'fail');
-  assert.deepEqual(verdict.failures.map(f => [f.change.change, f.value, f.max]), [[{ mount: true }, 12, 7]]);
-  assert.match(report(verdict, T0), /^FAIL {2}mount on was not finished after 12\.0 s, limit 7 s: mount is on and does not work: the host read nothing$/m);
+  assert.deepEqual(verdict.failures.map(f => [f.change.change, f.value]), [[{ mount: true }, 7]]);
+  assert.match(report(verdict, T0), /^FAIL {2}mount on was not finished after 7\.0 s: mount is on and does not work: the host read nothing$/m);
 });
 
 test('on both boards no picture rule judges a display mode change during an upload, and the end of the upload asks for the picture of the new mode', () => {
-  const rows = ({ heightAfter = 720, backAt = 7 } = {}) => {
+  const rows = ({ heightAfter = 720, backAt = 7, seconds = 12 } = {}) => {
     let frames = 0;
-    const samples = range(0, 11).map(second => {
+    const samples = range(0, seconds - 1).map(second => {
       if (second >= backAt) frames += 30;
       return { t: T0 + second * 1000, state: { video: true, upload: second < 6, hostModeChange: true }, device: { nowMs: 60_000 + second * 1000 },
         browser: { connectionState: 'connected', video: { framesDecoded: frames, frameHeight: second >= backAt ? heightAfter : 1080,
@@ -2955,7 +3037,7 @@ test('on both boards no picture rule judges a display mode change during an uplo
     const failed = recorded => judge(recorded, criteria).failures.filter(f => picture.includes(f.measure)).map(f => [f.measure, f.t - T0, f.value]);
     assert.deepEqual(failed(rows()), [], board);
     assert.deepEqual(failed(rows({ heightAfter: 1080 })), [['videoHeight', 8000, 1080]], board);
-    assert.ok(failed(rows({ backAt: 99 })).some(f => f[0] === 'framesPerSecond'), board);
+    assert.ok(failed(rows({ backAt: 99, seconds: 16 })).some(f => f[0] === 'framesPerSecond'), board);
     let frames = 0;
     const alone = range(0, 6).map(second => {
       if (second < 1 || second >= 3) frames += 30;
@@ -2967,27 +3049,17 @@ test('on both boards no picture rule judges a display mode change during an uplo
   }
 });
 
-test('on both boards a freeze and a slow encoder during an upload with a display mode change are no line, and the same after the upload are', () => {
+test('on both boards a freeze and a coarse picture during an upload with a display mode change are no glitch, and the same after the upload are', () => {
   const rows = bad => {
-    let frames = 0, qp = 0, encoded = 0, encodeUs = 0, freezes = 0, oversize = 0, lost = 0;
+    let frames = 0, qp = 0, freezes = 0;
     const samples = range(0, 12).map(second => {
-      const slow = second >= bad && second < bad + 4;
       if (second !== bad + 1) {
         frames += 30;
-        qp += 30 * (slow && second >= bad + 2 ? 45 : 25);
+        qp += 30 * (second >= bad + 2 && second < bad + 4 ? 45 : 25);
       }
       if (second === bad + 2) freezes += 1;
-      if (second === bad + 3) {
-        oversize += 1;
-        lost += 1;
-      }
-      encoded += 30;
-      encodeUs += 30 * (slow ? 40_000 : 20_000);
-      return { t: T0 + second * 1000, state: { video: true, upload: second < 6, hostModeChange: true },
-        device: { nowMs: 60_000 + second * 1000, accessUnitsOversize: oversize,
-          videoEncode: { pFrames: encoded, pEncodeUs: encodeUs, idrFrames: encoded / 15, idrEncodeUs: encodeUs / 15 } },
-        browser: { connectionState: 'connected', video: { framesDecoded: frames, qpSum: qp, frameHeight: 720,
-          totalFreezesDuration: freezes, packetsLost: lost } }, loads: {} };
+      return { t: T0 + second * 1000, state: { video: true, upload: second < 6, hostModeChange: true }, device: { nowMs: 60_000 + second * 1000 },
+        browser: { connectionState: 'connected', video: { framesDecoded: frames, qpSum: qp, frameHeight: 720, totalFreezesDuration: freezes } }, loads: {} };
     });
     return [...samples,
       { t: T0 + 1000, change: { hostModeChange: true }, state: { video: true, upload: true, hostModeChange: true },
@@ -2995,25 +3067,18 @@ test('on both boards a freeze and a slow encoder during an upload with a display
       { t: T0 + 7000, change: { upload: false }, state: { video: true, upload: false, hostModeChange: true },
         startedAt: T0 + 5500, seconds: 1.5, switchSeconds: 1.5, error: null }];
   };
-  const picture = ['framesPerSecond', 'freezeMs', 'videoQuantizer', 'videoHeight', 'videoPacketsLost', 'encodeMs', 'keyframeEncodeMs', 'framesTooBig'];
   for (const board of ['ethernet', 'wifi']) {
     const criteria = readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
-    const failed = recorded => [...new Set(judge(recorded, criteria).failures.filter(f => picture.includes(f.measure)).map(f => f.measure))].sort();
-    assert.deepEqual(failed(rows(1)), [], board);
-    const after = ['encodeMs', 'freezeMs', 'framesTooBig', 'keyframeEncodeMs', 'videoQuantizer'];
-    if (board === 'ethernet') after.push('videoPacketsLost');
-    assert.deepEqual(failed(rows(8)), after.sort(), board);
+    const noticed = recorded => [...new Set(glitches(recorded, criteria).map(([measure]) => measure))].sort();
+    assert.deepEqual(noticed(rows(1)), [], board);
+    assert.deepEqual(noticed(rows(8)), ['framesPerSecond', 'freezeMs', 'videoQuantizer'], board);
   }
 });
 
-test('a variable that does not get its value in time is not finished either, and a change a little over its limit is recorded with its time', async () => {
+test('a variable that does not get its value in time is not finished either', async () => {
   const list = [{ state: { video: true, mount: true }, holdSeconds: 0 }];
   const stuck = await driveOnFakeClock(list, timedSwitches([], { stuck: 'mount' }), MOUNT_IN_7);
-  assert.deepEqual([stuck.completed, stuck.rows[1].seconds, stuck.rows[1].unfinished], [true, 12, 'mount is still off']);
-
-  const slow = await driveOnFakeClock(list, timedSwitches([], { works: { mount: ms => ms >= 9000 } }), MOUNT_IN_7, [], { fps: () => 30 });
-  assert.deepEqual([slow.rows[1].seconds, slow.rows[1].unfinished], [9, undefined]);
-  assert.match(report(judge(slow.recording, MOUNT_IN_7), T0), /^FAIL {2}mount on settled after 9\.0 s, limit 7 s$/m);
+  assert.deepEqual([stuck.completed, stuck.rows[1].seconds, stuck.rows[1].unfinished], [true, 7, 'mount is still off']);
 });
 
 function watchedMount({ silentMs = 0, ends = false } = {}) {
@@ -3032,7 +3097,7 @@ function watchedMount({ silentMs = 0, ends = false } = {}) {
     },
   };
 }
-const UNMOUNT_IN_7 = { changeTakesAtMost: [{ change: { mount: false }, max: 7 }] };
+const UNMOUNT_IN_7 = { changes: [{ change: { mount: false }, finishSeconds: 7 }] };
 
 test('an unmount waits for a host watch that is behind: the change has the time it took, and the walk goes on', async () => {
   const list = [{ state: { video: true, mount: true }, holdSeconds: 0 }, { state: {}, holdSeconds: 0 }];
@@ -3043,7 +3108,7 @@ test('an unmount waits for a host watch that is behind: the change has the time 
   assert.deepEqual(behind.rows.at(-1).change, { video: false });
 
   const late = await driveOnFakeClock(list, { ...timedSwitches([]), mount: watchedMount({ silentMs: 20_000 }) }, UNMOUNT_IN_7);
-  assert.deepEqual([late.completed, unmount(late).seconds, unmount(late).error, unmount(late).unfinished], [true, 12, null, 'mount is still on']);
+  assert.deepEqual([late.completed, unmount(late).seconds, unmount(late).error, unmount(late).unfinished], [true, 7, null, 'mount is still on']);
 });
 
 test('a host watch that has ended, or is silent for 30 s, ends the walk at the change that asked it', async () => {
@@ -3060,31 +3125,18 @@ test('a host watch that has ended, or is silent for 30 s, ends the walk at the c
     [{ mount: false }, 30, "host does not report the Mini's drives"]);
 });
 
-test('the driver waits for a change as long as its known failure allows in that state, and for a change without a rule far longer', async () => {
-  const known = [{ issue: 'https://example.test/issues/1', change: { mount: true }, while: { osServices: true }, max: 30 }];
-  const after20 = () => timedSwitches([], { works: { mount: ms => ms >= 20_000 } });
-  const beside = await driveOnFakeClock([{ state: { video: true, osServices: true, mount: true }, holdSeconds: 0 }], after20(), MOUNT_IN_7, known, { fps: () => 30 });
-  const mount = beside.rows.find(row => row.change.mount);
-  assert.deepEqual([mount.seconds, mount.unfinished], [20, undefined]);
-  const verdict = judge(beside.recording, MOUNT_IN_7, known);
-  assert.deepEqual([verdict.result, verdict.known.map(k => k.seconds)], ['pass', [20]]);
-  const alone = await driveOnFakeClock([{ state: { video: true, mount: true }, holdSeconds: 0 }], after20(), MOUNT_IN_7, known);
-  assert.deepEqual([alone.rows[1].seconds, alone.rows[1].unfinished], [12, 'mount is on and does not work']);
-  const unruled = await driveOnFakeClock([{ state: { ota: true }, holdSeconds: 0 }], timedSwitches([], { works: { ota: ms => ms >= 20_000 } }), MOUNT_IN_7, known);
-  assert.deepEqual([unruled.rows[0].seconds, unruled.rows[0].unfinished], [20, undefined]);
-  const others = [
-    { issue: 'https://example.test/issues/2', host: 'macos', change: { mount: true }, max: 60 },
-    { issue: 'https://example.test/issues/3', change: { mount: true }, measure: 'framesPerSecond', max: 90, tolerateSeconds: 5 },
-  ];
-  assert.equal(changeLimit(MOUNT_IN_7, others, { mount: true }, { video: true, mount: true }, 'linux'), 7);
-  assert.equal(changeLimit(MOUNT_IN_7, others, { mount: true }, { video: true, mount: true }, 'macos'), 60);
+test('the driver waits 60 s for a change without a rule', async () => {
+  const list = [{ state: { ota: true }, holdSeconds: 0 }];
+  const late = await driveOnFakeClock(list, timedSwitches([], { works: { ota: ms => ms >= 20_000 } }), MOUNT_IN_7);
+  assert.deepEqual([late.rows[0].seconds, late.rows[0].unfinished], [20, undefined]);
+  const never = await driveOnFakeClock(list, timedSwitches([], { works: { ota: () => false } }), MOUNT_IN_7);
+  assert.deepEqual([never.rows[0].seconds, never.rows[0].unfinished], [CHANGE_FINISH_SECONDS, 'ota is on and does not work']);
 });
 
 const FPS_26 = { while: { video: true }, measure: 'framesPerSecond', min: 26, failAfterSeconds: 2 };
-const UNMOUNT_IN_3 = { everySecond: [FPS_26], changeTakesAtMost: [{ change: { mount: false }, max: 3 }, { change: { mount: true }, max: 7 }] };
-const SLOW_UNMOUNT = { issue: 'https://example.test/issues/269', change: { mount: false }, max: 6 };
+const ONLY_FPS = { breakage: [FPS_26] };
 const low = (...seconds) => at => (at > 0 && seconds.includes(Math.floor(at)) ? 10 : 30);
-async function unmount(fps, { known = [], list = [{ state: { video: true }, holdSeconds: 0 }], criteria = UNMOUNT_IN_3 } = {}) {
+async function unmount(fps, { known = [], list = [{ state: { video: true }, holdSeconds: 0 }], criteria = ONLY_FPS } = {}) {
   const calls = [];
   const result = await driveOnFakeClock(list, timedSwitches(calls), criteria, known, { state: { video: true, mount: true }, fps });
   const verdict = judge(result.recording, criteria, known);
@@ -3102,7 +3154,7 @@ test('a change is done when its state is settled: its time is the time until the
   const soon = await unmount(low(0, 1));
   assert.deepEqual([soon.row.switchSeconds, soon.row.seconds, soon.row.t - T0], [0, 1.7, 3750]);
   assert.deepEqual(soon.row.waitedFor, { framesPerSecond: { seconds: 1, last: 10 } });
-  assert.equal(changeLine(soon.row, 3), 'mount off: settled after 1.7 s');
+  assert.equal(changeLine(soon.row), 'mount off: settled after 1.7 s');
   assert.deepEqual([soon.verdict.result, soon.lines], ['pass', []]);
 });
 
@@ -3118,7 +3170,7 @@ test('a second outside a limit keeps a state from being settled when it is the l
     [2.7, 4750, { framesPerSecond: { seconds: 1, last: 10 } }, 'pass']);
 
   for (const failAfterSeconds of [1, undefined]) {
-    const criteria = { ...UNMOUNT_IN_3, everySecond: [{ ...FPS_26, failAfterSeconds }] };
+    const criteria = { ...ONLY_FPS, breakage: [{ ...FPS_26, failAfterSeconds }] };
     const one = await unmount(low(0), { criteria });
     assert.deepEqual([one.row.seconds, one.row.t - T0, one.row.waitedFor], [0.7, 2750, { framesPerSecond: { seconds: 1, last: 10 } }], failAfterSeconds);
     const relapse = await unmount(low(0, 2), { criteria });
@@ -3126,35 +3178,25 @@ test('a second outside a limit keeps a state from being settled when it is the l
   }
 });
 
-test('a settling time over the limit of the change fails, an entry for the change makes it known up to its own limit, and the rule for every second is judged as before', async () => {
-  const criteria = { ...UNMOUNT_IN_3, changeTakesAtMost: [{ change: { mount: false }, max: 1 }] };
-  const slowUnmount = { ...SLOW_UNMOUNT, max: 2 };
-  const late = await unmount(low(0, 1), { criteria });
-  assert.equal(late.row.seconds, 1.7);
-  assert.equal(changeLine(late.row, 1), 'mount off: settled after 1.7 s, limit 1 s');
-  assert.deepEqual([late.verdict.result, late.lines], ['fail', ['FAIL  mount off settled after 1.7 s, limit 1 s']]);
-  assert.match(report(late.verdict, T0), /^ {6}not normal after the switch, which was done after 0\.0 s: framesPerSecond for 1 s, last 10$/m);
+test('a glitch does not hold up the settling of a change', async () => {
+  const slow = await unmount(low(0, 1, 2, 3), { criteria: { usability: [{ ...FPS_26, failAfterSeconds: 0 }] }, list: [{ state: { video: true }, holdSeconds: 6 }] });
+  assert.deepEqual([slow.row.seconds, slow.row.waitedFor, slow.verdict.result], [0, undefined, 'pass']);
+  assert.deepEqual(slow.verdict.usability.glitches.map(g => [g.measure, g.seconds, g.worst.value]), [['framesPerSecond', 4, 10]]);
+});
 
-  const known = await unmount(low(0, 1), { criteria, known: [slowUnmount] });
-  assert.deepEqual([known.verdict.result, known.lines], ['pass', ['KNOWN  mount off settled after 1.7 s, limit 1 s']]);
-  assert.deepEqual(known.verdict.known.map(k => k.entries), [[slowUnmount]]);
-
-  const over = await unmount(low(1, 2), { criteria, known: [slowUnmount] });
-  assert.deepEqual([over.verdict.result, over.lines], ['fail', ['FAIL  mount off settled after 2.7 s, limit 1 s']]);
-  assert.deepEqual(over.verdict.failures.map(f => f.worseThan), [[slowUnmount]]);
-
+test('a breach that goes on while a state settles fails by its own rule', async () => {
   const stopped = await unmount(low(0, 1, 2));
   assert.deepEqual([stopped.row.seconds, stopped.lines], [2.7, ['FAIL  framesPerSecond is 10 for more than 2 s']]);
 });
 
-test('a state that does not settle in the driver\'s wait fails with what was not normal last, no entry covers it, and the walk goes on', async () => {
+test('a state that does not settle in the driver\'s wait fails with what was not normal last, and the walk goes on', async () => {
   const list = [{ state: { video: true }, holdSeconds: 0 }, { state: { video: true, mount: true }, holdSeconds: 0 }];
-  const never = await unmount(at => (at > 0 && at < 62 ? 10 : 30), { known: [SLOW_UNMOUNT], list });
+  const never = await unmount(at => (at > 0 && at < 62 ? 10 : 30), { list });
   assert.deepEqual([never.row.seconds, never.row.unsettled, never.row.error], [SETTLE_CAP_SECONDS, 'framesPerSecond is 10', null]);
-  assert.equal(changeLine(never.row, 3), 'mount off: did not settle in 60 s: framesPerSecond is 10');
+  assert.equal(changeLine(never.row), 'mount off: did not settle in 60 s: framesPerSecond is 10');
   assert.deepEqual([never.verdict.result, never.lines],
-    ['fail', ['FAIL  framesPerSecond is 10 for more than 2 s', 'FAIL  mount off did not settle in 60 s, limit 3 s: framesPerSecond is 10']]);
-  assert.deepEqual(never.verdict.failures.filter(f => f.change).map(f => f.worseThan), [[SLOW_UNMOUNT]]);
+    ['fail', ['FAIL  framesPerSecond is 10 for more than 2 s', 'FAIL  mount off did not settle in 60 s: framesPerSecond is 10']]);
+  assert.match(report(never.verdict, T0), /^ {6}not normal after the switch, which was done after 0\.0 s: framesPerSecond for \d+ s, last 10$/m);
   assert.deepEqual([never.completed, never.calls], [true, ['mount off', 'mount on']]);
   assert.deepEqual(never.rows.map(row => [row.change, row.seconds]), [[{ mount: false }, 60], [{ mount: true }, 0]]);
 });
@@ -3163,8 +3205,8 @@ test('a known failure of the new state counts as normal, so a state settles besi
   const dim = { issue: 'https://example.test/issues/272', while: { mount: true }, measure: 'framesPerSecond', min: 15, tolerateSeconds: 120 };
   const list = [{ state: { video: true, mount: true }, holdSeconds: 0 }];
   const mounted = async (fps, known) => {
-    const result = await driveOnFakeClock(list, timedSwitches([]), UNMOUNT_IN_3, known, { state: { video: true }, fps });
-    return { row: result.rows[0], verdict: judge(result.recording, UNMOUNT_IN_3, known) };
+    const result = await driveOnFakeClock(list, timedSwitches([]), ONLY_FPS, known, { state: { video: true }, fps });
+    return { row: result.rows[0], verdict: judge(result.recording, ONLY_FPS, known) };
   };
   const beside = await mounted(at => (at > 0 ? 20 : 30), [dim]);
   assert.deepEqual([beside.row.seconds, beside.row.unsettled, beside.row.t - T0], [0, undefined, 2750]);
@@ -3179,8 +3221,8 @@ test('a fault that an entry with "fails" names does not hold up the settling of 
   const burst = { issue: 'https://example.test/issues/317', fails: true, while: { mount: true }, measure: 'framesPerSecond', min: 15, tolerateSeconds: 6 };
   const list = [{ state: { video: true, mount: true }, holdSeconds: 8 }];
   const mounted = async fps => {
-    const result = await driveOnFakeClock(list, timedSwitches([]), UNMOUNT_IN_3, [burst], { state: { video: true }, fps });
-    const verdict = judge(result.recording, UNMOUNT_IN_3, [burst]);
+    const result = await driveOnFakeClock(list, timedSwitches([]), ONLY_FPS, [burst], { state: { video: true }, fps });
+    const verdict = judge(result.recording, ONLY_FPS, [burst]);
     return { row: result.rows[0], verdict, lines: report(verdict, T0).split('\n').filter(line => /^FAIL {2}\S/.test(line)) };
   };
   const named = await mounted(at => (at > 0 && at < 5 ? 20 : 30));
@@ -3189,14 +3231,14 @@ test('a fault that an entry with "fails" names does not hold up the settling of 
   const deeper = await mounted(at => (at > 0 && at < 5 ? 10 : 30));
   assert.deepEqual([deeper.row.seconds, deeper.row.waitedFor], [4.7, { framesPerSecond: { seconds: 4, last: 10 } }]);
   const steps = [{ state: { video: true, mount: true }, holdSeconds: 5 }, { state: { video: true, mount: true, osServices: true }, holdSeconds: 0 }];
-  const longer = await driveOnFakeClock(steps, timedSwitches([]), UNMOUNT_IN_3, [burst], { state: { video: true, mount: true }, fps: at => (at > 0 && at < 12 ? 20 : 30) });
+  const longer = await driveOnFakeClock(steps, timedSwitches([]), ONLY_FPS, [burst], { state: { video: true, mount: true }, fps: at => (at > 0 && at < 12 ? 20 : 30) });
   const session = longer.rows.find(row => row.change.osServices);
   assert.deepEqual([session.startedAt - T0, session.seconds, session.waitedFor], [5000, 6.7, { framesPerSecond: { seconds: 6, last: 20 } }]);
 });
 
 test('a switch that is on for a moment has its own condition first: what it pauses is normal until the switch is done, and the state settles after that', async () => {
-  const LOSS = { everySecond: [FPS_26], changeTakesAtMost: [
-    { change: { loss: true }, max: 3, pauses: ['framesPerSecond'] }, { change: { loss: false }, max: 2 }] };
+  const LOSS = { breakage: [FPS_26], changes: [
+    { change: { loss: true }, pauses: ['framesPerSecond'] }] };
   const list = [{ state: { video: true, loss: true }, holdSeconds: 0 }, { state: { video: true }, holdSeconds: 0 }];
   const lost = async fps => {
     let madeAt = null;
@@ -3217,13 +3259,12 @@ test('a switch that is on for a moment has its own condition first: what it paus
   assert.deepEqual([slower.on.switchSeconds, slower.on.seconds, slower.on.waitedFor, slower.lines], [1.25, 1.25, undefined, []]);
   const slow = await lost(low(0, 1, 2, 3));
   assert.deepEqual([slow.on.seconds, slow.on.waitedFor, slow.lines],
-    [3.7, { framesPerSecond: { seconds: 1, last: 10 } }, ['FAIL  loss on settled after 3.7 s, limit 3 s']]);
+    [3.7, { framesPerSecond: { seconds: 1, last: 10 } }, []]);
 });
 
 test('a switch that ends other variables has them turned off when it is done, and its state settles without them', async () => {
-  const UPDATE = { everySecond: [{ while: { mount: true }, measure: 'mountReadBytesPerSecond', min: 50_000 }],
-    changeTakesAtMost: [{ change: { ota: true }, max: 10, pauses: ['mountReadBytesPerSecond'] }, { change: { ota: false }, max: 2 },
-      { change: { mount: true }, max: 7, pauses: ['mountReadBytesPerSecond'] }, { change: { mount: false }, max: 3 }] };
+  const UPDATE = { breakage: [{ while: { mount: true }, measure: 'mountReadBytesPerSecond', min: 50_000 }],
+    changes: [{ change: { ota: true }, pauses: ['mountReadBytesPerSecond'] }, { change: { mount: true }, pauses: ['mountReadBytesPerSecond'] }] };
   const list = [{ state: { video: true, mount: true, ota: true }, holdSeconds: 0 }, { state: { video: true, mount: true }, holdSeconds: 0 }];
   const updated = async ends => {
     const calls = [];
@@ -3248,18 +3289,12 @@ test('a switch that ends other variables has them turned off when it is done, an
   assert.deepEqual(ended.rows.map(row => [row.change, row.endedBy, row.seconds]),
     [[{ mount: false }, 'ota', 0], [{ ota: true }, undefined, 5], [{ ota: false }, undefined, 0], [{ mount: true }, undefined, 0]]);
   assert.deepEqual(ended.rows[1].state, { video: true, mount: true, ota: true });
-  assert.equal(changeLine(ended.rows[0], 3), 'mount off: ended by ota on, off after 0.0 s');
+  assert.equal(changeLine(ended.rows[0]), 'mount off: ended by ota on, off after 0.0 s');
   assert.deepEqual([ended.verdict.result, ended.verdict.failures], ['pass', []]);
   const stays = await updated(null);
   assert.deepEqual(stays.calls, ['ota on', 'ota off']);
   assert.deepEqual([stays.rows[0].seconds, stays.rows[0].unsettled], [5 + SETTLE_CAP_SECONDS, 'mountReadBytesPerSecond is 0']);
   assert.equal(stays.verdict.result, 'fail');
-  const slowOff = timedSwitches([]);
-  slowOff.ota.ends = ['mount'];
-  const mountOff = slowOff.mount.off;
-  slowOff.mount.off = async () => { await new Promise(resolve => setTimeout(resolve, 4000)); await mountOff(); };
-  const slow = await driveOnFakeClock(list, slowOff, UPDATE, [], { state: { video: true, mount: true }, fps: () => 30 });
-  assert.match(report(judge(slow.recording, UPDATE), T0), /^FAIL {2}mount off ended by ota on, off after 4\.0 s, limit 3 s$/m);
   const calls = [];
   const switches = timedSwitches(calls);
   switches.ota.ends = ['mount'];
@@ -3272,30 +3307,28 @@ test('a switch that ends other variables has them turned off when it is done, an
 
 test('the judge works out each settling time from the samples with its own rules, up to the start of the next change', async () => {
   const fps = at => (at <= 0 || at >= 8 ? 30 : at < 1 ? 10 : at < 2 ? 20 : 25);
-  const criteria = min => ({ everySecond: [{ ...FPS_26, min, failAfterSeconds: 1 }],
-    changeTakesAtMost: [{ change: { mount: false }, max: 0.5 }, { change: { mount: true }, max: 7 }] });
+  const criteria = min => ({ breakage: [{ ...FPS_26, min, failAfterSeconds: 1 }] });
   const list = [{ state: { video: true }, holdSeconds: 2 }, { state: { video: true, mount: true }, holdSeconds: 0 }];
   const walk = await driveOnFakeClock(list, timedSwitches([]), criteria(22), [], { state: { video: true, mount: true }, fps });
   const unmounted = walk.rows.find(row => row.change.mount === false);
   assert.deepEqual([unmounted.seconds, walk.rows.find(row => row.change.mount).startedAt - T0], [1.7, 5750]);
   const judged = min => judge(walk.recording, criteria(min));
   const lines = min => report(judged(min), T0).split('\n').filter(line => /^FAIL {2}mount off/.test(line));
-  assert.deepEqual(lines(22), ['FAIL  mount off settled after 1.7 s, limit 0.5 s']);
   assert.deepEqual(judged(22).changes.map(row => [row.change, row.seconds]), [[{ mount: false }, 1.7], [{ mount: true }, 0]]);
-  assert.deepEqual(lines(15), ['FAIL  mount off settled after 0.7 s, limit 0.5 s']);
-  assert.deepEqual(lines(26), ['FAIL  mount off did not settle before the next change, limit 0.5 s: framesPerSecond is 25']);
+  assert.deepEqual(lines(22), []);
+  assert.equal(judged(15).changes[0].seconds, 0.7);
+  assert.deepEqual(lines(26), ['FAIL  mount off did not settle before the next change: framesPerSecond is 25']);
   const again = judge(walk.recording, criteria(26), [], { again: true });
   assert.deepEqual([again.failures.filter(f => f.change?.change.mount === false), again.walkAgain.map(w => [w.change.change, w.movedOn - T0])],
     [[], [[{ mount: false }, 5750]]]);
-  assert.match(report(again, T0), /^WALK AGAIN {2}mount off did not settle before the next change under the current rules; the walk moved on at 6 s$/m);
+  assert.match(report(again, T0), /^WALK AGAIN {2}mount off did not settle before the next change under the current rules; the walk moved on at 0:06$/m);
   const unsettledRow = walk.recording.map(row => (row === unmounted ? { ...row, unsettled: 'framesPerSecond is 25' } : row));
   const unsettled = judge(unsettledRow, criteria(26), [], { again: true });
   assert.deepEqual([unsettled.walkAgain, unsettled.failures.filter(f => f.unsettled).map(f => f.settleEnd)], [[], ['before the next change']]);
 });
 
 test('the judge lets a state settle from the time at which the variables that its change ended are off', async () => {
-  const criteria = { everySecond: [{ ...FPS_26, failAfterSeconds: 1 }],
-    changeTakesAtMost: [{ change: { ota: true }, max: 8 }, { change: { mount: false }, max: 5 }, { change: { ota: false }, max: 2 }] };
+  const criteria = { breakage: [{ ...FPS_26, failAfterSeconds: 1 }] };
   const switches = timedSwitches([], { works: { ota: (ms, on) => !on || ms >= 5000 } });
   switches.ota.ends = ['mount'];
   const mountOff = switches.mount.off;
@@ -3304,19 +3337,18 @@ test('the judge lets a state settle from the time at which the variables that it
   const walk = await driveOnFakeClock(list, switches, criteria, [], { state: { video: true, mount: true }, fps: low(5, 6, 7) });
   assert.deepEqual(walk.rows.map(row => [row.change, row.endedBy, row.seconds]),
     [[{ mount: false }, 'ota', 4], [{ ota: true }, undefined, 9], [{ ota: false }, undefined, 0], [{ mount: true }, undefined, 0]]);
-  assert.deepEqual(report(judge(walk.recording, criteria), T0).split('\n').filter(line => /^FAIL {2}(ota|mount)/.test(line)),
-    ['FAIL  ota on settled after 9.0 s, limit 8 s']);
+  assert.deepEqual(judge(walk.recording, criteria).changes.map(row => [row.change, row.seconds]),
+    [[{ ota: true }, 9], [{ mount: false }, 4], [{ ota: false }, 0], [{ mount: true }, 0]]);
 });
 
 test('a recording whose change row lacks what the judge needs stops the judge with the name of the missing field', () => {
   const { switchSeconds, ...noSwitch } = change('mount', true, 0, 2);
-  assert.throws(() => judge([noSwitch, ...recording(5, { mount: true })], MOUNT_LIMIT),
+  assert.throws(() => judge([noSwitch, ...recording(5, { mount: true })], {}),
     /^Error: the recording's row of the change mount on at 1002000 has no "switchSeconds"$/);
 });
 
 test('a fault from before a change stays the old state\'s when the new state has another rule for its measure', async () => {
-  const criteria = { everySecond: [FPS_26, { while: { video: true, mount: true }, measure: 'framesPerSecond', min: 20, failAfterSeconds: 2 }],
-    changeTakesAtMost: [{ change: { mount: true }, max: 7 }] };
+  const criteria = { breakage: [FPS_26, { while: { video: true, mount: true }, measure: 'framesPerSecond', min: 20, failAfterSeconds: 2 }] };
   const list = [{ state: { video: true }, holdSeconds: 3 }, { state: { video: true, mount: true }, holdSeconds: 0 }];
   const result = await driveOnFakeClock(list, timedSwitches([]), criteria, [], { state: { video: true }, fps: () => 10 });
   const row = result.rows.find(one => one.change.mount);
@@ -3344,8 +3376,8 @@ test('a measure that was not normal before a change, and has not been normal sin
 });
 
 test('a measure that a change pauses is checked again when the switch is done, also while the state settles, and an entry for a measure during the change applies until then', () => {
-  const criteria = { everySecond: [{ while: { video: true }, measure: 'framesPerSecond', min: 1 }],
-    changeTakesAtMost: [{ change: { mount: true }, max: 10, pauses: ['framesPerSecond'] }] };
+  const criteria = { breakage: [{ while: { video: true }, measure: 'framesPerSecond', min: 1 }],
+    changes: [{ change: { mount: true }, pauses: ['framesPerSecond'] }] };
   const rows = [...recording(10, { video: true, mount: true }, { frozen: [1, 3, 5] }),
     { ...change('mount', true, 0, 6, { state: { video: true } }), switchSeconds: 2 }];
   const failed = known => judge(rows, criteria, known).failures.map(f => f.t - T0);
@@ -3904,6 +3936,20 @@ test('uploadsCorrupt and mountReadsCorrupt are the growth of the reader\'s two c
   assert.equal(judge(without, rules({ measure: ['uploadsCorrupt', 'mountReadsCorrupt'], max: 0 })).result, 'pass');
 });
 
+test('the report gives the median and the lowest second of each transfer in KiB per second, without the seconds that a change pauses', () => {
+  const sent = [0, 0, 0, 0, 4096, 208_896, 413_696, 413_696, 618_496, 1_028_096, 1_028_096, 1_028_096];
+  const rows = recording(sent.length, second => (second >= 3 ? { video: true, osFiles: true } : { video: true }));
+  rows.forEach((row, second) => { if (second >= 3) row.loads = { osFiles: { bytesSent: sent[second] } }; });
+  const criteria = { ...rules({ while: { osFiles: true }, measure: 'fileBytesPerSecond', min: 1, failAfterSeconds: 5 }),
+    changes: [{ change: { osFiles: true }, pauses: ['fileBytesPerSecond'] }] };
+  const judged = judge([change('osFiles', true, 3, 1, { state: { video: true } }), ...rows], criteria);
+  assert.deepEqual(judged.speeds, [{ measure: 'fileBytesPerSecond', seconds: 7, median: 204_800, lowest: 0 }]);
+  assert.deepEqual(report(judged, T0).split('\n').slice(-5, -2), ['SPEEDS  in KiB per second, over the seconds in which each transfer ran',
+    '        transfer            median  lowest  seconds',
+    '        fileBytesPerSecond     200       0        7']);
+  assert.equal(judge(recording(5, { video: true }), rules(VIDEO)).speeds, undefined);
+});
+
 test('fileTransfersCorrupt is the growth of its count, clipboardCorrupt counts the rounds with another text, and a transfer or a round that only failed is in neither', () => {
   const rows = recording(8, { video: true, osFiles: true, osClipboard: true });
   rows.forEach((row, second) => {
@@ -4182,7 +4228,7 @@ test('the light terminal\'s answer of a Linux or macOS host says ready and answe
   }
 });
 
-test('on both boards the light terminal\'s round trips have a limit and the flood has none, and full has the light terminal beside the session\'s other loads', () => {
+test('on both boards a slow round trip of the light terminal is a glitch and one of the flood is none, and full has the light terminal beside the session\'s other loads', () => {
   const full = readJsonc(path.join(here, '..', 'lists.jsonc')).full.map(step => Object.keys(step.state).filter(name => step.state[name] && name !== 'https').sort());
   const light = full.filter(names => names.includes('osTerminalLight'));
   assert.deepEqual(light, [['hid', 'httpMountDisk', 'osServices', 'osTerminalLight', 'tailscale', 'video'],
@@ -4195,12 +4241,11 @@ test('on both boards the light terminal\'s round trips have a limit and the floo
     const rows = (variable, slow) => recording(16, { video: true, osServices: true, [variable]: true }).map((row, second) => ({ ...row,
       loads: { [variable]: { bytes: second * 400_000, lines: second * 1000, breaks: [],
         roundTrips: Array.from({ length: 10 }, (_, i) => [row.t - 1000 + i * 100, i < (slow[second]?.length ?? 0) ? slow[second][i] : 40]) } } }));
-    const late = (variable, slow) => judge(rows(variable, slow), criteria).failures
-      .filter(f => f.measure.startsWith('terminalLine')).map(f => [f.measure, f.t - T0, f.value]);
+    const late = (variable, slow) => glitches(rows(variable, slow), criteria).filter(([measure]) => measure.startsWith('terminalLine'));
     assert.deepEqual(late('osTerminalLight', { 8: [450, 450] }), [], board);
-    assert.deepEqual(late('osTerminalLight', { 8: [450, 450, 450] }), [['terminalLineP95Ms', 8000, 450]], board);
-    assert.deepEqual(late('osTerminalLight', { 8: [600] }), [['terminalLineMaxMs', 8000, 600]], board);
-    assert.deepEqual(late('osTerminalLight', { 8: [null] }), [['terminalLineMaxMs', 8000, 3000]], board);
+    assert.deepEqual(late('osTerminalLight', { 8: [450, 450, 450] }), [['terminalLineP95Ms', 8, 450]], board);
+    assert.deepEqual(late('osTerminalLight', { 8: [600] }), [['terminalLineMaxMs', 8, 600]], board);
+    assert.deepEqual(late('osTerminalLight', { 8: [null] }), [['terminalLineMaxMs', 8, 3000]], board);
     assert.deepEqual(late('osTerminal', { 8: [600, 600, 600] }), [], board);
   }
 });
@@ -4300,7 +4345,7 @@ test('full ends service video and turns it on again while small files are droppe
   }
 });
 
-test('sessionGoneSeconds counts the seconds in a row in which the Mini answers without a session, not those of a restart, and more than 4 fail during an update on both boards', () => {
+test('sessionGoneSeconds counts the seconds in a row in which the Mini answers without a session, not those of a restart, and more than 4 are a glitch during an update on both boards', () => {
   const state = { video: true, ota: true };
   const rows = (gone, { restartAt = null, noDevice = [] } = {}) => recording(40, state, { restartAt, noDevice })
     .map((row, second) => ({ ...row, browser: gone.includes(second) ? { connectionState: 'disconnected', video: null } : row.browser }));
@@ -4316,9 +4361,8 @@ test('sessionGoneSeconds counts the seconds in a row in which the Mini answers w
   assert.deepEqual(failed(rows(range(15, 33), { restartAt: 22, noDevice: range(20, 24) })), [[19_000, 5]]);
   for (const board of ['ethernet', 'wifi']) {
     const criteria = readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
-    assert.deepEqual(failed(rows(range(10, 14)), criteria), [[14_000, 5]], board);
-    assert.deepEqual(criteria.changeTakesAtMost.find(line => line.change.ota === true).pauses.includes('sessionGoneSeconds'), false, board);
-    assert.equal(criteria.changeTakesAtMost.find(line => line.change.mqtt === true).max, 2, board);
+    assert.deepEqual(glitches(rows(range(10, 14)), criteria).filter(([measure]) => measure === 'sessionGoneSeconds'), [['sessionGoneSeconds', 14, 5]], board);
+    assert.deepEqual(criteria.changes.find(line => line.change.ota === true).pauses.includes('sessionGoneSeconds'), false, board);
   }
 });
 
@@ -4381,7 +4425,7 @@ test('the keyframe rate and the decoded share are judged only when their whole w
       browser: { connectionState: 'connected', peer: 'a.1', video: { id: 'IT01V1', ssrc: 1, timestamp: T0 + second * 1000,
         framesDecoded: clean * 30 + lost * 10, keyFramesDecoded: clean * 2, framesDropped: 0, pliCount: 0 } } };
   });
-  const criteria = { everySecond: [{ while: { video: true, packetLoss: false }, measure: 'keyframesPerSecond', min: 1.5 },
+  const criteria = { breakage: [{ while: { video: true, packetLoss: false }, measure: 'keyframesPerSecond', min: 1.5 },
     { while: { video: true, packetLoss: false }, measure: 'framesDecodedShare', min: 0.95 }] };
   assert.deepEqual(judge(rows, criteria).failures.map(f => [f.measure, f.t - T0]), []);
   const judged = rows.map(row => ({ ...row, state: { video: true } }));
@@ -4396,9 +4440,9 @@ test('the keyframe rate and the decoded share are not judged while their window 
       browser: { connectionState: 'connected', peer: 'a.1', video: { id: 'IT01V1', ssrc: 1, timestamp: T0 + second * 1000,
         framesDecoded: Math.min(second, 5) * 30 + running * 30, keyFramesDecoded: running * 2, framesDropped: 0, pliCount: 0 } } };
   });
-  const criteria = { everySecond: [{ while: { video: true, osVideo: false }, measure: 'keyframesPerSecond', min: 1.5 },
+  const criteria = { breakage: [{ while: { video: true, osVideo: false }, measure: 'keyframesPerSecond', min: 1.5 },
     { while: { video: true, osVideo: false }, measure: 'framesDecodedShare', min: 0.95 }],
-  changeTakesAtMost: [{ change: { osVideo: false }, max: 12, pauses: ['keyframesPerSecond', 'framesDecodedShare'] }] };
+  changes: [{ change: { osVideo: false }, pauses: ['keyframesPerSecond', 'framesDecodedShare'] }] };
   const failed = list => judge(list, criteria).failures.map(f => [f.measure, f.t - T0]);
   assert.deepEqual(failed([{ ...change('osVideo', false, 4.5, 10.5, { state: { video: true } }), switchSeconds: 10.5 }, ...rows]), []);
   assert.deepEqual(failed(rows).map(([measure]) => measure), ['keyframesPerSecond']);
@@ -4416,21 +4460,6 @@ test('service video faults and failed switches are what the Mini\'s counts grew 
   assert.deepEqual(values(rows, 'serviceVideoFaults'), [[3000, 1]]);
   assert.deepEqual(values(rows, 'serviceVideoSwitchFailures'), [[5000, 2]]);
   assert.deepEqual(values(rows, 'takeoverNewConnections'), [[6000, 3]]);
-});
-
-test('one service video frame that the Mini dropped fails the walk on both boards, also during a change of osVideo', () => {
-  for (const board of ['ethernet', 'wifi']) {
-    const criteria = readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
-    const dropped = drops => {
-      const rows = recording(8, { video: true, osServices: true, osVideo: true }).map((row, second) => ({ ...row,
-        device: { ...row.device, guestVideo: { source: 'guest', framesDropped: drops(second) } } }));
-      const switched = change('osVideo', true, 2, 3, { state: { video: true, osServices: true } });
-      return judge([...rows.slice(0, 5), switched, ...rows.slice(5)], criteria).failures
-        .filter(f => f.measure === 'serviceVideoFramesDropped').map(f => [f.t - T0, f.value]);
-    };
-    assert.deepEqual(dropped(second => Number(second >= 4)), [[4000, 1]], board);
-    assert.deepEqual(dropped(() => 0), [], board);
-  }
 });
 
 test('a protocol error in the sender\'s log fails the run, and so does a log that could not be read; a log without one does not', () => {
@@ -4780,20 +4809,21 @@ function movesRecording(host) {
 }
 const stalled = (from, to) => at => (at >= T0 + from && at < T0 + to ? T0 + to - at + 6 : 6);
 
-test('on both boards the pointer may stand still on the host for 500 ms while the hand moves, and every move reaches the host', () => {
+test('on both boards a pointer that stands still on the host for over 500 ms while the hand moves is a glitch, one lost move is nothing, and a lost movement fails', () => {
   for (const board of ['ethernet', 'wifi']) {
     const criteria = readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
     const failed = rows => judge(rows, criteria).failures.map(f => [f.measure, (f.t - T0) / 1000, f.value]);
-    assert.deepEqual(failed(movesRecording(() => 6)), [], board);
-    assert.deepEqual(failed(movesRecording(stalled(3300, 3700))), [], board);
-    assert.deepEqual(failed(movesRecording(stalled(3300, 3900))), [['mouseGapMs', 5, 603]], board);
-    assert.deepEqual(failed(movesRecording(at => (at === T0 + 3000 + 5 * 33 ? null : 6))), [['mouseMovesLost', 5, 1]], board);
+    assert.deepEqual([failed(movesRecording(() => 6)), glitches(movesRecording(() => 6), criteria)], [[], []], board);
+    assert.deepEqual(glitches(movesRecording(stalled(3300, 3700)), criteria), [], board);
+    assert.deepEqual([failed(movesRecording(stalled(3300, 3900))), glitches(movesRecording(stalled(3300, 3900)), criteria)], [[], [['mouseGapMs', 5, 603]]], board);
+    assert.deepEqual(failed(movesRecording(at => (at === T0 + 3000 + 5 * 33 ? null : 6))), [], board);
+    assert.deepEqual(failed(movesRecording(at => (at >= T0 + 3000 && at < T0 + 4000 ? null : 6))), [['mouseMovesLost', 5, 22]], board);
   }
 });
 
 test('the moves that a change loses or holds up are not counted against the seconds after it, and the moves after it are', () => {
-  const criteria = { everySecond: [{ while: { hid: true }, measure: 'mouseMovesLost', max: 0 }, { while: { hid: true }, measure: 'mouseGapMs', max: 500 }],
-    changeTakesAtMost: [{ change: { mount: true }, max: 7, pauses: ['mouseMovesLost', 'mouseGapMs'] }] };
+  const criteria = { breakage: [{ while: { hid: true }, measure: 'mouseMovesLost', max: 0 }, { while: { hid: true }, measure: 'mouseGapMs', max: 500 }],
+    changes: [{ change: { mount: true }, pauses: ['mouseMovesLost', 'mouseGapMs'] }] };
   const run = host => judge([change('mount', true, 10, 1.7), ...movesRecording(host)], criteria);
   assert.equal(run(at => (at >= T0 + 11_000 && at < T0 + 11_700 ? null : 6)).result, 'pass');
   assert.equal(run(stalled(11_100, 11_700)).result, 'pass');
@@ -5192,60 +5222,51 @@ function lossy(at, state) {
   const rows = recording(40, state);
   let frames = 0;
   rows.forEach((row, second) => {
-    frames += second === at ? 20 : 30;
+    frames += second === at ? 10 : 30;
     row.browser.video = { framesDecoded: frames, frameHeight: 1080, packetsLost: second >= at ? 20 : 0,
-      totalFreezesDuration: second >= at ? 0.3 : 0 };
+      totalFreezesDuration: second >= at ? 0.6 : 0 };
   });
   const sentAt = T0 + at * 1000 - 3500;
   return withHid(rows, { sends: [[0x04, sentAt], [0x05, sentAt + 100]] });
 }
 
-test('on both boards the loss pauses what it interrupts until the session is back, and its limit is the same', () => {
-  const files = board => [readJsonc(path.join(here, '..', board, 'criteria.jsonc')), readJsonc(path.join(here, '..', board, 'known-failures.jsonc'))];
-  const ruleOf = board => files(board)[0].changeTakesAtMost.find(line => line.change.packetLoss === true);
+test('on both boards the loss pauses what it interrupts until the session is back', () => {
+  const criteria = board => readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
+  const ruleOf = board => criteria(board).changes.find(line => line.change.packetLoss === true);
   assert.deepEqual(ruleOf('wifi'), ruleOf('ethernet'));
-  const { max } = ruleOf('ethernet');
   const state = second => ({ video: true, hid: true, packetLoss: second >= 10 && second < 22 });
-  const failed = (board, rows) => judge(rows, files(board)[0]).failures.map(f => f.measure ?? `${Object.keys(f.change.change)[0]} took ${f.value}`).sort();
+  const noticed = (board, rows) => {
+    const verdict = judge(rows, criteria(board));
+    return [...verdict.failures.map(f => f.measure), ...verdict.usability.glitches.map(g => g.measure)].sort();
+  };
   for (const board of ['ethernet', 'wifi']) {
     const during = [change('packetLoss', true, 10, 2, { state: { video: true, hid: true } }), ...lossy(11, state)];
-    assert.deepEqual(failed(board, during), [], board);
+    assert.deepEqual(noticed(board, during), [], board);
     const after = [change('packetLoss', true, 10, 2, { state: { video: true, hid: true } }), ...lossy(30, state)];
-    const noticed = ['freezeMs', 'keysLost'];
-    assert.deepEqual(failed(board, lossy(11, { video: true, hid: true })), failed(board, after), board);
-    assert.deepEqual(failed(board, after).filter(measure => measure !== 'videoPacketsLost'), noticed, board);
-    const slow = [change('packetLoss', true, 10, max + 1, { state: { video: true, hid: true } }), ...lossy(11, state)];
-    assert.deepEqual(failed(board, slow), [`packetLoss took ${max + 1}`], board);
+    assert.deepEqual(noticed(board, lossy(11, { video: true, hid: true })), noticed(board, after), board);
+    assert.deepEqual(noticed(board, after), ['framesPerSecond', 'freezeMs', 'keysLost'], board);
   }
-  const lostOnly = recording(40, { video: true });
-  lostOnly.forEach((row, second) => { row.browser.video.packetsLost = second >= 20 ? 30 : 0; });
-  assert.deepEqual(failed('ethernet', lostOnly), ['videoPacketsLost']);
-  assert.deepEqual(failed('wifi', lostOnly), []);
-  for (const entry of expand(files('wifi')[1])) assert.notEqual(entry.measure, 'videoPacketsLost', JSON.stringify(entry));
 });
 
 test('the report names the seconds with lost video packets, and has them beside a failure of those seconds and of the 5 seconds before and after', () => {
   const FREEZE = { while: { video: true }, measure: 'freezeMs', max: 0 };
-  const lines = (frozen, { lost = true, changes = [] } = {}) => {
+  const lines = (frozen, { lost = true } = {}) => {
     const rows = recording(40, { video: true });
     rows.forEach((row, second) => {
       row.browser.video.packetsLost = !lost ? 0 : second >= 11 ? 15 : second >= 10 ? 12 : 0;
       row.browser.video.totalFreezesDuration = frozen.filter(at => second >= at).length * 0.2;
     });
-    const criteria = { everySecond: [FREEZE], changeTakesAtMost: [{ change: { mount: true }, max: 2 }] };
-    return report(judge([...changes, ...rows], criteria), T0).split('\n');
+    return report(judge(rows, { breakage: [FREEZE] }), T0).split('\n');
   };
-  const beside = (all, start) => all.slice(all.findIndex(line => line.startsWith(start))).filter(line => line.includes('video packets lost'));
   const first = lines([4, 6, 10, 15, 17]);
-  assert.equal(first[1], 'LOST  video packets: 12 at 10 s, 3 at 11 s');
+  assert.equal(first[2], 'LOST  video packets: 12 at 0:10, 3 at 0:11');
   const blocks = first.join('\n').split('\nFAIL  freezeMs').slice(1);
   assert.deepEqual(blocks.map(block => block.split('\n').filter(line => line.includes('video packets lost')).map(line => line.trim())),
-    [[], ['video packets lost: 12 at 10 s, 3 at 11 s'], ['video packets lost: 12 at 10 s, 3 at 11 s'],
-      ['video packets lost: 12 at 10 s, 3 at 11 s'], []]);
+    [[], ['video packets lost: 12 at 0:10, 3 at 0:11'], ['video packets lost: 12 at 0:10, 3 at 0:11'],
+      ['video packets lost: 12 at 0:10, 3 at 0:11'], []]);
   assert.equal(first.at(-1), 'FAIL  5 lines that no entry names');
-  const slow = lines([], { changes: [change('mount', true, 9, 3)] });
-  assert.deepEqual(beside(slow, 'FAIL  mount on settled after 3.0 s').map(line => line.trim()), ['video packets lost: 12 at 10 s, 3 at 11 s']);
-  assert.deepEqual(lines([]), ['HOST  none in the recording: no known failure with "host" applies', 'LOST  video packets: 12 at 10 s, 3 at 11 s', 'PASS']);
+  assert.deepEqual(lines([]), ['WALK  40 s; times are minutes:seconds from the start of the walk',
+    'HOST  none in the recording: no known failure with "host" applies', 'LOST  video packets: 12 at 0:10, 3 at 0:11', 'PASS']);
   assert.doesNotMatch(lines([12], { lost: false }).join('\n'), /LOST|packets lost/);
 });
 
@@ -5453,7 +5474,7 @@ function takenOver(at, state, { socket = 500, frame = 1300, click = 2400, back =
     energy = fresh === 0 ? 0.0002 : energy + (fresh === 1 ? 0.0002 : 0.0225);
     const played = fresh >= 0 ? fresh + 1 : second;
     row.browser = away ? null : { connectionState: 'connected',
-      video: { framesDecoded: frames, frameHeight: 1080, totalFreezesDuration: fresh >= 0 ? 0.3 : 0, timestamp: row.t } };
+      video: { framesDecoded: frames, frameHeight: 1080, totalFreezesDuration: fresh >= 0 ? 0.6 : 0, timestamp: row.t } };
     const start = T0 + at * 1000;
     const came = ms => (ms !== null && row.t >= start + ms ? start + ms : null);
     row.loads = {
@@ -5477,16 +5498,18 @@ test('a takeover has each of its three times once, in the first sample that has 
 
 test('on both boards the takeover pauses the checks on video and the sound until the first tab\'s session is back', () => {
   const files = board => readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
-  const ruleOf = board => files(board).changeTakesAtMost.find(line => line.change.takeover === true);
+  const ruleOf = board => files(board).changes.find(line => line.change.takeover === true);
   assert.deepEqual(ruleOf('wifi').pauses, ruleOf('ethernet').pauses);
   const state = second => ({ video: true, audio: true, takeover: second >= 10 && second < 24 });
-  const failed = (board, rows) => [...new Set(judge(rows, files(board)).failures.map(f => f.measure ?? `${Object.keys(f.change.change)[0]} took ${f.value}`))].sort();
+  const noticed = (board, rows) => {
+    const verdict = judge(rows, files(board));
+    return [...new Set([...verdict.failures.map(f => f.measure), ...verdict.usability.glitches.map(g => g.measure)])].sort();
+  };
   for (const board of ['ethernet', 'wifi']) {
     const during = [change('takeover', true, 10, 6, { state: { video: true, audio: true } }), ...takenOver(10, state)];
-    assert.deepEqual(failed(board, during), [], board);
-    const stream = ['keyframesPerSecond', 'browserFramesDropped', 'keyframeRequests', 'framesDecodedShare', 'audioToneHz'];
-    assert.deepEqual(stream.filter(measure => !ruleOf(board).pauses.includes(measure)), [], board);
-    assert.deepEqual(failed(board, takenOver(10, { video: true, audio: true })), ruleOf(board).pauses.filter(measure => !stream.includes(measure)).sort(), board);
+    assert.deepEqual(noticed(board, during), [], board);
+    assert.ok(ruleOf(board).pauses.includes('audioToneHz'), board);
+    assert.deepEqual(noticed(board, takenOver(10, { video: true, audio: true })), ruleOf(board).pauses.filter(measure => measure !== 'audioToneHz').sort(), board);
   }
 });
 
@@ -5506,7 +5529,7 @@ test('a 95th percentile has a value once its rule has applied for its whole wind
   const criteria = rules({ ...P95, max: 1000 }, { ...P95, while: { hid: true, mount: true } });
   assert.deepEqual(failed(hidKeyRows(20, { 6: 300, 7: 300, 8: 300, 9: 300 }, state), criteria), []);
   assert.deepEqual(failed(hidKeyRows(20, { 12: 300 }, state), criteria), [['keyLatencyP95Ms', 14_000, 300]]);
-  const paused = { everySecond: [P95], changeTakesAtMost: [{ change: { mount: true }, max: 5, pauses: ['keyLatencyP95Ms'] }] };
+  const paused = { breakage: [P95], changes: [{ change: { mount: true }, pauses: ['keyLatencyP95Ms'] }] };
   const during = [change('mount', true, 0, 1), ...hidKeyRows(12, { 3: 300, 4: 300, 5: 300 })];
   assert.deepEqual(failed(during, paused), []);
   assert.deepEqual(failed(during.slice(1), paused), [['keyLatencyP95Ms', 4000, 300]]);
@@ -5515,7 +5538,7 @@ test('a 95th percentile has a value once its rule has applied for its whole wind
 test('a 95th percentile has a value only after its whole window of samples in a row without a pause', () => {
   const P95 = { while: { hid: true }, measure: 'keyLatencyP95Ms', windowSeconds: 5, max: 100 };
   const failed = (rows, criteria) => judge(rows, criteria).failures.map(f => [f.measure, f.t - T0, f.value]);
-  const paused = { everySecond: [P95], changeTakesAtMost: [{ change: { mount: true }, max: 5, pauses: ['keyLatencyP95Ms'] }] };
+  const paused = { breakage: [P95], changes: [{ change: { mount: true }, pauses: ['keyLatencyP95Ms'] }] };
   const rows = slow => [change('mount', true, 0, 1), ...hidKeyRows(14, { 6: 300 }).map((row, second) => (second === 6 ? { ...row, loads: { hid: { keys: row.loads.hid.keys.map((key, i) => (i < slow ? key : [...key.slice(0, 2), 20])) } } } : row))];
   assert.deepEqual(failed(rows(2), paused), []);
   assert.deepEqual(failed(rows(3), paused), [['keyLatencyP95Ms', 10_000, 300]]);
@@ -5547,30 +5570,26 @@ function slowKeyRows(times = {}) {
   });
 }
 
-test('on both boards the key latency rules judge the slow keys: a key over 100 ms fails once a window is full, and a key without an answer fails at once', () => {
+test('on both boards a slow key is a glitch: a key over 150 ms once a window is full, and a key without an answer at once', () => {
   for (const board of ['ethernet', 'wifi']) {
     const criteria = readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
-    const failed = rows => judge(rows, criteria).failures.map(f => [f.measure, (f.t - T0) / 1000, f.value]);
-    assert.deepEqual(failed(slowKeyRows()), [], board);
-    assert.deepEqual(failed(slowKeyRows({ 12: 150 })), [['keyLatencyP95Ms', 12, 150]], board);
-    assert.deepEqual(failed(slowKeyRows({ 12: null })), [['keyLatencyMaxMs', 12, 3000], ['keyLatencyP95Ms', 12, 3000]], board);
-    for (const measure of ['keyLatencyP95Ms', 'keyLatencyMaxMs']) {
-      const rule = name => criteria.everySecond.find(line => line.measure === measure && line.while[name] === true);
-      assert.deepEqual({ ...rule('slowKeys'), while: null }, { ...rule('hid'), while: null }, `${board} ${measure}`);
-    }
-    const during = [change('slowKeys', true, 5, 1, { state: { video: true } }), ...slowKeyRows({ 6: null, 9: 150 })];
-    assert.deepEqual(failed(during), [], board);
+    assert.deepEqual(glitches(slowKeyRows(), criteria), [], board);
+    assert.deepEqual(glitches(slowKeyRows({ 12: 200 }), criteria), [['keyLatencyP95Ms', 12, 200]], board);
+    assert.deepEqual(glitches(slowKeyRows({ 12: null }), criteria), [['keyLatencyMaxMs', 12, 3000], ['keyLatencyP95Ms', 12, 3000]], board);
+    const during = [change('slowKeys', true, 5, 1, { state: { video: true } }), ...slowKeyRows({ 6: null, 9: 200 })];
+    assert.deepEqual(glitches(during, criteria), [], board);
+    assert.equal(judge(slowKeyRows({ 12: null }), criteria).result, 'pass', board);
   }
 });
 
-test('the build has the bench file\'s board, setup code and cloud key URL, and USB debugging on', () => {
+test('the build has the bench file\'s board, setup code and cloud key URL, USB debugging on and the memory count per task on', () => {
   const ethernet = { JETKVM_SKU: 'jetkvm-mini-ethernet', JETKVM_MOCK_CLOUD_JWKS_URL: 'http://192.168.1.102:8791/oidc/jwks' };
   assert.deepEqual(benchBuildArguments(ethernet, false),
-    { BOARD: 'ethernet', WIFI_SETUP_LOG_CODE: '0', MOCK_CLOUD_JWKS_URL: 'https://192.168.1.102:8791/oidc/jwks', USB_DEBUGGING: '1' });
+    { BOARD: 'ethernet', WIFI_SETUP_LOG_CODE: '0', MOCK_CLOUD_JWKS_URL: 'https://192.168.1.102:8791/oidc/jwks', USB_DEBUGGING: '1', MEMORY_OWNERS: '1', VIDEO_TUNING: '1' });
   assert.equal(benchBuildArguments(ethernet, true).MOCK_CLOUD_JWKS_URL, 'http://192.168.1.102:8791/oidc/jwks');
   assert.equal(benchBuildArguments(ethernet, false, false).USB_DEBUGGING, '0');
   assert.deepEqual(benchBuildArguments({ JETKVM_SKU: 'jetkvm-mini-wireless', JETKVM_WIFI_SSID: 'bench' }, false),
-    { BOARD: 'wifi', WIFI_SETUP_LOG_CODE: '1', MOCK_CLOUD_JWKS_URL: '', USB_DEBUGGING: '1' });
+    { BOARD: 'wifi', WIFI_SETUP_LOG_CODE: '1', MOCK_CLOUD_JWKS_URL: '', USB_DEBUGGING: '1', MEMORY_OWNERS: '1', VIDEO_TUNING: '1' });
   assert.throws(() => benchBuildArguments({ JETKVM_SKU: 'jetkvm' }, false), /JETKVM_SKU "jetkvm"/);
 });
 

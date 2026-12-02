@@ -49,6 +49,7 @@
 #include "jetkvm_hid_profiles.h"
 #include "jetkvm_hdmi_bridge.h"
 #include "jetkvm_mdns.h"
+#include "jetkvm_memory_owners.h"
 #include "jetkvm_memory_policy.h"
 #include "jetkvm_mqtt.h"
 #include "jetkvm_tailscale.h"
@@ -1051,6 +1052,7 @@ void app_main(void)
      * hooks before any service can build an object graph or launch a worker.
      * Video requires PSRAM anyway, so a missing external heap is a coherent
      * boot failure rather than fallback into scarce internal/DMA SRAM. */
+    ESP_ERROR_CHECK(jetkvm_memory_owners_init());
     ESP_ERROR_CHECK(jetkvm_memory_policy_init());
     /* The video pool is the largest PSRAM owner. Allocating it before the
      * other long-lived owners keeps it contiguous and outside their holes. */

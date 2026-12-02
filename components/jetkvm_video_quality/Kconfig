@@ -1,0 +1,17 @@
+menu "JetKVM video tuning"
+
+config JETKVM_VIDEO_TUNING
+    bool "Encoder toggles in /webrtc/stats (bench builds only)"
+    default n
+    help
+        Let GET /webrtc/stats?bitrate=1&qpMax=<n>&rateKbps=<n> set the
+        maximum QP and the rate target of the H.264 encoder, and give the
+        values in force in that answer (videoTuning). 0 is the firmware's
+        value. tools/sprites uses them to measure the picture.
+
+        Bench builds set this option (the Dockerfile, with the
+        VIDEO_TUNING build argument that
+        tools/combined_load/runner/build.mjs gives). A release leaves it
+        off, and tools/release_config.py refuses a release build with it.
+
+endmenu

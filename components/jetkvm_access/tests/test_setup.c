@@ -50,6 +50,7 @@ typedef struct { const char *uri; int method; esp_err_t (*handler)(httpd_req_t *
 #define pdMS_TO_TICKS(n) (n)
 #define MALLOC_CAP_INTERNAL 1
 #define MALLOC_CAP_8BIT 2
+#define MALLOC_CAP_SPIRAM 4
 #define eSetValueWithOverwrite 1
 #define configTICK_RATE_HZ 100
 #define HTTP_POST 1
@@ -198,7 +199,8 @@ static esp_err_t httpd_resp_set_hdr(httpd_req_t *req, const char *name, const ch
 }
 static esp_err_t httpd_resp_sendstr(httpd_req_t *req, const char *value) { (void)req; strcpy(response, value); return 0; }
 static size_t httpd_req_get_hdr_value_len(httpd_req_t *req, const char *name) {
-    return !strcmp(name, "Origin") && req->origin ? strlen(req->origin) : 0;
+    const char *value = !strcmp(name, "Origin") ? req->origin : !strcmp(name, "Cookie") ? req->cookie : NULL;
+    return value ? strlen(value) : 0;
 }
 static const char *host_header = "mini.local", *accept_header;
 static esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *req, const char *name, char *buffer, size_t capacity) {
@@ -666,14 +668,20 @@ int main(void) {
     check_host("[2001:db8::10]", true); check_host("[2001:db8::10]:80", true);
     check_host("2001:db8::10", false); check_host("[2001:db8::11]", false);
     check_host("[2001:db8::10", false); check_host("192.0.2.10", false);
-    /* One server has the HTTP and the HTTPS port. The Origin of a page is
-     * https:// on a connection of the HTTPS port and http:// on the other,
-     * and each connection refuses the other scheme. */
+    /* One server has the HTTP and the HTTPS port. A connection of the HTTP
+     * port takes http:// and https:// with the Host: a reverse proxy that
+     * ends TLS connects to it. A connection of the HTTPS port takes https://
+     * only. */
     assert(request("/device", HTTP_GET, "", "http://mini.local", NULL) == 200);
-    assert(request("/device", HTTP_GET, "", "https://mini.local", NULL) == 403);
+    assert(request("/device", HTTP_GET, "", "https://mini.local", NULL) == 200);
+    assert(request("/device", HTTP_GET, "", "https://evil.example", NULL) == 403);
+    httpd_req_t proxied_socket = {.handle = (void *)1, .uri = "/webrtc/signaling/client",
+        .method = HTTP_GET, .origin = "https://mini.local"};
+    assert(jetkvm_access_check_request(&proxied_socket, true) == ESP_OK);
     tls_connection = true;
     assert(request("/device", HTTP_GET, "", "https://mini.local", NULL) == 200);
     assert(request("/device", HTTP_GET, "", "http://mini.local", NULL) == 403);
+    assert(request("/device", HTTP_GET, "", "https://evil.example", NULL) == 403);
     tls_connection = false;
     server_ip = "192.0.2.10"; check_refusal();
     /* With a password after setup the Host is not checked: a page under
@@ -726,6 +734,15 @@ int main(void) {
     assert(request("/device", HTTP_GET, "", NULL, password_cookie) == 401);
     assert(request("/auth/login-local", HTTP_POST, "{\"password\":\"12345678\"}", NULL, NULL) == 200);
     strcpy(password_cookie, response_cookie);
+    char long_cookie[4096], padding[3000];
+    memset(padding, 'x', sizeof(padding) - 1); padding[sizeof(padding) - 1] = 0;
+    int token_length = (int)strcspn(password_cookie, ";");
+    snprintf(long_cookie, sizeof(long_cookie), "%.*s; other=%s", token_length, password_cookie, padding);
+    assert(request("/device", HTTP_GET, "", NULL, long_cookie) == 200);
+    snprintf(long_cookie, sizeof(long_cookie), "other=%s; %.*s", padding, token_length, password_cookie);
+    assert(request("/device", HTTP_GET, "", NULL, long_cookie) == 200);
+    snprintf(long_cookie, sizeof(long_cookie), "other=%s", padding);
+    assert(request("/device", HTTP_GET, "", NULL, long_cookie) == 401);
     assert(request("/auth/local-password", HTTP_DELETE, "{\"password\":\"12345678\"}", NULL, password_cookie) == 200);
     check_host("evil.example", false);
     /* Other names for the Mini: valid DNS host names, compared without case
