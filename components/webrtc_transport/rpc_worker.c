@@ -273,6 +273,7 @@ static void run_job(rpc_job_t *job, rpc_queue_t queue)
         .deregister_device = deregister,
         .deregister_device_ctx = job,
         .guest_clipboard = jetkvm_control_default_guest_clipboard_context(),
+        .pointer = jetkvm_control_default_pointer_context(),
         .guest_file = jetkvm_control_default_guest_file_context(),
         /* Input of a cloud session does not keep the local login. */
         .note_local_activity = job->cloud_authority ? NULL : jetkvm_access_note_activity,
@@ -655,6 +656,13 @@ static bool update_components_not_admitted(const char *app_constraint,
     return update_status_not_admitted(status, ctx);
 }
 
+static const char *pointer_not_admitted(const char *type, void *ctx)
+{
+    (void)type; (void)ctx;
+    return queue_busy(QUEUE_CONTROL) ? "Another control operation is in progress; try again"
+        : "Pointer type change could not start";
+}
+
 static const char *file_drop_not_admitted(const cJSON *files, cJSON *result, void *ctx)
 {
     (void)files; (void)result; (void)ctx;
@@ -678,6 +686,7 @@ void rpc_worker_peer_fallbacks(jetkvm_control_context_t *context)
     context->storage_download.start = download_not_admitted;
     context->factory_reset = NULL;
     context->deregister_device = NULL;
+    context->pointer = (jetkvm_pointer_context_t){ .set = pointer_not_admitted };
     context->guest_clipboard = (jetkvm_guest_clipboard_context_t){
         .get = clipboard_get_not_admitted,
         .set = clipboard_set_not_admitted,

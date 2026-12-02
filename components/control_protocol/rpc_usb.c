@@ -608,6 +608,11 @@ void jetkvm_control_set_default_pointer_context(
     s_default_pointer = context ? *context : (jetkvm_pointer_context_t){ 0 };
 }
 
+jetkvm_pointer_context_t jetkvm_control_default_pointer_context(void)
+{
+    return s_default_pointer;
+}
+
 static bool pointer_type_state(rpc_dispatch_result_t *dispatch)
 {
     const char *type = s_default_pointer.get ?
@@ -635,7 +640,6 @@ bool rpc_get_pointer_type(const jetkvm_control_context_t *context,
 bool rpc_set_pointer_type(const jetkvm_control_context_t *context,
                           const cJSON *params, rpc_dispatch_result_t *dispatch)
 {
-    (void)context;
     const cJSON *type = rpc_param(params, "type");
     if (!cJSON_IsString(type) || !type->valuestring || params->child != type ||
         type->next != NULL) {
@@ -644,8 +648,9 @@ bool rpc_set_pointer_type(const jetkvm_control_context_t *context,
         dispatch->error_data = "type must be the only parameter and must be a string";
         return true;
     }
-    const char *error = s_default_pointer.set ?
-        s_default_pointer.set(type->valuestring, s_default_pointer.ctx) :
+    const jetkvm_pointer_context_t *pointer = &context->pointer;
+    const char *error = pointer->set ?
+        pointer->set(type->valuestring, pointer->ctx) :
         "Pointer type unavailable";
     if (error) {
         dispatch->error_code = -32603;

@@ -139,6 +139,10 @@ jetkvm_guest_file_context_t jetkvm_control_default_guest_file_context(void)
 {
     return (jetkvm_guest_file_context_t){ 0 };
 }
+jetkvm_pointer_context_t jetkvm_control_default_pointer_context(void)
+{
+    return (jetkvm_pointer_context_t){ 0 };
+}
 bool jetkvm_access_lock_epoch(uint32_t epoch) { return epoch == 1; }
 void jetkvm_access_unlock(void) {}
 void jetkvm_access_note_activity(void) {}
@@ -151,8 +155,14 @@ static bool control_busy(void)
 {
     jetkvm_control_context_t peer = {0};
     rpc_worker_peer_fallbacks(&peer);
-    return peer.usb_configuration.set_emulation_enabled(false, NULL) ==
+    const bool busy = peer.usb_configuration.set_emulation_enabled(false, NULL) ==
         JETKVM_USB_EMULATION_CHANGE_BUSY;
+    /* Inline, a pointer type change only reports why it did not run. */
+    assert(peer.pointer.set && !peer.pointer.get);
+    assert(!strcmp(peer.pointer.set("pen", NULL), busy ?
+        "Another control operation is in progress; try again" :
+        "Pointer type change could not start"));
+    return busy;
 }
 static bool enqueue(void)
 {

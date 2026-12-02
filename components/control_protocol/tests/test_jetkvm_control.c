@@ -2150,13 +2150,20 @@ static void test_pointer_type(void)
     display_test_error("getPointerType", "{}", -32603);
     display_test_error("setPointerType", "{\"type\":\"pen\"}", -32603);
     pointer_test_t test = {.type = "mouse"};
-    jetkvm_control_set_default_pointer_context(&(jetkvm_pointer_context_t){
-        .get = pointer_test_get, .set = pointer_test_set, .ctx = &test});
+    const jetkvm_pointer_context_t pointer = {
+        .get = pointer_test_get, .set = pointer_test_set, .ctx = &test};
+    jetkvm_control_set_default_pointer_context(&pointer);
     expect_rpc("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getDeviceCapabilities\"}",
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[\"pointer_types\"]}");
     expect_rpc("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getPointerType\",\"params\":{}}",
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"mouse\"}");
-    expect_rpc("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"setPointerType\",\"params\":{\"type\":\"pen\"}}",
+    /* A set runs only with the request's context, as the RPC worker gives it. */
+    display_test_error("setPointerType", "{\"type\":\"pen\"}", -32603);
+    assert(test.sets == 0U);
+    const jetkvm_control_context_t worker = {
+        .pointer = jetkvm_control_default_pointer_context()};
+    expect_rpc_context(&worker,
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"setPointerType\",\"params\":{\"type\":\"pen\"}}",
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"pen\"}");
     /* Bad parameters change nothing. */
     display_test_error("setPointerType", "{}", -32602);
@@ -2165,8 +2172,10 @@ static void test_pointer_type(void)
     display_test_error("getPointerType", "{\"type\":\"pen\"}", -32602);
     assert(test.sets == 1U && strcmp(test.type, "pen") == 0);
     test.error = "Pointer type not saved";
-    display_test_error("setPointerType", "{\"type\":\"mouse\"}", -32603);
-    assert(strcmp(test.type, "pen") == 0);
+    expect_rpc_context(&worker,
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"setPointerType\",\"params\":{\"type\":\"mouse\"}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Pointer type not saved\"}}");
+    assert(test.sets == 2U && strcmp(test.type, "pen") == 0);
     jetkvm_control_set_default_pointer_context(NULL);
 }
 

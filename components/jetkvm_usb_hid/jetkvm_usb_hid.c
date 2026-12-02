@@ -369,6 +369,9 @@ typedef struct __attribute__((packed)) {
 } pen_report_t;
 
 static pen_report_t s_pen;
+/* When the last pen report was queued, so that a hover callback that waited
+ * for the report mutex does not end a newer hover. */
+static int64_t s_pen_report_us;
 
 typedef struct __attribute__((packed)) {
     int8_t wheel_y;
@@ -817,6 +820,8 @@ static void reset_input_state(void)
     jetkvm_keyboard_usage_clear(&s_ctx.keyboard_usages);
     s_ctx.absolute_pointer.buttons = 0;
     s_ctx.relative_buttons = 0;
+    s_pen.flags = 0U;
+    s_pen.pressure = 0U;
     portEXIT_CRITICAL(&s_state_lock);
 }
 
@@ -1313,6 +1318,8 @@ static void tinyusb_event_callback(tinyusb_event_t *event, void *arg)
         jetkvm_keyboard_usage_clear(&s_ctx.keyboard_usages);
         s_ctx.absolute_pointer.buttons = 0;
         s_ctx.relative_buttons = 0;
+        s_pen.flags = 0U;
+        s_pen.pressure = 0U;
         wake_waiters = true;
         break;
 #ifdef CONFIG_TINYUSB_SUSPEND_CALLBACK
@@ -2828,8 +2835,10 @@ static esp_err_t queue_pen_locked(uint8_t instance, uint8_t flags, uint16_t x,
     const esp_err_t error = queue_report_locked(
         instance, ABSOLUTE_REPORT_ID_POINTER, &report, sizeof(report), deadline);
     if (error == ESP_OK) {
+        const int64_t now = esp_timer_get_time();
         portENTER_CRITICAL(&s_state_lock);
         s_pen = report;
+        s_pen_report_us = now;
         portEXIT_CRITICAL(&s_state_lock);
     }
     return error;
@@ -2845,10 +2854,13 @@ static void pen_hover_ended(void *arg)
     if (!pen_active() || lock_instance(instance, &deadline) != ESP_OK) {
         return;
     }
+    const int64_t now = esp_timer_get_time();
     portENTER_CRITICAL(&s_state_lock);
     const pen_report_t pen = s_pen;
+    /* A report after the one that armed this timer restarted it. */
+    const bool hovered = now - s_pen_report_us >= PEN_HOVER_US;
     portEXIT_CRITICAL(&s_state_lock);
-    if (pen.flags == PEN_IN_RANGE) {
+    if (pen.flags == PEN_IN_RANGE && hovered) {
         (void)queue_pen_locked(instance, 0U, pen.x, pen.y, &deadline);
     }
     xSemaphoreGive(s_report_mutex[instance]);

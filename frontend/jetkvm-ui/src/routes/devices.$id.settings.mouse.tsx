@@ -191,7 +191,7 @@ export default function SettingsMouseRoute() {
     saveJigglerConfig(jigglerConfig);
   };
 
-  const { hasPointerTypes, pointerType, changePointerType } = usePointerType();
+  const { hasPointerTypes, pointerType, changing, changePointerType } = usePointerType();
 
   const finger = { icon: PointingFinger, alt: m.mouse_alt_finger() };
   const modes: MouseModeOption[] = [
@@ -228,7 +228,7 @@ export default function SettingsMouseRoute() {
   const selectMode = (mode: MouseModeOption) => {
     setMouseMode(mode.pointerType ? "absolute" : "relative");
     if (!mode.pointerType || !hasPointerTypes || mode.pointerType === pointerType) return;
-    changePointerType(mode.pointerType, error =>
+    void changePointerType(mode.pointerType, error =>
       notifications.error(m.mouse_mode_failed({ error })),
     );
   };
@@ -302,8 +302,10 @@ export default function SettingsMouseRoute() {
             {modes.map(mode => (
               <button
                 key={mode.id}
-                className="group block grow"
+                className="group block grow disabled:cursor-wait disabled:opacity-60"
                 data-testid={`mouse-mode-${mode.id}`}
+                // While the device changes its pointer type, the other types wait.
+                disabled={changing && !!mode.pointerType}
                 onClick={() => selectMode(mode)}
               >
                 <GridCard>

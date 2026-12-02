@@ -20,6 +20,11 @@
 
 static const char *TAG = "jetkvm_pointer";
 
+/* The selected type is not on USB yet: its reconnect failed. A request for it
+ * reconnects again instead of reporting success. Only the RPC worker sets the
+ * type, one request at a time. */
+static bool s_pending;
+
 /* The RPC names, by jetkvm_usb_hid_pointer_type_t, which is the stored value. */
 static const char *const s_names[] = {"mouse", "pen"};
 #define POINTER_TYPES (sizeof(s_names) / sizeof(s_names[0]))
@@ -68,22 +73,31 @@ static const char *rpc_set(const char *name, void *ctx)
         return "type must be mouse or pen";
     }
     const jetkvm_usb_hid_pointer_type_t previous = jetkvm_usb_hid_get_pointer_type();
-    if (type == (uint8_t)previous) {
+    if (type == (uint8_t)previous && !s_pending) {
         return NULL;
     }
-    esp_err_t error = save(type);
-    if (error != ESP_OK) {
-        ESP_LOGW(TAG, "pointer type not saved: %s", esp_err_to_name(error));
-        return "Pointer type not saved";
+    if (type != (uint8_t)previous) {
+        esp_err_t error = save(type);
+        if (error != ESP_OK) {
+            ESP_LOGW(TAG, "pointer type not saved: %s", esp_err_to_name(error));
+            return "Pointer type not saved";
+        }
+        jetkvm_usb_hid_set_pointer_type((jetkvm_usb_hid_pointer_type_t)type);
     }
-    /* A button of the old type must not stay pressed. */
-    (void)jetkvm_hid_input_release_all();
-    jetkvm_usb_hid_set_pointer_type((jetkvm_usb_hid_pointer_type_t)type);
-    /* The pen has its own descriptor. */
+    /* The pen has its own descriptor, so USB has to reconnect. */
+    s_pending = true;
+    /* After the switch: a button pressed before it is released, and a report
+     * after it has the new type. The old descriptor stays until the
+     * reconnect, so the release reaches the interface that pressed. */
+    const esp_err_t release = jetkvm_hid_input_release_all();
+    if (release != ESP_OK) {
+        ESP_LOGW(TAG, "input not released: %s", esp_err_to_name(release));
+    }
     if (jetkvm_usb_service_reenumerate() !=
             JETKVM_USB_SERVICE_CONFIGURATION_COMPLETED) {
         return "Pointer type saved; USB could not reconnect";
     }
+    s_pending = false;
     ESP_LOGI(TAG, "pointer type %s", s_names[type]);
     return NULL;
 }

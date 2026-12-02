@@ -10,19 +10,26 @@ export type PointerType = "mouse" | "pen";
 
 interface PointerState {
   pointerType: PointerType;
+  // The channel of a change that has no reply yet. A reply can only come on
+  // it, so after a reconnect the change no longer waits.
+  changingOn: RTCDataChannel | null;
   setPointerType: (pointerType: PointerType) => void;
+  setChangingOn: (channel: RTCDataChannel | null) => void;
 }
 
 export const usePointerStore = create<PointerState>(set => ({
   pointerType: "mouse",
+  changingOn: null,
   setPointerType: pointerType => set({ pointerType }),
+  setChangingOn: changingOn => set({ changingOn }),
 }));
 
 export function usePointerType() {
   const { send } = useJsonRpc();
   const hasPointerTypes = useCapability("pointer_types");
   const rpcDataChannel = useRTCStore(state => state.rpcDataChannel);
-  const { pointerType, setPointerType } = usePointerStore();
+  const { pointerType, changingOn, setPointerType, setChangingOn } = usePointerStore();
+  const changing = changingOn !== null && changingOn === rpcDataChannel;
 
   const readPointerType = useCallback(() => {
     send("getPointerType", {}, (resp: JsonRpcResponse) => {
@@ -35,9 +42,14 @@ export function usePointerType() {
     else setPointerType("mouse");
   }, [hasPointerTypes, rpcDataChannel, readPointerType, setPointerType]);
 
+  // One change at a time, so that the last choice is the one that stays.
   const changePointerType = useCallback(
-    (type: PointerType, onError: (error: string) => void) => {
-      send("setPointerType", { type }, (resp: JsonRpcResponse) => {
+    async (type: PointerType, onError: (error: string) => void) => {
+      if (!rpcDataChannel) return onError("not connected");
+      if (usePointerStore.getState().changingOn === rpcDataChannel) return;
+      setChangingOn(rpcDataChannel);
+      const sent = await send("setPointerType", { type }, (resp: JsonRpcResponse) => {
+        setChangingOn(null);
         if ("error" in resp) {
           // The device can have stored the type and then failed to apply it.
           readPointerType();
@@ -45,9 +57,13 @@ export function usePointerType() {
         }
         setPointerType(resp.result as PointerType);
       });
+      if (!sent) {
+        setChangingOn(null);
+        onError("not connected");
+      }
     },
-    [readPointerType, send, setPointerType],
+    [readPointerType, rpcDataChannel, send, setChangingOn, setPointerType],
   );
 
-  return { hasPointerTypes, pointerType, changePointerType };
+  return { hasPointerTypes, pointerType, changing, changePointerType };
 }
