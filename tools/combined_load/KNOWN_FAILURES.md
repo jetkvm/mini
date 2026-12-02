@@ -3,7 +3,7 @@
 Faults of the Mini that the combined-load walk meets. A section is of one of three kinds:
 
 - **Tolerated breakage:** entries in `ethernet/known-failures.jsonc` or `wifi/known-failures.jsonc` link to the section, and the walk passes with the fault.
-- **Breakage that fails the walk:** no entry tolerates the fault ([kf-503](#kf-503), [kf-504](#kf-504)).
+- **Breakage that fails the walk:** no entry tolerates the fault ([kf-504](#kf-504)).
 - **Slow spot:** the Mini is slow and nothing breaks ([kf-287](#kf-287), [kf-296](#kf-296), [kf-306](#kf-306), [kf-349](#kf-349), [kf-386](#kf-386), [kf-500](#kf-500)). The walk's report counts it under `USABILITY`. It has no entry.
 
 <a id="kf-240"></a>
@@ -427,25 +427,6 @@ To reproduce, run `tools/combined_load/run.sh <bench> --list=full` and look at `
 ### Next steps
 
 - Check whether the mount's USB re-enumeration ([kf-268](#kf-268)) or the host reading the new drive ([kf-269](#kf-269)) delays the clipboard round.
-
-<a id="kf-503"></a>
-
-## kf-503: The Mini closes HTTPS connections on its Tailscale address for about 3 s after it joins
-
-### Problem
-
-After Tailscale turns on and the Mini reports that it runs, a browser that opens `https://<Tailscale address>/` gets `ERR_CONNECTION_CLOSED`. The Mini accepts the TCP connection and ends it during the TLS handshake. About 3 s later the same address serves the page.
-
-The walk loads the page once when `tailscale on` is done, and that change failed in 3 of 10 full walks in a row on the Ethernet Mini. A probe that connected every 2 s after `tailscale on` got an unexpected end of file in the handshake for about 3 s.
-
-No entry tolerates this fault: a walk that meets it fails.
-
-To reproduce, run `tools/combined_load/run.sh <bench> --list=full` with HTTPS on and look at the change `tailscale on`.
-
-### Next steps
-
-- Find what ends the handshake in that window: the HTTPS listener on the Tailscale interface, the certificate for the Tailscale address, or the memory reservation for a TLS connection.
-- Report Tailscale as running only when the Mini serves a connection on its Tailscale address.
 
 <a id="kf-504"></a>
 
