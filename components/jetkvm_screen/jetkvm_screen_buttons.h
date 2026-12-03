@@ -42,9 +42,10 @@ void jetkvm_screen_buttons_set_rotation(uint16_t degrees);
  * entries that are on the page. */
 void jetkvm_screen_buttons_set_tailscale_only(bool shown);
 
-/* The home screen shows the access point, or no longer does: while it
- * `runs`, the bottom button opens the QR code of the access point there, the
- * strip reads QR beside that button, and the top button closes the code. */
+/* Call after each jetkvm_screen_access_point_apply(), which can close the QR
+ * code. While the access point `runs`, the bottom button opens the QR code on
+ * the home screen, the strip reads QR beside that button, and the top button
+ * closes the code. */
 void jetkvm_screen_buttons_set_access_point(bool runs);
 
 #else

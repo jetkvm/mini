@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "lvgl.h"
 
@@ -23,7 +24,8 @@
  * The home screen can also show a QR code that a phone's camera reads to
  * join the access point. The code takes the place of the rows below the
  * header, which stays. The button code opens and closes it
- * (jetkvm_screen_buttons.c). All calls run with LVGL owned by the caller.
+ * (jetkvm_screen_buttons.c), and it closes when a device joins. All calls run
+ * with LVGL owned by the caller.
  */
 
 /* Room for the text of the QR code with the longest name, with each of its
@@ -36,12 +38,14 @@ void jetkvm_screen_access_point_init(void);
 
 /* `enabled`: the mode is on. `ssid` and `password`: the name and the password
  * while the access point runs, else NULL; the home screen names the mode and
- * shows the row only with a password. In the state after the last one with a
- * password, the caller sets the header's cloud state and session count
- * again, and the QR code closes.
+ * shows the row only with a password. `stations`: the devices that have
+ * joined; the QR code closes when one more has. In the state after the last
+ * one with a password, the caller sets the header's cloud state and session
+ * count again, and the QR code closes.
  * Returns true when the mode turned on with this call, so that the caller
  * leaves the menu for the home screen. */
-bool jetkvm_screen_access_point_apply(bool enabled, const char *ssid, const char *password);
+bool jetkvm_screen_access_point_apply(bool enabled, const char *ssid, const char *password,
+                                      uint8_t stations);
 
 /* The home screen shows the access point: its QR code can open. */
 bool jetkvm_screen_access_point_runs(void);

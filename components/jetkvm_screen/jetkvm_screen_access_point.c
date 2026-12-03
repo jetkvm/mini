@@ -15,6 +15,7 @@ static lv_obj_t *s_entry, *s_row, *s_qr_area;
 #if JETKVM_BOARD_WIFI
 static lv_obj_t *s_entry_label, *s_password, *s_qr_tile, *s_qr;
 static bool s_enabled;
+static uint8_t s_stations;
 static char s_qr_text[JETKVM_SCREEN_ACCESS_POINT_QR_TEXT_CAPACITY];
 #define COLOR_ICON 0x808080
 /* The text for the device's own name and password is 45 bytes, which the QR
@@ -183,7 +184,8 @@ void jetkvm_screen_access_point_init(void)
 #endif
 }
 
-bool jetkvm_screen_access_point_apply(bool enabled, const char *ssid, const char *password)
+bool jetkvm_screen_access_point_apply(bool enabled, const char *ssid, const char *password,
+                                      uint8_t stations)
 {
 #if JETKVM_BOARD_WIFI
     if (s_entry == NULL) {
@@ -200,9 +202,13 @@ bool jetkvm_screen_access_point_apply(bool enabled, const char *ssid, const char
     }
     if (shown) {
         qr_update(ssid != NULL ? ssid : "", password);
-    } else {
+    }
+    /* The code has done its work when a device joins: the user needs the
+     * address next. */
+    if (!shown || stations > s_stations) {
         jetkvm_screen_access_point_qr_show(false);
     }
+    s_stations = shown ? stations : 0;
     if (shown == lv_obj_has_flag(s_row, LV_OBJ_FLAG_HIDDEN)) {
         /* The header's right side names the mode. The cloud is out of reach
          * from the access point's network, so its icon goes; the caller sets
@@ -224,6 +230,7 @@ bool jetkvm_screen_access_point_apply(bool enabled, const char *ssid, const char
     (void)enabled;
     (void)ssid;
     (void)password;
+    (void)stations;
     return false;
 #endif
 }

@@ -1112,7 +1112,8 @@ static void apply_state(const jetkvm_screen_state_t *state)
                                          state->wifi_setup_stoppable);
     if (jetkvm_screen_access_point_apply(state->wifi_ap,
                                          access_point ? state->wifi_ap_ssid : NULL,
-                                         access_point ? state->wifi_ap_password : NULL)) {
+                                         access_point ? state->wifi_ap_password : NULL,
+                                         state->wifi_ap_stations)) {
         s_wifi_access_point_turned_on = true;
     }
     jetkvm_screen_buttons_set_access_point(jetkvm_screen_access_point_runs());

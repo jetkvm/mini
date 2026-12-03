@@ -6,8 +6,9 @@
  * a row below the Wi-Fi row, whole and clear of the other lines, beside the
  * button strip at each edge. While the access point runs, the strip reads QR
  * beside the bottom button, which puts the QR code of the access point in the
- * place of the home screen's rows; the top button puts the rows back. The
- * Ethernet board has neither the entry nor the row nor the code.
+ * place of the home screen's rows; the top button puts the rows back, and so
+ * does a device that joins. The Ethernet board has neither the entry nor the
+ * row nor the code.
  */
 #include <stdbool.h>
 #include <stdio.h>
@@ -194,9 +195,9 @@ int main(void)
      * that the mode turned on, later ones do not. The entry reads On, and
      * the home screen has no password yet. */
     expect(hidden(row), "the home screen shows the password row while the mode is off");
-    expect(jetkvm_screen_access_point_apply(true, NULL, NULL),
+    expect(jetkvm_screen_access_point_apply(true, NULL, NULL, 0),
            "the first state with the mode on does not report the turn-on");
-    expect(!jetkvm_screen_access_point_apply(true, NULL, NULL),
+    expect(!jetkvm_screen_access_point_apply(true, NULL, NULL, 0),
            "a later state with the mode on reports a turn-on again");
     expect(strcmp(lv_label_get_text(label), "Hotspot Mode: On") == 0,
            "the entry does not read Hotspot Mode: On while the mode is on");
@@ -228,7 +229,7 @@ int main(void)
              letter, letter, letter, letter, letter, letter, letter, letter);
     jetkvm_screen_home_address_set("192.168.4.1");
     lv_obj_t *wifi_row = host_ui_wifi_row(ssid, 0x22c55e);
-    expect(!jetkvm_screen_access_point_apply(true, ssid, text),
+    expect(!jetkvm_screen_access_point_apply(true, ssid, text, 0),
            "a state with the access point running reports a turn-on");
     expect(!hidden(row), "the home screen does not show the password row while the access point runs");
     expect(strcmp(lv_label_get_text(objects.cloud_status_label), "Hotspot") == 0 &&
@@ -354,7 +355,32 @@ int main(void)
         }
     }
 
-    expect(!jetkvm_screen_access_point_apply(true, NULL, NULL),
+    static const struct {
+        uint8_t stations;
+        bool code;
+        const char *what;
+    } joins[] = {
+        {0, true, "the QR code closed while no device has joined"},
+        {1, false, "the QR code stays on the home screen after a device joined"},
+        {1, true, "the QR code does not open again while a device is joined"},
+        {1, true, "the QR code closed without one more device"},
+        {0, true, "the QR code closed when a device left"},
+        {1, false, "the QR code stays on the home screen after a device joined again"},
+    };
+    jetkvm_screen_buttons_set_rotation(0);
+    for (size_t i = 0; i < sizeof(joins) / sizeof(joins[0]); ++i) {
+        if (!home_shows(true)) {
+            host_ui_tap(BUTTON_DOWN);
+        }
+        (void)jetkvm_screen_access_point_apply(true, ssid, text, joins[i].stations);
+        jetkvm_screen_buttons_set_access_point(jetkvm_screen_access_point_runs());
+        expect(home_shows(joins[i].code), joins[i].what);
+        expect((qr_mark() == NULL) == joins[i].code,
+               "the strip does not follow the QR code that a joined device closed");
+    }
+    host_ui_tap(BUTTON_DOWN);
+
+    expect(!jetkvm_screen_access_point_apply(true, NULL, NULL, 0),
            "a state with the access point stopped reports a turn-on");
     jetkvm_screen_buttons_set_access_point(jetkvm_screen_access_point_runs());
     expect(home_shows(false), "the QR code stays on the home screen after the access point stopped");
@@ -362,10 +388,10 @@ int main(void)
     host_ui_tap(BUTTON_DOWN);
     expect(lv_screen_active() == objects.menu_screen,
            "the bottom button does not open the menu after the access point stopped");
-    (void)jetkvm_screen_access_point_apply(true, ssid, text);
+    (void)jetkvm_screen_access_point_apply(true, ssid, text, 0);
 
     /* Mode off: the row goes and the entry reads Off again. */
-    expect(!jetkvm_screen_access_point_apply(false, ssid, text),
+    expect(!jetkvm_screen_access_point_apply(false, ssid, text, 0),
            "a state with the mode off reports a turn-on");
     expect(hidden(row), "the password row stays on the home screen after the mode went off");
     expect(lv_color_eq(lv_obj_get_style_text_color(objects.cloud_status_label, LV_PART_MAIN),
@@ -376,7 +402,7 @@ int main(void)
 #else
     expect(entry == NULL && row == NULL,
            "the Ethernet board has a Hotspot Mode entry or a password row");
-    expect(!jetkvm_screen_access_point_apply(true, "JetKVM_A1B2C3", "kq7n-x4pd-9hue"),
+    expect(!jetkvm_screen_access_point_apply(true, "JetKVM_A1B2C3", "kq7n-x4pd-9hue", 0),
            "the Ethernet board reports that access point mode turned on");
     expect(jetkvm_screen_access_point_qr_area() == NULL && !jetkvm_screen_access_point_runs(),
            "the Ethernet board has a QR code of an access point");

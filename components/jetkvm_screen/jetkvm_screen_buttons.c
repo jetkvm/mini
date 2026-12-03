@@ -149,6 +149,8 @@ static bool s_wifi_setup, s_wifi_setup_stoppable;
 /* Advanced > Tailscale Only is on the page. */
 static bool s_tailscale_only;
 static bool s_access_point;
+/* The strip as changed() drew it last: for the QR code or not. */
+static bool s_qr_strip;
 
 /* The no-network screen while Wi-Fi setup from the menu runs. */
 static bool wifi_setup_page(void)
@@ -353,6 +355,7 @@ static void changed(lv_event_t *event)
     lv_obj_t *screen = lv_screen_active();
     item_count = selection = 0;
     hold_accept = NULL;
+    s_qr_strip = qr_view();
     if (screen == objects.menu_screen) {
         /* In the order of jetkvm_screen_regulatory_init() and
          * jetkvm_screen_access_point_init(). */
@@ -749,7 +752,7 @@ void jetkvm_screen_buttons_set_tailscale_only(bool shown)
 
 void jetkvm_screen_buttons_set_access_point(bool runs)
 {
-    if (runs == s_access_point) {
+    if (runs == s_access_point && qr_view() == s_qr_strip) {
         return;
     }
     s_access_point = runs;

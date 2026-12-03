@@ -217,11 +217,11 @@ int main(int argc, char **argv)
         render_active(argv[1], SCREEN_ID_MENU_SCREEN, "menu-access-point-off") != 0) {
         return 1;
     }
-    if (!jetkvm_screen_access_point_apply(true, NULL, NULL) ||
+    if (!jetkvm_screen_access_point_apply(true, NULL, NULL, 0) ||
         render_active(argv[1], SCREEN_ID_MENU_SCREEN, "menu-access-point-on") != 0) {
         return 1;
     }
-    (void)jetkvm_screen_access_point_apply(false, NULL, NULL);
+    (void)jetkvm_screen_access_point_apply(false, NULL, NULL, 0);
 #else
     /* The Ethernet board has no Regulatory entry and no such page: the menu
      * holds Advanced, Status and About, in that order, beside the hidden
@@ -285,7 +285,7 @@ int main(int argc, char **argv)
     }
     jetkvm_screen_home_address_set("192.168.4.1");
     (void)host_ui_wifi_row("JetKVM_A1B2C3", 0x22c55e);
-    (void)jetkvm_screen_access_point_apply(true, "JetKVM_A1B2C3", "kq7n-x4pd-9hue");
+    (void)jetkvm_screen_access_point_apply(true, "JetKVM_A1B2C3", "kq7n-x4pd-9hue", 1);
     jetkvm_screen_buttons_set_access_point(true);
     loadScreen(SCREEN_ID_HOME_SCREEN);
     for (size_t i = 0; i < sizeof(turns) / sizeof(turns[0]); ++i) {
@@ -310,7 +310,7 @@ int main(int argc, char **argv)
         }
     }
     jetkvm_screen_buttons_set_rotation(0);
-    (void)jetkvm_screen_access_point_apply(false, NULL, NULL);
+    (void)jetkvm_screen_access_point_apply(false, NULL, NULL, 0);
     jetkvm_screen_buttons_set_access_point(false);
     lv_label_set_text(objects.cloud_status_label, "1 active");
 #endif

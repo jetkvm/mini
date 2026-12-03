@@ -18,7 +18,7 @@ On the Wi-Fi board the TF card and the C5 share the P4's SDMMC controller on two
 
 ## Hotspot mode (Wi-Fi board)
 
-Where there is no Wi-Fi network to join, the Wi-Fi board hosts its own. Hold Menu > Hotspot Mode on the display. The home screen then reads Hotspot in its header and shows the address `192.168.4.1`, the network name (`JetKVM_XXXXXX`) and the password. Join the network from a computer and open the address in a browser. The button beside QR on the display shows a QR code that joins a phone to the network.
+Where there is no Wi-Fi network to join, the Wi-Fi board hosts its own. Hold Menu > Hotspot Mode on the display. The home screen then reads Hotspot in its header and shows the address `192.168.4.1`, the network name (`JetKVM_XXXXXX`) and the password. Join the network from a computer and open the address in a browser. The button beside QR on the display shows a QR code that joins a phone to the network; the address comes back when the phone has joined.
 
 - The network uses WPA2 on 2.4 GHz channel 1, 6 or 11, whichever has the least traffic at the start. The firmware sets no country, and these are channels that every country permits for an access point.
 - The password is made at the first boot and stays until a factory reset.
