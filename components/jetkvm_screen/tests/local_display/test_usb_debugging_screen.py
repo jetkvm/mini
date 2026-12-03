@@ -105,6 +105,7 @@ typedef struct { bool ready, active, dark; } local_display_state_t;
 static lv_obj_t icon_top, icon_bottom, dot_top, dot_bottom, track_obj, fill_obj;
 static lv_obj_t *top_icon = &icon_top, *bottom_icon = &icon_bottom, *top_dot = &dot_top,
     *bottom_dot = &dot_bottom, *track = &track_obj, *fill = &fill_obj;
+static lv_obj_t mark_obj, *qr_mark = &mark_obj;
 static lv_obj_t *items[5];
 static lv_obj_t *jetkvm_screen_regulatory_screen(void) { return NULL; }
 /* Advanced > Tailscale Only, which is on the page while its setting is on. */
@@ -130,6 +131,10 @@ static lv_obj_t *lv_screen_active(void) { return &advanced_screen; }
 static bool wifi_setup_page(void) { return false; }
 static bool wifi_setup_hold(void) { return false; }
 static bool home(void) { return false; }
+static bool qr_offer(void) { return false; }
+static bool qr_view(void) { return false; }
+static void jetkvm_screen_access_point_qr_show(bool shown) { (void)shown; }
+static void changed(void *event) { (void)event; }
 static void focus(void) {}
 static void action_switch_to_menu(void *event) { (void)event; }
 static void loadScreen(int id) { (void)id; }

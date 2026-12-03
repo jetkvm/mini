@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the production button press, hold and release handlers against a
 display that the off timer has made dark, one that the dim timer has dimmed,
-a lit one, and the HDMI preview."""
+a lit one, the QR code of the access point, and the HDMI preview."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -43,6 +43,8 @@ static struct {
 static lv_obj_t icon_top, icon_bottom, dot_top, dot_bottom, track_obj, fill_obj;
 static lv_obj_t *top_icon = &icon_top, *bottom_icon = &icon_bottom, *top_dot = &dot_top,
     *bottom_dot = &dot_bottom, *track = &track_obj, *fill = &fill_obj;
+static lv_obj_t mark_obj, *qr_mark = &mark_obj;
+static bool access_point, qr_open;
 static lv_obj_t *items[5];
 static lv_obj_t *hold_accept;
 static unsigned selection, item_count;
@@ -67,7 +69,11 @@ static void place_track(void) { (void)track; (void)fill; }
 static lv_obj_t *lv_screen_active(void) { return active_screen; }
 static bool wifi_setup_page(void) { return false; }
 static bool wifi_setup_hold(void) { return false; }
-static bool home(void) { return active_screen == &home_screen; }
+static bool qr_view(void) { return qr_open; }
+static bool home(void) { return active_screen == &home_screen && !qr_open; }
+static bool qr_offer(void) { return access_point && home(); }
+static void jetkvm_screen_access_point_qr_show(bool shown) { qr_open = shown; }
+static void changed(void *event) { (void)event; }
 static void focus(void) {}
 static void action_switch_to_menu(void *event) { (void)event; menu_opens++; }
 static void loadScreen(int id) { (void)id; back_loads++; }
@@ -135,6 +141,32 @@ int main(void)
         press(side, 50);
         assert(wakes == 3 && backlight == LIT && menu_opens == 2);
     }
+
+    /* Home screen with the access point: a bottom press on a dark display
+     * does not open the QR code, and a top press on a dark display does not
+     * close it; on a dimmed display both act. No press on the code opens the
+     * menu. */
+    active_screen = &home_screen;
+    item_count = 0;
+    access_point = true;
+    reset_counts();
+    backlight = DARK;
+    press(BUTTON_BOTTOM, 50);
+    assert(wakes == 1 && backlight == LIT && !qr_open);
+    backlight = DIMMED;
+    press(BUTTON_BOTTOM, 50);
+    assert(wakes == 2 && qr_open);
+    press(BUTTON_BOTTOM, 50);
+    assert(qr_open);
+    backlight = DARK;
+    press(BUTTON_TOP, 50);
+    assert(wakes == 4 && qr_open);
+    backlight = DIMMED;
+    press(BUTTON_TOP, 50);
+    assert(wakes == 5 && !qr_open && menu_opens == 0);
+    press(BUTTON_TOP, 50);
+    assert(menu_opens == 1);
+    access_point = false;
 
     /* Menu: a top tap on a dark display does not go back; on a dimmed
      * display it does. */
