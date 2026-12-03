@@ -217,11 +217,11 @@ int main(int argc, char **argv)
         render_active(argv[1], SCREEN_ID_MENU_SCREEN, "menu-access-point-off") != 0) {
         return 1;
     }
-    if (!jetkvm_screen_access_point_apply(true, NULL) ||
+    if (!jetkvm_screen_access_point_apply(true, NULL, NULL) ||
         render_active(argv[1], SCREEN_ID_MENU_SCREEN, "menu-access-point-on") != 0) {
         return 1;
     }
-    (void)jetkvm_screen_access_point_apply(false, NULL);
+    (void)jetkvm_screen_access_point_apply(false, NULL, NULL);
 #else
     /* The Ethernet board has no Regulatory entry and no such page: the menu
      * holds Advanced, Status and About, in that order, beside the hidden
@@ -275,7 +275,8 @@ int main(int argc, char **argv)
      * screen says so (jetkvm_screen.c sets these two texts). Once it runs,
      * the home screen names the mode in its header and shows the address,
      * the name in the Wi-Fi row and the password in the row below, here with
-     * a device joined and with the strip at each canvas edge. */
+     * a device joined and with the strip at each canvas edge, and then with
+     * its QR code open. */
     jetkvm_screen_buttons_set_rotation(0);
     lv_label_set_text(objects.no_network_title, "Hotspot Mode");
     lv_label_set_text(objects.home_info_ipv6_addr_1, "Starting");
@@ -284,7 +285,8 @@ int main(int argc, char **argv)
     }
     jetkvm_screen_home_address_set("192.168.4.1");
     (void)host_ui_wifi_row("JetKVM_A1B2C3", 0x22c55e);
-    (void)jetkvm_screen_access_point_apply(true, "kq7n-x4pd-9hue");
+    (void)jetkvm_screen_access_point_apply(true, "JetKVM_A1B2C3", "kq7n-x4pd-9hue");
+    jetkvm_screen_buttons_set_access_point(true);
     loadScreen(SCREEN_ID_HOME_SCREEN);
     for (size_t i = 0; i < sizeof(turns) / sizeof(turns[0]); ++i) {
         char name[32];
@@ -295,7 +297,21 @@ int main(int argc, char **argv)
         }
     }
     jetkvm_screen_buttons_set_rotation(0);
-    (void)jetkvm_screen_access_point_apply(false, NULL);
+    host_ui_tap(BUTTON_DOWN);
+    if (!jetkvm_screen_access_point_qr_shown()) {
+        return 1;
+    }
+    for (size_t i = 0; i < sizeof(turns) / sizeof(turns[0]); ++i) {
+        char name[32];
+        snprintf(name, sizeof(name), "home-access-point-qr-%u", (unsigned)turns[i]);
+        jetkvm_screen_buttons_set_rotation(turns[i]);
+        if (render_active(argv[1], SCREEN_ID_HOME_SCREEN, name) != 0) {
+            return 1;
+        }
+    }
+    jetkvm_screen_buttons_set_rotation(0);
+    (void)jetkvm_screen_access_point_apply(false, NULL, NULL);
+    jetkvm_screen_buttons_set_access_point(false);
     lv_label_set_text(objects.cloud_status_label, "1 active");
 #endif
 

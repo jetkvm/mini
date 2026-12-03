@@ -10,5 +10,7 @@
 /* The button strip draws its icons in this font, as the sdkconfig defaults of
  * both boards set it. */
 #define LV_FONT_MONTSERRAT_16 1
+/* As sdkconfig.wifi.defaults: the QR code of the access point. */
+#define LV_USE_QRCODE 1
 
 #endif

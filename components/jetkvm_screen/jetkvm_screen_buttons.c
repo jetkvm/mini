@@ -41,6 +41,9 @@
  * screens. A hold counts only while every sample reads the
  * button pressed and the pin does not change level. On the page of Wi-Fi
  * setup started from the menu, only a held Back button acts: it ends setup.
+ * On the home screen of a running access point, the Down button opens the QR
+ * code of the access point (jetkvm_screen_access_point.c), and there only the
+ * Back button acts: it closes the code.
  *
  * Every press restarts the display's dim and off timers and brings the
  * backlight back to its set brightness. A press while the timers hold the
@@ -74,7 +77,9 @@ static const char *TAG = "screen_buttons";
 /* Pillar: a gray column that meets the buttons' edge and the edge at SW2's
  * end, with a rounded corner on its inner side at SW3's end. It overhangs the
  * panel at those two edges so only that one corner shows its radius. On the start screens a dot sits beside
- * each button and "Menu" runs between them; elsewhere the icons sit on it. */
+ * each button and "Menu" runs between them; "QR" takes the place of the Down
+ * button's dot while that button opens the QR code. Elsewhere the icons sit
+ * on it. */
 #define PILLAR_TOP 52
 #define PILLAR_RADIUS 12
 /* The square mark at the left of the 116 px JetKVM logo. */
@@ -113,7 +118,7 @@ static uint32_t s_notify_bits;
 static uint32_t s_changed;
 
 static lv_obj_t *strip, *top_icon, *bottom_icon, *hold_hint, *track, *fill;
-static lv_obj_t *home_marks, *top_dot, *bottom_dot, *menu_label;
+static lv_obj_t *home_marks, *top_dot, *bottom_dot, *menu_label, *qr_mark;
 /* The Wi-Fi board has one screen more: Menu > Regulatory. */
 static lv_obj_t *screens[12 + JETKVM_BOARD_WIFI];
 /* The clockwise turn of the picture on the panel. */
@@ -143,6 +148,7 @@ static bool press_used;
 static bool s_wifi_setup, s_wifi_setup_stoppable;
 /* Advanced > Tailscale Only is on the page. */
 static bool s_tailscale_only;
+static bool s_access_point;
 
 /* The no-network screen while Wi-Fi setup from the menu runs. */
 static bool wifi_setup_page(void)
@@ -155,11 +161,21 @@ static bool wifi_setup_hold(void)
     return pressed == BUTTON_TOP && s_wifi_setup_stoppable && wifi_setup_page();
 }
 
+static bool qr_view(void)
+{
+    return lv_screen_active() == objects.home_screen && jetkvm_screen_access_point_qr_shown();
+}
+
 static bool home(void)
 {
     lv_obj_t *screen = lv_screen_active();
-    return !wifi_setup_page() &&
+    return !wifi_setup_page() && !qr_view() &&
            (screen == objects.home_screen || screen == objects.no_network_screen);
+}
+
+static bool qr_offer(void)
+{
+    return s_access_point && home() && lv_screen_active() == objects.home_screen;
 }
 
 static lv_obj_t *plain(lv_obj_t *parent, int x, int y, int w, int h, unsigned color)
@@ -218,6 +234,17 @@ static void pillar_init(void)
     lv_obj_add_flag(home_marks, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     top_dot = dot(PILLAR_TOP_DOT_Y);
     bottom_dot = dot(PILLAR_BOTTOM_DOT_Y);
+    qr_mark = lv_label_create(home_marks);
+    lv_obj_set_style_text_font(qr_mark, &ui_font_font_book16, 0);
+    lv_label_set_text(qr_mark, "QR");
+    lv_obj_add_flag(qr_mark, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_update_layout(qr_mark);
+    int32_t qr_w = lv_obj_get_width(qr_mark);
+    int32_t qr_h = lv_obj_get_height(qr_mark);
+    part(qr_mark, (STRIP_WIDTH - qr_w) / 2, PILLAR_BOTTOM_DOT_Y + PILLAR_DOT / 2 - qr_h / 2, qr_w, qr_h,
+         true, true);
+    lv_obj_set_style_transform_pivot_x(qr_mark, qr_w / 2, 0);
+    lv_obj_set_style_transform_pivot_y(qr_mark, qr_h / 2, 0);
     menu_label = lv_label_create(home_marks);
     lv_obj_set_style_text_font(menu_label, &ui_font_font_book16, 0);
     lv_obj_set_style_text_color(menu_label, lv_color_white(), 0);
@@ -258,6 +285,7 @@ static void layout(void)
     /* Beside a vertical strip "Menu" turns a quarter around its centre and
      * reads downward; along a horizontal strip it reads across. */
     lv_obj_set_style_transform_rotation(menu_label, vertical ? 900 : 0, 0);
+    lv_obj_set_style_transform_rotation(qr_mark, vertical ? 900 : 0, 0);
     for (unsigned i = 0; i < sizeof(screens) / sizeof(screens[0]); i++) {
         lv_obj_set_style_pad_left(screens[i], edge == JETKVM_SCREEN_EDGE_LEFT ? STRIP_CLEAR : EDGE_PAD, 0);
         lv_obj_set_style_pad_right(screens[i], edge == JETKVM_SCREEN_EDGE_RIGHT ? STRIP_CLEAR : EDGE_PAD, 0);
@@ -268,10 +296,12 @@ static void layout(void)
      * the header and its cloud status run to the right EDGE_PAD. The rows
      * below it keep clear of the pillar. */
     lv_obj_t *home_rows[] = {objects.home_info_container, objects.divider,
-                             objects.home_status_container};
+                             objects.home_status_container, jetkvm_screen_access_point_qr_area()};
     for (unsigned i = 0; i < sizeof(home_rows) / sizeof(home_rows[0]); i++) {
-        lv_obj_set_style_margin_right(home_rows[i],
-                                      edge == JETKVM_SCREEN_EDGE_RIGHT ? STRIP_CLEAR - EDGE_PAD : 0, 0);
+        if (home_rows[i] != NULL) {
+            lv_obj_set_style_margin_right(
+                home_rows[i], edge == JETKVM_SCREEN_EDGE_RIGHT ? STRIP_CLEAR - EDGE_PAD : 0, 0);
+        }
     }
     if (edge == JETKVM_SCREEN_EDGE_RIGHT) {
         lv_obj_set_style_pad_right(objects.home_screen, EDGE_PAD, 0);
@@ -351,10 +381,10 @@ static void changed(lv_event_t *event)
                                 : wifi_setup_page() ? (s_wifi_setup_stoppable ? LV_SYMBOL_CLOSE : "")
                                                     : LV_SYMBOL_LEFT);
     /* Bottom button: open the menu, step down, hold to accept, or scroll. */
-    lv_label_set_text(bottom_icon, home()              ? LV_SYMBOL_LIST
-                                   : wifi_setup_page() ? ""
-                                   : hold_accept       ? LV_SYMBOL_OK
-                                                       : LV_SYMBOL_DOWN);
+    lv_label_set_text(bottom_icon, home()                           ? LV_SYMBOL_LIST
+                                   : wifi_setup_page() || qr_view() ? ""
+                                   : hold_accept                    ? LV_SYMBOL_OK
+                                                                    : LV_SYMBOL_DOWN);
     /* In a menu a held bottom button accepts the entry; the small check says so. */
     lv_label_set_text(hold_hint, item_count ? LV_SYMBOL_OK : "");
     lv_obj_set_style_text_color(top_icon, lv_color_white(), 0);
@@ -373,6 +403,9 @@ static void changed(lv_event_t *event)
     }
     lv_obj_set_style_bg_color(top_dot, lv_color_white(), 0);
     lv_obj_set_style_bg_color(bottom_dot, lv_color_white(), 0);
+    lv_obj_set_style_text_color(qr_mark, lv_color_white(), 0);
+    lv_obj_set_flag(bottom_dot, LV_OBJ_FLAG_HIDDEN, qr_offer());
+    lv_obj_set_flag(qr_mark, LV_OBJ_FLAG_HIDDEN, !qr_offer());
     if (screen == objects.boot_screen || screen == objects.rebooting_screen) {
         lv_obj_add_flag(strip, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -493,6 +526,9 @@ static void buttons_press(unsigned side, unsigned button)
                                 lv_color_hex(COLOR_ACTIVE), 0);
     lv_obj_set_style_bg_color(side == BUTTON_TOP ? top_dot : bottom_dot,
                               lv_color_hex(COLOR_ACTIVE), 0);
+    if (side == BUTTON_BOTTOM) {
+        lv_obj_set_style_text_color(qr_mark, lv_color_hex(COLOR_ACTIVE), 0);
+    }
     track_bottom = side == BUTTON_BOTTOM;
     fill_width = 2;
     place_track();
@@ -575,6 +611,7 @@ static void buttons_release(void)
     lv_obj_set_style_text_color(bottom_icon, lv_color_white(), 0);
     lv_obj_set_style_bg_color(top_dot, lv_color_white(), 0);
     lv_obj_set_style_bg_color(bottom_dot, lv_color_white(), 0);
+    lv_obj_set_style_text_color(qr_mark, lv_color_white(), 0);
     lv_obj_add_flag(track, LV_OBJ_FLAG_HIDDEN);
     if (press_used) {
         /* The hold has acted or the press lit a dark display; the release
@@ -586,8 +623,16 @@ static void buttons_release(void)
          * accept a confirmation. */
         return;
     }
-    if (home()) {
+    if (qr_offer() && side == BUTTON_BOTTOM) {
+        jetkvm_screen_access_point_qr_show(true);
+        changed(NULL);
+    } else if (home()) {
         action_switch_to_menu(NULL);
+    } else if (qr_view()) {
+        if (side == BUTTON_TOP) {
+            jetkvm_screen_access_point_qr_show(false);
+            changed(NULL);
+        }
     } else if (side == BUTTON_TOP) {
         back();
     } else if (item_count) {
@@ -698,6 +743,17 @@ void jetkvm_screen_buttons_set_tailscale_only(bool shown)
             press_used = true;
             lv_obj_add_flag(track, LV_OBJ_FLAG_HIDDEN);
         }
+        changed(NULL);
+    }
+}
+
+void jetkvm_screen_buttons_set_access_point(bool runs)
+{
+    if (runs == s_access_point) {
+        return;
+    }
+    s_access_point = runs;
+    if (strip != NULL) {
         changed(NULL);
     }
 }

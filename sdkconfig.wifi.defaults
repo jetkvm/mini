@@ -51,3 +51,6 @@ CONFIG_MDNS_PREDEF_NETIF_ETH=n
 # and the 16 px Montserrat face supplies its icons.
 CONFIG_JETKVM_SCREEN_BUTTONS=y
 CONFIG_LV_FONT_MONTSERRAT_16=y
+
+# Hotspot mode shows the QR code of its network on the display.
+CONFIG_LV_USE_QRCODE=y

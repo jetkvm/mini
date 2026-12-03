@@ -8,8 +8,9 @@
 #   a hold on it asks to turn the setting off
 #   (host_renderer/test_tailscale_only_menu.c);
 # - Menu > Hotspot Mode on the Wi-Fi board asks for the other state on a hold,
-#   and the home screen's row with the access point's password fits beside
-#   the strip at each edge (host_renderer/test_access_point_screen.c).
+#   the home screen's row with the access point's password fits beside the
+#   strip at each edge, and the bottom button opens the QR code of the access
+#   point there (host_renderer/test_access_point_screen.c).
 # Needs cmake, ninja and managed_components/lvgl__lvgl (idf.py reconfigure).
 set -euo pipefail
 

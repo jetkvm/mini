@@ -10,12 +10,19 @@
 #include "ui/styles.h"
 #include "ui/ui.h"
 
-static lv_obj_t *s_entry, *s_row;
+static lv_obj_t *s_entry, *s_row, *s_qr_area;
 
 #if JETKVM_BOARD_WIFI
-static lv_obj_t *s_entry_label, *s_password;
+static lv_obj_t *s_entry_label, *s_password, *s_qr_tile, *s_qr;
 static bool s_enabled;
+static char s_qr_text[JETKVM_SCREEN_ACCESS_POINT_QR_TEXT_CAPACITY];
 #define COLOR_ICON 0x808080
+/* The text for the device's own name and password is 45 bytes, which the QR
+ * code library puts in a version 4 symbol of 33 modules. At 4 px a module is
+ * about 0.5 mm on the panel. */
+#define QR_SIZE (33 * 4)
+/* The light margin that a reader needs around the symbol: 4 modules. */
+#define QR_MARGIN (4 * 4)
 /* The blue of the no-network screen's second line. */
 #define COLOR_MODE 0x4f8cff
 
@@ -88,7 +95,81 @@ static void row_init(void)
     lv_obj_set_style_text_color(s_password, lv_color_hex(0xffffff), LV_PART_MAIN);
     lv_label_set_text(s_password, "");
 }
+
+/* The tile is the largest square that the area holds, up to the symbol with
+ * its whole margin: the area is lower when the button strip is at the top or
+ * the bottom. */
+static void qr_area_resized(lv_event_t *event)
+{
+    (void)event;
+    const int32_t side = LV_MIN(LV_MIN(lv_obj_get_content_width(s_qr_area),
+                                       lv_obj_get_content_height(s_qr_area)),
+                                QR_SIZE + 2 * QR_MARGIN);
+    lv_obj_set_size(s_qr_tile, side, side);
+}
+
+/* A reader needs dark modules on a light ground, so the code is on a white
+ * tile. */
+static void qr_init(void)
+{
+    s_qr_area = plain(lv_obj_get_parent(objects.home_info_container), 0, 0, 0, 0);
+    lv_obj_set_width(s_qr_area, LV_PCT(100));
+    lv_obj_set_flex_grow(s_qr_area, 1);
+    lv_obj_add_flag(s_qr_area, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(s_qr_area, qr_area_resized, LV_EVENT_SIZE_CHANGED, NULL);
+
+    s_qr_tile = plain(s_qr_area, 0, 0, QR_SIZE, QR_SIZE);
+    lv_obj_center(s_qr_tile);
+    lv_obj_set_style_radius(s_qr_tile, 6, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_qr_tile, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_qr_tile, LV_OPA_COVER, LV_PART_MAIN);
+
+    s_qr = lv_qrcode_create(s_qr_tile);
+    lv_qrcode_set_size(s_qr, QR_SIZE);
+    lv_obj_center(s_qr);
+}
+
+static char *qr_append(char *at, const char *end, const char *text, bool escape)
+{
+    for (; *text != '\0' && at + 2 < end; ++text) {
+        if (escape && strchr("\\;,:\"", *text) != NULL) {
+            *at++ = '\\';
+        }
+        *at++ = *text;
+    }
+    *at = '\0';
+    return at;
+}
+
+static void qr_update(const char *ssid, const char *password)
+{
+    char text[sizeof(s_qr_text)];
+    jetkvm_screen_access_point_qr_text(ssid, password, text);
+    if (strcmp(text, s_qr_text) == 0) {
+        return;
+    }
+    if (lv_qrcode_update(s_qr, text, (uint32_t)strlen(text)) == LV_RESULT_OK) {
+        memcpy(s_qr_text, text, sizeof(s_qr_text));
+    }
+}
 #endif /* JETKVM_BOARD_WIFI */
+
+void jetkvm_screen_access_point_qr_text(const char *ssid, const char *password,
+                                        char text[JETKVM_SCREEN_ACCESS_POINT_QR_TEXT_CAPACITY])
+{
+    text[0] = '\0';
+#if JETKVM_BOARD_WIFI
+    const char *end = text + JETKVM_SCREEN_ACCESS_POINT_QR_TEXT_CAPACITY;
+    char *at = qr_append(text, end, "WIFI:T:WPA;S:", false);
+    at = qr_append(at, end, ssid, true);
+    at = qr_append(at, end, ";P:", false);
+    at = qr_append(at, end, password, true);
+    (void)qr_append(at, end, ";;", false);
+#else
+    (void)ssid;
+    (void)password;
+#endif
+}
 
 void jetkvm_screen_access_point_init(void)
 {
@@ -97,11 +178,12 @@ void jetkvm_screen_access_point_init(void)
         return;
     }
     row_init();
+    qr_init();
     entry_init();
 #endif
 }
 
-bool jetkvm_screen_access_point_apply(bool enabled, const char *password)
+bool jetkvm_screen_access_point_apply(bool enabled, const char *ssid, const char *password)
 {
 #if JETKVM_BOARD_WIFI
     if (s_entry == NULL) {
@@ -115,6 +197,11 @@ bool jetkvm_screen_access_point_apply(bool enabled, const char *password)
     const bool shown = enabled && password != NULL && password[0] != '\0';
     if (shown && strcmp(lv_label_get_text(s_password), password) != 0) {
         lv_label_set_text(s_password, password);
+    }
+    if (shown) {
+        qr_update(ssid != NULL ? ssid : "", password);
+    } else {
+        jetkvm_screen_access_point_qr_show(false);
     }
     if (shown == lv_obj_has_flag(s_row, LV_OBJ_FLAG_HIDDEN)) {
         /* The header's right side names the mode. The cloud is out of reach
@@ -135,9 +222,34 @@ bool jetkvm_screen_access_point_apply(bool enabled, const char *password)
     return turned_on;
 #else
     (void)enabled;
+    (void)ssid;
     (void)password;
     return false;
 #endif
+}
+
+bool jetkvm_screen_access_point_runs(void)
+{
+    return s_row != NULL && !lv_obj_has_flag(s_row, LV_OBJ_FLAG_HIDDEN);
+}
+
+void jetkvm_screen_access_point_qr_show(bool shown)
+{
+    if (shown == jetkvm_screen_access_point_qr_shown() ||
+        (shown && !jetkvm_screen_access_point_runs())) {
+        return;
+    }
+    lv_obj_t *rows[] = {objects.home_info_container, objects.divider,
+                        objects.home_status_container};
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        lv_obj_set_flag(rows[i], LV_OBJ_FLAG_HIDDEN, shown);
+    }
+    lv_obj_set_flag(s_qr_area, LV_OBJ_FLAG_HIDDEN, !shown);
+}
+
+bool jetkvm_screen_access_point_qr_shown(void)
+{
+    return s_qr_area != NULL && !lv_obj_has_flag(s_qr_area, LV_OBJ_FLAG_HIDDEN);
 }
 
 lv_obj_t *jetkvm_screen_access_point_entry(void)
@@ -148,4 +260,9 @@ lv_obj_t *jetkvm_screen_access_point_entry(void)
 lv_obj_t *jetkvm_screen_access_point_password_row(void)
 {
     return s_row;
+}
+
+lv_obj_t *jetkvm_screen_access_point_qr_area(void)
+{
+    return s_qr_area;
 }
