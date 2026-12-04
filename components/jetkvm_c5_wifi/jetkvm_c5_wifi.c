@@ -317,7 +317,7 @@ typedef struct {
 static EXT_RAM_BSS_ATTR c5_auth_failure_t s_auth_failures[WIFI_NETWORK_LIST_MAX];
 
 static void c5_show_failure(const uint8_t *ssid, size_t ssid_len, wifi_join_failure_t failure);
-static bool c5_seen_on_5ghz(const wifi_saved_network_t *network);
+static esp_err_t c5_seen_on_5ghz(const wifi_saved_network_t *network, bool *seen);
 
 static void c5_conn_notify(uint32_t bits)
 {
@@ -1722,6 +1722,10 @@ typedef enum {
 
 /* Notification bits received but not yet handled; connection task only. */
 static uint32_t s_conn_pending;
+/* The band mode that c5_seen_on_5ghz changed was not restored; no scan or
+ * join runs until the radio is on the selected band again. Connection task
+ * only. */
+static bool s_band_restore_failed;
 
 static void c5_conn_collect(TickType_t ticks)
 {
@@ -1910,10 +1914,14 @@ static c5_join_result_t c5_join(const wifi_saved_network_t *network, uint8_t cha
     if (result == C5_JOIN_AUTH && first_reason == WIFI_JOIN_REASON_AUTH_FAIL &&
         why.reason == WIFI_JOIN_REASON_AUTH_FAIL &&
         esp_wifi_get_band_mode(&band_mode) == ESP_OK &&
-        band_mode == WIFI_BAND_MODE_2G_ONLY && c5_seen_on_5ghz(network)) {
-        ESP_LOGW(TAG, "Wi-Fi %.*s refused on 2.4 GHz; the network is also on 5 GHz",
-                 network->ssid_len, (const char *)network->ssid);
-        why.kind = WIFI_JOIN_REFUSED_ON_2GHZ;
+        band_mode == WIFI_BAND_MODE_2G_ONLY) {
+        bool seen = false;
+        if (c5_seen_on_5ghz(network, &seen) != ESP_OK) s_band_restore_failed = true;
+        if (seen) {
+            ESP_LOGW(TAG, "Wi-Fi %.*s refused on 2.4 GHz; the network is also on 5 GHz",
+                     network->ssid_len, (const char *)network->ssid);
+            why.kind = WIFI_JOIN_REFUSED_ON_2GHZ;
+        }
     }
     memset(&config, 0, sizeof(config));
     if (result == C5_JOIN_OK) {
@@ -2001,10 +2009,10 @@ static esp_err_t c5_scan_start_and_wait(const wifi_scan_config_t *config, bool s
     return error;
 }
 
-/* Whether an AP with the name of `network` answers on 5 GHz. A radio in
- * 2.4 GHz-only mode scans no 5 GHz channel, so the mode is Auto for this
- * scan and c5_apply_band restores it. */
-static bool c5_seen_on_5ghz(const wifi_saved_network_t *network)
+/* Set `seen` when an AP with the name of `network` answers on 5 GHz. A
+ * radio in 2.4 GHz-only mode scans no 5 GHz channel, so the mode is Auto for
+ * this scan and c5_apply_band restores it. Returns the restore's result. */
+static esp_err_t c5_seen_on_5ghz(const wifi_saved_network_t *network, bool *seen)
 {
     uint8_t ssid[WIFI_NETWORK_SSID_MAX + 1U] = {0};
     memcpy(ssid, network->ssid, network->ssid_len);
@@ -2020,9 +2028,13 @@ static bool c5_seen_on_5ghz(const wifi_saved_network_t *network)
         (void)esp_wifi_clear_ap_list();
         count = 0;
     }
-    bool seen = false;
+    *seen = false;
     for (uint16_t i = 0; i < count; ++i) {
-        if (records[i].primary > 14U) seen = true;
+        if (records[i].primary > 14U &&
+            strnlen((const char *)records[i].ssid, sizeof(records[i].ssid)) == network->ssid_len &&
+            memcmp(records[i].ssid, network->ssid, network->ssid_len) == 0) {
+            *seen = true;
+        }
     }
     free(records);
     esp_err_t restore = c5_apply_band();
@@ -2030,7 +2042,7 @@ static bool c5_seen_on_5ghz(const wifi_saved_network_t *network)
         ESP_LOGE(TAG, "Restoring the Wi-Fi band after the 5 GHz scan failed: %s",
                  esp_err_to_name(restore));
     }
-    return seen;
+    return restore;
 }
 
 /* Scan once, refresh the cache the web UI reads and return the saved
@@ -2375,7 +2387,8 @@ static c5_conn_state_t c5_conn_join_candidates(const wifi_network_list_t *snapsh
                                                size_t count, wifi_saved_network_t *current)
 {
     c5_conn_state_t next = C5_CONN_OFFLINE;
-    for (size_t i = 0; i < count && (s_conn_pending & C5_NOTIFY_COMMANDS) == 0U; ++i) {
+    for (size_t i = 0; i < count && (s_conn_pending & C5_NOTIFY_COMMANDS) == 0U &&
+                       !s_band_restore_failed; ++i) {
         const wifi_saved_network_t *network = &snapshot->items[candidates[i].index];
         c5_join_result_t result = c5_join(network, candidates[i].channel, NULL);
         if (result == C5_JOIN_OK || result == C5_JOIN_AUTH) {
@@ -2464,6 +2477,7 @@ static c5_conn_state_t c5_conn_connected(wifi_saved_network_t *current)
         if (c5_join(current, 0U, NULL) == C5_JOIN_OK) {
             return C5_CONN_CONNECTED;
         }
+        if (s_band_restore_failed) break;
     }
     return C5_CONN_SCAN;
 }
@@ -3170,7 +3184,19 @@ static void c5_conn_task(void *argument)
             } else {
                 __atomic_store_n(&s_band_applied, request, __ATOMIC_RELEASE);
                 band_search = request;
+                s_band_restore_failed = false;
             }
+            state = C5_CONN_SCAN;
+        }
+        if (s_band_restore_failed) {
+            c5_prov_stop();
+            esp_err_t error = c5_conn_restart_radio();
+            if (error != ESP_OK) {
+                ESP_LOGE(TAG, "Wi-Fi band restore failed again: %s", esp_err_to_name(error));
+                (void)c5_conn_wait(C5_NOTIFY_BAND | C5_NOTIFY_AP_START, C5_OFFLINE_RESCAN_MS);
+                continue;
+            }
+            s_band_restore_failed = false;
             state = C5_CONN_SCAN;
         }
         if ((s_conn_pending & C5_NOTIFY_CONNECT_NOW) != 0U) {
