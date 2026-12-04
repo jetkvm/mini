@@ -37,6 +37,7 @@ static const struct {
     { "factoryReset", QUEUE_CONTROL },
     { "deregisterDevice", QUEUE_CONTROL },
     { "setUsbEmulationState", QUEUE_CONTROL },
+    { "setPointerType", QUEUE_CONTROL },
     { "checkMountUrl", QUEUE_MEDIA },
     { "mountWithHTTP", QUEUE_MEDIA },
     { "mountWithStorage", QUEUE_MEDIA },
@@ -272,6 +273,7 @@ static void run_job(rpc_job_t *job, rpc_queue_t queue)
         .deregister_device = deregister,
         .deregister_device_ctx = job,
         .guest_clipboard = jetkvm_control_default_guest_clipboard_context(),
+        .pointer = jetkvm_control_default_pointer_context(),
         .guest_file = jetkvm_control_default_guest_file_context(),
         /* Input of a cloud session does not keep the local login. */
         .note_local_activity = job->cloud_authority ? NULL : jetkvm_access_note_activity,
@@ -393,6 +395,7 @@ bool rpc_worker_defer(const uint8_t *input, size_t length,
     }
     bool reset = strcmp(name, "factoryReset") == 0;
     bool cloud = strcmp(name, "deregisterDevice") == 0;
+    bool pointer = strcmp(name, "setPointerType") == 0;
     rpc_job_t *job = jetkvm_memory_policy_control_alloc(sizeof(*job) + length + 1U);
     if (!job) return false;
     memset(job, 0, sizeof(*job));
@@ -437,9 +440,10 @@ bool rpc_worker_defer(const uint8_t *input, size_t length,
         (void)xSemaphoreGive(s_job_added[queue]);
         return true;
     }
-    /* Reset persists its intent directly to NVS, and deregistration clears
-     * the cloud configuration there. Flash writes disable cache, so those
-     * requests must execute on an internal-RAM stack. The control queue holds
+    /* Reset persists its intent directly to NVS, deregistration clears the
+     * cloud configuration there, and the pointer type is saved there. Flash
+     * writes disable cache, so those requests must execute on an
+     * internal-RAM stack. The control queue holds
      * one job, so its worker runs only the request it was started for. The
      * media worker's larger stack covers the exFAT format and HTTPS paths the
      * peer task ran; the USB owner, not this task, writes the USB
@@ -447,9 +451,9 @@ bool rpc_worker_defer(const uint8_t *input, size_t length,
      * the control worker's, covers the dispatcher, cJSON's parse and print
      * (16 levels deep at most) and the wait for the OS Services sender; the
      * request, the clipboard text and the reply are on the heap. */
-    unsigned stack_caps = (reset || cloud ? MALLOC_CAP_INTERNAL : MALLOC_CAP_SPIRAM) | MALLOC_CAP_8BIT;
+    unsigned stack_caps = (reset || cloud || pointer ? MALLOC_CAP_INTERNAL : MALLOC_CAP_SPIRAM) | MALLOC_CAP_8BIT;
     const char *task_name = reset ? "jk_reset_rpc" : cloud ? "jk_cloud_rpc" :
-        queue == QUEUE_MEDIA ? "jk_media_rpc" : queue == QUEUE_GUEST ? "jk_guest_rpc" :
+        pointer ? "jk_pointer_rpc" : queue == QUEUE_MEDIA ? "jk_media_rpc" : queue == QUEUE_GUEST ? "jk_guest_rpc" :
         queue == QUEUE_MQTT ? "jk_mqtt_rpc" : queue == QUEUE_UPDATE ? "jk_update_rpc" :
         "jk_control";
     /* The MQTT test holds the candidate settings three times over (request,
@@ -652,6 +656,13 @@ static bool update_components_not_admitted(const char *app_constraint,
     return update_status_not_admitted(status, ctx);
 }
 
+static const char *pointer_not_admitted(const char *type, void *ctx)
+{
+    (void)type; (void)ctx;
+    return queue_busy(QUEUE_CONTROL) ? "Another control operation is in progress; try again"
+        : "Pointer type change could not start";
+}
+
 static const char *file_drop_not_admitted(const cJSON *files, cJSON *result, void *ctx)
 {
     (void)files; (void)result; (void)ctx;
@@ -675,6 +686,7 @@ void rpc_worker_peer_fallbacks(jetkvm_control_context_t *context)
     context->storage_download.start = download_not_admitted;
     context->factory_reset = NULL;
     context->deregister_device = NULL;
+    context->pointer = (jetkvm_pointer_context_t){ .set = pointer_not_admitted };
     context->guest_clipboard = (jetkvm_guest_clipboard_context_t){
         .get = clipboard_get_not_admitted,
         .set = clipboard_set_not_admitted,

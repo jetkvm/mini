@@ -1143,6 +1143,20 @@ typedef struct {
 } jetkvm_usb_debugging_context_t;
 void jetkvm_control_set_default_usb_debugging_context(const jetkvm_usb_debugging_context_t *context);
 
+/* The pointer type (components/jetkvm_pointer): "mouse" or "pen". set stores
+ * and applies it and returns NULL, or the reason it could not; a change
+ * presents USB again. A registered context adds the "pointer_types"
+ * capability. setPointerType uses the request's context (pointer), which the
+ * RPC worker fills with the default, because set writes NVS and waits for
+ * USB. */
+typedef struct {
+    const char *(*get)(void *ctx);
+    const char *(*set)(const char *type, void *ctx);
+    void *ctx;
+} jetkvm_pointer_context_t;
+void jetkvm_control_set_default_pointer_context(const jetkvm_pointer_context_t *context);
+jetkvm_pointer_context_t jetkvm_control_default_pointer_context(void);
+
 /* Certificates are public; get never exposes private key material. */
 typedef struct {
     bool (*get)(char *mode, size_t mode_capacity, char *certificate, size_t capacity, void *ctx);
@@ -1385,6 +1399,8 @@ typedef struct {
     jetkvm_guest_clipboard_context_t guest_clipboard;
     /** Per request, as guest_clipboard. */
     jetkvm_guest_file_context_t guest_file;
+    /** Per request, as guest_clipboard: only its set is used. */
+    jetkvm_pointer_context_t pointer;
     void *network_ctx;
     void *hid_state_ctx;
     /** Called for each known method that counts as activity
