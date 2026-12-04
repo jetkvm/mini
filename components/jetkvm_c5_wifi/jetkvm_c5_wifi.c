@@ -1333,6 +1333,15 @@ static void c5_wifi_event_handler(void *argument, esp_event_base_t event_base,
         }
         if (event_id == WIFI_EVENT_STA_CONNECTED) {
             __atomic_store_n(&s_station_associated, true, __ATOMIC_RELEASE);
+            /* A radio stop (a band switch, hotspot mode) removes the station
+             * from lwIP, which clears lwIP's default interface, and IDF does
+             * not set a default chosen by hand again at the next start.
+             * Without one, lwIP has no route off the local network. */
+            const esp_err_t default_error = esp_netif_set_default_netif(s_station);
+            if (default_error != ESP_OK) {
+                ESP_LOGE(TAG, "Wi-Fi station is not the default interface: %s",
+                         esp_err_to_name(default_error));
+            }
             /* The station interface starts with lwIP's own choice for IPv6;
              * the ipv6_mode setting decides from here on. */
             jetkvm_network_settings_link_up();
