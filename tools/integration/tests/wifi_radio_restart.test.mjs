@@ -12,7 +12,6 @@ const PRODUCTION = 'https://api.jetkvm.com';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // The Mini leaves its network for the band change: the page's session ends.
-// The Wi-Fi settings once the change is done and the Mini is back online.
 async function backOnline(mini, seconds) {
   await sleep(5000);
   return until(async () => {
@@ -45,7 +44,6 @@ test('the Mini reaches the update server on the internet after a Wi-Fi band chan
     return;
   }
   const mini = await connect();
-  // The band as found, once the test may change it.
   let original = null;
   t.after(async () => {
     try {
