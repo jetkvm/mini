@@ -60,6 +60,7 @@ size_t wifi_join_failure_text(wifi_join_failure_t failure, char *text, size_t ca
     case WIFI_JOIN_NOT_FOUND: fixed = "Network not found"; break;
     case WIFI_JOIN_NO_ADDRESS: fixed = "No IP address"; break;
     case WIFI_JOIN_REFUSED: fixed = "Network refused"; break;
+    case WIFI_JOIN_REFUSED_ON_2GHZ: fixed = "Refused on 2.4 GHz"; break;
     case WIFI_JOIN_TIMED_OUT: fixed = "No answer"; break;
     case WIFI_JOIN_CANCELLED: fixed = "Cancelled"; break;
     case WIFI_JOIN_OTHER: break;
