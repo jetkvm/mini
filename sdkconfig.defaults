@@ -141,6 +141,8 @@ CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=256
 CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
 CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS=0
 CONFIG_LWIP_TCP_SACK_OUT=y
+# FIONREAD: the HTTP upload admission reads how much of its body is queued.
+CONFIG_LWIP_SO_RCVBUF=y
 # A connection sends at most one send buffer per round trip. Payloads are in
 # PSRAM and only while unacknowledged.
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=23040

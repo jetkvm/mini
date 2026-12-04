@@ -831,6 +831,21 @@ static bool allocate_upload_buffers_with_fallback(
     return allocate_upload_buffers(allocations, true);
 }
 
+/* Body bytes that arrived before the handler ran wait in lwIP's receive
+ * queue, each frame in its own PSRAM block. They are part of the TCP window
+ * that admission charges, and free PSRAM no longer has them. FIONREAD needs
+ * CONFIG_LWIP_SO_RCVBUF. */
+static size_t queued_request_bytes(httpd_req_t *request)
+{
+    int queued = 0;
+    const int fd = httpd_req_to_sockfd(request);
+    if (fd < 0 || lwip_ioctl(fd, FIONREAD, &queued) != 0 || queued <= 0) {
+        return 0U;
+    }
+    return (size_t)queued < JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES ?
+        (size_t)queued : JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES;
+}
+
 static esp_err_t upload_handler_sync(httpd_req_t *request, uint32_t access_epoch)
 {
     size_t query_length = httpd_req_get_url_query_len(request);
@@ -876,6 +891,7 @@ static esp_err_t upload_handler_sync(httpd_req_t *request, uint32_t access_epoch
     const bool local_control_start = local_upload_lease_take(upload_id);
 #endif
 
+    const size_t queued_bytes = queued_request_bytes(request);
 #if JETKVM_HTTP_UPLOAD_INTERNAL_DIRECT
     const jetkvm_memory_policy_request_t memory_request = {
         /* The single payload is a real Internal/DMA allocation. Keep charging
@@ -890,6 +906,7 @@ static esp_err_t upload_handler_sync(httpd_req_t *request, uint32_t access_epoch
         .psram_bytes = JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES +
                        UPLOAD_WRITER_STACK_SIZE,
         .psram_largest_block = UPLOAD_WRITER_STACK_SIZE,
+        .psram_allocated_bytes = queued_bytes,
         .storage_ingress_bytes = JETKVM_MEMORY_HTTP_INGRESS_MAX_BYTES,
     };
 #else
@@ -907,6 +924,7 @@ static esp_err_t upload_handler_sync(httpd_req_t *request, uint32_t access_epoch
                        UPLOAD_BUFFER_COUNT * UPLOAD_BUFFER_SIZE +
                        UPLOAD_WRITER_STACK_SIZE,
         .psram_largest_block = UPLOAD_BUFFER_SIZE,
+        .psram_allocated_bytes = queued_bytes,
         .storage_ingress_bytes =
             JETKVM_MEMORY_HTTP_INGRESS_MAX_BYTES,
     };
@@ -930,6 +948,7 @@ static esp_err_t upload_handler_sync(httpd_req_t *request, uint32_t access_epoch
                        UPLOAD_BUFFER_COUNT * UPLOAD_BUFFER_SIZE +
                        UPLOAD_WRITER_STACK_SIZE,
         .psram_largest_block = UPLOAD_ALLOCATION_SIZE,
+        .psram_allocated_bytes = queued_bytes,
         .storage_ingress_bytes = JETKVM_MEMORY_HTTP_INGRESS_MAX_BYTES,
     };
 #endif
