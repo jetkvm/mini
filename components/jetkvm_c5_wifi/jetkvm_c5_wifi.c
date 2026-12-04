@@ -45,6 +45,7 @@
 /* The web UI list keeps the strongest 32 SSIDs; saved networks are
  * matched against up to 128 scanned APs. */
 #define C5_SCAN_RECORDS_MAX 128U
+#define C5_5GHZ_PROBE_RECORDS 8U
 #define C5_START_TASK_STACK_BYTES (12U * 1024U)
 #define C5_SCAN_RETRY_COUNT 5U
 #define C5_SCAN_RETRY_DELAY_MS 200U
@@ -316,6 +317,7 @@ typedef struct {
 static EXT_RAM_BSS_ATTR c5_auth_failure_t s_auth_failures[WIFI_NETWORK_LIST_MAX];
 
 static void c5_show_failure(const uint8_t *ssid, size_t ssid_len, wifi_join_failure_t failure);
+static bool c5_seen_on_5ghz(const wifi_saved_network_t *network);
 
 static void c5_conn_notify(uint32_t bits)
 {
@@ -1904,6 +1906,15 @@ static c5_join_result_t c5_join(const wifi_saved_network_t *network, uint8_t cha
         config.sta.channel = 0;
         config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     }
+    wifi_band_mode_t band_mode;
+    if (result == C5_JOIN_AUTH && first_reason == WIFI_JOIN_REASON_AUTH_FAIL &&
+        why.reason == WIFI_JOIN_REASON_AUTH_FAIL &&
+        esp_wifi_get_band_mode(&band_mode) == ESP_OK &&
+        band_mode == WIFI_BAND_MODE_2G_ONLY && c5_seen_on_5ghz(network)) {
+        ESP_LOGW(TAG, "Wi-Fi %.*s refused on 2.4 GHz; the network is also on 5 GHz",
+                 network->ssid_len, (const char *)network->ssid);
+        why.kind = WIFI_JOIN_REFUSED_ON_2GHZ;
+    }
     memset(&config, 0, sizeof(config));
     if (result == C5_JOIN_OK) {
         jetkvm_board_network_set_wifi_joining(NULL);
@@ -1988,6 +1999,38 @@ static esp_err_t c5_scan_start_and_wait(const wifi_scan_config_t *config, bool s
     }
     c5_conn_clear(C5_NOTIFY_SCAN_DONE | C5_NOTIFY_BLE_CENTRAL);
     return error;
+}
+
+/* Whether an AP with the name of `network` answers on 5 GHz. A radio in
+ * 2.4 GHz-only mode scans no 5 GHz channel, so the mode is Auto for this
+ * scan and c5_apply_band restores it. */
+static bool c5_seen_on_5ghz(const wifi_saved_network_t *network)
+{
+    uint8_t ssid[WIFI_NETWORK_SSID_MAX + 1U] = {0};
+    memcpy(ssid, network->ssid, network->ssid_len);
+    /* Bit 0 of ghz_2_channels skips the whole 2.4 GHz band. */
+    const wifi_scan_config_t scan = {.ssid = ssid, .channel_bitmap = {.ghz_2_channels = 1U}};
+    uint16_t count = C5_5GHZ_PROBE_RECORDS;
+    wifi_ap_record_t *records = calloc(count, sizeof(*records));
+    esp_err_t error = records != NULL ? esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO) :
+                                        ESP_ERR_NO_MEM;
+    if (error == ESP_OK) error = c5_scan_start_and_wait(&scan, false);
+    if (error == ESP_OK) error = esp_wifi_scan_get_ap_records(&count, records);
+    if (error != ESP_OK || count == 0U) {
+        (void)esp_wifi_clear_ap_list();
+        count = 0;
+    }
+    bool seen = false;
+    for (uint16_t i = 0; i < count; ++i) {
+        if (records[i].primary > 14U) seen = true;
+    }
+    free(records);
+    esp_err_t restore = c5_apply_band();
+    if (restore != ESP_OK) {
+        ESP_LOGE(TAG, "Restoring the Wi-Fi band after the 5 GHz scan failed: %s",
+                 esp_err_to_name(restore));
+    }
+    return seen;
 }
 
 /* Scan once, refresh the cache the web UI reads and return the saved

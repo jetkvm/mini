@@ -39,6 +39,12 @@ typedef enum {
     WIFI_JOIN_NO_ADDRESS,
     /* The AP refused the association (for example, too many stations). */
     WIFI_JOIN_REFUSED,
+    /* A join on 2.4 GHz ended in AUTH_FAIL twice while the same SSID is also
+     * on 5 GHz: an AP that keeps dual-band stations off 2.4 GHz (UniFi's
+     * no2ghz_oui) rejects their authentication there. A WPA3 (SAE) AP can
+     * also reject a wrong password with AUTH_FAIL, so this needs the SSID
+     * seen on 5 GHz. */
+    WIFI_JOIN_REFUSED_ON_2GHZ,
     /* No disconnect and no address within the join time. */
     WIFI_JOIN_TIMED_OUT,
     /* Any other disconnect reason, shown with its number. */

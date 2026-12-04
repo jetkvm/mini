@@ -73,6 +73,14 @@ static void test_refused(void)
     }
 }
 
+static void test_refused_on_2ghz(void)
+{
+    char text[WIFI_JOIN_FAILURE_TEXT_CAPACITY];
+    wifi_join_failure_t refused = {.kind = WIFI_JOIN_REFUSED_ON_2GHZ, .reason = 202};
+    (void)wifi_join_failure_text(refused, text, sizeof(text));
+    assert(strcmp(text, "Refused on 2.4 GHz") == 0);
+}
+
 static void test_other_reasons_show_their_number(void)
 {
     /* 2 AUTH_EXPIRE and 205 CONNECTION_FAIL are transient on the bench; 39
@@ -129,6 +137,7 @@ int main(void)
     test_no_answer_to_a_proven_password_shows_its_number();
     test_not_found();
     test_refused();
+    test_refused_on_2ghz();
     test_other_reasons_show_their_number();
     test_timeouts();
     test_ok_cancelled_and_capacity();
