@@ -8,6 +8,7 @@ import useGuestClipboard from "@hooks/useGuestClipboard";
 import useGuestFileDrop from "@hooks/useGuestFileDrop";
 import useKeyboard from "@hooks/useKeyboard";
 import useMouse from "@hooks/useMouse";
+import { usePictureArea, usePointerType } from "@hooks/usePointerType";
 import { useDevicePixelRatio } from "@hooks/useDevicePixelRatio";
 import {
   RpcVideoState,
@@ -101,6 +102,8 @@ export default function WebRTCVideo({
 
   // Store hooks
   const settings = useSettingsStore();
+  usePointerType();
+  usePictureArea(videoElm);
   const { handleKeyPress, resetKeyboardState } = useKeyboard();
   const {
     getRelMouseMoveHandler,

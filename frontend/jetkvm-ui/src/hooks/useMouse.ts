@@ -3,6 +3,8 @@ import { useCallback, useRef, useState } from "react";
 import { useJsonRpc } from "./useJsonRpc";
 import { useHidRpc } from "./useHidRpc";
 import { useMouseStore, useSettingsStore } from "./stores";
+import { usePointerStore } from "./usePointerType";
+import { inArea } from "@/utils/pictureBars";
 
 export interface AbsMouseMoveHandlerProps {
   videoClientWidth: number;
@@ -102,8 +104,11 @@ export default function useMouse() {
         const clampedY = Math.min(Math.max(offsetY, e.offsetY), offsetY + effectiveHeight);
 
         // Map clamped mouse position to the video stream's coordinate system
-        const relativeX = (clampedX - offsetX) / effectiveWidth;
-        const relativeY = (clampedY - offsetY) / effectiveHeight;
+        const [relativeX, relativeY] = inArea(
+          usePointerStore.getState().area,
+          (clampedX - offsetX) / effectiveWidth,
+          (clampedY - offsetY) / effectiveHeight,
+        );
 
         // Convert to HID absolute coordinate system (0-32767 range)
         const x = Math.round(relativeX * 32767);
@@ -128,11 +133,14 @@ export default function useMouse() {
         return Math.max(-127, Math.min(127, scrollValue));
       };
 
+      // An iPad scrolls a mouse's wheel the other way ("natural scrolling",
+      // on by default), as a finger moves the content.
+      const invert = invertScroll !== (usePointerStore.getState().pointerType === "hybrid");
       // Negate Y: browser deltaY positive = scroll down, HID Wheel positive = scroll up
-      const wheelY = (invertScroll ? 1 : -1) * clampWheel(e.deltaY);
+      const wheelY = (invert ? 1 : -1) * clampWheel(e.deltaY);
       // X conventions already match (positive = right), but macOS Natural Scrolling
       // inverts both axes at OS level, so we negate X to counteract when inverted
-      const wheelX = (invertScroll ? -1 : 1) * clampWheel(e.deltaX);
+      const wheelX = (invert ? -1 : 1) * clampWheel(e.deltaX);
 
       if (wheelY === 0 && wheelX === 0) return;
 

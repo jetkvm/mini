@@ -48,6 +48,8 @@ static bool add_capability(cJSON *list, bool present, const char *name)
  * orientations instead of upstream's Normal (270) and Inverted (90).
  * "usb_debugging": the build registered the USB debugging setting, so the UI
  * shows its switch (getUsbDebuggingState, setUsbDebuggingState).
+ * "pointer_types": the build registered the pointer type, so the UI shows its
+ * modes (getPointerType, setPointerType).
  * "extra_hostnames": the web server takes other names for the device
  * (getExtraHostnames, setExtraHostnames), so the UI shows that setting.
  * "mdns": the network settings carry mdns_mode, so the UI shows the mDNS
@@ -85,6 +87,8 @@ static cJSON *device_capabilities_json(const jetkvm_control_context_t *context)
         !add_capability(result, ts->get_status && ts->get_config && ts->set_config, "tailscale") ||
         !add_capability(result, s_default_usb_debugging.get && s_default_usb_debugging.set,
                         "usb_debugging") ||
+        !add_capability(result, s_default_pointer.get && s_default_pointer.set,
+                        "pointer_types") ||
         !add_capability(result, s_default_extra_hostnames.get && s_default_extra_hostnames.set,
                         "extra_hostnames") ||
         !add_capability(result, context && context->get_network_settings &&
