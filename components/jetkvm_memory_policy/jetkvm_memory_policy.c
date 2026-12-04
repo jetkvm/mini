@@ -357,7 +357,8 @@ static bool request_shape_valid(
     return request != NULL && request->dma_bytes <= request->internal_bytes &&
            request->internal_largest_block <= request->internal_bytes &&
            request->dma_largest_block <= request->dma_bytes &&
-           request->psram_largest_block <= request->psram_bytes;
+           request->psram_largest_block <= request->psram_bytes &&
+           request->psram_allocated_bytes <= request->psram_bytes;
 }
 
 esp_err_t jetkvm_memory_policy_init(void)
@@ -640,7 +641,8 @@ static bool psram_fits(
         request->psram_largest_block > reserved_psram_largest ?
             request->psram_largest_block : reserved_psram_largest;
     return has_projected_floor(memory->psram_free, reserved_psram,
-                               request->psram_bytes,
+                               request->psram_bytes -
+                                   request->psram_allocated_bytes,
                                JETKVM_MEMORY_PSRAM_ADMISSION_FLOOR_BYTES) &&
            largest <= memory->psram_largest;
 }

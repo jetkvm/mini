@@ -231,6 +231,10 @@ typedef struct {
     size_t dma_largest_block;
     size_t psram_bytes;
     size_t psram_largest_block;
+    /* The part of psram_bytes that is allocated already, so that free PSRAM
+     * no longer has it. Admission charges psram_bytes less this part; the
+     * reservation holds all of psram_bytes. */
+    size_t psram_allocated_bytes;
     /* Logical data already resident or allowed to materialize in the shared
      * storage ingress window. This remains reserved after physical PSRAM
      * allocation so RTC/SCTP/future reorder owners cannot exceed 4 MiB. */
