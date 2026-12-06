@@ -57,6 +57,7 @@
 #include "jetkvm_ota.h"
 #include "jetkvm_settings.h"
 #include "jetkvm_time_sync.h"
+#include "jetkvm_pointer.h"
 #include "jetkvm_usb_debugging.h"
 #include "jetkvm_usb_hid.h"
 #include "jetkvm_usb_service.h"
@@ -1268,6 +1269,8 @@ void app_main(void)
     p4_device_set_usb_wake_available(false);
     p4_device_set_usb_configuration_available(false);
 #if !P4_SKIP_TARGET_USB_DIAGNOSTIC
+    /* Before USB starts: the pointer type selects the descriptor. */
+    jetkvm_pointer_start();
     ret = jetkvm_audio_init();
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "Optional audio unavailable: %s", esp_err_to_name(ret));

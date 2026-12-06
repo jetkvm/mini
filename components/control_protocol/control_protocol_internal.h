@@ -198,6 +198,11 @@ bool rpc_get_usb_emulation_state(const jetkvm_control_context_t *context,
 bool rpc_set_usb_emulation_state(const jetkvm_control_context_t *context,
                                  const cJSON *params,
                                  rpc_dispatch_result_t *dispatch);
+extern jetkvm_pointer_context_t s_default_pointer;
+bool rpc_get_pointer_type(const jetkvm_control_context_t *context,
+                          const cJSON *params, rpc_dispatch_result_t *dispatch);
+bool rpc_set_pointer_type(const jetkvm_control_context_t *context,
+                          const cJSON *params, rpc_dispatch_result_t *dispatch);
 extern jetkvm_usb_debugging_context_t s_default_usb_debugging;
 bool rpc_get_usb_debugging_state(const jetkvm_control_context_t *context,
                                  const cJSON *params,

@@ -6,6 +6,7 @@ import MouseIcon from "@assets/mouse-icon.svg";
 import PointingFinger from "@assets/pointing-finger.svg";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { useSettingsStore } from "@hooks/stores";
+import { type PointerType, usePointerType } from "@hooks/usePointerType";
 import { GridCard } from "@components/Card";
 import { Checkbox } from "@components/Checkbox";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
@@ -59,6 +60,16 @@ const jigglerOptions = [
     },
   },
 ] as const;
+
+interface MouseModeOption {
+  id: string;
+  // The device's pointer type. The relative mode has none.
+  pointerType?: PointerType;
+  title: string;
+  description: string;
+  icon: string;
+  alt: string;
+}
 
 type JigglerValues = (typeof jigglerOptions)[number]["value"] | "custom";
 
@@ -180,6 +191,50 @@ export default function SettingsMouseRoute() {
     saveJigglerConfig(jigglerConfig);
   };
 
+  const { hasPointerTypes, pointerType, changing, changePointerType } = usePointerType();
+
+  const finger = { icon: PointingFinger, alt: m.mouse_alt_finger() };
+  const modes: MouseModeOption[] = [
+    {
+      id: "absolute",
+      pointerType: "mouse",
+      title: m.mouse_mode_absolute(),
+      description: m.mouse_mode_absolute_description(),
+      ...finger,
+    },
+    {
+      id: "relative",
+      title: m.mouse_mode_relative(),
+      description: m.mouse_mode_relative_description(),
+      icon: MouseIcon,
+      alt: m.mouse_alt_mouse(),
+    },
+  ];
+  if (hasPointerTypes) {
+    modes.push({
+      id: "android",
+      pointerType: "pen",
+      title: m.mouse_mode_android(),
+      description: m.mouse_mode_android_description(),
+      ...finger,
+    });
+  }
+
+  const isSelected = (mode: MouseModeOption) =>
+    mode.pointerType
+      ? mouseMode === "absolute" && pointerType === mode.pointerType
+      : mouseMode === "relative";
+
+  const selectMode = (mode: MouseModeOption) => {
+    setMouseMode(mode.pointerType ? "absolute" : "relative");
+    // The selected type is sent as well. The device ignores it, unless the
+    // last change could not reconnect USB: then it tries again.
+    if (!mode.pointerType || !hasPointerTypes) return;
+    void changePointerType(mode.pointerType, error =>
+      notifications.error(m.mouse_mode_failed({ error })),
+    );
+  };
+
   return (
     <div className="space-y-4">
       <SettingsPageHeader title={m.mouse_title()} description={m.mouse_description()} />
@@ -245,71 +300,39 @@ export default function SettingsMouseRoute() {
         )}
         <div className="space-y-4">
           <SettingsItem title={m.mouse_modes_title()} description={m.mouse_modes_description()} />
-          <div className="flex items-center gap-4">
-            <button
-              className="group block grow"
-              onClick={() => {
-                setMouseMode("absolute");
-              }}
-            >
-              <GridCard>
-                <div className="group flex w-full items-center gap-x-4 px-4 py-3">
-                  <img
-                    className="w-6 shrink-0 dark:invert"
-                    src={PointingFinger}
-                    alt={m.mouse_alt_finger()}
-                  />
-                  <div className="flex grow items-center justify-between">
-                    <div className="text-left">
-                      <h3 className="text-sm font-semibold text-black dark:text-white">
-                        {m.mouse_mode_absolute()}
-                      </h3>
-                      <p className="text-xs leading-none text-slate-800 dark:text-slate-300">
-                        {m.mouse_mode_absolute_description()}
-                      </p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {modes.map(mode => (
+              <button
+                key={mode.id}
+                className="group block grow disabled:cursor-wait disabled:opacity-60"
+                data-testid={`mouse-mode-${mode.id}`}
+                // While the device changes its pointer type, the other types wait.
+                disabled={changing && !!mode.pointerType}
+                onClick={() => selectMode(mode)}
+              >
+                <GridCard>
+                  <div className="flex w-full items-center gap-x-4 px-4 py-3">
+                    <img className="w-6 shrink-0 dark:invert" src={mode.icon} alt={mode.alt} />
+                    <div className="flex grow items-center justify-between">
+                      <div className="text-left">
+                        <h3 className="text-sm font-semibold text-black dark:text-white">
+                          {mode.title}
+                        </h3>
+                        <p className="text-xs text-slate-800 dark:text-slate-300">
+                          {mode.description}
+                        </p>
+                      </div>
+                      <CheckCircleIcon
+                        className={cx(
+                          "h-4 w-4 shrink-0 text-blue-700 opacity-0 transition dark:text-blue-500",
+                          { "opacity-100": isSelected(mode) },
+                        )}
+                      />
                     </div>
-                    <CheckCircleIcon
-                      className={cx(
-                        "h-4 w-4 text-blue-700 opacity-0 transition dark:text-blue-500",
-                        { "opacity-100": mouseMode === "absolute" },
-                      )}
-                    />
                   </div>
-                </div>
-              </GridCard>
-            </button>
-            <button
-              className="group block grow"
-              onClick={() => {
-                setMouseMode("relative");
-              }}
-            >
-              <GridCard>
-                <div className="flex w-full items-center gap-x-4 px-4 py-3">
-                  <img
-                    className="w-6 shrink-0 dark:invert"
-                    src={MouseIcon}
-                    alt={m.mouse_alt_mouse()}
-                  />
-                  <div className="flex grow items-center justify-between">
-                    <div className="text-left">
-                      <h3 className="text-sm font-semibold text-black dark:text-white">
-                        {m.mouse_mode_relative()}
-                      </h3>
-                      <p className="text-xs leading-none text-slate-800 dark:text-slate-300">
-                        {m.mouse_mode_relative_description()}
-                      </p>
-                    </div>
-                    <CheckCircleIcon
-                      className={cx(
-                        "h-4 w-4 text-blue-700 opacity-0 transition dark:text-blue-500",
-                        { "opacity-100": mouseMode === "relative" },
-                      )}
-                    />
-                  </div>
-                </div>
-              </GridCard>
-            </button>
+                </GridCard>
+              </button>
+            ))}
           </div>
         </div>
       </div>

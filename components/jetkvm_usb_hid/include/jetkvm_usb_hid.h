@@ -70,6 +70,18 @@ typedef struct {
     void *ctx;
 } jetkvm_usb_hid_os_services_hooks_t;
 
+/* What the absolute pointer's interface is to the target computer. */
+typedef enum {
+    JETKVM_USB_HID_POINTER_MOUSE,
+    /* An integrated pen: hover, tip, barrel button and leaving range. */
+    JETKVM_USB_HID_POINTER_PEN,
+} jetkvm_usb_hid_pointer_type_t;
+
+/* A change takes effect at the next enumeration
+ * (jetkvm_usb_service_reenumerate). */
+void jetkvm_usb_hid_set_pointer_type(jetkvm_usb_hid_pointer_type_t type);
+jetkvm_usb_hid_pointer_type_t jetkvm_usb_hid_get_pointer_type(void);
+
 /*
  * TinyUSB calls this callback from its CPU0 task. The callback must not block
  * or call a HID report function synchronously.

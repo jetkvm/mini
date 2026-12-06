@@ -81,6 +81,8 @@ static esp_err_t queue_report_locked(uint8_t instance, uint8_t report_id,
     sent_count++;
     return ESP_OK;
 }
+/* An absolute mouse, not the pen. */
+static bool pen_active(void) { return false; }
 static esp_err_t jetkvm_usb_hid_absolute_wheel_report(int8_t y, int8_t x)
 {
     (void)y;

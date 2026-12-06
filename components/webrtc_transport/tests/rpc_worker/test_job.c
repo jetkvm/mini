@@ -34,7 +34,8 @@ int xTaskCreateWithCaps(void (*fn)(void *), const char *name, uint32_t stack,
 {
     (void)stack; (void)priority; (void)handle;
     /* Requests that write flash run on an internal-RAM stack. */
-    bool writes_flash = !strcmp(name, "jk_reset_rpc") || !strcmp(name, "jk_cloud_rpc");
+    bool writes_flash = !strcmp(name, "jk_reset_rpc") || !strcmp(name, "jk_cloud_rpc") ||
+                        !strcmp(name, "jk_pointer_rpc");
     assert(caps == ((writes_flash ? MALLOC_CAP_INTERNAL : MALLOC_CAP_SPIRAM) | MALLOC_CAP_8BIT));
     last_task = name;
     if (create_fails) return 0;
@@ -80,6 +81,8 @@ jetkvm_control_result_t jetkvm_control_handle_rpc_with_context(
     if (strstr((const char *)input, "setUsbEmulationState")) {
         error = context->usb_configuration.set_emulation_enabled(false, NULL) ==
             JETKVM_USB_EMULATION_CHANGE_ACCEPTED ? NULL : "failed";
+    } else if (strstr((const char *)input, "setPointerType")) {
+        error = NULL;
     } else if (strstr((const char *)input, "factoryReset")) {
         error = context->factory_reset(context->factory_reset_ctx);
     } else error = context->deregister_device(context->deregister_device_ctx);
@@ -136,6 +139,10 @@ jetkvm_guest_file_context_t jetkvm_control_default_guest_file_context(void)
 {
     return (jetkvm_guest_file_context_t){ 0 };
 }
+jetkvm_pointer_context_t jetkvm_control_default_pointer_context(void)
+{
+    return (jetkvm_pointer_context_t){ 0 };
+}
 bool jetkvm_access_lock_epoch(uint32_t epoch) { return epoch == 1; }
 void jetkvm_access_unlock(void) {}
 void jetkvm_access_note_activity(void) {}
@@ -148,8 +155,14 @@ static bool control_busy(void)
 {
     jetkvm_control_context_t peer = {0};
     rpc_worker_peer_fallbacks(&peer);
-    return peer.usb_configuration.set_emulation_enabled(false, NULL) ==
+    const bool busy = peer.usb_configuration.set_emulation_enabled(false, NULL) ==
         JETKVM_USB_EMULATION_CHANGE_BUSY;
+    /* Inline, a pointer type change only reports why it did not run. */
+    assert(peer.pointer.set && !peer.pointer.get);
+    assert(!strcmp(peer.pointer.set("pen", NULL), busy ?
+        "Another control operation is in progress; try again" :
+        "Pointer type change could not start"));
+    return busy;
 }
 static bool enqueue(void)
 {
@@ -251,6 +264,11 @@ int main(void)
         assert(!strcmp(reply.json, failure ? "err" : "ok"));
         assert(!reply.publish_deregistration && published == 4);
     }
+    const char pointer_request[] = "{\"id\":3,\"method\":\"setPointerType\",\"params\":{\"type\":\"pen\"}}";
+    assert(rpc_worker_defer((const uint8_t *)pointer_request, strlen(pointer_request), &origin));
+    assert(!strcmp(last_task, "jk_pointer_rpc")); /* saves to NVS: not the PSRAM stack */
+    complete();
+    assert(rpc_worker_take_reply(&reply) && !strcmp(reply.json, "ok"));
     assert(control_arena_blocks == 0);
     puts("Cloud/USB worker completion, failure and session lifecycle tests passed");
 }

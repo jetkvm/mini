@@ -304,6 +304,8 @@ static const rpc_method_t s_rpc_methods[] = {
     { "setUsbDeviceState", rpc_set_usb_device_state },
     { "getUsbEmulationState", rpc_get_usb_emulation_state },
     { "setUsbEmulationState", rpc_set_usb_emulation_state },
+    { "getPointerType", rpc_get_pointer_type },
+    { "setPointerType", rpc_set_pointer_type },
     { "getUsbDebuggingState", rpc_get_usb_debugging_state },
     { "setUsbDebuggingState", rpc_set_usb_debugging_state },
     { "wakeHost", rpc_wake_host },

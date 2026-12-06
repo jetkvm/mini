@@ -2148,6 +2148,54 @@ static void test_usb_debugging(void)
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}");
 }
 
+/* The pointer type: a stored name that applies at once. */
+typedef struct {
+    const char *type, *error;
+    unsigned sets;
+} pointer_test_t;
+static const char *pointer_test_get(void *ctx) { return ((pointer_test_t *)ctx)->type; }
+static const char *pointer_test_set(const char *type, void *ctx)
+{
+    pointer_test_t *test = ctx;
+    ++test->sets;
+    if (test->error) return test->error;
+    test->type = strcmp(type, "pen") == 0 ? "pen" : "mouse";
+    return NULL;
+}
+static void test_pointer_type(void)
+{
+    display_test_error("getPointerType", "{}", -32603);
+    display_test_error("setPointerType", "{\"type\":\"pen\"}", -32603);
+    pointer_test_t test = {.type = "mouse"};
+    const jetkvm_pointer_context_t pointer = {
+        .get = pointer_test_get, .set = pointer_test_set, .ctx = &test};
+    jetkvm_control_set_default_pointer_context(&pointer);
+    expect_rpc("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getDeviceCapabilities\"}",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[\"pointer_types\"]}");
+    expect_rpc("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getPointerType\",\"params\":{}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"mouse\"}");
+    /* A set runs only with the request's context, as the RPC worker gives it. */
+    display_test_error("setPointerType", "{\"type\":\"pen\"}", -32603);
+    assert(test.sets == 0U);
+    const jetkvm_control_context_t worker = {
+        .pointer = jetkvm_control_default_pointer_context()};
+    expect_rpc_context(&worker,
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"setPointerType\",\"params\":{\"type\":\"pen\"}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"pen\"}");
+    /* Bad parameters change nothing. */
+    display_test_error("setPointerType", "{}", -32602);
+    display_test_error("setPointerType", "{\"type\":1}", -32602);
+    display_test_error("setPointerType", "{\"type\":\"pen\",\"x\":1}", -32602);
+    display_test_error("getPointerType", "{\"type\":\"pen\"}", -32602);
+    assert(test.sets == 1U && strcmp(test.type, "pen") == 0);
+    test.error = "Pointer type not saved";
+    expect_rpc_context(&worker,
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"setPointerType\",\"params\":{\"type\":\"mouse\"}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Pointer type not saved\"}}");
+    assert(test.sets == 2U && strcmp(test.type, "pen") == 0);
+    jetkvm_control_set_default_pointer_context(NULL);
+}
+
 void test_os_services(void); /* test_os_services.c */
 
 
@@ -2524,6 +2572,7 @@ int main(void)
     test_audio_contract();
     test_cloud_deregistration();
     test_usb_debugging();
+    test_pointer_type();
 
     expect_rpc(
         "{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"params\":{},\"id\":\"probe-1\"}",
