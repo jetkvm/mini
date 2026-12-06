@@ -1495,7 +1495,6 @@ int peer_on_data(esp_peer_data_frame_t *frame, void *arg)
             .usb_configuration = {
                 .get = rpc_get_usb_configuration,
             },
-            .check_usb_devices = rpc_check_usb_devices_adapter,
             .get_camera_state = rpc_get_camera_state_adapter,
             .get_microphone_state = rpc_get_microphone_state_adapter,
             .virtual_media = {

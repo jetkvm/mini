@@ -23,7 +23,7 @@ test('the host keeps the Mini\'s USB audio device when the sound to the browser 
     }
   });
   restoreUsb = await hostTestUsb(mini, { audio: true });
-  await host.inputDevices(['keyboard', 'absolute_mouse', 'relative_mouse'], 30);
+  await host.inputDevices(['keyboard', 'absolute_mouse'], 30);
   // The watch judges a video that runs.
   await until(mini.frames, count => count > 0, 30);
   const startedAt = Date.now();

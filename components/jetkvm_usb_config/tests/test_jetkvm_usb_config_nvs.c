@@ -452,7 +452,6 @@ static void test_load_migrates_legacy_default_identity(void)
     assert(jetkvm_usb_config_set_identity(
                &legacy, 0x1d6bU, 0x0104U, "SN1", "JetKVM",
                "USB Emulation Device") == ESP_OK);
-    legacy.relative_mouse = false;
     assert(jetkvm_usb_config_save(&legacy, &state) == ESP_OK);
     const test_record_t stored = committed_record(MOCK_USB_SLOT_A);
     assert(stored.vendor_id == 0x1d6bU);
@@ -462,7 +461,6 @@ static void test_load_migrates_legacy_default_identity(void)
     assert(loaded.vendor_id == 0x399bU);
     assert(loaded.product_id == 0x0001U);
     assert(strcmp(loaded.serial_number, "SN1") == 0);
-    assert(!loaded.relative_mouse);
     assert(reloaded_state.active_slot == JETKVM_USB_CONFIG_SLOT_A);
     assert(!reloaded_state.defaults_used);
     /* Loading never writes; the stored record is untouched. */
@@ -692,7 +690,44 @@ static void test_record_from_firmware_before_media_loads_both_off(void)
     assert(!state.defaults_used && !state.degraded);
     assert(strcmp(loaded.product, "Before") == 0);
     assert(loaded.keyboard && loaded.mass_storage && loaded.audio);
+    assert(loaded.absolute_mouse && !loaded.relative_mouse);
     assert(!loaded.microphone && !loaded.camera);
+}
+
+static void test_record_with_both_mice_loads_the_absolute_mouse(void)
+{
+    mock_nvs_reset();
+    jetkvm_usb_config_t loaded;
+    jetkvm_usb_config_store_state_t state;
+    load_empty(&loaded, &state);
+    jetkvm_usb_config_t config = make_config(0x4b01U, "Two mice");
+    assert(jetkvm_usb_config_set_devices(
+               &config, true, true, false, true, false, true, true,
+               true) == ESP_OK);
+    assert(jetkvm_usb_config_save(&config, &state) == ESP_OK);
+    test_record_t stored = committed_record(MOCK_USB_SLOT_A);
+    stored.relative_mouse = 1U;
+    replace_record(MOCK_USB_SLOT_A, &stored);
+    const unsigned sets_before = mock_nvs_set_count();
+
+    for (unsigned load = 0U; load < 2U; ++load) {
+        assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+        assert(state.active_slot == JETKVM_USB_CONFIG_SLOT_A);
+        assert(!state.defaults_used && !state.degraded);
+        assert(strcmp(loaded.product, "Two mice") == 0);
+        assert(loaded.absolute_mouse && !loaded.relative_mouse);
+        assert(loaded.keyboard && loaded.mass_storage && loaded.audio &&
+               loaded.microphone && loaded.camera);
+        assert(jetkvm_usb_config_validate(&loaded));
+    }
+    assert(mock_nvs_set_count() == sets_before);
+
+    assert(jetkvm_usb_config_save(&loaded, &state) == ESP_OK);
+    stored = committed_record(MOCK_USB_SLOT_B);
+    assert(stored.absolute_mouse == 1U && stored.relative_mouse == 0U);
+    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+    assert(state.active_slot == JETKVM_USB_CONFIG_SLOT_B);
+    assert(loaded.absolute_mouse && !loaded.relative_mouse);
 }
 
 static void test_invalid_microphone_and_camera_bytes_are_rejected(void)
@@ -716,23 +751,6 @@ static void test_invalid_microphone_and_camera_bytes_are_rejected(void)
     replace_record(MOCK_USB_SLOT_A, &invalid);
     assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
     assert(state.slot_a_error == ESP_ERR_INVALID_STATE);
-
-    /* Every function on needs eight IN endpoints; the controller has seven. */
-    invalid.camera = 1U;
-    invalid.microphone = 1U;
-    invalid.keyboard = 1U;
-    invalid.absolute_mouse = 1U;
-    invalid.relative_mouse = 1U;
-    invalid.mass_storage = 1U;
-    replace_record(MOCK_USB_SLOT_A, &invalid);
-    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
-    assert(state.defaults_used);
-    assert(state.slot_a_error == ESP_ERR_INVALID_STATE);
-    invalid.mass_storage = 0U;
-    replace_record(MOCK_USB_SLOT_A, &invalid);
-    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
-    assert(!state.defaults_used);
-    assert(loaded.microphone && loaded.camera && !loaded.mass_storage);
 
     /* A version 1 record has no microphone or camera: its reserved bytes
      * must stay zero. */
@@ -784,6 +802,7 @@ int main(void)
     test_newer_version_1_record_wins_over_older_version_2();
     test_microphone_and_camera_round_trip();
     test_record_from_firmware_before_media_loads_both_off();
+    test_record_with_both_mice_loads_the_absolute_mouse();
     test_invalid_microphone_and_camera_bytes_are_rejected();
     puts("jetkvm_usb_config NVS tests: PASS");
     return 0;

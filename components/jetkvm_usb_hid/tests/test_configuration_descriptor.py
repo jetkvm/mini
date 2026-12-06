@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Build the configuration descriptor of every USB device combination with the
-production descriptor builder and TinyUSB's macros, then parse it."""
+"""Build the configuration descriptor of every USB device combination with at
+most one mouse with the production descriptor builder and TinyUSB's macros,
+then parse it."""
 from itertools import product
 from pathlib import Path
 import re
@@ -192,30 +193,28 @@ with tempfile.TemporaryDirectory() as directory:
         "-I" + str(COMPONENT / "include"),
         str(path / "test.c"), "-o", str(path / "test"),
     ], check=True)
-    run = subprocess.run([str(path / "test")] + [str(i) for i in range(256)],
+    valid = [i for i in range(256) if i & 6 != 6]
+    run = subprocess.run([str(path / "test")] + [str(i) for i in valid],
                          check=True, capture_output=True, text=True)
+    both_mice = subprocess.run(
+        [str(path / "test")] + [str(i) for i in range(256) if i & 6 == 6],
+        check=True, capture_output=True, text=True)
 
 built = {}
-rejected = []
 for line in run.stdout.splitlines():
     fields = line.split()
     devices, error = int(fields[0]), int(fields[1])
     name = "+".join(d for i, d in enumerate(DEVICES) if devices & 1 << i) or "wake"
-    if error != 0:
-        rejected.append(devices)
-        continue
+    assert error == 0, (name, error)
     full, high = bytes.fromhex(fields[2]), bytes.fromhex(fields[3])
     camera, _ = check(name + " full speed", full, False)
     _, in_numbers = check(name + " high speed", high, True)
     assert camera == bool(devices & 64), name
     built[devices] = in_numbers
 
-assert len(built) + len(rejected) == 256
-for devices in rejected:
-    assert devices & 64 and len(built[devices & ~64]) == 7, devices
-for devices in (16, 16 | 32, 64, 64 | 32):
-    for extra in product((0, 8), (0, 4)):
-        assert devices | 1 | 2 | sum(extra) in built, devices
-assert rejected, "no combination fills the IN endpoints"
-print(f"Configuration descriptors: {len(built)} combinations parse, "
-      f"{len(rejected)} with no IN endpoint for the camera are refused: PASS")
+assert sorted(built) == valid
+refused = [line.split() for line in both_mice.stdout.splitlines()]
+assert len(refused) == 64 and all(fields == [fields[0], str(0x106)] for fields in refused), refused
+assert max(len(numbers) for numbers in built.values()) == 7
+print(f"Configuration descriptors: all {len(built)} combinations with at most "
+      f"one mouse parse, the {len(refused)} with both are refused: PASS")

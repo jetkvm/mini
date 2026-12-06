@@ -110,7 +110,8 @@ enum {
 _Static_assert(STRING_COUNT <= 9, "esp_tinyusb accepts at most 9 strings");
 
 /* The speaker's OUT endpoint and the microphone's IN endpoint have the same
- * number. The camera has no number of its own: see camera_in_endpoint(). */
+ * number. The camera has no number of its own: it takes the number of the
+ * mouse that is off, or a lower free one; see camera_in_endpoint(). */
 enum {
     ENDPOINT_KEYBOARD = 1,
     ENDPOINT_ABSOLUTE_MOUSE,
@@ -289,7 +290,7 @@ static const uint8_t s_wake_report_descriptor[] = {
 
 #define CONFIG_DESCRIPTOR_MAX_LENGTH \
     (TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN + \
-     (3U * TUD_HID_DESC_LEN) + TUD_MSC_DESC_LEN + JETKVM_USB_AUDIO_DESC_LEN(2) + \
+     (2U * TUD_HID_DESC_LEN) + TUD_MSC_DESC_LEN + JETKVM_USB_AUDIO_DESC_LEN(2) + \
      JETKVM_USB_CAMERA_DESC_LEN + OS_SERVICES_DESC_LEN)
 #define USB_STRING_STORAGE_CAPACITY \
     (JETKVM_USB_HID_USB_STRING_MAX_LENGTH + 1U)
@@ -472,7 +473,15 @@ typedef struct {
     jetkvm_usb_hid_os_services_hooks_t os_services_hooks;
 } usb_hid_context_t;
 
-static usb_hid_context_t s_ctx;
+/* Until the first absolute report the pointer counts as in the middle, so
+ * that a jiggle before it does not go to a corner of the screen, where hosts
+ * have actions. */
+static usb_hid_context_t s_ctx = {
+    .absolute_pointer = {
+        .x = JETKVM_USB_HID_ABSOLUTE_MAX / 2,
+        .y = JETKVM_USB_HID_ABSOLUTE_MAX / 2,
+    },
+};
 static portMUX_TYPE s_state_lock = portMUX_INITIALIZER_UNLOCKED;
 /* READ(10) is the hot path. The capacity changes only with the medium, so
  * retain the block count of one medium instead of taking the media mutex
@@ -832,7 +841,7 @@ compiled_default_descriptor_configuration(void)
         .product = "JetKVM USB Emulation Device",
         .configuration = "Config 1: HID",
         .absolute_mouse = true,
-        .relative_mouse = true,
+        .relative_mouse = false,
         .keyboard = true,
         .mass_storage = true,
         .audio = true,
@@ -1083,7 +1092,7 @@ static esp_err_t build_configuration_descriptor(
 }
 
 /* The lowest IN endpoint number that the configuration's other functions
- * leave free, or 0 when they use all of them. */
+ * leave free. One of the two mouse endpoints is always free. */
 static uint8_t camera_in_endpoint(const hid_descriptor_bank_t *bank)
 {
     bool used[ENDPOINT_IN_LAST + 1U] = {
@@ -1149,6 +1158,9 @@ static esp_err_t build_descriptor_bank(
 
     if (configuration->vendor_id == 0U || configuration->product_id == 0U) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (configuration->absolute_mouse && configuration->relative_mouse) {
+        return ESP_ERR_NOT_SUPPORTED;
     }
     memset(bank, 0, sizeof(*bank));
     memset(bank->function_by_instance, JETKVM_USB_HID_INTERFACE_DISABLED,
@@ -1236,9 +1248,6 @@ static esp_err_t build_descriptor_bank(
     bank->mass_storage_string = STRING_MSC_CDROM;
     if (bank->camera) {
         bank->camera_endpoint = camera_in_endpoint(bank);
-        if (bank->camera_endpoint == 0U) {
-            return ESP_ERR_NOT_SUPPORTED;
-        }
     }
     layout_functions(bank);
 
@@ -3059,6 +3068,31 @@ esp_err_t jetkvm_usb_hid_wheel_report(int8_t wheel_y, int8_t wheel_x)
             0, 0, buttons, wheel_y, wheel_x);
     }
     return ESP_OK;
+}
+
+/* A step of 32 of 32767 is one pixel or more on an axis of 1024 pixels or
+ * more. */
+#define ABSOLUTE_MOVE_STEP 32
+
+esp_err_t jetkvm_usb_hid_mouse_move(int8_t dx, int8_t dy)
+{
+    if (active_function_enabled(HID_FUNCTION_ABSOLUTE_MOUSE)) {
+        portENTER_CRITICAL(&s_state_lock);
+        const absolute_pointer_report_t pointer = s_ctx.absolute_pointer;
+        portEXIT_CRITICAL(&s_state_lock);
+        return jetkvm_usb_hid_absolute_mouse_report(
+            (int32_t)pointer.x + (int32_t)dx * ABSOLUTE_MOVE_STEP,
+            (int32_t)pointer.y + (int32_t)dy * ABSOLUTE_MOVE_STEP,
+            pointer.buttons);
+    }
+    if (active_function_enabled(HID_FUNCTION_RELATIVE_MOUSE)) {
+        portENTER_CRITICAL(&s_state_lock);
+        const uint8_t buttons = s_ctx.relative_buttons;
+        portEXIT_CRITICAL(&s_state_lock);
+        return jetkvm_usb_hid_relative_mouse_report(dx, dy, buttons, 0, 0);
+    }
+    record_error(ESP_ERR_NOT_SUPPORTED);
+    return ESP_ERR_NOT_SUPPORTED;
 }
 
 esp_err_t jetkvm_usb_hid_relative_mouse_report(int8_t dx,

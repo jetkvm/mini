@@ -3,9 +3,6 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/test";
 import { callJsonRpc, ensureLocalAuthMode, waitForWebRTCReady } from "../helpers";
 
-// The Mini takes at most five of keyboard, both mice, mass storage, microphone
-// and camera at once; serial console and audio do not count.
-
 type Devices = Record<string, boolean>;
 
 const origin = process.env.JETKVM_URL ? new URL(process.env.JETKVM_URL).origin : "";
@@ -13,11 +10,11 @@ const origin = process.env.JETKVM_URL ? new URL(process.env.JETKVM_URL).origin :
 const FULL: Devices = {
   keyboard: true,
   absolute_mouse: true,
-  relative_mouse: true,
+  relative_mouse: false,
   mass_storage: true,
   serial_console: false,
   audio: true,
-  camera: false,
+  camera: true,
   microphone: true,
 };
 
@@ -53,55 +50,36 @@ async function withDevices(page: Page, set: Devices, run: () => Promise<void>) {
   }
 }
 
-test("the USB settings name the changes that make room for one more device", async ({ page }) => {
-  test.setTimeout(120_000);
-  await withDevices(page, FULL, async () => {
-    await open(page, "/settings/hardware");
-    const fixes = page.getByTestId("usb-device-fixes");
-    await expect(fixes).toHaveCount(0);
-
-    await page.getByTestId("usb-device-camera").check();
-    await expect(fixes).toBeVisible();
-    await expect(page.getByTestId("usb-device-update")).toBeDisabled();
-    await expect(page.getByTestId("usb-device-fix-camera-off")).toHaveCount(0);
-    expect((await devices(page)).camera).toBe(false);
-
-    await page.getByTestId("usb-device-fix-mass_storage-off").click();
-    await expect
-      .poll(() => devices(page), { timeout: 30_000 })
-      .toEqual({ ...FULL, camera: true, mass_storage: false });
-    await expect(fixes).toHaveCount(0);
+for (const mouse of ["absolute_mouse", "relative_mouse"]) {
+  test(`the popover turns the USB camera on at once in the largest set with the ${mouse}`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const set = {
+      ...FULL,
+      absolute_mouse: false,
+      relative_mouse: false,
+      [mouse]: true,
+      camera: false,
+    };
+    await withDevices(page, set, async () => {
+      await open(page, "/");
+      await page.getByTestId("action-bar-host-media").click();
+      await page.getByTestId("host-media-camera-turn-on").click();
+      await expect(page.getByTestId("host-media-camera-share")).toBeVisible({ timeout: 30_000 });
+      expect(await devices(page)).toEqual({ ...set, camera: true });
+    });
   });
-});
+}
 
-test("the camera popover turns the USB camera on after the user picks a device to turn off", async ({
-  page,
-}) => {
+test("the popover turns the USB microphone on", async ({ page }) => {
   test.setTimeout(120_000);
-  await withDevices(page, FULL, async () => {
-    await open(page, "/");
-    await page.getByTestId("action-bar-host-media").click();
-    await page.getByTestId("host-media-camera-turn-on").click();
-    await expect(page.getByTestId("usb-device-fixes")).toBeVisible();
-    expect((await devices(page)).camera).toBe(false);
-
-    await page.getByTestId("usb-device-fix-microphone-off").click();
-    await expect(page.getByTestId("host-media-camera-share")).toBeVisible({ timeout: 30_000 });
-    expect(await devices(page)).toEqual({ ...FULL, camera: true, microphone: false });
-  });
-});
-
-test("the microphone popover turns the USB microphone on at once when it fits", async ({
-  page,
-}) => {
-  test.setTimeout(120_000);
-  const set = { ...FULL, mass_storage: false, microphone: false };
+  const set = { ...FULL, microphone: false };
   await withDevices(page, set, async () => {
     await open(page, "/");
     await page.getByTestId("action-bar-host-media").click();
     await page.getByTestId("host-media-microphone-turn-on").click();
     await expect(page.getByTestId("host-media-microphone-share")).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId("usb-device-fixes")).toHaveCount(0);
     expect(await devices(page)).toEqual({ ...set, microphone: true });
   });
 });

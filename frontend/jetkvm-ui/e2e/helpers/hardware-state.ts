@@ -89,9 +89,8 @@ export async function configureTestUSB(
       ...state.devices,
       keyboard: true,
       absolute_mouse: true,
-      relative_mouse: true,
+      relative_mouse: false,
       mass_storage: true,
-      // The USB controller has no endpoint for these with the four above.
       microphone: false,
       camera: false,
       ...(state.audio ? { audio } : {}),

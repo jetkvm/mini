@@ -4,7 +4,7 @@ import { Checkbox } from "@components/Checkbox";
 import { GridCard } from "@components/Card";
 import { SettingsItem } from "@components/SettingsItem";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
-import { UsbDeviceFixes, useUsbDeviceSwitch } from "@components/UsbDeviceFixes";
+import { useUsbDevices } from "@hooks/useUsbDevices";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { useRTCStore } from "@hooks/stores";
 import notifications from "@/notifications";
@@ -63,7 +63,7 @@ export default function SettingsAudioRoute() {
 
   const audioBlockedByUsb = usbAudioEnabled === false;
   const onUsbApplied = useCallback(() => setUsbAudioEnabled(true), []);
-  const usb = useUsbDeviceSwitch(onUsbApplied);
+  const usb = useUsbDevices(onUsbApplied);
 
   return (
     <div className="space-y-4">
@@ -95,12 +95,11 @@ export default function SettingsAudioRoute() {
                 text={m.usb_device_turn_on()}
                 disabled={usb.busy}
                 data-testid="audio-usb-turn-on"
-                onClick={() => usb.request({ audio: true })}
+                onClick={() => usb.change({ audio: true })}
               />
             </div>
           </GridCard>
         )}
-        <UsbDeviceFixes usb={usb} />
       </div>
     </div>
   );

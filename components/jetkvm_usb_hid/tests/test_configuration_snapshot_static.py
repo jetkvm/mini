@@ -106,7 +106,7 @@ default_config = body(SOURCE, "compiled_default_descriptor_configuration")
 for enabled in (
     ".keyboard = true",
     ".absolute_mouse = true",
-    ".relative_mouse = true",
+    ".relative_mouse = false",
     ".mass_storage = true",
 ):
     assert enabled in default_config

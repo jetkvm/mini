@@ -1135,8 +1135,7 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
   const hostMedia = ({ part, wish, shared, state, works, sent = null }) => ({
     prepare: async () => {
       if ((await rpc('getUsbDevices'))[part] !== true) {
-        throw new Error(`the list has ${part}; the Mini's USB devices have no ${part} (its setting "USB devices"; with it, at most five of ` +
-          'keyboard, absolute mouse, relative mouse, mass storage, microphone and camera can be on)');
+        throw new Error(`the list has ${part}; the Mini's USB devices have no ${part} (its setting "USB devices")`);
       }
       return {};
     },

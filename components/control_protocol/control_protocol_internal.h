@@ -181,9 +181,6 @@ bool rpc_set_usb_device_state(const jetkvm_control_context_t *context,
 bool rpc_get_usb_devices(const jetkvm_control_context_t *context,
                          const cJSON *params,
                          rpc_dispatch_result_t *dispatch);
-bool rpc_check_usb_devices(const jetkvm_control_context_t *context,
-                           const cJSON *params,
-                           rpc_dispatch_result_t *dispatch);
 bool rpc_get_camera_state(const jetkvm_control_context_t *context,
                           const cJSON *params,
                           rpc_dispatch_result_t *dispatch);

@@ -295,7 +295,6 @@ static const rpc_method_t s_rpc_methods[] = {
     { "getKeyDownState", rpc_get_key_down_state },
     { "getUSBState", rpc_get_usb_state },
     { "getUsbDevices", rpc_get_usb_devices },
-    { "checkUsbDevices", rpc_check_usb_devices },
     { "getCameraState", rpc_get_camera_state },
     { "getMicrophoneState", rpc_get_microphone_state },
     { "getUsbConfig", rpc_get_usb_config },

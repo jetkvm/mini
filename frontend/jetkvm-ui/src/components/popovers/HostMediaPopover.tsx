@@ -8,7 +8,7 @@ import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { useRTCStore } from "@hooks/stores";
-import { UsbDeviceFixes, useUsbDeviceSwitch } from "@components/UsbDeviceFixes";
+import { useUsbDevices } from "@hooks/useUsbDevices";
 import type { UsbDeviceConfig } from "@components/UsbDeviceSetting";
 import {
   type HostCameraStream,
@@ -39,8 +39,6 @@ export interface SpeakerState {
   sound: boolean;
 }
 
-type UsbSwitch = ReturnType<typeof useUsbDeviceSwitch>;
-
 export interface HostMediaViewProps {
   secure: boolean;
   securing: boolean;
@@ -58,7 +56,7 @@ export interface HostMediaViewProps {
   microphoneDevices: MediaDeviceInfo[];
   microphoneDeviceId: string | null;
   microphoneError: ShareError | null;
-  usb: Pick<UsbSwitch, "busy" | "choice" | "choose" | "dismiss">;
+  usb: { busy: boolean };
   onSecure: () => void;
   onSpeaker: (on: boolean) => void;
   onTurnOn: (device: "camera" | "microphone") => void;
@@ -466,7 +464,6 @@ export function HostMediaView(props: HostMediaViewProps) {
         <MicrophoneRow {...props} />
         <CameraRow {...props} />
         {needsHttps && <SecureSwitch {...props} />}
-        <UsbDeviceFixes usb={props.usb} />
       </div>
     </GridCard>
   );
@@ -594,13 +591,13 @@ export default function HostMediaPopover() {
     soundAfterUsb.current = false;
     setSound(true);
   }, [reload, setSound]);
-  const usb = useUsbDeviceSwitch(onUsbApplied);
+  const usb = useUsbDevices(onUsbApplied);
 
   const onSpeaker = useCallback(
     (on: boolean) => {
       if (!on || speaker?.usb) return setSound(on);
       soundAfterUsb.current = true;
-      usb.request({ audio: true });
+      usb.change({ audio: true });
     },
     [speaker, setSound, usb],
   );
@@ -628,7 +625,7 @@ export default function HostMediaPopover() {
       onSpeaker={onSpeaker}
       onTurnOn={device => {
         soundAfterUsb.current = false;
-        usb.request({ [device]: true });
+        usb.change({ [device]: true });
       }}
       onShareCamera={deviceId => {
         if (peerConnection) void media.startCamera(peerConnection, deviceId);

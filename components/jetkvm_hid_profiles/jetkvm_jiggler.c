@@ -106,7 +106,7 @@ static void jiggler_task(void *ctx)
                     int8_t dx = random_delta();
                     int8_t dy = random_delta();
                     esp_err_t error =
-                        jetkvm_hid_input_submit_local_relative_mouse(dx, dy);
+                        jetkvm_hid_input_submit_local_mouse_move(dx, dy);
                     if (error == ESP_OK) {
                         ESP_LOGD(TAG, "jiggled mouse dx=%d dy=%d revision=%" PRIu32,
                                  dx, dy, current_revision);

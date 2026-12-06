@@ -38,19 +38,17 @@ extern "C" {
 /* The configuration descriptor string (iConfiguration), as upstream. */
 #define JETKVM_USB_DEFAULT_CONFIGURATION "Config 1: HID"
 
-/* The USB controller has IN endpoints 1 to 7 only: TinyUSB gives the
- * ESP32-P4's high-speed controller a transmit FIFO for each of them and no
- * more. */
-#define JETKVM_USB_CONFIG_IN_ENDPOINT_LIMIT 7U
-
 /**
  * Complete persistent USB identity and function selection.
  *
- * The P4 firmware implements the three HID functions, mass storage, the USB
- * audio speaker (`audio`), the microphone, and the camera. The first five
- * default to true; the microphone and the camera default to false. The CDC
- * serial console is represented for protocol parity but is not implemented,
- * so it defaults to false and validation rejects attempts to enable it.
+ * The P4 firmware implements the keyboard, the absolute and the relative
+ * mouse, mass storage, the USB audio speaker (`audio`), the microphone, and
+ * the camera. At most one of the two mice is on: the USB controller has IN
+ * endpoints 1 to 7 only, and with one mouse every set of functions fits.
+ * The keyboard, the absolute mouse, mass storage and the speaker default to
+ * true; the others default to false. The CDC serial console is represented
+ * for protocol parity but is not implemented, so it defaults to false and
+ * validation rejects attempts to enable it.
  */
 typedef struct {
     uint32_t schema_version;
@@ -69,21 +67,6 @@ typedef struct {
     bool microphone;
     bool camera;
 } jetkvm_usb_config_t;
-
-/** The USB functions that a caller can name, for example to keep one on. */
-typedef enum {
-    JETKVM_USB_CONFIG_DEVICE_KEYBOARD = 0,
-    JETKVM_USB_CONFIG_DEVICE_ABSOLUTE_MOUSE,
-    JETKVM_USB_CONFIG_DEVICE_RELATIVE_MOUSE,
-    JETKVM_USB_CONFIG_DEVICE_MASS_STORAGE,
-    JETKVM_USB_CONFIG_DEVICE_AUDIO,
-    JETKVM_USB_CONFIG_DEVICE_MICROPHONE,
-    JETKVM_USB_CONFIG_DEVICE_CAMERA,
-} jetkvm_usb_config_device_t;
-
-#define JETKVM_USB_CONFIG_DEVICE_BIT(device) (1U << (unsigned)(device))
-/* Mass storage, relative mouse, absolute mouse, microphone and camera. */
-#define JETKVM_USB_CONFIG_FIX_CAPACITY 5U
 
 typedef enum {
     JETKVM_USB_CONFIG_SLOT_NONE = 0,
@@ -111,8 +94,8 @@ typedef struct {
 /** Populate upstream-compatible identity and P4-safe function defaults. */
 void jetkvm_usb_config_defaults(jetkvm_usb_config_t *config);
 
-/** Validate identity strings, IDs, function flags, the IN endpoint limit,
- *  and the current schema. */
+/** Validate identity strings, IDs, function flags, the one-mouse rule, and
+ *  the current schema. */
 bool jetkvm_usb_config_validate(const jetkvm_usb_config_t *config);
 
 /** Compare two validated or partially constructed configurations by value. */
@@ -144,9 +127,8 @@ esp_err_t jetkvm_usb_config_set_configuration_string(
  *
  * Enabling the CDC serial console, or disabling every implemented function,
  * returns ESP_ERR_NOT_SUPPORTED. The all-off combination cannot produce a
- * valid USB descriptor set. A set that needs more IN endpoints than
- * JETKVM_USB_CONFIG_IN_ENDPOINT_LIMIT returns ESP_ERR_INVALID_SIZE. On error
- * `config` is unchanged.
+ * valid USB descriptor set. Enabling both mice returns ESP_ERR_INVALID_ARG.
+ * On error `config` is unchanged.
  */
 esp_err_t jetkvm_usb_config_set_devices(
     jetkvm_usb_config_t *config,
@@ -155,32 +137,18 @@ esp_err_t jetkvm_usb_config_set_devices(
     bool microphone, bool camera);
 
 /**
- * The IN endpoints that the enabled functions of `config` use: one for each
- * HID function, mass storage, the microphone and the camera, and two for the
- * wake HID function and OS Services, which are always present. The speaker
- * uses none. `config` must not be NULL.
- */
-unsigned jetkvm_usb_config_in_endpoints(const jetkvm_usb_config_t *config);
-
-/**
- * The fixes for a set of functions that needs more IN endpoints than the
- * controller has. Each fix is one function to turn off that makes the set
- * fit. The candidates, in this order: mass storage, relative mouse, absolute
- * mouse, microphone, camera; only those that are on and whose bit
- * (JETKVM_USB_CONFIG_DEVICE_BIT) is not in `keep`. Never the keyboard.
- * Returns the number of fixes written to `fixes`: 0 when the set fits.
- */
-size_t jetkvm_usb_config_fixes(
-    const jetkvm_usb_config_t *config, unsigned keep,
-    jetkvm_usb_config_device_t fixes[JETKVM_USB_CONFIG_FIX_CAPACITY]);
-
-/**
  * Move the legacy default identity (1d6b:0104 with the default manufacturer
  * and product strings) to the current default ID, keeping the serial number.
  * Any other identity, including a custom one, is left unchanged. Returns
  * true when `config` changed.
  */
 bool jetkvm_usb_config_migrate_default_identity(jetkvm_usb_config_t *config);
+
+/**
+ * Turn the relative mouse off when both mice are on, as firmware with two
+ * mice at once stored them. Returns true when `config` changed.
+ */
+bool jetkvm_usb_config_migrate_one_mouse(jetkvm_usb_config_t *config);
 
 /** RFC-1982-style uint32 generation ordering used by the A/B store. */
 bool jetkvm_usb_config_generation_is_newer(uint32_t candidate,
@@ -196,7 +164,8 @@ uint32_t jetkvm_usb_config_generation_next(uint32_t current);
  * corrupt, unknown-version, or otherwise invalid records are rejected per
  * slot. A valid older slot is used as fallback. If neither slot is valid,
  * safe defaults are returned. A loaded record with the legacy default
- * identity is migrated in memory only; the next save persists it.
+ * identity or with both mice on is migrated in memory only; the next save
+ * persists it.
  * Record-local recovery returns ESP_OK and is
  * described by `state`; namespace/open failures are returned to the caller
  * while still leaving safe defaults in the outputs.

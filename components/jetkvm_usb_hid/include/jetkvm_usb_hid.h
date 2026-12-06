@@ -180,7 +180,8 @@ typedef struct {
  * storage. The configurable keyboard, absolute mouse and relative mouse are
  * emitted in that stable scan order, followed by JetKVM's always-present wake
  * HID function. Enabled interface/instance numbers are dense and deterministic;
- * disabling all three input functions leaves only the wake interface.
+ * disabling all three input functions leaves only the wake interface. A
+ * configuration with both mice returns ESP_ERR_NOT_SUPPORTED.
  */
 esp_err_t jetkvm_usb_hid_set_descriptor_configuration(
     const jetkvm_usb_hid_descriptor_configuration_t *configuration);
@@ -263,11 +264,18 @@ esp_err_t jetkvm_usb_hid_absolute_wheel_report(
     int8_t wheel_x);
 
 /*
- * JetKVM-compatible wheel route: use the absolute-mouse wheel report exactly
- * once when that function is enabled; otherwise use the relative-mouse report.
- * A keyboard-only configuration treats wheel input as a successful no-op.
+ * The wheel of the mouse that is on: report ID 2 of the absolute mouse, or the
+ * relative mouse report with the held buttons. Without a mouse, wheel input is
+ * a successful no-op.
  */
 esp_err_t jetkvm_usb_hid_wheel_report(int8_t wheel_y, int8_t wheel_x);
+
+/*
+ * Moves the mouse that is on a little and keeps its buttons: the relative
+ * mouse by dx and dy, the absolute mouse by 32 times dx and dy from its last
+ * position. Without a mouse, returns ESP_ERR_NOT_SUPPORTED.
+ */
+esp_err_t jetkvm_usb_hid_mouse_move(int8_t dx, int8_t dy);
 
 /*
  * Relative mouse reports carry eight buttons, X/Y, vertical wheel and

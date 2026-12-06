@@ -14,7 +14,7 @@ const BTN_SIDE = 0x113;
 const BTN_EXTRA = 0x114;
 const REL_WHEEL = 0x08;
 const REL_HWHEEL = 0x06;
-const INPUT_DEVICES = ['keyboard', 'absolute_mouse', 'relative_mouse'];
+const INPUT_DEVICES = ['keyboard', 'absolute_mouse'];
 const CENTRE = 16384;
 const EDGE = 32767;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -35,14 +35,24 @@ async function mouseTest(t) {
   });
   restoreUsb = await hostTestUsb(mini);
   await host.inputDevices(INPUT_DEVICES, 30);
+  const read = async (types, code) => (await host.get('/events/mouse'))
+    .filter(event => types.includes(event.type) && (code === undefined || event.code === code));
+  const events = (types, code, seconds) => until(() => read(types, code), found => found.length > 0, seconds).catch(() => []);
+  // The host agent opens a device up to 500 ms after it lists it, and the
+  // reports before that are lost: the pointer moves until the host reports a
+  // move, for 20 seconds at most. It ends in the bottom right corner.
+  const move = (x, y) => mini.rpc('absMouseReport', { x, y, buttons: 0 });
+  await until(async () => {
+    await host.clear('/events/mouse');
+    await move(0, 0);
+    await move(EDGE, EDGE);
+    return events(['mouse_move_abs'], undefined, 1);
+  }, moves => moves.length > 0, 20);
   // The watch judges a video that runs.
   await until(mini.frames, count => count > 0, 30);
   const startedAt = Date.now();
   const video = watchVideo(mini);
   t.after(video);
-  const read = async (types, code) => (await host.get('/events/mouse'))
-    .filter(event => types.includes(event.type) && (code === undefined || event.code === code));
-  const events = (types, code, seconds) => until(() => read(types, code), found => found.length > 0, seconds).catch(() => []);
   const done = seconds => {
     const freeze = video();
     t.diagnostic(`longest time without a video frame ${freeze.ms} ms`);
@@ -94,7 +104,7 @@ test('the host gets each press and release when the right button is pressed whil
 
 // A Linux host. The change of the Mini's USB devices takes the OS Services
 // sender off the USB too, so hdmiCapture turns service video off.
-test('the wheel works when the relative mouse is the Mini\'s only mouse', { timeout: 180_000 }, async t => {
+test('the wheel works with the relative mouse, and the absolute mouse is back after the switch back', { timeout: 180_000 }, async t => {
   const host = await hostAgent(t);
   if (!host) return;
   const mini = await connect();
@@ -135,7 +145,7 @@ test('the wheel works when the relative mouse is the Mini\'s only mouse', { time
   t.after(video);
 
   original = found;
-  await mini.rpc('setUsbDevices', { devices: { ...found, absolute_mouse: false } });
+  await mini.rpc('setUsbDevices', { devices: { ...found, absolute_mouse: false, relative_mouse: true } });
   await host.inputDevices(['keyboard', 'relative_mouse'], 15);
 
   // The host opens the new devices some time after it lists them: the wheel
@@ -176,20 +186,8 @@ test('a move to the centre and to each corner of the screen reaches the host', {
   const rig = await mouseTest(t);
   if (!rig) return;
   const { host, mini, events, done } = rig;
-  // Not the relative moves, which a jiggler that is on makes too.
   const MOVES = ['mouse_move_abs'];
   const move = (x, y) => mini.rpc('absMouseReport', { x, y, buttons: 0 });
-
-  // A pointer that is at the centre already makes no event of a move to the
-  // centre: the pointer goes away from it first, until the host reports a
-  // move, for 20 seconds at most.
-  await until(async () => {
-    await host.clear('/events/mouse');
-    await move(0, 0);
-    await move(EDGE, EDGE);
-    await move(0, 0);
-    return events(MOVES, undefined, 3);
-  }, moves => moves.length > 0, 20);
 
   await host.clear('/events/mouse');
   await move(CENTRE, CENTRE);
@@ -219,7 +217,7 @@ test('the back and the forward button of the absolute mouse reach the host', { t
   done(60);
 });
 
-// A Linux host. The Mini has both mice, as a user's Mini has.
+// A Linux host. The Mini has the absolute mouse, as a user's Mini has by default.
 test('the host gets a wheel turn on each axis, and on both axes from one report', { timeout: 120_000 }, async t => {
   const rig = await mouseTest(t);
   if (!rig) return;
@@ -243,37 +241,4 @@ test('the host gets a wheel turn on each axis, and on both axes from one report'
   assert.ok((await events(WHEEL, REL_WHEEL, 3)).length > 0, 'the host gets the vertical part of a turn on both axes');
   assert.ok((await read(WHEEL, REL_HWHEEL)).length > 0, 'the host gets the horizontal part of a turn on both axes');
   done(60);
-});
-
-// A Linux host. The Mini has two mice, and a wheel turn goes to one of them:
-// a turn that both sent would scroll twice.
-test('the host gets only one event for a wheel turn while the Mini has both mice', { timeout: 120_000 }, async t => {
-  const rig = await mouseTest(t);
-  if (!rig) return;
-  const { host, mini, read, events, done } = rig;
-  const WHEEL = ['mouse_move_rel'];
-  const { wheel } = await keyboard(mini);
-  const turn = async (wheelY, wheelX) => {
-    await host.clear('/events/mouse');
-    await wheel(wheelY, wheelX);
-  };
-  // Every event of the axis that the host has 500 ms after the first one.
-  const counted = async code => {
-    await sleep(500);
-    const turns = await read(WHEEL, code);
-    t.diagnostic(`${turns.length} event(s) of the axis ${code} from ${[...new Set(turns.map(event => event.device))].join(', ') || 'no device'}`);
-    return turns.length;
-  };
-
-  // The turn is sent again until the host reports it, for 10 seconds at most.
-  const end = Date.now() + 10_000;
-  while (Date.now() < end) {
-    await turn(1, 0);
-    if ((await events(WHEEL, REL_WHEEL, 2)).length > 0) break;
-  }
-  assert.equal(await counted(REL_WHEEL), 1, 'one event for one vertical turn');
-  await turn(0, 1);
-  assert.ok((await events(WHEEL, REL_HWHEEL, 3)).length > 0, 'the host gets the horizontal wheel');
-  assert.equal(await counted(REL_HWHEEL), 1, 'one event for one horizontal turn');
-  done(30);
 });

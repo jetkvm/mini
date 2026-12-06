@@ -6,7 +6,7 @@ import { connect, until } from '../lib/mini.mjs';
 import { hostTestUsb } from '../lib/usb.mjs';
 import { MAX_FREEZE_MS, hdmiCapture, watchVideo } from '../lib/video.mjs';
 
-const INPUT_DEVICES = ['keyboard', 'absolute_mouse', 'relative_mouse'];
+const INPUT_DEVICES = ['keyboard', 'absolute_mouse'];
 
 // The Mini and the bench's host with the USB devices of the host tests, and
 // a video watch that has begun. The cleanup stores the USB state as found.

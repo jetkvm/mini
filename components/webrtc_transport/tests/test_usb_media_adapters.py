@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Run the checkUsbDevices and getMicrophoneState adapters against the real
-USB configuration rules, with stub microphone and USB service state."""
+"""Run the setUsbDevices, setUsbDeviceState and getMicrophoneState adapters
+against the real USB configuration rules, with stub microphone and USB service
+state."""
 
 from pathlib import Path
 import subprocess
@@ -43,6 +44,17 @@ static esp_err_t jetkvm_usb_service_get_configuration(
     return s_configuration_error;
 }
 
+static unsigned s_applied_count;
+static jetkvm_usb_config_t s_applied;
+
+static jetkvm_usb_configuration_change_result_t rpc_apply_usb_configuration(
+    const jetkvm_usb_config_t *configuration)
+{
+    s_applied_count++;
+    s_applied = *configuration;
+    return JETKVM_USB_CONFIGURATION_CHANGE_COMPLETED;
+}
+
 void jetkvm_microphone_get_stats(jetkvm_microphone_stats_t *stats)
 {
     *stats = s_microphone;
@@ -50,46 +62,29 @@ void jetkvm_microphone_get_stats(jetkvm_microphone_stats_t *stats)
 """
 
 MAIN = r"""
-static void test_check(void)
+static void test_one_mouse(void)
 {
+    jetkvm_usb_config_defaults(&s_configuration);
     jetkvm_usb_devices_t devices = {
         .keyboard = true, .absolute_mouse = true, .relative_mouse = true,
-        .mass_storage = true, .audio = true, .microphone = true,
+        .mass_storage = true, .audio = true,
     };
-    jetkvm_usb_devices_t keep = { 0 };
-    jetkvm_usb_devices_check_t check;
-    memset(&check, 0xa5, sizeof(check));
-    assert(rpc_check_usb_devices_adapter(&devices, &keep, &check));
-    assert(check.fits && check.fix_count == 0U);
+    assert(rpc_set_usb_devices_adapter(&devices, NULL) ==
+           JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE);
+    assert(rpc_set_usb_device_state_adapter(
+               JETKVM_USB_DEVICE_RELATIVE_MOUSE, true, NULL) ==
+           JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE);
+    assert(s_applied_count == 0U);
 
+    devices.absolute_mouse = false;
+    devices.microphone = true;
     devices.camera = true;
-    assert(rpc_check_usb_devices_adapter(&devices, &keep, &check));
-    assert(!check.fits && check.fix_count == 5U);
-    assert(check.fixes[0] == JETKVM_USB_DEVICE_MASS_STORAGE);
-    assert(check.fixes[1] == JETKVM_USB_DEVICE_RELATIVE_MOUSE);
-    assert(check.fixes[2] == JETKVM_USB_DEVICE_ABSOLUTE_MOUSE);
-    assert(check.fixes[3] == JETKVM_USB_DEVICE_MICROPHONE);
-    assert(check.fixes[4] == JETKVM_USB_DEVICE_CAMERA);
-
-    keep.camera = true;
-    keep.relative_mouse = true;
-    keep.keyboard = true;
-    assert(rpc_check_usb_devices_adapter(&devices, &keep, &check));
-    assert(!check.fits && check.fix_count == 3U);
-    assert(check.fixes[0] == JETKVM_USB_DEVICE_MASS_STORAGE);
-    assert(check.fixes[1] == JETKVM_USB_DEVICE_ABSOLUTE_MOUSE);
-    assert(check.fixes[2] == JETKVM_USB_DEVICE_MICROPHONE);
-
-    keep = (jetkvm_usb_devices_t){ .mass_storage = true,
-        .absolute_mouse = true, .relative_mouse = true,
-        .microphone = true, .camera = true };
-    assert(rpc_check_usb_devices_adapter(&devices, &keep, &check));
-    assert(!check.fits && check.fix_count == 0U);
-
-    /* The speaker uses no IN endpoint. */
-    devices.mass_storage = false;
-    assert(rpc_check_usb_devices_adapter(&devices, &keep, &check));
-    assert(check.fits && check.fix_count == 0U);
+    assert(rpc_set_usb_devices_adapter(&devices, NULL) ==
+           JETKVM_USB_CONFIGURATION_CHANGE_COMPLETED);
+    assert(s_applied_count == 1U);
+    assert(s_applied.relative_mouse && !s_applied.absolute_mouse);
+    assert(s_applied.keyboard && s_applied.mass_storage && s_applied.audio &&
+           s_applied.microphone && s_applied.camera);
 }
 
 static void test_microphone_state(void)
@@ -104,9 +99,9 @@ static void test_microphone_state(void)
 
 int main(void)
 {
-    test_check();
+    test_one_mouse();
     test_microphone_state();
-    puts("USB device check and microphone state adapters: PASS");
+    puts("USB device and microphone state adapters: PASS");
     return 0;
 }
 """
@@ -114,7 +109,8 @@ int main(void)
 source = PREFIX + "\n".join(
     function(signature)
     for signature in (
-        "bool rpc_check_usb_devices_adapter(",
+        "jetkvm_usb_configuration_change_result_t rpc_set_usb_devices_adapter(",
+        "jetkvm_usb_configuration_change_result_t\nrpc_set_usb_device_state_adapter(",
         "bool rpc_get_microphone_state_adapter(",
     )
 ) + MAIN

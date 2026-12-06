@@ -117,7 +117,7 @@ typedef struct {
     uint64_t keypress_reports;
     uint64_t absolute_mouse_reports;
     uint64_t relative_mouse_reports;
-    uint64_t local_relative_mouse_reports;
+    uint64_t local_mouse_moves;
     uint64_t wheel_reports;
     uint64_t keepalives;
     uint64_t keepalives_rejected_late;
@@ -203,11 +203,12 @@ jetkvm_hid_input_submit_result_t jetkvm_hid_input_submit_movement(
     uint32_t generation, const jetkvm_hidrpc_event_t *event);
 
 /**
- * Queue a device-owned relative mouse move without requiring a live WebRTC
- * generation. This is reserved for persisted local automation such as the
- * mouse jiggler and still traverses the single USB worker/release barrier.
+ * Queue a device-owned move of the mouse that is on (see
+ * jetkvm_usb_hid_mouse_move) without requiring a live WebRTC generation. This
+ * is reserved for persisted local automation such as the mouse jiggler and
+ * still traverses the single USB worker/release barrier.
  */
-esp_err_t jetkvm_hid_input_submit_local_relative_mouse(int8_t dx, int8_t dy);
+esp_err_t jetkvm_hid_input_submit_local_mouse_move(int8_t dx, int8_t dy);
 
 /**
  * Queue a device-owned keyboard macro without a live WebRTC generation, for

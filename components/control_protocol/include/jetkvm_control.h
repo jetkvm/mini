@@ -264,9 +264,9 @@ typedef enum {
 
 /**
  * Result of a synchronous USB configuration transaction. INVALID,
- * UNSUPPORTED and IN_ENDPOINTS map to JSON-RPC -32602; operational failures
- * map to -32603. IN_ENDPOINTS: the device set needs more IN endpoints than
- * the USB controller has.
+ * UNSUPPORTED and BOTH_MICE map to JSON-RPC -32602; operational failures map
+ * to -32603. BOTH_MICE: the device set has the absolute and the relative
+ * mouse on.
  */
 typedef enum {
     JETKVM_USB_CONFIGURATION_CHANGE_COMPLETED = 0,
@@ -275,7 +275,7 @@ typedef enum {
     JETKVM_USB_CONFIGURATION_CHANGE_FAILED,
     JETKVM_USB_CONFIGURATION_CHANGE_UNAVAILABLE,
     JETKVM_USB_CONFIGURATION_CHANGE_BUSY,
-    JETKVM_USB_CONFIGURATION_CHANGE_IN_ENDPOINTS,
+    JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE,
 } jetkvm_usb_configuration_change_result_t;
 
 /**
@@ -348,21 +348,6 @@ typedef struct {
     uint32_t queued_ms;
     int32_t pace_ppm;
 } jetkvm_microphone_state_t;
-
-/** checkUsbDevices: whether a device set fits the USB controller's IN
- *  endpoints, and the fixes for a set that does not. Each fix is one device
- *  to turn off. */
-#define JETKVM_USB_DEVICE_FIX_CAPACITY 5U
-typedef struct {
-    bool fits;
-    size_t fix_count;
-    jetkvm_usb_device_t fixes[JETKVM_USB_DEVICE_FIX_CAPACITY];
-} jetkvm_usb_devices_check_t;
-
-/** `keep` has the devices that no fix may turn off. Changes nothing. */
-typedef bool (*jetkvm_check_usb_devices_fn)(
-    const jetkvm_usb_devices_t *devices, const jetkvm_usb_devices_t *keep,
-    jetkvm_usb_devices_check_t *check);
 
 /** Return false when the state is temporarily unavailable. */
 typedef bool (*jetkvm_get_camera_state_fn)(jetkvm_camera_state_t *state);
@@ -1437,7 +1422,6 @@ typedef struct {
     jetkvm_get_key_down_state_fn get_key_down_state;
     jetkvm_get_usb_state_fn get_usb_state;
     jetkvm_usb_configuration_context_t usb_configuration;
-    jetkvm_check_usb_devices_fn check_usb_devices;
     jetkvm_get_camera_state_fn get_camera_state;
     jetkvm_get_microphone_state_fn get_microphone_state;
     jetkvm_virtual_media_context_t virtual_media;

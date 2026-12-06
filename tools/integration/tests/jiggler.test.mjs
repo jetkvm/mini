@@ -5,13 +5,13 @@ import { connect, until } from '../lib/mini.mjs';
 import { hostTestUsb } from '../lib/usb.mjs';
 
 // Linux input codes of the host's events.
-const REL_X = 0;
-const REL_Y = 1;
+const ABS_X = 0;
+const ABS_Y = 1;
 // Every second, after one second without input, with no random delay.
 const JIGGLER = { inactivity_limit_seconds: 1, jitter_percentage: 0, schedule_cron_tab: '* * * * * *', timezone: 'UTC' };
 
-// A Linux host. Without a session only the jiggler moves the Mini's relative
-// mouse. connect() records the jiggler and its schedule, and close() stores
+// A Linux host. Without a session only the jiggler moves the Mini's absolute
+// mouse, and the host reports only a position that changes. connect() records the jiggler and its schedule, and close() stores
 // them again; the USB state is stored again as found before that.
 test('the jiggler moves the host\'s mouse on both axes while the Mini has no session', { timeout: 120_000 }, async t => {
   const host = await hostAgent(t);
@@ -26,7 +26,7 @@ test('the jiggler moves the host\'s mouse on both axes while the Mini has no ses
     }
   });
   restoreUsb = await hostTestUsb(mini);
-  await host.inputDevices(['keyboard', 'absolute_mouse', 'relative_mouse'], 30);
+  await host.inputDevices(['keyboard', 'absolute_mouse'], 30);
 
   const startedAt = Date.now();
   await mini.rpc('setJigglerConfig', { jigglerConfig: JIGGLER });
@@ -39,10 +39,10 @@ test('the jiggler moves the host\'s mouse on both axes while the Mini has no ses
   const clearedAt = Date.now();
   const axes = new Set();
   await until(() => host.get('/events/mouse'), events => {
-    for (const event of events) if (event.type === 'mouse_move_rel' && event.value !== 0) axes.add(event.code);
-    return axes.has(REL_X) && axes.has(REL_Y);
+    for (const event of events) if (event.type === 'mouse_move_abs') axes.add(event.code);
+    return axes.has(ABS_X) && axes.has(ABS_Y);
   }, 15).catch(() => undefined);
-  t.diagnostic(`relative moves on the axes ${[...axes].sort().join(' and ') || 'none'} after ${Date.now() - clearedAt} ms`);
-  assert.ok(axes.has(REL_X) && axes.has(REL_Y), 'the host gets relative moves on X and on Y within 15 seconds');
+  t.diagnostic(`absolute moves on the axes ${[...axes].sort().join(' and ') || 'none'} after ${Date.now() - clearedAt} ms`);
+  assert.ok(axes.has(ABS_X) && axes.has(ABS_Y), 'the host gets absolute moves on X and on Y within 15 seconds');
   assert.ok(Date.now() - startedAt <= 60_000, 'the test takes 60 seconds at most');
 });

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/test";
-import { sendWheel } from "../helpers";
+import { callJsonRpc, sendWheel, waitForWebRTCReady } from "../helpers";
 import { type MouseEvent as RAMouseEvent } from "./remote-agent";
 import { agent, registerSharedSession } from "./shared";
 
@@ -91,64 +91,45 @@ test.describe("Remote Host Agent: mouse", () => {
     expect(bothH[0].value, "Positive wheelX scrolls right").toBe(1);
   });
 
-  test("mouse: wheel scroll should not produce duplicate events from both HID devices", async () => {
-    test.setTimeout(30_000);
-    const REL_WHEEL = 0x08;
-    const REL_HWHEEL = 0x06;
+  test("mouse: relative mode gives the target computer the relative mouse only", async () => {
+    test.setTimeout(120_000);
+    const REL_X = 0x00;
+    const original = (await callJsonRpc(sharedPage, "getUsbDevices")) as Record<string, boolean>;
+    try {
+      await sharedPage.goto("/settings/mouse", { waitUntil: "networkidle" });
+      await waitForWebRTCReady(sharedPage);
+      await sharedPage.getByTestId("mouse-mode-relative").click();
+      await agent!.waitForInputDevices(["keyboard", "relative_mouse"], 30_000);
+      expect(await callJsonRpc(sharedPage, "getUsbDevices")).toEqual({
+        ...original,
+        absolute_mouse: false,
+        relative_mouse: true,
+      });
 
-    await agent!.waitForInputDevices(["keyboard", "absolute_mouse", "relative_mouse"], 10000);
-
-    // Retry until the agent starts receiving wheel events (host may still
-    // be re-enumerating HID devices after previous test's USB changes).
-    const vDeadline = Date.now() + 10000;
-    let vWheelEvents: RAMouseEvent[] = [];
-    while (Date.now() < vDeadline) {
-      await agent!.clearMouseEvents();
-      await sendWheel(sharedPage, 1, 0);
-      try {
-        await agent!.waitForMouseEvent(
-          ev => ev.type === "mouse_move_rel" && ev.code === REL_WHEEL,
-          2000,
-        );
-        break;
-      } catch {
-        /* agent not ready yet, retry */
+      let moves: RAMouseEvent[] = [];
+      const deadline = Date.now() + 10_000;
+      while (moves.length === 0 && Date.now() < deadline) {
+        await agent!.clearMouseEvents();
+        await callJsonRpc(sharedPage, "relMouseReport", { dx: 10, dy: 0, buttons: 0 });
+        moves = await agent!
+          .waitForMouseEvent(ev => ev.type === "mouse_move_rel" && ev.code === REL_X, 2000)
+          .catch(() => []);
       }
+      expect(moves.length, "the target computer gets a relative move").toBeGreaterThan(0);
+      expect(moves[0].value).toBe(10);
+
+      await expect(sharedPage.getByTestId("mouse-mode-absolute")).toBeEnabled({ timeout: 30_000 });
+      await sharedPage.getByTestId("mouse-mode-absolute").click();
+      await agent!.waitForInputDevices(["keyboard", "absolute_mouse"], 30_000);
+      expect(await callJsonRpc(sharedPage, "getUsbDevices")).toEqual(original);
+    } finally {
+      const now = await callJsonRpc(sharedPage, "getUsbDevices");
+      if (JSON.stringify(now) !== JSON.stringify(original)) {
+        await callJsonRpc(sharedPage, "setUsbDevices", { devices: original }, 30_000);
+        await agent!.waitForInputDevices(["keyboard", "absolute_mouse"], 30_000);
+      }
+      await sharedPage.goto("/", { waitUntil: "networkidle" });
+      await waitForWebRTCReady(sharedPage);
     }
-    // Allow any duplicate from the second HID device to arrive
-    await new Promise(r => setTimeout(r, 500));
-
-    const allEvents = await agent!.getMouseEvents();
-    vWheelEvents = allEvents.filter(ev => ev.type === "mouse_move_rel" && ev.code === REL_WHEEL);
-    const devices = new Set(vWheelEvents.map(ev => ev.device));
-    console.log(
-      `Vertical wheel: ${vWheelEvents.length} event(s) from device(s): ${[...devices].join(", ")}`,
-    );
-    expect(
-      vWheelEvents.length,
-      `Expected 1 vertical wheel event, got ${vWheelEvents.length} from [${[...devices].join(", ")}]. ` +
-        `Duplicate means rpcWheelReport sends to both abs and rel mouse HID devices.`,
-    ).toBe(1);
-
-    await agent!.clearMouseEvents();
-    await sendWheel(sharedPage, 0, 1);
-    await agent!.waitForMouseEvent(
-      ev => ev.type === "mouse_move_rel" && ev.code === REL_HWHEEL,
-      3000,
-    );
-    await new Promise(r => setTimeout(r, 500));
-
-    const allHEvents = await agent!.getMouseEvents();
-    const hWheelEvents = allHEvents.filter(
-      ev => ev.type === "mouse_move_rel" && ev.code === REL_HWHEEL,
-    );
-    const hDevices = new Set(hWheelEvents.map(ev => ev.device));
-    console.log(
-      `Horizontal wheel: ${hWheelEvents.length} event(s) from device(s): ${[...hDevices].join(", ")}`,
-    );
-    expect(
-      hWheelEvents.length,
-      `Expected 1 horizontal wheel event, got ${hWheelEvents.length} from [${[...hDevices].join(", ")}].`,
-    ).toBe(1);
   });
 });

@@ -178,7 +178,7 @@ static const char mount[] =
     "\"params\":{\"url\":\"http://192.0.2.1/a.iso\",\"mode\":\"CDROM\"}}";
 static const char devices[] =
     "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"setUsbDevices\",\"params\":{\"devices\":"
-    "{\"keyboard\":true,\"absolute_mouse\":true,\"relative_mouse\":true,"
+    "{\"keyboard\":true,\"absolute_mouse\":true,\"relative_mouse\":false,"
     "\"mass_storage\":false,\"serial_console\":false,\"audio\":false}}}";
 static const char start_upload[] =
     "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"startStorageFileUpload\","

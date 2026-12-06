@@ -287,7 +287,11 @@ export interface MouseMove {
   buttons: number;
 }
 
+export type MouseMode = "absolute" | "relative";
+
 export interface MouseState {
+  mouseMode: MouseMode;
+  setMouseMode: (mode: MouseMode) => void;
   mouseX: number;
   mouseY: number;
   mouseMove?: MouseMove;
@@ -296,6 +300,8 @@ export interface MouseState {
 }
 
 export const useMouseStore = create<MouseState>(set => ({
+  mouseMode: "absolute",
+  setMouseMode: mode => set({ mouseMode: mode }),
   mouseX: 0,
   mouseY: 0,
   setMouseMove: move => set({ mouseMove: move }),
@@ -510,9 +516,6 @@ export interface SettingsState {
   isCursorHidden: boolean;
   setCursorVisibility: (enabled: boolean) => void;
 
-  mouseMode: string;
-  setMouseMode: (mode: string) => void;
-
   debugMode: boolean;
   setDebugMode: (enabled: boolean) => void;
 
@@ -562,9 +565,6 @@ export const useSettingsStore = create(
     set => ({
       isCursorHidden: false,
       setCursorVisibility: (enabled: boolean) => set({ isCursorHidden: enabled }),
-
-      mouseMode: "absolute",
-      setMouseMode: (mode: string) => set({ mouseMode: mode }),
 
       debugMode: import.meta.env.DEV,
       setDebugMode: (enabled: boolean) => set({ debugMode: enabled }),

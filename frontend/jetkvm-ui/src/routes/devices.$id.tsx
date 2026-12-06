@@ -26,6 +26,7 @@ import {
   StorageDownloadState,
   USBStates,
   useHidStore,
+  useMouseStore,
   useStorageDownloadStore,
   useNetworkStateStore,
   User,
@@ -66,6 +67,7 @@ import { m } from "@localizations/messages.js";
 import notifications from "@/notifications";
 import { doRpcHidHandshake, useHidRpc } from "@hooks/useHidRpc";
 import { useHostMediaStore } from "@hooks/useHostMedia";
+import { mouseModeOf } from "@hooks/useUsbDevices";
 import useKeyboard from "@hooks/useKeyboard";
 import { registerTestHandlers, cleanupTestHooks } from "@/test/testHooks";
 import { useSignaling } from "@/webrtc/signaling";
@@ -515,6 +517,7 @@ export default function KvmIdRoute() {
   }
 
   const { send } = useJsonRpc(onJsonRpcRequest, { receiveHeldEvents: true });
+  const setMouseMode = useMouseStore(s => s.setMouseMode);
 
   useEffect(() => {
     // A new or closed channel may lead to different firmware: gated features
@@ -552,6 +555,11 @@ export default function KvmIdRoute() {
       setStorageDownload(resp.result as StorageDownloadState);
     });
 
+    send("getUsbDevices", {}, (resp: JsonRpcResponse) => {
+      if ("error" in resp) return;
+      setMouseMode(mouseModeOf(resp.result as { relative_mouse: boolean }));
+    });
+
     console.log("Requesting network settings");
     send("getNetworkSettings", {}, (resp: JsonRpcResponse) => {
       if ("error" in resp) return;
@@ -568,6 +576,7 @@ export default function KvmIdRoute() {
     applyVideoState,
     resetOsServicesSettings,
     setStorageDownload,
+    setMouseMode,
   ]);
 
   const [needLedState, setNeedLedState] = useState(true);

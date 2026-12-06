@@ -1336,8 +1336,8 @@ static esp_err_t stats_json_create(cJSON **root_out, bool detailed)
             cJSON_AddNumberToObject(usb_hid, "keyboardWriteMaxUs",
                                     hid_stats.keyboard_write_max_us);
             add_u64(usb_hid, "keyboardWriteSlow", hid_stats.keyboard_write_slow);
-            add_u64(usb_hid, "localRelativeMouseReports",
-                    hid_stats.local_relative_mouse_reports);
+            add_u64(usb_hid, "localMouseMoves",
+                    hid_stats.local_mouse_moves);
             add_u64(usb_hid, "keepalives", hid_stats.keepalives);
             add_u64(usb_hid, "keepaliveRejectedLate",
                     hid_stats.keepalives_rejected_late);

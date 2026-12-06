@@ -402,7 +402,7 @@ esp_err_t jetkvm_usb_hid_get_configuration_snapshot(
         .serial_number = "ESP32-P4",
         .manufacturer = "JetKVM",
         .product = "JetKVM USB Emulation Device",
-        .absolute_mouse = true,
+        .absolute_mouse = false,
         .relative_mouse = true,
         .keyboard = true,
         .camera = true,
@@ -559,6 +559,24 @@ esp_err_t jetkvm_usb_hid_absolute_wheel_report(int8_t wheel_y,
 esp_err_t jetkvm_usb_hid_wheel_report(int8_t wheel_y, int8_t wheel_x)
 {
     return jetkvm_usb_hid_absolute_wheel_report(wheel_y, wheel_x);
+}
+
+static fake_mouse_report_t s_last_mouse_move;
+
+fake_mouse_report_t fake_usb_last_mouse_move(void)
+{
+    pthread_mutex_lock(&s_usb_lock);
+    fake_mouse_report_t move = s_last_mouse_move;
+    pthread_mutex_unlock(&s_usb_lock);
+    return move;
+}
+
+esp_err_t jetkvm_usb_hid_mouse_move(int8_t dx, int8_t dy)
+{
+    pthread_mutex_lock(&s_usb_lock);
+    s_last_mouse_move = (fake_mouse_report_t){true, dx, dy, 0U};
+    pthread_mutex_unlock(&s_usb_lock);
+    return ESP_OK;
 }
 
 esp_err_t jetkvm_usb_hid_relative_mouse_report(int8_t dx, int8_t dy,

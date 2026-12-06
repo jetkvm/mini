@@ -471,7 +471,7 @@ static bool wait_for_local_mouse_reports(uint64_t count, unsigned timeout_ms)
     for (unsigned elapsed = 0U; elapsed < timeout_ms; ++elapsed) {
         jetkvm_hid_input_stats_t stats;
         assert(jetkvm_hid_input_get_stats(&stats) == ESP_OK);
-        if (stats.local_relative_mouse_reports >= count) {
+        if (stats.local_mouse_moves >= count) {
             return true;
         }
         sleep_ms(1U);
@@ -484,18 +484,22 @@ static void test_local_mouse_without_live_generation(void)
     jetkvm_hid_input_stats_t before;
     assert(jetkvm_hid_input_get_stats(&before) == ESP_OK);
     int64_t previous_input_us = jetkvm_hid_input_last_user_input_us();
-    assert(jetkvm_hid_input_submit_local_relative_mouse(2, -3) == ESP_OK);
+    assert(jetkvm_hid_input_submit_local_mouse_move(2, -3) == ESP_OK);
     assert(wait_for_local_mouse_reports(
-        before.local_relative_mouse_reports + 1U, 100U));
+        before.local_mouse_moves + 1U, 100U));
+    assert(fake_usb_last_mouse_move().x == 2 &&
+           fake_usb_last_mouse_move().y == -3);
     assert(jetkvm_hid_input_last_user_input_us() >= previous_input_us);
 
     /* Persisted automation must keep working after the browser generation is
      * gone; it still shares the worker's release-all barrier. */
     assert(jetkvm_hid_input_invalidate_generation(3U) == ESP_OK);
     assert(!snapshot().accepting_input);
-    assert(jetkvm_hid_input_submit_local_relative_mouse(-1, 1) == ESP_OK);
+    assert(jetkvm_hid_input_submit_local_mouse_move(-1, 1) == ESP_OK);
     assert(wait_for_local_mouse_reports(
-        before.local_relative_mouse_reports + 2U, 100U));
+        before.local_mouse_moves + 2U, 100U));
+    assert(fake_usb_last_mouse_move().x == -1 &&
+           fake_usb_last_mouse_move().y == 1);
 }
 
 static jetkvm_hidrpc_macro_step_t macro_step(uint8_t key, uint16_t delay_ms)
@@ -760,7 +764,7 @@ static void expect_usb_configuration(bool emulation_enabled)
     assert(strcmp(snapshot.manufacturer, "JetKVM") == 0);
     assert(strcmp(snapshot.product, "JetKVM USB Emulation Device") == 0);
     assert(snapshot.keyboard);
-    assert(snapshot.absolute_mouse);
+    assert(!snapshot.absolute_mouse);
     assert(snapshot.relative_mouse);
     assert(!snapshot.mass_storage);
     assert(!snapshot.serial_console);

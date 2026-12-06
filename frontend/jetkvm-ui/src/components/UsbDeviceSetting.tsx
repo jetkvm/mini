@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import { useCapability, useUiStore } from "@hooks/stores";
+import { type MouseMode, useCapability, useUiStore } from "@hooks/stores";
+import { mouseModeOf, useUsbDevices } from "@hooks/useUsbDevices";
 import { m } from "@localizations/messages.js";
 import { SettingsItem } from "@components/SettingsItem";
 import Checkbox from "@components/Checkbox";
@@ -9,7 +10,6 @@ import { Button } from "@components/Button";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
 import Fieldset from "@components/Fieldset";
-import { UsbDeviceFixes, useUsbDeviceSwitch } from "@components/UsbDeviceFixes";
 import notifications from "@/notifications";
 import { sleep } from "@/utils";
 
@@ -35,7 +35,7 @@ export interface UsbDeviceConfig {
 const defaultUsbDeviceConfig: UsbDeviceConfig = {
   keyboard: true,
   absolute_mouse: true,
-  relative_mouse: true,
+  relative_mouse: false,
   mass_storage: true,
   serial_console: false,
   audio: true,
@@ -50,7 +50,7 @@ const usbPresets = [
     config: {
       keyboard: true,
       absolute_mouse: true,
-      relative_mouse: true,
+      relative_mouse: false,
       mass_storage: true,
       serial_console: false,
       audio: true,
@@ -78,6 +78,20 @@ const usbPresets = [
   },
 ];
 
+const mouseOn = (devices: UsbDeviceConfig) => devices.absolute_mouse || devices.relative_mouse;
+
+const withMouse = (devices: UsbDeviceConfig, on: boolean, mode: MouseMode): UsbDeviceConfig => ({
+  ...devices,
+  absolute_mouse: on && mode === "absolute",
+  relative_mouse: on && mode === "relative",
+});
+
+const samePreset = (a: UsbDeviceConfig, b: UsbDeviceConfig) =>
+  mouseOn(a) === mouseOn(b) &&
+  (Object.keys(a) as (keyof UsbDeviceConfig)[]).every(
+    key => key === "absolute_mouse" || key === "relative_mouse" || a[key] === b[key],
+  );
+
 export function UsbDeviceSetting() {
   const usbSerial = useCapability("usb_serial");
   const { send } = useJsonRpc();
@@ -85,7 +99,6 @@ export function UsbDeviceSetting() {
   const { setUsbSerialConsoleEnabled } = useUiStore();
 
   const [usbDeviceConfig, setUsbDeviceConfig] = useState<UsbDeviceConfig>(defaultUsbDeviceConfig);
-  const [savedConfig, setSavedConfig] = useState<UsbDeviceConfig>(defaultUsbDeviceConfig);
   const [selectedPreset, setSelectedPreset] = useState<string>("default");
 
   const syncUsbDeviceConfig = useCallback(() => {
@@ -101,19 +114,11 @@ export function UsbDeviceSetting() {
           ...(resp.result as UsbDeviceConfig),
         };
         setUsbDeviceConfig(usbConfigState);
-        setSavedConfig(usbConfigState);
         setUsbSerialConsoleEnabled(usbConfigState.serial_console);
 
         // Set the appropriate preset based on current config
         const matchingPreset = usbPresets.find(
-          preset =>
-            preset.value !== "custom" &&
-            preset.config &&
-            Object.keys(preset.config).length === Object.keys(usbConfigState).length &&
-            Object.keys(preset.config).every(key => {
-              const configKey = key as keyof typeof preset.config;
-              return preset.config[configKey] === usbConfigState[configKey];
-            }),
+          preset => preset.config && samePreset(preset.config, usbConfigState),
         );
 
         setSelectedPreset(matchingPreset ? matchingPreset.value : "custom");
@@ -129,45 +134,28 @@ export function UsbDeviceSetting() {
       notifications.success(m.usb_device_updated());
     });
   }, [syncUsbDeviceConfig]);
-  const usb = useUsbDeviceSwitch(onApplied);
-  const { check, apply, dismiss } = usb;
-
-  const changedDevices = useCallback(
-    (devices: UsbDeviceConfig) =>
-      (Object.keys(devices) as (keyof UsbDeviceConfig)[]).filter(
-        key => devices[key] !== savedConfig[key],
-      ),
-    [savedConfig],
-  );
+  const usb = useUsbDevices(onApplied);
+  const { apply } = usb;
 
   const handleUsbConfigChange = useCallback(
     (devices: UsbDeviceConfig) => {
       setUsbDeviceConfig(devices);
-      check(devices, changedDevices(devices), apply);
+      apply(devices);
     },
-    [check, apply, changedDevices],
+    [apply],
   );
 
   const onUsbConfigItemChange = useCallback(
     (key: keyof UsbDeviceConfig) => (e: React.ChangeEvent<HTMLInputElement>) => {
-      const devices = { ...usbDeviceConfig, [key]: e.target.checked };
-      setUsbDeviceConfig(devices);
-      check(devices, changedDevices(devices));
+      setUsbDeviceConfig(prev => ({ ...prev, [key]: e.target.checked }));
     },
-    [usbDeviceConfig, check, changedDevices],
+    [],
   );
 
-  const fixes = (
-    <UsbDeviceFixes
-      usb={{
-        ...usb,
-        dismiss: () => {
-          dismiss();
-          syncUsbDeviceConfig();
-        },
-      }}
-    />
-  );
+  const onMouseChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const on = e.target.checked;
+    setUsbDeviceConfig(prev => withMouse(prev, on, mouseModeOf(prev)));
+  }, []);
 
   const handlePresetChange = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -178,11 +166,13 @@ export function UsbDeviceSetting() {
         const presetConfig = usbPresets.find(preset => preset.value === newPreset)?.config;
 
         if (presetConfig) {
-          handleUsbConfigChange(presetConfig);
+          handleUsbConfigChange(
+            withMouse(presetConfig, mouseOn(presetConfig), mouseModeOf(usbDeviceConfig)),
+          );
         }
       }
     },
-    [handleUsbConfigChange],
+    [handleUsbConfigChange, usbDeviceConfig],
   );
 
   useEffect(() => {
@@ -214,8 +204,6 @@ export function UsbDeviceSetting() {
         />
       </SettingsItem>
 
-      {selectedPreset !== "custom" && fixes}
-
       {selectedPreset === "custom" && (
         <div className="ml-2 border-l border-slate-800/10 pl-4 dark:border-slate-300/20">
           <div className="space-y-4">
@@ -232,23 +220,17 @@ export function UsbDeviceSetting() {
             </div>
             <div className="space-y-4">
               <SettingsItem
-                title={m.usb_device_enable_absolute_mouse_title()}
-                description={m.usb_device_enable_absolute_mouse_description()}
+                title={m.mouse_title()}
+                description={
+                  mouseModeOf(usbDeviceConfig) === "relative"
+                    ? m.mouse_mode_relative()
+                    : m.mouse_mode_absolute()
+                }
               >
                 <Checkbox
-                  checked={usbDeviceConfig.absolute_mouse}
-                  onChange={onUsbConfigItemChange("absolute_mouse")}
-                />
-              </SettingsItem>
-            </div>
-            <div className="space-y-4">
-              <SettingsItem
-                title={m.usb_device_enable_relative_mouse_title()}
-                description={m.usb_device_enable_relative_mouse_description()}
-              >
-                <Checkbox
-                  checked={usbDeviceConfig.relative_mouse}
-                  onChange={onUsbConfigItemChange("relative_mouse")}
+                  data-testid="usb-device-mouse"
+                  checked={mouseOn(usbDeviceConfig)}
+                  onChange={onMouseChange}
                 />
               </SettingsItem>
             </div>
@@ -313,12 +295,10 @@ export function UsbDeviceSetting() {
               </div>
             )}
           </div>
-          <div className="mt-6">{fixes}</div>
           <div className="mt-6 flex gap-x-2">
             <Button
               size="SM"
               loading={loading || usb.busy}
-              disabled={!!usb.choice}
               theme="primary"
               text={m.usb_device_update_classes()}
               data-testid="usb-device-update"

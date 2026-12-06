@@ -389,10 +389,10 @@ static bool dispatch_usb_configuration_change(
     case JETKVM_USB_CONFIGURATION_CHANGE_UNSUPPORTED:
         return set_invalid_hid_params(
             dispatch, "USB configuration change is unsupported");
-    case JETKVM_USB_CONFIGURATION_CHANGE_IN_ENDPOINTS:
+    case JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE:
         return set_invalid_hid_params(
             dispatch,
-            "the USB controller cannot operate this combination of USB devices; turn a different set of devices on");
+            "the absolute mouse and the relative mouse cannot both be on");
     case JETKVM_USB_CONFIGURATION_CHANGE_BUSY:
         return set_hid_unavailable(
             dispatch, "USB configuration change already in progress");
@@ -526,145 +526,6 @@ bool rpc_get_usb_devices(const jetkvm_control_context_t *context,
         !cJSON_AddBoolToObject(result, "camera", snapshot.camera)) {
         cJSON_Delete(result);
         return false;
-    }
-    dispatch->result = result;
-    return true;
-}
-
-static const struct {
-    const char *name;
-    jetkvm_usb_device_t device;
-    size_t offset;
-} s_usb_device_fields[] = {
-    { "absolute_mouse", JETKVM_USB_DEVICE_ABSOLUTE_MOUSE,
-      offsetof(jetkvm_usb_devices_t, absolute_mouse) },
-    { "relative_mouse", JETKVM_USB_DEVICE_RELATIVE_MOUSE,
-      offsetof(jetkvm_usb_devices_t, relative_mouse) },
-    { "keyboard", JETKVM_USB_DEVICE_KEYBOARD,
-      offsetof(jetkvm_usb_devices_t, keyboard) },
-    { "mass_storage", JETKVM_USB_DEVICE_MASS_STORAGE,
-      offsetof(jetkvm_usb_devices_t, mass_storage) },
-    { "serial_console", JETKVM_USB_DEVICE_SERIAL_CONSOLE,
-      offsetof(jetkvm_usb_devices_t, serial_console) },
-    { "audio", JETKVM_USB_DEVICE_AUDIO,
-      offsetof(jetkvm_usb_devices_t, audio) },
-    { "microphone", JETKVM_USB_DEVICE_MICROPHONE,
-      offsetof(jetkvm_usb_devices_t, microphone) },
-    { "camera", JETKVM_USB_DEVICE_CAMERA,
-      offsetof(jetkvm_usb_devices_t, camera) },
-};
-
-#define USB_DEVICE_FIELD_COUNT \
-    (sizeof(s_usb_device_fields) / sizeof(s_usb_device_fields[0]))
-
-static const char *usb_device_field_name(jetkvm_usb_device_t device)
-{
-    for (size_t i = 0U; i < USB_DEVICE_FIELD_COUNT; ++i) {
-        if (s_usb_device_fields[i].device == device) {
-            return s_usb_device_fields[i].name;
-        }
-    }
-    return NULL;
-}
-
-/* `keep` is absent or an array of device field names, each at most once. */
-static bool parse_usb_keep(const cJSON *keep, jetkvm_usb_devices_t *devices)
-{
-    memset(devices, 0, sizeof(*devices));
-    if (keep == NULL) {
-        return true;
-    }
-    if (!cJSON_IsArray(keep)) {
-        return false;
-    }
-    for (const cJSON *item = keep->child; item != NULL; item = item->next) {
-        if (!cJSON_IsString(item) || item->valuestring == NULL) {
-            return false;
-        }
-        bool *field = NULL;
-        for (size_t i = 0U; i < USB_DEVICE_FIELD_COUNT; ++i) {
-            if (strcmp(item->valuestring, s_usb_device_fields[i].name) == 0) {
-                field = (bool *)((char *)devices +
-                                 s_usb_device_fields[i].offset);
-            }
-        }
-        if (field == NULL || *field) {
-            return false;
-        }
-        *field = true;
-    }
-    return true;
-}
-
-static cJSON *usb_fix_json(jetkvm_usb_device_t device)
-{
-    const char *name = usb_device_field_name(device);
-    cJSON *fix = cJSON_CreateArray();
-    cJSON *change = cJSON_CreateObject();
-    if (!fix || !change || !name ||
-        !cJSON_AddStringToObject(change, "device", name) ||
-        !cJSON_AddBoolToObject(change, "enabled", false)) {
-        cJSON_Delete(change);
-        cJSON_Delete(fix);
-        return NULL;
-    }
-    if (!cJSON_AddItemToArray(fix, change)) {
-        cJSON_Delete(change);
-        cJSON_Delete(fix);
-        return NULL;
-    }
-    return fix;
-}
-
-bool rpc_check_usb_devices(const jetkvm_control_context_t *context,
-                           const cJSON *params,
-                           rpc_dispatch_result_t *dispatch)
-{
-    const cJSON *devices_item = NULL;
-    const cJSON *keep_item = NULL;
-    bool valid = cJSON_IsObject(params);
-    for (const cJSON *item = valid ? params->child : NULL; item != NULL;
-         item = item->next) {
-        if (item->string != NULL && strcmp(item->string, "devices") == 0 &&
-            devices_item == NULL) {
-            devices_item = item;
-        } else if (item->string != NULL &&
-                   strcmp(item->string, "keep") == 0 && keep_item == NULL) {
-            keep_item = item;
-        } else {
-            valid = false;
-        }
-    }
-    jetkvm_usb_devices_t devices;
-    jetkvm_usb_devices_t keep;
-    if (!valid || !parse_usb_devices(devices_item, &devices) ||
-        !parse_usb_keep(keep_item, &keep)) {
-        return set_invalid_hid_params(
-            dispatch,
-            "devices must contain only boolean USB device fields and keep must list USB device names");
-    }
-    jetkvm_usb_devices_check_t check = { 0 };
-    if (!context->check_usb_devices ||
-        !context->check_usb_devices(&devices, &keep, &check) ||
-        check.fix_count > JETKVM_USB_DEVICE_FIX_CAPACITY) {
-        return set_hid_unavailable(dispatch,
-                                   "USB configuration control unavailable");
-    }
-
-    cJSON *result = cJSON_CreateObject();
-    cJSON *fix_array = NULL;
-    if (!result || !cJSON_AddBoolToObject(result, "fits", check.fits) ||
-        !(fix_array = cJSON_AddArrayToObject(result, "fixes"))) {
-        cJSON_Delete(result);
-        return false;
-    }
-    for (size_t i = 0U; i < check.fix_count; ++i) {
-        cJSON *fix = usb_fix_json(check.fixes[i]);
-        if (!fix || !cJSON_AddItemToArray(fix_array, fix)) {
-            cJSON_Delete(fix);
-            cJSON_Delete(result);
-            return false;
-        }
     }
     dispatch->result = result;
     return true;

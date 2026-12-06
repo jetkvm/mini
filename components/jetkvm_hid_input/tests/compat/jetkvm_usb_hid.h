@@ -68,6 +68,7 @@ esp_err_t jetkvm_usb_hid_absolute_mouse_report(int32_t x, int32_t y,
 esp_err_t jetkvm_usb_hid_absolute_wheel_report(int8_t wheel_y,
                                                 int8_t wheel_x);
 esp_err_t jetkvm_usb_hid_wheel_report(int8_t wheel_y, int8_t wheel_x);
+esp_err_t jetkvm_usb_hid_mouse_move(int8_t dx, int8_t dy);
 esp_err_t jetkvm_usb_hid_relative_mouse_report(int8_t dx, int8_t dy,
                                                 uint8_t buttons,
                                                 int8_t wheel_y,

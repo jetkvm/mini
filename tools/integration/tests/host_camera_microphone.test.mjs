@@ -26,32 +26,20 @@ async function setup(t) {
   return { host, mini };
 }
 
-// The USB controller has an IN endpoint for five of keyboard, the two mice,
-// mass storage, microphone and camera.
-test('the Mini refuses a set of USB devices that the USB controller cannot operate, and names the ways out', { timeout: 180_000 }, async t => {
+// Keyboard, one mouse, mass storage, microphone and camera, with wake and
+// OS Services: the USB controller's seven IN endpoints. A Linux host.
+test('the host gets every USB device of the largest set, with either mouse', { timeout: 240_000 }, async t => {
   const bench = await setup(t);
   if (!bench) return;
   const { host, mini } = bench;
-  const found = await mini.rpc('getUsbDevices');
-  const all = { ...found, microphone: true, camera: true };
+  const all = { ...(await mini.rpc('getUsbDevices')), keyboard: true, mass_storage: true, microphone: true, camera: true };
 
-  await assert.rejects(mini.rpc('setUsbDevices', { devices: all }), /cannot operate this combination of USB devices/);
-  assert.deepEqual(await mini.rpc('getUsbDevices'), found, 'a refused set changes nothing');
-
-  const check = await mini.rpc('checkUsbDevices', { devices: all, keep: ['camera', 'microphone'] });
-  assert.equal(check.fits, false);
-  assert.ok(check.fixes.length > 0, 'the Mini names at least one way out');
-  for (const fix of check.fixes) {
-    assert.ok(fix.every(change => change.enabled === false && !['camera', 'microphone'].includes(change.device)),
-      `a fix turns off only devices that the user did not ask to keep: ${JSON.stringify(fix)}`);
-    const fixed = { ...all, ...Object.fromEntries(fix.map(change => [change.device, change.enabled])) };
-    assert.equal((await mini.rpc('checkUsbDevices', { devices: fixed })).fits, true, `the set fits after ${JSON.stringify(fix)}`);
+  for (const mouse of ['absolute_mouse', 'relative_mouse']) {
+    await mini.rpc('setUsbDevices', { devices: { ...all, absolute_mouse: false, relative_mouse: false, [mouse]: true } });
+    await host.inputDevices(['keyboard', mouse], 30);
+    await until(() => mini.rpc('getCameraState'), state => state.active, 30);
+    await until(() => mini.rpc('getMicrophoneState'), state => state.active, 30);
   }
-
-  await mini.rpc('setUsbDevices', { devices: { ...all, relative_mouse: false } });
-  await host.inputDevices(['keyboard', 'absolute_mouse'], 30);
-  await until(() => mini.rpc('getCameraState'), state => state.active, 30);
-  await until(() => mini.rpc('getMicrophoneState'), state => state.active, 30);
 });
 
 // A Linux host. No browser shares a camera, so the Mini sends its black
@@ -60,7 +48,7 @@ test('the host gets a picture from the Mini\'s camera in every mode, also while 
   const bench = await setup(t);
   if (!bench) return;
   const { host, mini } = bench;
-  await mini.rpc('setUsbDevices', { devices: { ...(await mini.rpc('getUsbDevices')), relative_mouse: false, camera: true } });
+  await mini.rpc('setUsbDevices', { devices: { ...(await mini.rpc('getUsbDevices')), camera: true } });
   await until(() => mini.rpc('getCameraState'), state => state.active, 30);
   await host.inputDevices(['keyboard', 'absolute_mouse'], 30);
 
@@ -90,7 +78,7 @@ test('the host records from the Mini\'s microphone', { timeout: 180_000 }, async
   const bench = await setup(t);
   if (!bench) return;
   const { host, mini } = bench;
-  await mini.rpc('setUsbDevices', { devices: { ...(await mini.rpc('getUsbDevices')), relative_mouse: false, microphone: true } });
+  await mini.rpc('setUsbDevices', { devices: { ...(await mini.rpc('getUsbDevices')), microphone: true } });
   await until(() => mini.rpc('getMicrophoneState'), state => state.active, 30);
   await host.inputDevices(['keyboard', 'absolute_mouse'], 30);
 

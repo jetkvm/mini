@@ -31,7 +31,7 @@ function GuestIndicator({ on, label }: { on: boolean; label: string }) {
 
 export default function InfoBar() {
   const { keysDownState } = useHidStore();
-  const { mouseX, mouseY, mouseMove } = useMouseStore();
+  const { mouseX, mouseY, mouseMove, mouseMode } = useMouseStore();
   const { rpcHidStatus, rpcHidReady } = useHidRpc();
   const { handleKeyPress } = useKeyboard();
 
@@ -43,7 +43,7 @@ export default function InfoBar() {
     (state: VideoState) => `${Math.round(state.width)}x${Math.round(state.height)}`,
   );
 
-  const { debugMode, mouseMode, showPressedKeys } = useSettingsStore();
+  const { debugMode, showPressedKeys } = useSettingsStore();
   const { isPasteInProgress } = useHidStore();
   const { keyboardLedState, usbState } = useHidStore();
   const { isTurnServerInUse, peerConnection, peerConnectionState, rpcDataChannel } = useRTCStore();

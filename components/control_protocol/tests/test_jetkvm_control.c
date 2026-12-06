@@ -2325,121 +2325,12 @@ static void test_storage_download_rpc(void)
     jetkvm_control_set_default_storage_download_context(NULL);
 }
 
-static void expect_check_invalid(const jetkvm_control_context_t *context,
-                                 const char *params)
-{
-    char request[512];
-    assert(snprintf(request, sizeof(request),
-                    "{\"jsonrpc\":\"2.0\",\"method\":\"checkUsbDevices\",\"params\":%s,\"id\":7}",
-                    params) > 0);
-    expect_rpc_context(
-        context, request,
-        "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"devices must contain only boolean USB device fields and keep must list USB device names\"}}");
-}
-
-static struct {
-    unsigned calls;
-    jetkvm_usb_devices_t devices;
-    jetkvm_usb_devices_t keep;
-    jetkvm_usb_devices_check_t check;
-    bool available;
-} s_usb_check;
-
-static bool check_usb_devices(const jetkvm_usb_devices_t *devices,
-                              const jetkvm_usb_devices_t *keep,
-                              jetkvm_usb_devices_check_t *check)
-{
-    s_usb_check.calls++;
-    s_usb_check.devices = *devices;
-    s_usb_check.keep = *keep;
-    *check = s_usb_check.check;
-    return s_usb_check.available;
-}
-
-static void test_usb_device_check_and_media_state_rpc(void)
+static void test_media_state_rpc(void)
 {
     jetkvm_control_context_t context = {
-        .check_usb_devices = check_usb_devices,
         .get_camera_state = get_camera_state,
         .get_microphone_state = get_microphone_state,
     };
-    s_usb_check.available = true;
-
-    s_usb_check.check = (jetkvm_usb_devices_check_t){ .fits = true };
-    expect_rpc_context(
-        &context,
-        "{\"jsonrpc\":\"2.0\",\"method\":\"checkUsbDevices\",\"params\":{\"devices\":{\"keyboard\":true,\"audio\":true,\"microphone\":true}},\"id\":1}",
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"fits\":true,\"fixes\":[]}}");
-    assert(s_usb_check.calls == 1U);
-    assert(s_usb_check.devices.keyboard && s_usb_check.devices.audio &&
-           s_usb_check.devices.microphone);
-    assert(!s_usb_check.devices.camera && !s_usb_check.devices.mass_storage &&
-           !s_usb_check.devices.absolute_mouse);
-    const jetkvm_usb_devices_t none = { 0 };
-    assert(memcmp(&s_usb_check.keep, &none, sizeof(none)) == 0);
-
-    s_usb_check.check = (jetkvm_usb_devices_check_t){
-        .fits = false,
-        .fix_count = 5,
-        .fixes = {
-            JETKVM_USB_DEVICE_MASS_STORAGE,
-            JETKVM_USB_DEVICE_RELATIVE_MOUSE,
-            JETKVM_USB_DEVICE_ABSOLUTE_MOUSE,
-            JETKVM_USB_DEVICE_MICROPHONE,
-            JETKVM_USB_DEVICE_CAMERA,
-        },
-    };
-    expect_rpc_context(
-        &context,
-        "{\"jsonrpc\":\"2.0\",\"method\":\"checkUsbDevices\",\"params\":{\"keep\":[\"camera\",\"keyboard\",\"audio\"],\"devices\":{\"keyboard\":true,\"absolute_mouse\":true,\"relative_mouse\":true,\"mass_storage\":true,\"microphone\":true,\"camera\":true}},\"id\":2}",
-        "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"fits\":false,\"fixes\":["
-        "[{\"device\":\"mass_storage\",\"enabled\":false}],"
-        "[{\"device\":\"relative_mouse\",\"enabled\":false}],"
-        "[{\"device\":\"absolute_mouse\",\"enabled\":false}],"
-        "[{\"device\":\"microphone\",\"enabled\":false}],"
-        "[{\"device\":\"camera\",\"enabled\":false}]]}}");
-    assert(s_usb_check.devices.camera && s_usb_check.devices.mass_storage);
-    assert(s_usb_check.keep.camera && s_usb_check.keep.keyboard &&
-           s_usb_check.keep.audio);
-    assert(!s_usb_check.keep.microphone && !s_usb_check.keep.mass_storage &&
-           !s_usb_check.keep.absolute_mouse &&
-           !s_usb_check.keep.relative_mouse);
-
-    s_usb_check.check = (jetkvm_usb_devices_check_t){ .fits = false };
-    expect_rpc_context(
-        &context,
-        "{\"jsonrpc\":\"2.0\",\"method\":\"checkUsbDevices\",\"params\":{\"devices\":{},\"keep\":[\"mass_storage\",\"relative_mouse\",\"absolute_mouse\",\"microphone\",\"serial_console\"]},\"id\":3}",
-        "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"fits\":false,\"fixes\":[]}}");
-    assert(s_usb_check.keep.mass_storage && s_usb_check.keep.relative_mouse &&
-           s_usb_check.keep.absolute_mouse && s_usb_check.keep.microphone &&
-           s_usb_check.keep.serial_console && !s_usb_check.keep.camera);
-
-    s_usb_check.available = false;
-    expect_rpc_context(
-        &context,
-        "{\"jsonrpc\":\"2.0\",\"method\":\"checkUsbDevices\",\"params\":{\"devices\":{}},\"id\":4}",
-        "{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"USB configuration control unavailable\"}}");
-    s_usb_check.available = true;
-    s_usb_check.check = (jetkvm_usb_devices_check_t){
-        .fix_count = JETKVM_USB_DEVICE_FIX_CAPACITY + 1U,
-    };
-    expect_rpc_context(
-        &context,
-        "{\"jsonrpc\":\"2.0\",\"method\":\"checkUsbDevices\",\"params\":{\"devices\":{}},\"id\":5}",
-        "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"USB configuration control unavailable\"}}");
-
-    const unsigned calls_before_invalid = s_usb_check.calls;
-    expect_check_invalid(&context, "{}");
-    expect_check_invalid(&context, "[]");
-    expect_check_invalid(&context, "{\"devices\":{\"camera\":1}}");
-    expect_check_invalid(&context, "{\"devices\":{\"webcam\":true}}");
-    expect_check_invalid(&context, "{\"devices\":{},\"extra\":true}");
-    expect_check_invalid(&context, "{\"devices\":{},\"devices\":{}}");
-    expect_check_invalid(&context, "{\"devices\":{},\"keep\":\"camera\"}");
-    expect_check_invalid(&context, "{\"devices\":{},\"keep\":[\"webcam\"]}");
-    expect_check_invalid(&context, "{\"devices\":{},\"keep\":[\"camera\",\"camera\"]}");
-    expect_check_invalid(&context, "{\"devices\":{},\"keep\":[1]}");
-    assert(s_usb_check.calls == calls_before_invalid);
 
     s_camera_state = (jetkvm_camera_state_t){
         .enabled = true,
@@ -2500,8 +2391,7 @@ static void test_usb_device_check_and_media_state_rpc(void)
         "{\"jsonrpc\":\"2.0\",\"method\":\"getMicrophoneState\",\"id\":15}",
         "{\"jsonrpc\":\"2.0\",\"id\":15,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Microphone state unavailable\"}}");
 
-    /* Reading state and checking a set are not activity. */
-    assert(!jetkvm_control_rpc_counts_as_activity("checkUsbDevices"));
+    /* Reading state is not activity. */
     assert(!jetkvm_control_rpc_counts_as_activity("getCameraState"));
     assert(!jetkvm_control_rpc_counts_as_activity("getMicrophoneState"));
 }
@@ -2509,7 +2399,7 @@ static void test_usb_device_check_and_media_state_rpc(void)
 int main(void)
 {
     test_os_services();
-    test_usb_device_check_and_media_state_rpc();
+    test_media_state_rpc();
     test_storage_download_rpc();
     test_wifi_band_rpc();
     test_public_ip_rpc();
@@ -2597,7 +2487,7 @@ int main(void)
             .product = "JetKVM USB Emulation Device",
             .configuration = "Config 1: HID",
             .absolute_mouse = true,
-            .relative_mouse = true,
+            .relative_mouse = false,
             .keyboard = true,
             .mass_storage = false,
             .serial_console = false,
@@ -3440,7 +3330,7 @@ int main(void)
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"getUsbDevices\",\"params\":{},\"id\":431}",
-        "{\"jsonrpc\":\"2.0\",\"id\":431,\"result\":{\"absolute_mouse\":true,\"relative_mouse\":true,\"keyboard\":true,\"mass_storage\":false,\"serial_console\":false,\"audio\":false,\"microphone\":false,\"camera\":true}}");
+        "{\"jsonrpc\":\"2.0\",\"id\":431,\"result\":{\"absolute_mouse\":true,\"relative_mouse\":false,\"keyboard\":true,\"mass_storage\":false,\"serial_console\":false,\"audio\":false,\"microphone\":false,\"camera\":true}}");
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"getUsbConfig\",\"id\":432}",
@@ -3591,21 +3481,21 @@ int main(void)
         "{\"jsonrpc\":\"2.0\",\"id\":43401,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"USB configuration change is unsupported\"}}");
     assert(observed_usb_configuration.last_devices.mass_storage);
     observed_usb_configuration.devices_change_result =
-        JETKVM_USB_CONFIGURATION_CHANGE_IN_ENDPOINTS;
+        JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE;
     expect_rpc_context(
         &context,
-        "{\"jsonrpc\":\"2.0\",\"method\":\"setUsbDevices\",\"params\":{\"devices\":{\"keyboard\":true,\"absolute_mouse\":true,\"relative_mouse\":true,\"mass_storage\":true,\"microphone\":true,\"camera\":true}},\"id\":434001}",
-        "{\"jsonrpc\":\"2.0\",\"id\":434001,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"the USB controller cannot operate this combination of USB devices; turn a different set of devices on\"}}");
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setUsbDevices\",\"params\":{\"devices\":{\"keyboard\":true,\"absolute_mouse\":true,\"relative_mouse\":true}},\"id\":434001}",
+        "{\"jsonrpc\":\"2.0\",\"id\":434001,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"the absolute mouse and the relative mouse cannot both be on\"}}");
     observed_usb_configuration.devices_change_result =
         JETKVM_USB_CONFIGURATION_CHANGE_COMPLETED;
     observed_usb_configuration.device_change_result =
-        JETKVM_USB_CONFIGURATION_CHANGE_IN_ENDPOINTS;
+        JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE;
     expect_rpc_context(
         &context,
-        "{\"jsonrpc\":\"2.0\",\"method\":\"setUsbDeviceState\",\"params\":{\"device\":\"camera\",\"enabled\":true},\"id\":434002}",
-        "{\"jsonrpc\":\"2.0\",\"id\":434002,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"the USB controller cannot operate this combination of USB devices; turn a different set of devices on\"}}");
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setUsbDeviceState\",\"params\":{\"device\":\"relativeMouse\",\"enabled\":true},\"id\":434002}",
+        "{\"jsonrpc\":\"2.0\",\"id\":434002,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"the absolute mouse and the relative mouse cannot both be on\"}}");
     assert(observed_usb_configuration.last_device ==
-           JETKVM_USB_DEVICE_CAMERA);
+           JETKVM_USB_DEVICE_RELATIVE_MOUSE);
     observed_usb_configuration.device_change_result =
         JETKVM_USB_CONFIGURATION_CHANGE_UNSUPPORTED;
     expect_rpc_context(

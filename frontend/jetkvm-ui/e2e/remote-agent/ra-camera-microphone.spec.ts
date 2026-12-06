@@ -263,9 +263,7 @@ test.beforeAll(async ({ browser }) => {
     await waitForWebRTCReady(page);
     originalHardware = await captureHardwareState(page);
     await configureTestUSB(page, originalHardware);
-    // The Mini's USB controller has an endpoint for five of keyboard, the
-    // two mice, mass storage, microphone and camera.
-    await setDevices(page, { relative_mouse: false, camera: true, microphone: true });
+    await setDevices(page, { camera: true, microphone: true });
   } finally {
     await page.close();
   }

@@ -131,6 +131,7 @@ typedef enum {
     COMMAND_ABSOLUTE_MOUSE,
     COMMAND_RELATIVE_MOUSE,
     COMMAND_WHEEL,
+    COMMAND_MOUSE_MOVE,
     COMMAND_KEEPALIVE,
     COMMAND_RELEASE_ALL,
     COMMAND_PAUSE,
@@ -153,6 +154,10 @@ typedef struct {
         jetkvm_hidrpc_abs_mouse_report_t absolute_mouse;
         jetkvm_hidrpc_rel_mouse_report_t relative_mouse;
         jetkvm_hidrpc_wheel_report_t wheel;
+        struct {
+            int8_t dx;
+            int8_t dy;
+        } mouse_move;
     } data;
 } input_command_t;
 
@@ -636,6 +641,9 @@ static void count_processed(command_type_t type)
     case COMMAND_WHEEL:
         s_ctx.stats.wheel_reports++;
         break;
+    case COMMAND_MOUSE_MOVE:
+        s_ctx.stats.local_mouse_moves++;
+        break;
     case COMMAND_KEEPALIVE:
         s_ctx.stats.keepalives++;
         break;
@@ -693,6 +701,9 @@ static esp_err_t submit_usb_command(const input_command_t *command)
     case COMMAND_WHEEL:
         return jetkvm_usb_hid_wheel_report(
             command->data.wheel.wheel_y, command->data.wheel.wheel_x);
+    case COMMAND_MOUSE_MOVE:
+        return jetkvm_usb_hid_mouse_move(command->data.mouse_move.dx,
+                                         command->data.mouse_move.dy);
     case COMMAND_KEEPALIVE:
     case COMMAND_RELEASE_ALL:
     case COMMAND_PAUSE:
@@ -965,11 +976,6 @@ static void process_command(const input_command_t *command,
     count_processed(command->type);
     if (error == ESP_OK) {
         record_user_input_now();
-        if (command->local && command->type == COMMAND_RELATIVE_MOUSE) {
-            portENTER_CRITICAL(&s_state_lock);
-            s_ctx.stats.local_relative_mouse_reports++;
-            portEXIT_CRITICAL(&s_state_lock);
-        }
     }
 }
 
@@ -2033,16 +2039,15 @@ jetkvm_hid_input_submit_result_t jetkvm_hid_input_submit_movement(
     return submit_event(generation, event, true);
 }
 
-esp_err_t jetkvm_hid_input_submit_local_relative_mouse(int8_t dx, int8_t dy)
+esp_err_t jetkvm_hid_input_submit_local_mouse_move(int8_t dx, int8_t dy)
 {
     input_command_t command = {
-        .type = COMMAND_RELATIVE_MOUSE,
+        .type = COMMAND_MOUSE_MOVE,
         .local = true,
         .received_at_us = esp_timer_get_time(),
-        .data.relative_mouse = {
+        .data.mouse_move = {
             .dx = dx,
             .dy = dy,
-            .buttons = 0U,
         },
     };
     QueueHandle_t queue = NULL;

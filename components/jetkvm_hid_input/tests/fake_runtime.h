@@ -29,5 +29,7 @@ void fake_usb_set_bus_events_waiting(bool waiting);
 typedef struct { bool relative; int32_t x, y; uint8_t buttons; } fake_mouse_report_t;
 size_t fake_usb_mouse_count(void);
 fake_mouse_report_t fake_usb_mouse_at(size_t index);
+/* The last jetkvm_usb_hid_mouse_move() call. */
+fake_mouse_report_t fake_usb_last_mouse_move(void);
 
 void fake_queue_fail_next_send(void);

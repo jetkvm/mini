@@ -126,20 +126,19 @@ for sender, function in (
     assert "JETKVM_USB_HID_INTERFACE_DISABLED" in sender_body
     assert "ESP_ERR_NOT_SUPPORTED" in sender_body
 
-# Match Go's single-route wheel behavior: absolute wins; relative is fallback.
+# The wheel goes to the mouse that is on.
 wheel = body("jetkvm_usb_hid_wheel_report")
-absolute_check = "active_function_enabled(HID_FUNCTION_ABSOLUTE_MOUSE)"
-relative_check = "active_function_enabled(HID_FUNCTION_RELATIVE_MOUSE)"
-assert wheel.index(absolute_check) < wheel.index(relative_check)
+assert "active_function_enabled(HID_FUNCTION_ABSOLUTE_MOUSE)" in wheel
+assert "active_function_enabled(HID_FUNCTION_RELATIVE_MOUSE)" in wheel
 assert wheel.count("jetkvm_usb_hid_absolute_wheel_report") == 1
 assert wheel.count("jetkvm_usb_hid_relative_mouse_report") == 1
 assert "return ESP_OK" in wheel
 assert "ESP_ERR_NOT_SUPPORTED" not in wheel
 
-# Default descriptors retain all three P4 functions; no code may select the
-# independent FS/debug PHY, GPIOs, or eFuse settings.
+# Default descriptors have the keyboard and the absolute mouse; no code may
+# select the independent FS/debug PHY, GPIOs, or eFuse settings.
 defaults = body("compiled_default_descriptor_configuration")
-for enabled in (".keyboard = true", ".absolute_mouse = true", ".relative_mouse = true"):
+for enabled in (".keyboard = true", ".absolute_mouse = true", ".relative_mouse = false"):
     assert enabled in defaults
 for forbidden in (
     "config.port = TINYUSB_PORT_FULL_SPEED_0",
