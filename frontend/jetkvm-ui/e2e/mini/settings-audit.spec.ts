@@ -48,7 +48,6 @@ const REQUIRED_RPCS: Record<string, string[]> = {
     "getSupportedVideoCodecs",
     "getVideoCodecPreference",
   ],
-  "/settings/audio": ["getAudioConfig", "getUsbDevices"],
   "/settings/hardware": [
     "getBacklightSettings",
     "getDeviceID",
