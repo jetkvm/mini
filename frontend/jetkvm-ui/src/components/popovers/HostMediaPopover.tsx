@@ -9,6 +9,7 @@ import { SettingsPageHeader } from "@components/SettingsPageheader";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { useRTCStore } from "@hooks/stores";
 import { useUsbDevices } from "@hooks/useUsbDevices";
+import { AudioLevel } from "@components/AudioLevel";
 import type { UsbDeviceConfig } from "@components/UsbDeviceSetting";
 import {
   type HostCameraStream,
@@ -44,6 +45,7 @@ export interface HostMediaViewProps {
   securing: boolean;
   session: boolean;
   speaker: SpeakerState | null;
+  speakerTrack: MediaStreamTrack | null;
   cameraState: CameraState | null;
   cameraStream: HostCameraStream;
   camera: { media: MediaStream; stats: { fps: number } } | null;
@@ -53,6 +55,7 @@ export interface HostMediaViewProps {
   microphoneState: MicrophoneState | null;
   microphoneReady: boolean;
   microphone: boolean;
+  microphoneTrack: MediaStreamTrack | null;
   microphoneDevices: MediaDeviceInfo[];
   microphoneDeviceId: string | null;
   microphoneError: ShareError | null;
@@ -256,7 +259,7 @@ function TurnOnButton({
   );
 }
 
-function SpeakerRow({ speaker, usb, onSpeaker }: HostMediaViewProps) {
+function SpeakerRow({ speaker, speakerTrack, usb, onSpeaker }: HostMediaViewProps) {
   if (!speaker) return null;
   const on = speaker.usb && speaker.sound;
   return (
@@ -283,7 +286,15 @@ function SpeakerRow({ speaker, usb, onSpeaker }: HostMediaViewProps) {
           />
         )
       }
-    />
+    >
+      {on && speakerTrack && (
+        <AudioLevel
+          track={speakerTrack}
+          label={m.host_media_speaker()}
+          testId="host-media-speaker-level"
+        />
+      )}
+    </Row>
   );
 }
 
@@ -356,6 +367,13 @@ function MicrophoneRow(props: HostMediaViewProps) {
           value={props.microphoneDeviceId}
           onChange={props.onShareMicrophone}
           testId="host-media-microphone-device"
+        />
+      )}
+      {props.microphoneTrack && (
+        <AudioLevel
+          track={props.microphoneTrack}
+          label={title}
+          testId="host-media-microphone-level"
         />
       )}
     </Row>
@@ -558,6 +576,8 @@ export default function HostMediaPopover() {
   const { speaker, reload } = useSpeaker();
   const { securing, onSecure } = useSecureSwitch();
   const peerConnection = useRTCStore(s => s.peerConnection);
+  useRTCStore(s => s.mediaStreamTrackVersion);
+  const speakerTrack = useRTCStore(s => s.mediaStream?.getAudioTracks()[0] ?? null);
   const media = useHostMediaStore();
   const cameraDevices = useInputDevices("videoinput", media.camera);
   const microphoneDevices = useInputDevices("audioinput", media.microphone);
@@ -608,6 +628,7 @@ export default function HostMediaPopover() {
       securing={securing}
       session={!!peerConnection}
       speaker={speaker}
+      speakerTrack={speakerTrack}
       cameraState={cameraState}
       cameraStream={media.cameraStream}
       camera={media.camera}
@@ -617,6 +638,7 @@ export default function HostMediaPopover() {
       microphoneState={microphoneState}
       microphoneReady={!!media.audioSender}
       microphone={!!media.microphone}
+      microphoneTrack={media.microphone?.getAudioTracks()[0] ?? null}
       microphoneDevices={microphoneDevices}
       microphoneDeviceId={media.microphoneDeviceId}
       microphoneError={media.microphoneError}
