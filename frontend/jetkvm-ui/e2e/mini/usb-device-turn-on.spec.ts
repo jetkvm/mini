@@ -94,3 +94,25 @@ test("the audio settings turn USB audio on", async ({ page }) => {
     expect(await devices(page)).toEqual({ ...set, audio: true });
   });
 });
+
+test("the USB settings turn the relative mouse on again after the mouse was off", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const set = { ...FULL, absolute_mouse: false, relative_mouse: true };
+  await withDevices(page, set, async () => {
+    await open(page, "/settings/hardware");
+    const mouse = page.getByTestId("usb-device-mouse");
+    const update = page.getByTestId("usb-device-update");
+    await expect(async () => {
+      await mouse.uncheck();
+      await update.click();
+      expect(await devices(page)).toEqual({ ...set, relative_mouse: false });
+    }).toPass({ timeout: 30_000 });
+    await expect(async () => {
+      await mouse.check();
+      await update.click();
+      expect(await devices(page)).toEqual(set);
+    }).toPass({ timeout: 30_000 });
+  });
+});

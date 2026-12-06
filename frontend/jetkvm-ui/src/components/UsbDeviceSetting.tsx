@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import { type MouseMode, useCapability, useUiStore } from "@hooks/stores";
-import { mouseModeOf, useUsbDevices } from "@hooks/useUsbDevices";
+import { type MouseMode, useCapability, useMouseStore, useUiStore } from "@hooks/stores";
+import { useUsbDevices } from "@hooks/useUsbDevices";
 import { m } from "@localizations/messages.js";
 import { SettingsItem } from "@components/SettingsItem";
 import Checkbox from "@components/Checkbox";
@@ -97,6 +97,7 @@ export function UsbDeviceSetting() {
   const { send } = useJsonRpc();
   const [loading, setLoading] = useState(false);
   const { setUsbSerialConsoleEnabled } = useUiStore();
+  const mouseMode = useMouseStore(state => state.mouseMode);
 
   const [usbDeviceConfig, setUsbDeviceConfig] = useState<UsbDeviceConfig>(defaultUsbDeviceConfig);
   const [selectedPreset, setSelectedPreset] = useState<string>("default");
@@ -152,10 +153,13 @@ export function UsbDeviceSetting() {
     [],
   );
 
-  const onMouseChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const on = e.target.checked;
-    setUsbDeviceConfig(prev => withMouse(prev, on, mouseModeOf(prev)));
-  }, []);
+  const onMouseChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const on = e.target.checked;
+      setUsbDeviceConfig(prev => withMouse(prev, on, mouseMode));
+    },
+    [mouseMode],
+  );
 
   const handlePresetChange = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -166,13 +170,11 @@ export function UsbDeviceSetting() {
         const presetConfig = usbPresets.find(preset => preset.value === newPreset)?.config;
 
         if (presetConfig) {
-          handleUsbConfigChange(
-            withMouse(presetConfig, mouseOn(presetConfig), mouseModeOf(usbDeviceConfig)),
-          );
+          handleUsbConfigChange(withMouse(presetConfig, mouseOn(presetConfig), mouseMode));
         }
       }
     },
-    [handleUsbConfigChange, usbDeviceConfig],
+    [handleUsbConfigChange, mouseMode],
   );
 
   useEffect(() => {
@@ -222,9 +224,7 @@ export function UsbDeviceSetting() {
               <SettingsItem
                 title={m.mouse_title()}
                 description={
-                  mouseModeOf(usbDeviceConfig) === "relative"
-                    ? m.mouse_mode_relative()
-                    : m.mouse_mode_absolute()
+                  mouseMode === "relative" ? m.mouse_mode_relative() : m.mouse_mode_absolute()
                 }
               >
                 <Checkbox

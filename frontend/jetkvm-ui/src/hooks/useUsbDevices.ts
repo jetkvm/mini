@@ -1,13 +1,15 @@
 import { useCallback, useState } from "react";
 
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import { type MouseMode, useMouseStore } from "@hooks/stores";
+import { useMouseStore } from "@hooks/stores";
 import { m } from "@localizations/messages.js";
 import type { UsbDeviceConfig } from "@components/UsbDeviceSetting";
 import notifications from "@/notifications";
 
-export const mouseModeOf = (devices: Pick<UsbDeviceConfig, "relative_mouse">): MouseMode =>
-  devices.relative_mouse ? "relative" : "absolute";
+export function syncMouseMode(devices: Pick<UsbDeviceConfig, "absolute_mouse" | "relative_mouse">) {
+  if (!devices.absolute_mouse && !devices.relative_mouse) return;
+  useMouseStore.getState().setMouseMode(devices.relative_mouse ? "relative" : "absolute");
+}
 
 export function useUsbDevices(onApplied?: (set: UsbDeviceConfig) => void) {
   const { send } = useJsonRpc();
@@ -25,7 +27,7 @@ export function useUsbDevices(onApplied?: (set: UsbDeviceConfig) => void) {
   const done = useCallback(
     (set: UsbDeviceConfig) => {
       setBusy(false);
-      useMouseStore.getState().setMouseMode(mouseModeOf(set));
+      syncMouseMode(set);
       onApplied?.(set);
     },
     [onApplied],
