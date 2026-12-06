@@ -309,7 +309,10 @@ export function UsbDeviceSetting() {
               size="SM"
               theme="light"
               text={m.usb_device_restore_default()}
-              onClick={() => handleUsbConfigChange(defaultUsbDeviceConfig)}
+              data-testid="usb-device-restore-default"
+              onClick={() =>
+                handleUsbConfigChange(withMouse(defaultUsbDeviceConfig, true, mouseMode))
+              }
             />
           </div>
         </div>

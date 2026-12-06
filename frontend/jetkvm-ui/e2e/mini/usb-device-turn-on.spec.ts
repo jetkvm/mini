@@ -116,3 +116,17 @@ test("the USB settings turn the relative mouse on again after the mouse was off"
     }).toPass({ timeout: 30_000 });
   });
 });
+
+test("the USB settings keep the relative mouse when they restore the default devices", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const set = { ...FULL, absolute_mouse: false, relative_mouse: true };
+  await withDevices(page, set, async () => {
+    await open(page, "/settings/hardware");
+    await page.getByTestId("usb-device-restore-default").click();
+    await expect
+      .poll(() => devices(page), { timeout: 30_000 })
+      .toMatchObject({ absolute_mouse: false, relative_mouse: true, camera: false });
+  });
+});
