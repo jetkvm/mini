@@ -1,0 +1,71 @@
+diff --git a/managed_components/espressif__tinyusb/src/class/audio/audio_device.c b/managed_components/espressif__tinyusb/src/class/audio/audio_device.c
+--- a/managed_components/espressif__tinyusb/src/class/audio/audio_device.c
++++ b/managed_components/espressif__tinyusb/src/class/audio/audio_device.c
+@@ -810,8 +810,6 @@ void audiod_reset(uint8_t rhport) {
+ }
+ 
+ uint16_t audiod_open(uint8_t rhport, tusb_desc_interface_t const *itf_desc, uint16_t max_len) {
+-  (void) max_len;
+-
+   TU_VERIFY(TUSB_CLASS_AUDIO == itf_desc->bInterfaceClass &&
+             AUDIO_SUBCLASS_CONTROL == itf_desc->bInterfaceSubClass);
+ 
+@@ -834,21 +832,20 @@ uint16_t audiod_open(uint8_t rhport, tusb_desc_interface_t const *itf_desc, uint
+       _audiod_fct[i].p_desc = (uint8_t const *) itf_desc;// Save pointer to AC descriptor which is by specification always the first one
+       _audiod_fct[i].rhport = rhport;
+ 
+-      // Setup descriptor lengths
+-      switch (i) {
+-        case 0:
+-          _audiod_fct[i].desc_length = CFG_TUD_AUDIO_FUNC_1_DESC_LEN;
+-          break;
+-#if CFG_TUD_AUDIO > 1
+-        case 1:
+-          _audiod_fct[i].desc_length = CFG_TUD_AUDIO_FUNC_2_DESC_LEN;
+-          break;
+-#endif
+-#if CFG_TUD_AUDIO > 2
+-        case 2:
+-          _audiod_fct[i].desc_length = CFG_TUD_AUDIO_FUNC_3_DESC_LEN;
+-          break;
+-#endif
++      // The function ends at the next interface association, at the first
++      // interface of another class, or with the configuration. Its length
++      // then follows the descriptor, so one build can serve functions with
++      // and without each streaming interface.
++      {
++        uint8_t const *p_end = (uint8_t const *) itf_desc + max_len;
++        uint8_t const *p_next = tu_desc_next(itf_desc);
++        while (p_end - p_next > 0 &&
++               tu_desc_type(p_next) != TUSB_DESC_INTERFACE_ASSOCIATION &&
++               !(tu_desc_type(p_next) == TUSB_DESC_INTERFACE &&
++                 ((tusb_desc_interface_t const *) p_next)->bInterfaceClass != TUSB_CLASS_AUDIO)) {
++          p_next = tu_desc_next(p_next);
++        }
++        _audiod_fct[i].desc_length = (uint16_t) (p_next - (uint8_t const *) itf_desc) + TUD_AUDIO_DESC_IAD_LEN;
+       }
+ 
+ #ifdef TUP_DCD_EDPT_ISO_ALLOC
+diff --git a/managed_components/espressif__tinyusb/src/class/audio/audio_device.h b/managed_components/espressif__tinyusb/src/class/audio/audio_device.h
+--- a/managed_components/espressif__tinyusb/src/class/audio/audio_device.h
++++ b/managed_components/espressif__tinyusb/src/class/audio/audio_device.h
+@@ -37,19 +37,6 @@
+ 
+ // All sizes are in bytes!
+ 
+-#ifndef CFG_TUD_AUDIO_FUNC_1_DESC_LEN
+-#error You must tell the driver the length of the audio function descriptor including IAD descriptor
+-#endif
+-#if CFG_TUD_AUDIO > 1
+-#ifndef CFG_TUD_AUDIO_FUNC_2_DESC_LEN
+-#error You must tell the driver the length of the audio function descriptor including IAD descriptor
+-#endif
+-#endif
+-#if CFG_TUD_AUDIO > 2
+-#ifndef CFG_TUD_AUDIO_FUNC_3_DESC_LEN
+-#error You must tell the driver the length of the audio function descriptor including IAD descriptor
+-#endif
+-#endif
+ 
+ // Size of control buffer used to receive and send control messages via EP0 - has to be big enough to hold your biggest request structure e.g. range requests with multiple intervals defined or cluster descriptors
+ #ifndef CFG_TUD_AUDIO_FUNC_1_CTRL_BUF_SZ

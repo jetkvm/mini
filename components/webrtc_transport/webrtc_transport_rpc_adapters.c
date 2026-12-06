@@ -17,10 +17,12 @@
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
 
+#include "jetkvm_camera.h"
 #include "jetkvm_control.h"
 #include "jetkvm_device_state.h"
 #include "jetkvm_hid_input.h"
 #include "jetkvm_hid_profiles.h"
+#include "jetkvm_microphone.h"
 #include "jetkvm_settings.h"
 #include "jetkvm_usb_service.h"
 #include "jetkvm_video_quality.h"
@@ -232,7 +234,127 @@ bool rpc_get_usb_configuration(
     snapshot->mass_storage = configuration.mass_storage;
     snapshot->serial_console = configuration.serial_console;
     snapshot->audio = configuration.audio;
+    snapshot->microphone = configuration.microphone;
+    snapshot->camera = configuration.camera;
     snapshot->emulation_enabled = service.driver_enabled;
+    return true;
+}
+
+bool rpc_check_usb_devices_adapter(const jetkvm_usb_devices_t *devices,
+                                   const jetkvm_usb_devices_t *keep,
+                                   jetkvm_usb_devices_check_t *check)
+{
+    static const struct {
+        jetkvm_usb_config_device_t config;
+        jetkvm_usb_device_t device;
+    } map[] = {
+        { JETKVM_USB_CONFIG_DEVICE_KEYBOARD, JETKVM_USB_DEVICE_KEYBOARD },
+        { JETKVM_USB_CONFIG_DEVICE_ABSOLUTE_MOUSE,
+          JETKVM_USB_DEVICE_ABSOLUTE_MOUSE },
+        { JETKVM_USB_CONFIG_DEVICE_RELATIVE_MOUSE,
+          JETKVM_USB_DEVICE_RELATIVE_MOUSE },
+        { JETKVM_USB_CONFIG_DEVICE_MASS_STORAGE,
+          JETKVM_USB_DEVICE_MASS_STORAGE },
+        { JETKVM_USB_CONFIG_DEVICE_AUDIO, JETKVM_USB_DEVICE_AUDIO },
+        { JETKVM_USB_CONFIG_DEVICE_MICROPHONE, JETKVM_USB_DEVICE_MICROPHONE },
+        { JETKVM_USB_CONFIG_DEVICE_CAMERA, JETKVM_USB_DEVICE_CAMERA },
+    };
+    _Static_assert(JETKVM_USB_DEVICE_FIX_CAPACITY ==
+                       JETKVM_USB_CONFIG_FIX_CAPACITY,
+                   "one fix for each candidate device");
+    if (devices == NULL || keep == NULL || check == NULL) {
+        return false;
+    }
+    const jetkvm_usb_config_t configuration = {
+        .keyboard = devices->keyboard,
+        .absolute_mouse = devices->absolute_mouse,
+        .relative_mouse = devices->relative_mouse,
+        .mass_storage = devices->mass_storage,
+        .serial_console = devices->serial_console,
+        .audio = devices->audio,
+        .microphone = devices->microphone,
+        .camera = devices->camera,
+    };
+    const bool kept[] = {
+        [JETKVM_USB_CONFIG_DEVICE_KEYBOARD] = keep->keyboard,
+        [JETKVM_USB_CONFIG_DEVICE_ABSOLUTE_MOUSE] = keep->absolute_mouse,
+        [JETKVM_USB_CONFIG_DEVICE_RELATIVE_MOUSE] = keep->relative_mouse,
+        [JETKVM_USB_CONFIG_DEVICE_MASS_STORAGE] = keep->mass_storage,
+        [JETKVM_USB_CONFIG_DEVICE_AUDIO] = keep->audio,
+        [JETKVM_USB_CONFIG_DEVICE_MICROPHONE] = keep->microphone,
+        [JETKVM_USB_CONFIG_DEVICE_CAMERA] = keep->camera,
+    };
+    unsigned keep_bits = 0U;
+    for (size_t i = 0; i < sizeof(kept) / sizeof(kept[0]); ++i) {
+        if (kept[i]) {
+            keep_bits |= JETKVM_USB_CONFIG_DEVICE_BIT(i);
+        }
+    }
+    jetkvm_usb_config_device_t fixes[JETKVM_USB_CONFIG_FIX_CAPACITY];
+    memset(check, 0, sizeof(*check));
+    check->fits = jetkvm_usb_config_in_endpoints(&configuration) <=
+                  JETKVM_USB_CONFIG_IN_ENDPOINT_LIMIT;
+    const size_t count =
+        jetkvm_usb_config_fixes(&configuration, keep_bits, fixes);
+    for (size_t i = 0; i < count; ++i) {
+        for (size_t j = 0; j < sizeof(map) / sizeof(map[0]); ++j) {
+            if (map[j].config == fixes[i]) {
+                check->fixes[check->fix_count++] = map[j].device;
+            }
+        }
+    }
+    return true;
+}
+
+bool rpc_get_camera_state_adapter(jetkvm_camera_state_t *state)
+{
+    jetkvm_usb_config_t configuration;
+    if (state == NULL ||
+        jetkvm_usb_service_get_configuration(&configuration) != ESP_OK) {
+        return false;
+    }
+    jetkvm_camera_stats_t stats;
+    jetkvm_camera_get_stats(&stats);
+    *state = (jetkvm_camera_state_t){
+        .enabled = configuration.camera,
+        .active = stats.usb_ready,
+        .streaming = stats.stream.streaming,
+        .width = stats.stream.width,
+        .height = stats.stream.height,
+        .fps = stats.stream.fps,
+        .max_size = stats.stream.max_size,
+        .received = stats.received,
+        .queued = stats.queued,
+        .repeated = stats.repeated,
+        .dropped = stats.dropped,
+        .rejected = stats.rejected,
+    };
+    return true;
+}
+
+bool rpc_get_microphone_state_adapter(jetkvm_microphone_state_t *state)
+{
+    jetkvm_usb_config_t configuration;
+    if (state == NULL ||
+        jetkvm_usb_service_get_configuration(&configuration) != ESP_OK) {
+        return false;
+    }
+    jetkvm_microphone_stats_t stats;
+    jetkvm_microphone_get_stats(&stats);
+    *state = (jetkvm_microphone_state_t){
+        .enabled = configuration.microphone,
+        .active = stats.usb_ready,
+        .host_listening = stats.listening,
+        .playing = stats.playing,
+        .packets = stats.received_packets,
+        .dropped = stats.dropped_packets,
+        .decode_errors = stats.decode_errors,
+        .concealed_samples = stats.concealed_samples,
+        .underruns = stats.underruns,
+        .skipped_samples = stats.skipped_samples,
+        .queued_ms = stats.queued_samples / 48U,
+        .pace_ppm = stats.pace_ppm,
+    };
     return true;
 }
 
@@ -551,9 +673,13 @@ jetkvm_usb_configuration_change_result_t rpc_set_usb_devices_adapter(
     esp_err_t error = jetkvm_usb_config_set_devices(
         &configuration, devices->keyboard, devices->absolute_mouse,
         devices->relative_mouse, devices->mass_storage,
-        devices->serial_console, devices->audio);
+        devices->serial_console, devices->audio, devices->microphone,
+        devices->camera);
     if (error == ESP_ERR_NOT_SUPPORTED) {
         return JETKVM_USB_CONFIGURATION_CHANGE_UNSUPPORTED;
+    }
+    if (error == ESP_ERR_INVALID_SIZE) {
+        return JETKVM_USB_CONFIGURATION_CHANGE_IN_ENDPOINTS;
     }
     if (error != ESP_OK) {
         return JETKVM_USB_CONFIGURATION_CHANGE_INVALID;
@@ -589,6 +715,12 @@ rpc_set_usb_device_state_adapter(jetkvm_usb_device_t device, bool enabled,
     case JETKVM_USB_DEVICE_AUDIO:
         configuration.audio = enabled;
         break;
+    case JETKVM_USB_DEVICE_MICROPHONE:
+        configuration.microphone = enabled;
+        break;
+    case JETKVM_USB_DEVICE_CAMERA:
+        configuration.camera = enabled;
+        break;
     default:
         return JETKVM_USB_CONFIGURATION_CHANGE_INVALID;
     }
@@ -596,9 +728,12 @@ rpc_set_usb_device_state_adapter(jetkvm_usb_device_t device, bool enabled,
         &configuration, configuration.keyboard,
         configuration.absolute_mouse, configuration.relative_mouse,
         configuration.mass_storage, configuration.serial_console,
-        configuration.audio);
+        configuration.audio, configuration.microphone, configuration.camera);
     if (error == ESP_ERR_NOT_SUPPORTED) {
         return JETKVM_USB_CONFIGURATION_CHANGE_UNSUPPORTED;
+    }
+    if (error == ESP_ERR_INVALID_SIZE) {
+        return JETKVM_USB_CONFIGURATION_CHANGE_IN_ENDPOINTS;
     }
     if (error != ESP_OK) {
         return JETKVM_USB_CONFIGURATION_CHANGE_INVALID;

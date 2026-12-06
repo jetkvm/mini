@@ -12,10 +12,11 @@ const read = async rpc => ({
 
 /**
  * USB on with default IDs (399b:0001), keyboard, both mice and drive, nothing
- * mounted. The audio device stays as found; `audio: true` adds it and turns
- * the sound to the browser off. Every setting it changes is the Mini's
- * default, so a run that ends before restore() leaves no setting that a
- * later run refuses. Returns restore().
+ * mounted, and no microphone or camera: with the other four, the USB
+ * controller has an IN endpoint for only one of them. The audio device stays
+ * as found; `audio: true` adds it and turns the sound to the browser off.
+ * Every setting it changes is the Mini's default, so a run that ends before
+ * restore() leaves no setting that a later run refuses. Returns restore().
  */
 export async function hostTestUsb(mini, { audio = false } = {}) {
   const { rpc } = mini;
@@ -56,7 +57,8 @@ export async function hostTestUsb(mini, { audio = false } = {}) {
     };
     await rpc('setUsbConfig', { usbConfig: config });
     await rpc('setUsbDevices', {
-      devices: { ...found.devices, keyboard: true, absolute_mouse: true, relative_mouse: true, mass_storage: true, ...(audio ? { audio } : {}) },
+      devices: { ...found.devices, keyboard: true, absolute_mouse: true, relative_mouse: true, mass_storage: true,
+        microphone: false, camera: false, ...(audio ? { audio } : {}) },
     });
     const now = await until(() => rpc('getUsbConfig'), () => true, 60);
     for (const [name, value] of Object.entries(config)) assert.equal(now[name], value, `the Mini's USB ${name}`);

@@ -1,5 +1,27 @@
 const BEEP_PERIOD_MS = 1000;
 
+export const MICROPHONE_TONE_HZ = 440;
+export const MICROPHONE_TONE_AMPLITUDE = 0.25;
+
+export function toneWav(hz, seconds, amplitude, rate = 48000) {
+  const samples = Math.round(rate * seconds);
+  const wav = Buffer.alloc(44 + samples * 2);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + samples * 2, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++) wav.writeInt16LE(Math.round(32767 * amplitude * Math.sin(2 * Math.PI * hz * i / rate)), 44 + i * 2);
+  return wav;
+}
+
 export function beepDetector(sampleRate) {
   const block = Math.round(sampleRate * 0.005);
   const quietBlocks = 60;

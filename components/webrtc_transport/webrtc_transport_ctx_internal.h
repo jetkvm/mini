@@ -293,6 +293,16 @@ typedef struct {
     webrtc_transport_guest_channels_t guest_handler;
     guest_channels_t guest_channels;
     atomic_bool guest_output_pending;
+
+    /* The browser's camera channel. Its fields belong to the peer task,
+     * which reads the open flag and the stream under the lock too.
+     * camera_stream_pending asks the next loop to send the USB stream's
+     * state; the camera's task sets it. */
+    bool camera_data_channel_open;
+    uint16_t camera_data_channel_stream_id;
+    atomic_bool camera_stream_pending;
+    uint32_t camera_frames;
+    int64_t camera_frame_start_us;
     int64_t guest_output_next_poll_us;
     int64_t guest_output_not_before_us;
 

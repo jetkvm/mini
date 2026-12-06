@@ -175,6 +175,17 @@ const measures = {
     return Math.round(Math.max(...audio.beepsAt.map(at => beepDelayMs(at, audio.beepClock))));
   },
   audioFramesDropped: (sample, previous, lastDevice) => grown(sample.device, lastDevice, device => device.audio?.droppedFrames),
+  cameraFramesPerSecond: sample => atHost(sample, 'camera', 'framesPerSecond', 0),
+  cameraGapMs: sample => atHost(sample, 'camera', 'gapMs'),
+  cameraRejected: (sample, previous, lastDevice, last) => increase(sample.loads?.camera?.rejected, last.loads.camera?.rejected),
+  microphoneLevel: sample => atHost(sample, 'microphone', 'level', 0),
+  microphoneQuietMs: sample => atHost(sample, 'microphone', 'quietMs'),
+  microphoneUnderruns: (sample, previous, lastDevice, last) =>
+    increase(sample.loads?.microphone?.underruns, last.loads.microphone?.underruns),
+  microphoneSkippedMs: (sample, previous, lastDevice, last) =>
+    msOfSound(increase(sample.loads?.microphone?.skippedSamples, last.loads.microphone?.skippedSamples)),
+  microphoneConcealedMs: (sample, previous, lastDevice, last) =>
+    msOfSound(increase(sample.loads?.microphone?.concealedSamples, last.loads.microphone?.concealedSamples)),
   allocationFailures: (sample, previous, lastDevice, last) => {
     const each = Object.keys(sample.counters?.allocationFailures ?? {})
       .map(place => grown(sample.counters, last.counters, counters => counters.allocationFailures?.[place]))
@@ -553,6 +564,13 @@ const once = (now, before, from, to) => (typeof now?.[to] === 'number' && typeof
   ? now[to] - now[from] : undefined);
 
 const increase = (now, before) => (now === undefined || before === undefined ? undefined : Math.max(0, now - before));
+
+const msOfSound = samples => (samples === undefined ? undefined : samples / 48);
+
+const atHost = (sample, part, name, closed) => {
+  const load = sample.loads?.[part];
+  return load?.hostReports ? load.host?.[name] ?? closed : undefined;
+};
 
 const eventsSince = (now, before, list, which = () => true) =>
   (now?.[list] === undefined || before === undefined ? undefined : now[list].filter(which).length);

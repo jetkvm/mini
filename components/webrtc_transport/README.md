@@ -1,6 +1,6 @@
 # WebRTC transport
 
-This component sends H.264 Annex-B access units from the ESP32-P4 hardware encoder to one browser over WebRTC (H.264 over RTP, ICE, DTLS-SRTP). It also carries the UI's JSON-RPC and HID data channels and serves the local signaling and diagnostic HTTP endpoints. It supports three source modes: 1920×1080 at 30 FPS, 1280×720 at 30 FPS, and 1280×720 at 60 FPS.
+This component sends H.264 Annex-B access units from the ESP32-P4 hardware encoder to one browser over WebRTC (H.264 over RTP, ICE, DTLS-SRTP). Its audio track sends the USB speaker's sound and receives the browser's microphone, both as Opus. It also carries the UI's JSON-RPC, HID and camera data channels and serves the local signaling and diagnostic HTTP endpoints. It supports three source modes: 1920×1080 at 30 FPS, 1280×720 at 30 FPS, and 1280×720 at 60 FPS.
 
 `main` calls `webrtc_transport_start()` after network startup; it also starts the HTTP server. Data channels and the patched SCTP stack are described in [README-sctp-hid.md](README-sctp-hid.md). Virtual-media uploads use local HTTP; see the [virtual-media contract](../jetkvm_virtual_media/README.md).
 

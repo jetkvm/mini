@@ -73,10 +73,28 @@ function noisePixels(width, height) {
   return pixels;
 }
 
-const MINI_AUDIO_NAME = /JetKVM|USB Emulation Device/i;
-function miniAudioOutput(devices) {
-  return devices.find(device => device.kind === 'audiooutput' && MINI_AUDIO_NAME.test(device.label) &&
+const MINI_NAME = /JetKVM|USB Emulation Device/i;
+function miniDevice(devices, kind) {
+  return devices.find(device => device.kind === kind && MINI_NAME.test(device.label) &&
     device.deviceId !== 'default' && device.deviceId !== 'communications') ?? null;
+}
+
+const QUIET_BLOCK_MS = 5;
+const QUIET_LEVEL = 0.005;
+function quietCounter(sampleRate) {
+  const block = Math.round(sampleRate * QUIET_BLOCK_MS / 1000);
+  let energy = 0;
+  let filled = 0;
+  return samples => {
+    let quiet = 0;
+    for (const x of samples) {
+      energy += x * x;
+      if (++filled < block) continue;
+      if (Math.sqrt(energy / block) < QUIET_LEVEL) quiet++;
+      energy = filled = 0;
+    }
+    return quiet * QUIET_BLOCK_MS;
+  };
 }
 </script>
 <script>
@@ -125,7 +143,7 @@ let settling = null;
 function settleSound() {
   settling = (settling ?? Promise.resolve()).then(async () => {
     const devices = await navigator.mediaDevices?.enumerateDevices?.().catch(() => []) ?? [];
-    miniAudio = miniAudioOutput(devices);
+    miniAudio = miniDevice(devices, 'audiooutput');
     if (audio && (!soundWanted || miniAudio?.deviceId !== audio.sinkId)) stopSound();
     if (soundWanted && miniAudio && !audio) await startSound(miniAudio);
   }).catch(() => undefined);
@@ -134,6 +152,109 @@ navigator.mediaDevices?.addEventListener('devicechange', () => {
   stopSound();
   settleSound();
 });
+
+const media = { camera: null, microphone: null };
+let mediaWanted = { camera: false, microphone: false };
+let mediaFound = { camera: null, microphone: null };
+let mediaError = null;
+
+async function openCamera(device) {
+  const stream = await navigator.mediaDevices.getUserMedia({ video: {
+    deviceId: { exact: device.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 },
+  } });
+  const [track] = stream.getVideoTracks();
+  const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+  const state = { track, frames: 0, lastAt: performance.now(), gapMs: 0, width: 0, height: 0,
+    close: () => track.stop() };
+  (async () => {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      const now = performance.now();
+      state.gapMs = Math.max(state.gapMs, now - state.lastAt);
+      state.lastAt = now;
+      state.frames++;
+      state.width = value.displayWidth;
+      state.height = value.displayHeight;
+      value.close();
+    }
+  })().catch(() => undefined);
+  return state;
+}
+
+async function openMicrophone(device) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+    deviceId: { exact: device.deviceId }, channelCount: 1,
+    echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+  } });
+  const [track] = stream.getAudioTracks();
+  const context = new AudioContext({ sinkId: { type: 'none' } });
+  const tap = context.createScriptProcessor(1024, 1, 1);
+  const quiet = quietCounter(context.sampleRate);
+  const state = { track, energy: 0, samples: 0, quietMs: 0,
+    close: () => {
+      track.stop();
+      context.close().catch(() => undefined);
+    } };
+  tap.onaudioprocess = event => {
+    const samples = event.inputBuffer.getChannelData(0);
+    for (const x of samples) state.energy += x * x;
+    state.samples += samples.length;
+    state.quietMs += quiet(samples);
+  };
+  context.createMediaStreamSource(stream).connect(tap);
+  tap.connect(context.destination);
+  return state;
+}
+
+const OPEN = { camera: openCamera, microphone: openMicrophone };
+let mediaSettling = null;
+function settleMedia() {
+  mediaSettling = (mediaSettling ?? Promise.resolve()).then(async () => {
+    const devices = await navigator.mediaDevices?.enumerateDevices?.().catch(() => []) ?? [];
+    mediaFound = { camera: miniDevice(devices, 'videoinput'), microphone: miniDevice(devices, 'audioinput') };
+    for (const part of Object.keys(media)) {
+      if (media[part] && (!mediaWanted[part] || media[part].track.readyState === 'ended')) {
+        media[part].close();
+        media[part] = null;
+      }
+      if (!mediaWanted[part] || !mediaFound[part] || media[part]) continue;
+      try {
+        media[part] = await OPEN[part](mediaFound[part]);
+        mediaError = null;
+      } catch (e) {
+        mediaError = `${part}: ${e.name}: ${e.message}`;
+      }
+    }
+  }).catch(() => undefined);
+}
+navigator.mediaDevices?.addEventListener('devicechange', settleMedia);
+
+function wantMedia(wanted) {
+  mediaWanted = { camera: Boolean(wanted.camera), microphone: Boolean(wanted.microphone) };
+  if (Object.keys(media).some(part => mediaWanted[part] !== Boolean(media[part]) || media[part]?.track.readyState === 'ended')) {
+    settleMedia();
+  }
+}
+
+function cameraReport(now, seconds) {
+  const camera = media.camera;
+  if (!camera) return null;
+  const report = { framesPerSecond: Math.round(camera.frames / seconds),
+    gapMs: Math.round(Math.max(camera.gapMs, now - camera.lastAt)), width: camera.width, height: camera.height };
+  camera.frames = 0;
+  camera.gapMs = 0;
+  return report;
+}
+
+function microphoneReport() {
+  const microphone = media.microphone;
+  if (!microphone) return null;
+  const report = { level: microphone.samples ? Math.sqrt(microphone.energy / microphone.samples) : 0,
+    quietMs: microphone.quietMs, samples: microphone.samples };
+  Object.assign(microphone, { energy: 0, samples: 0, quietMs: 0 });
+  return report;
+}
 
 let nextBeep = 1;
 function scheduleBeeps(startedAt) {
@@ -213,6 +334,7 @@ requestAnimationFrame(draw);
 setInterval(() => scheduleBeeps(startedAt), 250);
 
 let drawnPerSecond = 0;
+let mediaReport = { camera: null, microphone: null };
 function report() {
   const now = performance.now();
   return fetch('/target-page/report', {
@@ -230,6 +352,10 @@ function report() {
       noise: noiseShown && noiseDrawn,
       screenWidth: Math.round(screen.width * window.devicePixelRatio),
       screenHeight: Math.round(screen.height * window.devicePixelRatio),
+      cameraInput: mediaFound.camera?.label ?? null,
+      microphoneInput: mediaFound.microphone?.label ?? null,
+      mediaError,
+      ...mediaReport,
     }),
   }).then(response => response.json());
 }
@@ -246,11 +372,13 @@ let reportedAt = startedAt;
 setInterval(() => {
   const now = performance.now();
   drawnPerSecond = Math.round((frame - reportedFrames) * 1000 / (now - reportedAt));
+  mediaReport = { camera: cameraReport(now, (now - reportedAt) / 1000), microphone: microphoneReport() };
   reportedFrames = frame;
   reportedAt = now;
   report().then(answer => {
     wantNoise(answer.noise);
     wantSound(answer.sound);
+    wantMedia(answer);
   }).catch(() => undefined);
 }, 1000);
 

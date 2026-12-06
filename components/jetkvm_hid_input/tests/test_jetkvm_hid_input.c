@@ -765,6 +765,8 @@ static void expect_usb_configuration(bool emulation_enabled)
     assert(!snapshot.mass_storage);
     assert(!snapshot.serial_console);
     assert(!snapshot.audio);
+    assert(!snapshot.microphone);
+    assert(snapshot.camera);
     assert(snapshot.emulation_enabled == emulation_enabled);
 }
 

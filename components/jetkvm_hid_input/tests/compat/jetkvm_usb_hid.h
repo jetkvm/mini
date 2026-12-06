@@ -48,6 +48,8 @@ typedef struct {
     bool mass_storage;
     bool serial_console;
     bool audio;
+    bool microphone;
+    bool camera;
     bool emulation_enabled;
 } jetkvm_usb_hid_configuration_snapshot_t;
 

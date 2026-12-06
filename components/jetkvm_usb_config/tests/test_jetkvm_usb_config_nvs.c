@@ -27,11 +27,16 @@ typedef struct {
     uint8_t mass_storage;
     uint8_t serial_console;
     uint8_t audio;
-    uint8_t reserved[2];
+    /* Reserved and zero before the microphone and the camera. */
+    uint8_t microphone;
+    uint8_t camera;
     uint32_t crc32;
 } test_record_t;
 
 _Static_assert(sizeof(test_record_t) == 160U, "test record ABI mismatch");
+_Static_assert(offsetof(test_record_t, microphone) == 154U &&
+                   offsetof(test_record_t, camera) == 155U,
+               "test record ABI mismatch");
 
 /* The record that firmware wrote before the configuration string. */
 typedef struct {
@@ -550,6 +555,7 @@ static void test_version_1_record_migrates_with_default_configuration(void)
     assert(strcmp(loaded.configuration, "Config 1: HID") == 0);
     assert(loaded.keyboard && loaded.absolute_mouse && loaded.audio);
     assert(!loaded.relative_mouse && !loaded.mass_storage);
+    assert(!loaded.microphone && !loaded.camera);
     assert(jetkvm_usb_config_validate(&loaded));
     /* Loading never writes; the version 1 record stays as it was. */
     assert(mock_nvs_set_count() == sets_before);
@@ -620,6 +626,126 @@ static void test_version_1_record_is_checked_before_migration(void)
     assert(state.slot_a_error == ESP_ERR_INVALID_VERSION);
 }
 
+static void test_microphone_and_camera_round_trip(void)
+{
+    mock_nvs_reset();
+    jetkvm_usb_config_t loaded;
+    jetkvm_usb_config_store_state_t state;
+    load_empty(&loaded, &state);
+
+    jetkvm_usb_config_t config = make_config(0x4901U, "Media");
+    assert(jetkvm_usb_config_set_devices(
+               &config, true, false, true, false, false, true, true,
+               true) == ESP_OK);
+    assert(jetkvm_usb_config_save(&config, &state) == ESP_OK);
+    test_record_t stored = committed_record(MOCK_USB_SLOT_A);
+    assert(stored.record_version == 2U && stored.config_schema_version == 2U);
+    assert(stored.microphone == 1U && stored.camera == 1U);
+    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+    assert(loaded.microphone && loaded.camera);
+    assert(jetkvm_usb_config_equal(&loaded, &config));
+
+    assert(jetkvm_usb_config_set_devices(
+               &config, true, false, true, false, false, true, false,
+               true) == ESP_OK);
+    assert(jetkvm_usb_config_save(&config, &state) == ESP_OK);
+    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+    assert(state.active_slot == JETKVM_USB_CONFIG_SLOT_B);
+    assert(!loaded.microphone && loaded.camera);
+
+    /* With both off the two bytes are zero, as the firmware before the
+     * microphone and the camera requires of its reserved bytes. */
+    assert(jetkvm_usb_config_set_devices(
+               &config, true, false, true, false, false, true, false,
+               false) == ESP_OK);
+    assert(jetkvm_usb_config_save(&config, &state) == ESP_OK);
+    stored = committed_record(MOCK_USB_SLOT_A);
+    assert(stored.microphone == 0U && stored.camera == 0U);
+}
+
+static void test_record_from_firmware_before_media_loads_both_off(void)
+{
+    test_record_t record;
+    memset(&record, 0, sizeof(record));
+    record.magic = TEST_RECORD_MAGIC;
+    record.record_version = 2U;
+    record.record_size = (uint16_t)sizeof(record);
+    record.generation = 9U;
+    record.config_schema_version = 2U;
+    record.vendor_id = 0x399bU;
+    record.product_id = 0x0001U;
+    memcpy(record.manufacturer, "JetKVM", sizeof("JetKVM"));
+    memcpy(record.product, "Before", sizeof("Before"));
+    memcpy(record.configuration, "Config 1: HID", sizeof("Config 1: HID"));
+    record.keyboard = 1U;
+    record.absolute_mouse = 1U;
+    record.relative_mouse = 1U;
+    record.mass_storage = 1U;
+    record.audio = 1U;
+
+    mock_nvs_reset();
+    replace_record(MOCK_USB_SLOT_A, &record);
+    jetkvm_usb_config_t loaded;
+    jetkvm_usb_config_store_state_t state;
+    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+    assert(state.active_slot == JETKVM_USB_CONFIG_SLOT_A);
+    assert(!state.defaults_used && !state.degraded);
+    assert(strcmp(loaded.product, "Before") == 0);
+    assert(loaded.keyboard && loaded.mass_storage && loaded.audio);
+    assert(!loaded.microphone && !loaded.camera);
+}
+
+static void test_invalid_microphone_and_camera_bytes_are_rejected(void)
+{
+    mock_nvs_reset();
+    jetkvm_usb_config_t loaded;
+    jetkvm_usb_config_store_state_t state;
+    load_empty(&loaded, &state);
+    jetkvm_usb_config_t config = make_config(0x4a01U, "Flags");
+    assert(jetkvm_usb_config_save(&config, &state) == ESP_OK);
+
+    test_record_t invalid = committed_record(MOCK_USB_SLOT_A);
+    invalid.microphone = 2U;
+    replace_record(MOCK_USB_SLOT_A, &invalid);
+    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+    assert(state.defaults_used);
+    assert(state.slot_a_error == ESP_ERR_INVALID_STATE);
+
+    invalid.microphone = 0U;
+    invalid.camera = 0xffU;
+    replace_record(MOCK_USB_SLOT_A, &invalid);
+    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+    assert(state.slot_a_error == ESP_ERR_INVALID_STATE);
+
+    /* Every function on needs eight IN endpoints; the controller has seven. */
+    invalid.camera = 1U;
+    invalid.microphone = 1U;
+    invalid.keyboard = 1U;
+    invalid.absolute_mouse = 1U;
+    invalid.relative_mouse = 1U;
+    invalid.mass_storage = 1U;
+    replace_record(MOCK_USB_SLOT_A, &invalid);
+    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+    assert(state.defaults_used);
+    assert(state.slot_a_error == ESP_ERR_INVALID_STATE);
+    invalid.mass_storage = 0U;
+    replace_record(MOCK_USB_SLOT_A, &invalid);
+    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+    assert(!state.defaults_used);
+    assert(loaded.microphone && loaded.camera && !loaded.mass_storage);
+
+    /* A version 1 record has no microphone or camera: its reserved bytes
+     * must stay zero. */
+    mock_nvs_reset();
+    test_record_v1_t v1 = make_v1_record(4U);
+    v1.reserved[0] = 1U;
+    v1.crc32 = test_crc32(&v1, offsetof(test_record_v1_t, crc32));
+    mock_nvs_replace_committed(MOCK_USB_SLOT_A, &v1, sizeof(v1));
+    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+    assert(state.defaults_used);
+    assert(state.slot_a_error == ESP_ERR_INVALID_STATE);
+}
+
 static void test_newer_version_1_record_wins_over_older_version_2(void)
 {
     /* Firmware went back to a build without the configuration string and
@@ -656,6 +782,9 @@ int main(void)
     test_version_1_record_migrates_with_default_configuration();
     test_version_1_record_is_checked_before_migration();
     test_newer_version_1_record_wins_over_older_version_2();
+    test_microphone_and_camera_round_trip();
+    test_record_from_firmware_before_media_loads_both_off();
+    test_invalid_microphone_and_camera_bytes_are_rejected();
     puts("jetkvm_usb_config NVS tests: PASS");
     return 0;
 }

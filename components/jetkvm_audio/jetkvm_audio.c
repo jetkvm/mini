@@ -1,4 +1,5 @@
 #include "jetkvm_audio.h"
+#include "jetkvm_microphone.h"
 #include "jetkvm_control.h"
 #include "jetkvm_memory_policy.h"
 #include "esp_heap_caps.h"
@@ -310,11 +311,12 @@ bool jetkvm_audio_pop(uint8_t data[JETKVM_AUDIO_PACKET_MAX], int *size, uint32_t
     unlock(); return available;
 }
 
-/* There is one fixed SOF-synchronous clock and no hardware volume controls. */
+/* The speaker's clock (entity 4) and the microphone's (entity 5) are fixed at
+ * 48 kHz, and there are no hardware volume controls. */
 bool tud_audio_get_req_entity_cb(uint8_t rhport, const tusb_control_request_t *request)
 {
     const audio_control_request_t *audio = (const audio_control_request_t *)request;
-    if (audio->bEntityID != 4 || audio->bChannelNumber != 0) return false;
+    if ((audio->bEntityID != 4 && audio->bEntityID != 5) || audio->bChannelNumber != 0) return false;
     if (audio->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ) {
         if (audio->bRequest == AUDIO_CS_REQ_CUR) {
             audio_control_cur_4_t rate = {.bCur = 48000};
@@ -340,8 +342,10 @@ void jetkvm_audio_stream_stopped(void)
 bool tud_audio_set_itf_cb(uint8_t rhport, const tusb_control_request_t *request)
 {
     (void)rhport;
+    const bool streaming = tu_le16toh(request->wValue) == 1;
+    if (jetkvm_microphone_set_interface(tu_u16_low(tu_le16toh(request->wIndex)), streaming)) return true;
     if (!lock()) return false;
-    s_streaming = tu_le16toh(request->wValue) == 1;
+    s_streaming = streaming;
     invalidate(); unlock(); return true;
 }
 void jetkvm_audio_get_stats(jetkvm_audio_stats_t *stats)

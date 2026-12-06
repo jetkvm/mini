@@ -27,7 +27,10 @@ export default defineConfig(({ mode, command }) => {
     paraglideVitePlugin({
       project: "./localization/jetKVM.UI.inlang",
       outdir: "./localization/paraglide",
-      outputStructure: "message-modules",
+      // The dev server sends each module as its own request. One module per
+      // message is 1,500 requests for each page load; the build needs it to
+      // drop unused messages.
+      outputStructure: command === "serve" ? "locale-modules" : "message-modules",
       cookieName: "JETKVM_LOCALE",
       strategy: ["cookie", "baseLocale"],
     }),

@@ -5,7 +5,8 @@ channels. Its channel capacity, stream reset support, receive window and SDP
 message limit are part of the sources and build with the firmware toolchain.
 
 The Mini uses reliable `rpc` and `hidrpc` channels, two partially reliable HID
-channels, and OS Services terminal and file channels. The association provides
+channels, OS Services terminal and file channels, and a `camera` channel for
+the USB camera's JPEG frames. The association provides
 ten slots and announces twenty stream IDs per direction because browsers use
 one parity of stream IDs. INIT and INIT ACK advertise both FORWARD-TSN and
 RE-CONFIG support.

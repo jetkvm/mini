@@ -1,0 +1,14 @@
+diff --git a/managed_components/espressif__tinyusb/src/portable/synopsys/dwc2/dcd_dwc2.c b/managed_components/espressif__tinyusb/src/portable/synopsys/dwc2/dcd_dwc2.c
+--- a/managed_components/espressif__tinyusb/src/portable/synopsys/dwc2/dcd_dwc2.c
++++ b/managed_components/espressif__tinyusb/src/portable/synopsys/dwc2/dcd_dwc2.c
+@@ -1075,7 +1075,9 @@
+         deptsiz.packet_count    = tu_div_ceil(xfer->total_len, xfer->max_size);
+         epin->tsiz              = deptsiz.value;
+ 
+-        if (odd_now) {
++        // The interrupt comes late in the microframe. For an endpoint that the host reads in each microframe, the
++        // next microframe starts too soon for the core to send the packet in it, so the packet goes in the one after.
++        if (xfer->interval == 1 ? !odd_now : odd_now) {
+           depctl.set_data0_iso_even = 1;
+         } else {
+           depctl.set_data1_iso_odd = 1;

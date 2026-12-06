@@ -19,16 +19,20 @@ node tools/combined_load/runner/run.mjs <bench> --image=<file> [--install] [--li
 
 `--without=ota` skips the update; `--without=upload,tfMountCdrom,tfMountDisk` suits a Mini without a TF card; `--without=https` runs the HTTPS states over HTTP instead. Set `JETKVM_SENDER_URL` and `JETKVM_SENDER_SHA256` to test your own OS Services sender build.
 
-Requirements: the Mini in no-password mode with a TF card (1.1 GiB free); a host reachable over SSH (`JETKVM_REMOTE_HOST` or `JETKVM_COMBINED_LOAD_HOST`) with a signed-in desktop, `curl`, `python3` and Chrome; on the machine running the tool, Chrome, `frontend/jetkvm-ui/node_modules`, `docker buildx`, OpenSSL 3 and, for HTTPS states, Node.js 22.19+ or 24.5+ (`tls.setDefaultCACertificates`). `runner/hosts.mjs` has the per-OS host details.
+Requirements: the Mini in no-password mode with a TF card (1.1 GiB free), and with the USB devices microphone and camera on (the lists have them). At most five of keyboard, absolute mouse, relative mouse, mass storage, microphone and camera can be on, so turn the relative mouse off: the tool moves only the absolute mouse. A host reachable over SSH (`JETKVM_REMOTE_HOST` or `JETKVM_COMBINED_LOAD_HOST`) with a signed-in desktop, `curl`, `python3` and Chrome; on the machine running the tool, Chrome, `frontend/jetkvm-ui/node_modules`, `docker buildx`, OpenSSL 3 and, for HTTPS states, Node.js 22.19+ or 24.5+ (`tls.setDefaultCACertificates`). `runner/hosts.mjs` has the per-OS host details.
 
 ## Lists
 
 `lists.jsonc` defines two lists:
 
-- `short` (default): 5 packed states covering peak contention across HDMI, `osVideo`, cloud, MQTT, OS Services, HID, mounts, audio, packet loss, upload, Tailscale, and HTTPS (no OTA). It ends with everything off for 135 s, so that the memory that each feature keeps is judged.
+- `short` (default): 6 packed states covering peak contention across HDMI, `osVideo`, cloud, MQTT, OS Services, HID, mounts, audio, packet loss, upload, Tailscale, and HTTPS (no OTA), and a video call (`video`, `hid`, `audio`, `microphone`, `camera`). It ends with everything off for 135 s, so that the memory that each feature keeps is judged.
 - `full`: pairwise coverage of every two features a user can combine, beside both HDMI and `osVideo`. First half runs over HTTP (including the `tlsReserveMin` update-check series and takeover); second half turns HTTPS (`self-signed` on port 443) on from the Tailscale block through the final OTA.
 
 Give the Mini's HTTP address in `JETKVM_URL` (the lists enable HTTPS themselves). A Mini with a custom certificate is refused; a Mini without the `tls` capability falls back to HTTP. After a run, HTTPS mode is Disabled.
+
+## Camera and microphone
+
+`camera` and `microphone` share the tool browser's fake camera (Chrome's moving test picture) and fake microphone (a steady 440 Hz tone, with the browser's voice processing off) with the host, through the host media menu of the Mini's page. While one is on, the target page on the host opens the Mini's camera (1280x720, 30 fps) or microphone and reports the frames per second, the longest time between two frames, the level of the sound and its silent milliseconds. The Mini's `getCameraState` and `getMicrophoneState` give the rejected frames, the underruns and the skipped and concealed samples.
 
 ## Criteria and known failures
 

@@ -16,7 +16,9 @@
 #define USB_CONFIG_RECORD_MAGIC 0x43554b4aU /* "JKUC" little endian */
 
 /* Record version 2. Version 1 records stay readable; see
- * usb_config_nvs_record_v1_t. */
+ * usb_config_nvs_record_v1_t. The microphone and camera bytes were reserved
+ * and zero before those functions, so a record from that firmware loads with
+ * both off, and that firmware still loads a record with both off. */
 typedef struct {
     uint32_t magic;
     uint16_t record_version;
@@ -35,7 +37,8 @@ typedef struct {
     uint8_t mass_storage;
     uint8_t serial_console;
     uint8_t audio;
-    uint8_t reserved[2];
+    uint8_t microphone;
+    uint8_t camera;
     uint32_t crc32;
 } usb_config_nvs_record_t;
 
@@ -47,6 +50,9 @@ _Static_assert(offsetof(usb_config_nvs_record_t, generation) == 8U &&
                    offsetof(usb_config_nvs_record_t, serial_number) == 20U &&
                    offsetof(usb_config_nvs_record_t, configuration) == 116U &&
                    offsetof(usb_config_nvs_record_t, keyboard) == 148U &&
+                   offsetof(usb_config_nvs_record_t, audio) == 153U &&
+                   offsetof(usb_config_nvs_record_t, microphone) == 154U &&
+                   offsetof(usb_config_nvs_record_t, camera) == 155U &&
                    offsetof(usb_config_nvs_record_t, crc32) == 156U,
                "USB configuration persistence ABI changed");
 _Static_assert(offsetof(usb_config_nvs_record_t, crc32) + sizeof(uint32_t) ==
@@ -82,10 +88,14 @@ _Static_assert(offsetof(usb_config_nvs_record_v1_t, keyboard) == 116U &&
                "USB configuration record version 1 ABI changed");
 
 /* Convert a version 1 record to a version 2 record with the default
- * configuration string. The CRC field is not used after this. */
-static void record_from_v1(const usb_config_nvs_record_v1_t *v1,
-                           usb_config_nvs_record_t *record)
+ * configuration string and the microphone and camera off. The CRC field is
+ * not used after this. */
+static esp_err_t record_from_v1(const usb_config_nvs_record_v1_t *v1,
+                                usb_config_nvs_record_t *record)
 {
+    if (v1->reserved[0] != 0U || v1->reserved[1] != 0U) {
+        return ESP_ERR_INVALID_STATE;
+    }
     memset(record, 0, sizeof(*record));
     record->magic = v1->magic;
     record->record_version = JETKVM_USB_CONFIG_RECORD_VERSION;
@@ -107,7 +117,7 @@ static void record_from_v1(const usb_config_nvs_record_v1_t *v1,
     record->mass_storage = v1->mass_storage;
     record->serial_console = v1->serial_console;
     record->audio = v1->audio;
-    memcpy(record->reserved, v1->reserved, sizeof(record->reserved));
+    return ESP_OK;
 }
 
 typedef struct {
@@ -156,6 +166,8 @@ static void record_to_config(const usb_config_nvs_record_t *record,
     config->mass_storage = record->mass_storage == 1U;
     config->serial_console = record->serial_console == 1U;
     config->audio = record->audio == 1U;
+    config->microphone = record->microphone == 1U;
+    config->camera = record->camera == 1U;
 }
 
 /* Check the header and CRC of a stored record of `size` bytes whose CRC is
@@ -206,13 +218,14 @@ static esp_err_t check_record_header(const void *data, size_t size,
 static esp_err_t decode_record(const usb_config_nvs_record_t *record,
                                jetkvm_usb_config_t *config)
 {
-    if (record->reserved[0] != 0U || record->reserved[1] != 0U ||
-        !record_flag_valid(record->keyboard) ||
+    if (!record_flag_valid(record->keyboard) ||
         !record_flag_valid(record->absolute_mouse) ||
         !record_flag_valid(record->relative_mouse) ||
         !record_flag_valid(record->mass_storage) ||
         !record_flag_valid(record->serial_console) ||
-        !record_flag_valid(record->audio)) {
+        !record_flag_valid(record->audio) ||
+        !record_flag_valid(record->microphone) ||
+        !record_flag_valid(record->camera)) {
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -254,6 +267,8 @@ static void config_to_record(const jetkvm_usb_config_t *config,
     record->mass_storage = config->mass_storage ? 1U : 0U;
     record->serial_console = config->serial_console ? 1U : 0U;
     record->audio = config->audio ? 1U : 0U;
+    record->microphone = config->microphone ? 1U : 0U;
+    record->camera = config->camera ? 1U : 0U;
     record->crc32 = record_crc32(record,
                                  offsetof(usb_config_nvs_record_t, crc32));
 }
@@ -295,7 +310,7 @@ static slot_result_t read_slot(nvs_handle_t handle, const char *key)
                                   JETKVM_USB_CONFIG_LEGACY_RECORD_VERSION,
                                   JETKVM_USB_CONFIG_LEGACY_SCHEMA_VERSION);
         if (err == ESP_OK) {
-            record_from_v1(&stored.v1, &result.record);
+            err = record_from_v1(&stored.v1, &result.record);
         }
     } else {
         err = check_record_header(&stored.current, sizeof(stored.current),

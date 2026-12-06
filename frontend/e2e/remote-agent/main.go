@@ -533,7 +533,7 @@ var aplayDeviceRE = regexp.MustCompile(`^card ([0-9]+): ([^ ]+) \[(.*)\], device
 
 func isJetKVMUSBAudioDevice(d AudioDeviceInfo) bool {
 	usbID := strings.ToLower(strings.TrimSpace(d.USBID))
-	if usbID == "1d6b:0104" {
+	if usbID == "1d6b:0104" || usbID == "399b:0001" {
 		return true
 	}
 
@@ -884,6 +884,58 @@ func main() {
 			return
 		}
 		json.NewEncoder(w).Encode(device)
+	})
+
+	mux.HandleFunc("GET /time", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]float64{"unix_ms": float64(time.Now().UnixMicro()) / 1000})
+	})
+
+	mux.HandleFunc("POST /camera/capture", func(w http.ResponseWriter, r *http.Request) {
+		var req CameraCaptureRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		res, err := captureCamera(req)
+		w.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "result": res})
+			return
+		}
+		json.NewEncoder(w).Encode(res)
+	})
+
+	mux.HandleFunc("POST /camera/try-format", func(w http.ResponseWriter, r *http.Request) {
+		var req CameraFormat
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		res, err := tryCameraFormat(req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(res)
+	})
+
+	mux.HandleFunc("POST /microphone/record", func(w http.ResponseWriter, r *http.Request) {
+		var req MicrophoneRecordRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		res, err := recordMicrophone(req)
+		w.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "result": res})
+			return
+		}
+		json.NewEncoder(w).Encode(res)
 	})
 
 	mux.HandleFunc("/audio/stop-tone", func(w http.ResponseWriter, r *http.Request) {

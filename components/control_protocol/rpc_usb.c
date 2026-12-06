@@ -297,6 +297,8 @@ static bool parse_usb_devices(const cJSON *object,
         USB_DEVICE_MASS_STORAGE = 1U << 3,
         USB_DEVICE_SERIAL_CONSOLE = 1U << 4,
         USB_DEVICE_AUDIO = 1U << 5,
+        USB_DEVICE_MICROPHONE = 1U << 6,
+        USB_DEVICE_CAMERA = 1U << 7,
     };
     unsigned seen = 0U;
 
@@ -327,6 +329,12 @@ static bool parse_usb_devices(const cJSON *object,
         } else if (strcmp(item->string, "audio") == 0) {
             field = USB_DEVICE_AUDIO;
             destination = &devices->audio;
+        } else if (strcmp(item->string, "microphone") == 0) {
+            field = USB_DEVICE_MICROPHONE;
+            destination = &devices->microphone;
+        } else if (strcmp(item->string, "camera") == 0) {
+            field = USB_DEVICE_CAMERA;
+            destination = &devices->camera;
         } else {
             return false;
         }
@@ -337,7 +345,8 @@ static bool parse_usb_devices(const cJSON *object,
         *destination = cJSON_IsTrue(item);
     }
     /* Go's encoding/json binding initializes omitted bool fields to false.
-     * Preserve that behavior; the browser currently sends all six fields. */
+     * Preserve that behavior: a page that does not know the microphone or
+     * the camera leaves them off. */
     return true;
 }
 
@@ -356,6 +365,10 @@ static bool parse_usb_device_name(const char *name,
         *device = JETKVM_USB_DEVICE_SERIAL_CONSOLE;
     } else if (strcmp(name, "audio") == 0) {
         *device = JETKVM_USB_DEVICE_AUDIO;
+    } else if (strcmp(name, "microphone") == 0) {
+        *device = JETKVM_USB_DEVICE_MICROPHONE;
+    } else if (strcmp(name, "camera") == 0) {
+        *device = JETKVM_USB_DEVICE_CAMERA;
     } else {
         return false;
     }
@@ -376,6 +389,10 @@ static bool dispatch_usb_configuration_change(
     case JETKVM_USB_CONFIGURATION_CHANGE_UNSUPPORTED:
         return set_invalid_hid_params(
             dispatch, "USB configuration change is unsupported");
+    case JETKVM_USB_CONFIGURATION_CHANGE_IN_ENDPOINTS:
+        return set_invalid_hid_params(
+            dispatch,
+            "the USB controller cannot operate this combination of USB devices; turn a different set of devices on");
     case JETKVM_USB_CONFIGURATION_CHANGE_BUSY:
         return set_hid_unavailable(
             dispatch, "USB configuration change already in progress");
@@ -504,7 +521,217 @@ bool rpc_get_usb_devices(const jetkvm_control_context_t *context,
                               snapshot.mass_storage) ||
         !cJSON_AddBoolToObject(result, "serial_console",
                               snapshot.serial_console) ||
-        !cJSON_AddBoolToObject(result, "audio", snapshot.audio)) {
+        !cJSON_AddBoolToObject(result, "audio", snapshot.audio) ||
+        !cJSON_AddBoolToObject(result, "microphone", snapshot.microphone) ||
+        !cJSON_AddBoolToObject(result, "camera", snapshot.camera)) {
+        cJSON_Delete(result);
+        return false;
+    }
+    dispatch->result = result;
+    return true;
+}
+
+static const struct {
+    const char *name;
+    jetkvm_usb_device_t device;
+    size_t offset;
+} s_usb_device_fields[] = {
+    { "absolute_mouse", JETKVM_USB_DEVICE_ABSOLUTE_MOUSE,
+      offsetof(jetkvm_usb_devices_t, absolute_mouse) },
+    { "relative_mouse", JETKVM_USB_DEVICE_RELATIVE_MOUSE,
+      offsetof(jetkvm_usb_devices_t, relative_mouse) },
+    { "keyboard", JETKVM_USB_DEVICE_KEYBOARD,
+      offsetof(jetkvm_usb_devices_t, keyboard) },
+    { "mass_storage", JETKVM_USB_DEVICE_MASS_STORAGE,
+      offsetof(jetkvm_usb_devices_t, mass_storage) },
+    { "serial_console", JETKVM_USB_DEVICE_SERIAL_CONSOLE,
+      offsetof(jetkvm_usb_devices_t, serial_console) },
+    { "audio", JETKVM_USB_DEVICE_AUDIO,
+      offsetof(jetkvm_usb_devices_t, audio) },
+    { "microphone", JETKVM_USB_DEVICE_MICROPHONE,
+      offsetof(jetkvm_usb_devices_t, microphone) },
+    { "camera", JETKVM_USB_DEVICE_CAMERA,
+      offsetof(jetkvm_usb_devices_t, camera) },
+};
+
+#define USB_DEVICE_FIELD_COUNT \
+    (sizeof(s_usb_device_fields) / sizeof(s_usb_device_fields[0]))
+
+static const char *usb_device_field_name(jetkvm_usb_device_t device)
+{
+    for (size_t i = 0U; i < USB_DEVICE_FIELD_COUNT; ++i) {
+        if (s_usb_device_fields[i].device == device) {
+            return s_usb_device_fields[i].name;
+        }
+    }
+    return NULL;
+}
+
+/* `keep` is absent or an array of device field names, each at most once. */
+static bool parse_usb_keep(const cJSON *keep, jetkvm_usb_devices_t *devices)
+{
+    memset(devices, 0, sizeof(*devices));
+    if (keep == NULL) {
+        return true;
+    }
+    if (!cJSON_IsArray(keep)) {
+        return false;
+    }
+    for (const cJSON *item = keep->child; item != NULL; item = item->next) {
+        if (!cJSON_IsString(item) || item->valuestring == NULL) {
+            return false;
+        }
+        bool *field = NULL;
+        for (size_t i = 0U; i < USB_DEVICE_FIELD_COUNT; ++i) {
+            if (strcmp(item->valuestring, s_usb_device_fields[i].name) == 0) {
+                field = (bool *)((char *)devices +
+                                 s_usb_device_fields[i].offset);
+            }
+        }
+        if (field == NULL || *field) {
+            return false;
+        }
+        *field = true;
+    }
+    return true;
+}
+
+static cJSON *usb_fix_json(jetkvm_usb_device_t device)
+{
+    const char *name = usb_device_field_name(device);
+    cJSON *fix = cJSON_CreateArray();
+    cJSON *change = cJSON_CreateObject();
+    if (!fix || !change || !name ||
+        !cJSON_AddStringToObject(change, "device", name) ||
+        !cJSON_AddBoolToObject(change, "enabled", false)) {
+        cJSON_Delete(change);
+        cJSON_Delete(fix);
+        return NULL;
+    }
+    if (!cJSON_AddItemToArray(fix, change)) {
+        cJSON_Delete(change);
+        cJSON_Delete(fix);
+        return NULL;
+    }
+    return fix;
+}
+
+bool rpc_check_usb_devices(const jetkvm_control_context_t *context,
+                           const cJSON *params,
+                           rpc_dispatch_result_t *dispatch)
+{
+    const cJSON *devices_item = NULL;
+    const cJSON *keep_item = NULL;
+    bool valid = cJSON_IsObject(params);
+    for (const cJSON *item = valid ? params->child : NULL; item != NULL;
+         item = item->next) {
+        if (item->string != NULL && strcmp(item->string, "devices") == 0 &&
+            devices_item == NULL) {
+            devices_item = item;
+        } else if (item->string != NULL &&
+                   strcmp(item->string, "keep") == 0 && keep_item == NULL) {
+            keep_item = item;
+        } else {
+            valid = false;
+        }
+    }
+    jetkvm_usb_devices_t devices;
+    jetkvm_usb_devices_t keep;
+    if (!valid || !parse_usb_devices(devices_item, &devices) ||
+        !parse_usb_keep(keep_item, &keep)) {
+        return set_invalid_hid_params(
+            dispatch,
+            "devices must contain only boolean USB device fields and keep must list USB device names");
+    }
+    jetkvm_usb_devices_check_t check = { 0 };
+    if (!context->check_usb_devices ||
+        !context->check_usb_devices(&devices, &keep, &check) ||
+        check.fix_count > JETKVM_USB_DEVICE_FIX_CAPACITY) {
+        return set_hid_unavailable(dispatch,
+                                   "USB configuration control unavailable");
+    }
+
+    cJSON *result = cJSON_CreateObject();
+    cJSON *fix_array = NULL;
+    if (!result || !cJSON_AddBoolToObject(result, "fits", check.fits) ||
+        !(fix_array = cJSON_AddArrayToObject(result, "fixes"))) {
+        cJSON_Delete(result);
+        return false;
+    }
+    for (size_t i = 0U; i < check.fix_count; ++i) {
+        cJSON *fix = usb_fix_json(check.fixes[i]);
+        if (!fix || !cJSON_AddItemToArray(fix_array, fix)) {
+            cJSON_Delete(fix);
+            cJSON_Delete(result);
+            return false;
+        }
+    }
+    dispatch->result = result;
+    return true;
+}
+
+bool rpc_get_camera_state(const jetkvm_control_context_t *context,
+                          const cJSON *params,
+                          rpc_dispatch_result_t *dispatch)
+{
+    if (!require_no_rpc_params(params, dispatch)) {
+        return true;
+    }
+    jetkvm_camera_state_t state = { 0 };
+    if (!context->get_camera_state || !context->get_camera_state(&state)) {
+        return set_hid_unavailable(dispatch, "Camera state unavailable");
+    }
+    cJSON *result = cJSON_CreateObject();
+    if (!result ||
+        !cJSON_AddBoolToObject(result, "enabled", state.enabled) ||
+        !cJSON_AddBoolToObject(result, "active", state.active) ||
+        !cJSON_AddBoolToObject(result, "streaming", state.streaming) ||
+        !cJSON_AddNumberToObject(result, "width", state.width) ||
+        !cJSON_AddNumberToObject(result, "height", state.height) ||
+        !cJSON_AddNumberToObject(result, "fps", state.fps) ||
+        !cJSON_AddNumberToObject(result, "maxSize", state.max_size) ||
+        !cJSON_AddNumberToObject(result, "received", state.received) ||
+        !cJSON_AddNumberToObject(result, "queued", state.queued) ||
+        !cJSON_AddNumberToObject(result, "repeated", state.repeated) ||
+        !cJSON_AddNumberToObject(result, "dropped", state.dropped) ||
+        !cJSON_AddNumberToObject(result, "rejected", state.rejected)) {
+        cJSON_Delete(result);
+        return false;
+    }
+    dispatch->result = result;
+    return true;
+}
+
+bool rpc_get_microphone_state(const jetkvm_control_context_t *context,
+                              const cJSON *params,
+                              rpc_dispatch_result_t *dispatch)
+{
+    if (!require_no_rpc_params(params, dispatch)) {
+        return true;
+    }
+    jetkvm_microphone_state_t state = { 0 };
+    if (!context->get_microphone_state ||
+        !context->get_microphone_state(&state)) {
+        return set_hid_unavailable(dispatch, "Microphone state unavailable");
+    }
+    cJSON *result = cJSON_CreateObject();
+    if (!result ||
+        !cJSON_AddBoolToObject(result, "enabled", state.enabled) ||
+        !cJSON_AddBoolToObject(result, "active", state.active) ||
+        !cJSON_AddBoolToObject(result, "hostListening",
+                              state.host_listening) ||
+        !cJSON_AddBoolToObject(result, "playing", state.playing) ||
+        !cJSON_AddNumberToObject(result, "packets", state.packets) ||
+        !cJSON_AddNumberToObject(result, "dropped", state.dropped) ||
+        !cJSON_AddNumberToObject(result, "decodeErrors",
+                                state.decode_errors) ||
+        !cJSON_AddNumberToObject(result, "concealedSamples",
+                                state.concealed_samples) ||
+        !cJSON_AddNumberToObject(result, "underruns", state.underruns) ||
+        !cJSON_AddNumberToObject(result, "skippedSamples",
+                                state.skipped_samples) ||
+        !cJSON_AddNumberToObject(result, "queuedMs", state.queued_ms) ||
+        !cJSON_AddNumberToObject(result, "pacePpm", state.pace_ppm)) {
         cJSON_Delete(result);
         return false;
     }

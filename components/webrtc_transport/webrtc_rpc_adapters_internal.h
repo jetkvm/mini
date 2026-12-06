@@ -26,6 +26,11 @@ jetkvm_cloud_config_change_result_t rpc_set_cloud_urls(
     const char *cloud_url, const char *cloud_app_url, void *ctx);
 bool rpc_get_usb_configuration(
     jetkvm_usb_configuration_snapshot_t *snapshot, void *ctx);
+bool rpc_check_usb_devices_adapter(const jetkvm_usb_devices_t *devices,
+                                   const jetkvm_usb_devices_t *keep,
+                                   jetkvm_usb_devices_check_t *check);
+bool rpc_get_camera_state_adapter(jetkvm_camera_state_t *state);
+bool rpc_get_microphone_state_adapter(jetkvm_microphone_state_t *state);
 bool rpc_get_virtual_media_state_adapter(
     jetkvm_control_virtual_media_state_t *output, void *ctx);
 bool rpc_get_virtual_media_space_adapter(

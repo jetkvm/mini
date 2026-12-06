@@ -1,6 +1,6 @@
 # JetKVM ESP32-P4 USB HID
 
-This component owns the target-facing USB device on the ESP32-P4 USB 2.0 high-speed (UTMI) controller. It presents JetKVM-compatible HID functions and the virtual-media mass-storage (MSC) drive, with optional audio and OS Services interfaces. The separate USB Serial/JTAG controller stays reserved for the debug console and flashing.
+This component owns the target-facing USB device on the ESP32-P4 USB 2.0 high-speed (UTMI) controller. It presents JetKVM-compatible HID functions and the virtual-media mass-storage (MSC) drive, with optional audio (speaker and microphone), camera (UVC) and OS Services interfaces. The separate USB Serial/JTAG controller stays reserved for the debug console and flashing.
 
 ## Interface
 
@@ -21,6 +21,7 @@ Interface and TinyUSB instance numbers are assigned densely in that order, and e
 ## Constraints
 
 - The build requires `CONFIG_TINYUSB_HID_COUNT=4`, the custom image-backed MSC backend, TinyUSB CDC off and the USB Serial/JTAG console on.
+- TinyUSB gives the high-speed controller a transmit FIFO for IN endpoints 1 to 7 only. The keyboard, the two mice, wake, MSC, the microphone and OS Services each have a fixed IN endpoint number; the speaker's OUT endpoint has the microphone's number. The camera takes the lowest IN endpoint number that the other functions leave free, so a configuration that uses all seven has no camera.
 - Descriptors live in two static banks. Reconfiguration builds the inactive bank, then selects it, so TinyUSB never points at caller-owned or rewritten storage.
 - USB strings longer than 31 printable ASCII characters are rejected, because ESP TinyUSB would silently truncate them.
 - The TinyUSB task is pinned to CPU0. The LED callback runs on it and must not block or send reports.

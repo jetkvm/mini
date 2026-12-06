@@ -42,6 +42,8 @@ typedef struct {
     bool keyboard;
     bool mass_storage;
     bool audio;
+    bool microphone;
+    bool camera;
     /* The IP-KVM OS Services vendor interface (class 0xff/0x4a/0x01), with
      * its Microsoft OS 2.0 descriptors. The firmware must link the OS
      * Services class driver, which claims the interface. */
@@ -157,6 +159,8 @@ typedef struct {
     bool mass_storage;
     bool serial_console;
     bool audio;
+    bool microphone;
+    bool camera;
     bool os_services;
     bool emulation_enabled;
     uint8_t keyboard_interface;

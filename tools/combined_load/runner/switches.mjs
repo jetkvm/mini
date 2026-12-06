@@ -24,7 +24,7 @@ import { SOCKET_EVENTS, firstFrame, peerConnections, signalingSockets, takeoverS
 import { tailscaleSwitch } from './tailscale.mjs';
 
 export const VARIABLES = ['https', 'video', 'tailscale', 'mqtt', 'cloud', 'osServices', 'osVideo', 'osTerminal', 'osTerminalLight', 'osFiles', 'osFilesSmall', 'osClipboard', 'hid',
-  'slowKeys', 'qualityChange', 'audio', 'noisePicture', 'httpMountCdrom', 'httpMountDisk', 'httpsMountDisk', 'tfMountCdrom', 'tfMountDisk', 'updateCheck',
+  'slowKeys', 'qualityChange', 'audio', 'microphone', 'camera', 'noisePicture', 'httpMountCdrom', 'httpMountDisk', 'httpsMountDisk', 'tfMountCdrom', 'tfMountDisk', 'updateCheck',
   'upload', 'hostModeChange', 'usbEmulation', 'senderRestart', 'packetLoss', 'takeover', 'ota'];
 export const MOUNTS = ['httpMountCdrom', 'httpMountDisk', 'httpsMountDisk', 'tfMountCdrom', 'tfMountDisk'];
 
@@ -55,14 +55,16 @@ const TARGET_PAGE = new URL('../target_page.html', import.meta.url);
 
 export function serve(address, firmware, offer = {}) {
   const { version = ANNOUNCED_VERSION, signature: signed = 'valid' } = offer;
-  const served = { firmwareBytes: 0, firmwareDownloads: 0, pageReport: null, pageSound: false, pageNoise: false, onPageReport: null };
+  const served = { firmwareBytes: 0, firmwareDownloads: 0, pageReport: null, pageSound: false, pageNoise: false,
+    pageCamera: false, pageMicrophone: false, onPageReport: null };
   const releaseKey = firmware && testReleaseKey();
   const signature = !firmware || signed === 'none' ? null
     : signed === 'empty' ? Buffer.alloc(0)
       : signed === 'other image' ? signDetached(Buffer.concat([firmware.bytes, Buffer.from([0])]), releaseKey)
         : signDetached(firmware.bytes, signed === 'other key' ? otherKey() : releaseKey);
   const page = fs.readFileSync(TARGET_PAGE);
-  const soundWish = () => JSON.stringify({ sound: served.pageSound, noise: served.pageNoise });
+  const soundWish = () => JSON.stringify({ sound: served.pageSound, noise: served.pageNoise,
+    camera: served.pageCamera, microphone: served.pageMicrophone });
   const waiting = new Set();
   const wantSound = on => {
     served.pageSound = Boolean(on);
@@ -275,6 +277,8 @@ export async function adopt(page, signInPage, isNamePage, timeoutMs = ADOPTION_M
 }
 
 const AUDIO_HEARD_LEVEL = 0.001;
+const CAMERA_WORKS_FPS = 5;
+const MICROPHONE_WORKS_LEVEL = 0.02;
 
 export const RELEASES_URL = 'https://os-services.jetkvm.com';
 
@@ -410,6 +414,15 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
   const httpsUrl = Object.assign(new URL(url), { protocol: 'https:', port: '' }).href;
   const miniUrl = () => (secure ? httpsUrl : url);
   await page.addInitScript(watchKeyStates, KEY_HOLD_MS);
+  // The browser's voice processing takes the fake microphone's steady tone for noise and removes it.
+  await page.addInitScript(() => {
+    const open = navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);
+    if (!open) return;
+    navigator.mediaDevices.getUserMedia = constraints => open(constraints?.audio ? { ...constraints, audio: {
+      ...(typeof constraints.audio === 'object' ? constraints.audio : {}),
+      echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+    } } : constraints);
+  });
 
   const stats = () => fetch(new URL('/webrtc/stats?bitrate=1', url), { signal: AbortSignal.timeout(3000) })
     .then(response => response.json()).catch(() => null);
@@ -1109,6 +1122,60 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
         beepsAt: beeps.map(at => Math.round(at * 10) / 10), beepClock: pageClock.now() };
     },
   };
+
+  const hostMediaButton = async (click, shown) => {
+    const popover = page.getByTestId('host-media-popover');
+    const toggle = page.getByTestId('action-bar-host-media');
+    if (!(await popover.isVisible())) await toggle.click();
+    await page.getByTestId(click).click();
+    await page.getByTestId(shown).waitFor();
+    await toggle.click();
+    await popover.waitFor({ state: 'hidden' });
+  };
+  const hostMedia = ({ part, wish, shared, state, works, sent = null }) => ({
+    prepare: async () => {
+      if ((await rpc('getUsbDevices'))[part] !== true) {
+        throw new Error(`the list has ${part}; the Mini's USB devices have no ${part} (its setting "USB devices"; with it, at most five of ` +
+          'keyboard, absolute mouse, relative mouse, mass storage, microphone and camera can be on)');
+      }
+      return {};
+    },
+    on: async () => {
+      image.served[wish] = true;
+      if (!(await page.evaluate(shared))) await hostMediaButton(`host-media-${part}-share`, `host-media-${part}-stop`);
+    },
+    off: async () => {
+      if (await page.evaluate(shared)) await hostMediaButton(`host-media-${part}-stop`, `host-media-${part}-share`);
+      image.served[wish] = false;
+    },
+    isOn: () => page.evaluate(shared).catch(() => false),
+    works: async on => {
+      const shown = pageNow();
+      if (!shown) return `the target page on ${remoteHost} has not reported for 3 s`;
+      if (!on) return shown[part] === null || `the target page on ${remoteHost} still has the Mini's ${part} open`;
+      if (!shown[`${part}Input`]) return `the browser of the target page on ${remoteHost} has no ${part} of the Mini`;
+      if (!shown[part]) return `the target page has not opened the Mini's ${part}` + (shown.mediaError ? ` (${shown.mediaError})` : '');
+      return works(shown[part]);
+    },
+    sample: async () => {
+      const shown = pageNow();
+      return { ...await rpc(state).catch(() => null), hostReports: Boolean(shown), host: shown?.[part] ?? null,
+        ...(sent ? { sent: await page.evaluate(sent).catch(() => null) } : {}) };
+    },
+  });
+  switches.camera = hostMedia({
+    part: 'camera', wish: 'pageCamera', state: 'getCameraState',
+    shared: () => Boolean(window.__kvmTestHooks?.getCameraSendStats?.()),
+    sent: () => window.__kvmTestHooks?.getCameraSendStats?.() ?? null,
+    works: ({ framesPerSecond }) => framesPerSecond >= CAMERA_WORKS_FPS ||
+      `the target page got ${framesPerSecond} frames from the Mini's camera in the last second, and ${CAMERA_WORKS_FPS} make it work`,
+  });
+  switches.microphone = hostMedia({
+    part: 'microphone', wish: 'pageMicrophone', state: 'getMicrophoneState',
+    shared: () => Boolean(window.__kvmTestHooks?._getPeerConnection?.()?.getSenders().some(sender => sender.track?.kind === 'audio')),
+    works: ({ level }) => level >= MICROPHONE_WORKS_LEVEL ||
+      `the target page heard the Mini's microphone at a level of ${level.toFixed(4)} in the last second, and ${MICROPHONE_WORKS_LEVEL} makes it work`,
+  });
 
   let fakeCloud = null;
   let adoption = null;

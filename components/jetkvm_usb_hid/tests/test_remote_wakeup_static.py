@@ -45,7 +45,7 @@ assert "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED" in SOURCE
 
 init = body("jetkvm_usb_hid_init")
 assert "config.port = TINYUSB_PORT_HIGH_SPEED_0" in init
-assert "TINYUSB_TASK_CUSTOM(8192, 5, 0)" in init
+assert "TINYUSB_TASK_CUSTOM(8192, 7, 0)" in init
 assert "config.phy.skip_setup = false" in init
 assert "descriptor_bank->full_speed_configuration" in init
 assert "descriptor_bank->high_speed_configuration" in init

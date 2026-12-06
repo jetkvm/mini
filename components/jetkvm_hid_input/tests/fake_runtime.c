@@ -405,6 +405,7 @@ esp_err_t jetkvm_usb_hid_get_configuration_snapshot(
         .absolute_mouse = true,
         .relative_mouse = true,
         .keyboard = true,
+        .camera = true,
         .emulation_enabled = s_usb_state.initialized,
     };
     pthread_mutex_unlock(&s_usb_lock);

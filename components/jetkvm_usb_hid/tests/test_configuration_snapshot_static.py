@@ -117,6 +117,8 @@ for method, handler in (
     ("getUsbDevices", "rpc_get_usb_devices"),
     ("getUsbConfig", "rpc_get_usb_config"),
     ("getUsbEmulationState", "rpc_get_usb_emulation_state"),
+    ("getCameraState", "rpc_get_camera_state"),
+    ("getMicrophoneState", "rpc_get_microphone_state"),
 ):
     assert f'{{ "{method}", {handler} }}' in CONTROL_SOURCE
     assert "require_no_rpc_params(params, dispatch)" in body(

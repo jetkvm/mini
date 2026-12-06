@@ -36,7 +36,7 @@ async function startAgent(remoteHost, healthy) {
 
 /**
  * The remote agent on the bench's host, (re)deployed if needed. Skips `t` and
- * returns null on a non-Linux host. Returns { get, clear, inputDevices,
+ * returns null on a non-Linux host. Returns { get, post, clear, inputDevices,
  * answers, exec }.
  */
 export async function hostAgent(t) {
@@ -52,13 +52,18 @@ export async function hostAgent(t) {
     return null;
   }
   const base = `http://${remoteHost.split('@').pop()}:${AGENT_PORT}`;
-  const request = async (method, route, timeoutMs = 5000) => {
-    const response = await fetch(base + route, { method, signal: AbortSignal.timeout(timeoutMs) });
+  const request = async (method, route, timeoutMs = 5000, body = undefined) => {
+    const response = await fetch(base + route, {
+      method,
+      signal: AbortSignal.timeout(timeoutMs),
+      ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    });
     if (!response.ok) throw new Error(`remote agent ${route}: ${response.status} ${await response.text()}`);
     return response.json();
   };
   const get = route => request('GET', route);
   const clear = route => request('DELETE', route);
+  const post = (route, body, timeoutMs = 30_000) => request('POST', route, timeoutMs, body);
   const answers = () => request('GET', '/health', 2000).then(health => health.status === 'ok', () => false);
   const exec = async (command, timeoutMs = 15_000) => {
     try {
@@ -71,7 +76,7 @@ export async function hostAgent(t) {
   const inputDevices = (types, seconds) => until(
     async () => (await get('/input/devices')).filter(device => device.is_jetkvm).map(device => device.type).sort(),
     found => JSON.stringify(found) === JSON.stringify([...types].sort()), seconds);
-  return { get, clear, inputDevices, answers, exec };
+  return { get, post, clear, inputDevices, answers, exec };
 }
 
 /**

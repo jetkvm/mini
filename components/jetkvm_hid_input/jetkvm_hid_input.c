@@ -563,7 +563,7 @@ static bool execute_release_all(
         portENTER_CRITICAL(&s_state_lock);
         s_ctx.stats.release_retries++;
         portEXIT_CRITICAL(&s_state_lock);
-        /* Explicitly yield one tick to the lower-priority TinyUSB task. */
+        /* Explicitly yield one tick to the TinyUSB task. */
         vTaskDelay(1);
     }
     if (!complete) {
@@ -2289,6 +2289,8 @@ bool jetkvm_hid_input_get_usb_configuration(
         .mass_storage = usb.mass_storage,
         .serial_console = usb.serial_console,
         .audio = usb.audio,
+        .microphone = usb.microphone,
+        .camera = usb.camera,
         .emulation_enabled = usb.emulation_enabled,
     };
     memcpy(snapshot->serial_number, usb.serial_number,

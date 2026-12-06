@@ -148,6 +148,8 @@ jobs:
             "node --test tests/upload-eta.mjs"
             "node --test tests/display-schedule.mjs"
             "node --test tests/connection-diagnosis.mjs"
+            "node --test tests/host-camera-chunks.mjs"
+            "node --test tests/host-camera-plan.mjs"
           )
           logs="$(mktemp -d)"
           pids=()

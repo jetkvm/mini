@@ -1218,6 +1218,24 @@ test('audioPacketsLost and audioConcealedMs are what the browser\'s counts grew 
   assert.deepEqual(breaches(rows, { measure: 'audioConcealedMs', max: 0 }), [[5000, 20]]);
 });
 
+test('the host\'s camera and microphone measures: a closed device at the host is 0, a host without a report is not judged, the Mini\'s counts are what they grew by', () => {
+  const rows = recording(8, { video: true, camera: true, microphone: true }).map((row, second) => ({ ...row, loads: {
+    camera: { rejected: second >= 5 ? 2 : 0, hostReports: second !== 3,
+      host: second === 2 ? null : { framesPerSecond: 30, gapMs: second === 6 ? 700 : 40 } },
+    microphone: { underruns: second >= 4 ? 1 : 0, skippedSamples: second >= 6 ? 4800 : 0, concealedSamples: 0, hostReports: true,
+      host: second === 7 ? null : { level: 0.18, quietMs: second === 1 ? 35 : 0 } },
+  } }));
+  const found = (line, part) => judge(rows, rules({ while: { [part]: true }, ...line })).failures
+    .map(f => [f.measure, (f.t - T0) / 1000, f.value]);
+  assert.deepEqual(found({ measure: 'cameraFramesPerSecond', min: 20 }, 'camera'), [['cameraFramesPerSecond', 2, 0]]);
+  assert.deepEqual(found({ measure: 'cameraGapMs', max: 500 }, 'camera'), [['cameraGapMs', 6, 700]]);
+  assert.deepEqual(found({ measure: 'cameraRejected', max: 0 }, 'camera'), [['cameraRejected', 5, 2]]);
+  assert.deepEqual(found({ measure: 'microphoneLevel', min: 0.09 }, 'microphone'), [['microphoneLevel', 7, 0]]);
+  assert.deepEqual(found({ measure: 'microphoneQuietMs', max: 20 }, 'microphone'), [['microphoneQuietMs', 1, 35]]);
+  assert.deepEqual(found({ measure: 'microphoneUnderruns', max: 0 }, 'microphone'), [['microphoneUnderruns', 4, 1]]);
+  assert.deepEqual(found({ measure: 'microphoneSkippedMs', max: 20 }, 'microphone'), [['microphoneSkippedMs', 6, 100]]);
+});
+
 test('audioLevel is the level of the sound of that second, not of the session; silence and a browser that plays nothing have 0', () => {
   const quiet = second => 0.1 * 0.1 * second;
   const rows = heard(10, { 5: { totalAudioEnergy: quiet(5) }, 6: { totalAudioEnergy: quiet(6) },
@@ -1467,10 +1485,11 @@ test('the page\'s open request for the sound is answered when the tool\'s wish c
     assert.equal(answer, null);
     server.wantSound(true);
     await open;
-    assert.deepEqual(answer, { sound: true, noise: false });
-    assert.deepEqual(await ask(false), { sound: true, noise: false });
+    const none = { noise: false, camera: false, microphone: false };
+    assert.deepEqual(answer, { sound: true, ...none });
+    assert.deepEqual(await ask(false), { sound: true, ...none });
     server.wantSound(false);
-    assert.deepEqual(await ask(true), { sound: false, noise: false });
+    assert.deepEqual(await ask(true), { sound: false, ...none });
   } finally {
     server.close();
   }
@@ -3704,13 +3723,16 @@ test('the tool serves the target page, which loads nothing else, and keeps the p
     server.served.onPageReport = report => reports.push(report.framesPerSecond);
     const send = framesPerSecond => fetch(`${server.base}/target-page/report`,
       { method: 'POST', body: JSON.stringify({ framesPerSecond, width: 1920 }) }).then(answer => answer.json());
-    assert.deepEqual(await send(59), { sound: false, noise: false });
+    assert.deepEqual(await send(59), { sound: false, noise: false, camera: false, microphone: false });
     server.wantSound(true);
-    assert.deepEqual(await send(60), { sound: true, noise: false });
+    server.served.pageCamera = true;
+    assert.deepEqual(await send(60), { sound: true, noise: false, camera: true, microphone: false });
+    server.served.pageMicrophone = true;
+    assert.deepEqual(await send(60), { sound: true, noise: false, camera: true, microphone: true });
     const { at, ...report } = server.served.pageReport;
     assert.deepEqual(report, { framesPerSecond: 60, width: 1920 });
     assert.ok(Date.now() - at < 5000);
-    assert.deepEqual(reports, [59, 60]);
+    assert.deepEqual(reports, [59, 60, 60]);
     assert.equal((await fetch(`${server.base}/combined-load.iso`, { headers: { Range: 'bytes=0-9' } })).status, 206);
   } finally {
     server.close();
@@ -3720,7 +3742,7 @@ test('the tool serves the target page, which loads nothing else, and keeps the p
 const pageContent = () => {
   const html = fs.readFileSync(path.join(here, '..', 'target_page.html'), 'utf8');
   const [, source] = /<script id="content">([\s\S]*?)<\/script>/.exec(html);
-  return new Function(`${source}; return { boxes, miniAudioOutput, noisePixels };`)();
+  return new Function(`${source}; return { boxes, miniDevice, noisePixels, quietCounter };`)();
 };
 
 test('the target page\'s noise picture is the same in every run, opaque, and has detail in every part of it', () => {
@@ -3746,7 +3768,8 @@ test('the target page\'s noise picture is the same in every run, opaque, and has
 });
 
 test('the target page takes only the Mini\'s own audio output, and none when the browser names no such output', () => {
-  const { miniAudioOutput } = pageContent();
+  const { miniDevice } = pageContent();
+  const miniAudioOutput = devices => miniDevice(devices, 'audiooutput');
   const output = (deviceId, label) => ({ kind: 'audiooutput', deviceId, label });
   const speakers = output('a1', 'Mac mini Speakers');
   const earbuds = output('a2', 'Adam’s AirPods Pro 3');
@@ -3758,6 +3781,37 @@ test('the target page takes only the Mini\'s own audio output, and none when the
   assert.equal(miniAudioOutput([output('default', 'Default - USB Emulation Device'), output('communications', 'Communications - USB Emulation Device'), speakers]), null);
   assert.equal(miniAudioOutput([{ kind: 'audioinput', deviceId: 'i1', label: 'USB Emulation Device' }]), null);
   assert.equal(miniAudioOutput([output('', ''), output('x', '')]), null);
+});
+
+test('the target page opens the Mini\'s camera and microphone, not the host\'s own or the default input', () => {
+  const { miniDevice } = pageContent();
+  const devices = [
+    { kind: 'videoinput', deviceId: 'v1', label: 'Integrated Camera (04f2:b6dd)' },
+    { kind: 'videoinput', deviceId: 'v2', label: 'USB Emulation Device (1d6b:0104)' },
+    { kind: 'audioinput', deviceId: 'default', label: 'Default - USB Emulation Device Mono' },
+    { kind: 'audioinput', deviceId: 'i1', label: 'USB Audio and HID Mono' },
+    { kind: 'audioinput', deviceId: 'i2', label: 'USB Emulation Device Mono' },
+    { kind: 'audiooutput', deviceId: 'o1', label: 'USB Emulation Device Analog Stereo' },
+  ];
+  assert.equal(miniDevice(devices, 'videoinput')?.deviceId, 'v2');
+  assert.equal(miniDevice(devices, 'audioinput')?.deviceId, 'i2');
+  assert.equal(miniDevice(devices.slice(0, 1), 'videoinput'), null);
+  assert.equal(miniDevice(devices.slice(2, 4), 'audioinput'), null);
+});
+
+test('the target page counts the 5 ms blocks of the microphone\'s sound that are silent, also across its calls', () => {
+  const { quietCounter } = pageContent();
+  const rate = 48000;
+  const tone = Float32Array.from({ length: rate }, (_, i) => 0.25 * Math.sin(2 * Math.PI * 440 * i / rate));
+  const count = quietCounter(rate);
+  assert.equal(count(tone), 0);
+  const holed = tone.slice();
+  holed.fill(0, 4800, 4800 + 50 * 48);
+  const split = quietCounter(rate);
+  assert.equal(split(holed.subarray(0, 5000)) + split(holed.subarray(5000)), 50);
+  assert.equal(quietCounter(rate)(new Float32Array(rate)), 1000);
+  assert.equal(quietCounter(rate)(tone.map(x => x / 10)), 0);
+  assert.equal(quietCounter(rate)(tone.map(x => x / 100)), 1000);
 });
 
 test('the moving part of the target page changes with every frame and stays inside its 960 by 540 pixels', () => {

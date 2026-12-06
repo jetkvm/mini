@@ -1,6 +1,8 @@
 #include "jetkvm_board_config.h"
 #include "jetkvm_factory_reset.h"
 #include "jetkvm_access.h"
+#include "jetkvm_camera.h"
+#include "jetkvm_microphone.h"
 /* WebRTC DataChannel, JSON-RPC, and HIDRPC control plane. */
 #include "webrtc_data_channels_internal.h"
 #include "rpc_worker.h"
@@ -167,6 +169,7 @@ void reset_data_channels_locked(transport_ctx_t *ctx)
     ctx->hidrpc_data_channel_open = false;
     ctx->hidrpc_unreliable_ordered_data_channel_open = false;
     ctx->hidrpc_unreliable_unordered_data_channel_open = false;
+    ctx->camera_data_channel_open = false;
     ctx->rpc_data_channel_stream_id = 0;
     ctx->hidrpc_data_channel_stream_id = 0;
     ctx->hidrpc_unreliable_ordered_data_channel_stream_id = 0;
@@ -368,6 +371,91 @@ static bool data_channel_send(transport_ctx_t *ctx, uint16_t stream_id,
     portEXIT_CRITICAL(&ctx->lock);
     return data_channel_send_to_peer(
         ctx, peer, stream_id, type, data, size);
+}
+
+/* The first byte of a camera chunk; the rest is JPEG bytes. */
+#define CAMERA_CHUNK_LAST 0x01U
+
+/* The browser paces its frames on the answer to each one: the count of
+ * frames that ended, and how long the last one took to arrive. */
+static void camera_chunk(transport_ctx_t *ctx,
+                         const esp_peer_data_frame_t *frame)
+{
+    if (frame->type != ESP_PEER_DATA_CHANNEL_DATA) {
+        return;
+    }
+    const int64_t now_us = esp_timer_get_time();
+    if (ctx->camera_frame_start_us == 0) {
+        ctx->camera_frame_start_us = now_us;
+    }
+    const bool last = (frame->data[0] & CAMERA_CHUNK_LAST) != 0U;
+    jetkvm_camera_push_chunk(frame->data + 1, (size_t)frame->size - 1U, last);
+    if (!last) {
+        return;
+    }
+    int64_t took_ms = (now_us - ctx->camera_frame_start_us) / 1000;
+    if (took_ms > UINT16_MAX) {
+        took_ms = UINT16_MAX;
+    }
+    ctx->camera_frame_start_us = 0;
+    const uint32_t frames = ++ctx->camera_frames;
+    const uint8_t answer[6] = {
+        (uint8_t)frames, (uint8_t)(frames >> 8), (uint8_t)(frames >> 16),
+        (uint8_t)(frames >> 24), (uint8_t)took_ms, (uint8_t)(took_ms >> 8),
+    };
+    (void)data_channel_send(ctx, frame->stream_id, ESP_PEER_DATA_CHANNEL_DATA,
+                            answer, sizeof(answer));
+}
+
+void camera_stream_changed(void *arg)
+{
+    transport_ctx_t *ctx = arg;
+    atomic_store(&ctx->camera_stream_pending, true);
+    notify_peer_task(ctx);
+}
+
+void send_camera_stream_state(transport_ctx_t *ctx)
+{
+    if (!atomic_exchange(&ctx->camera_stream_pending, false)) {
+        return;
+    }
+    portENTER_CRITICAL(&ctx->lock);
+    const bool open = ctx->camera_data_channel_open &&
+                      peer_session_current_locked(ctx);
+    const uint16_t stream_id = ctx->camera_data_channel_stream_id;
+    portEXIT_CRITICAL(&ctx->lock);
+    if (!open) {
+        return;
+    }
+    jetkvm_camera_stream_t stream;
+    jetkvm_camera_get_stream(&stream);
+    char message[128];
+    const int size = snprintf(
+        message, sizeof(message),
+        "{\"streaming\":%s,\"width\":%u,\"height\":%u,\"fps\":%u,"
+        "\"maxSize\":%" PRIu32 ",\"budget\":%" PRIu32 "}",
+        stream.streaming ? "true" : "false", (unsigned)stream.width,
+        (unsigned)stream.height, (unsigned)stream.fps, stream.max_size,
+        stream.budget);
+    if (size > 0 && (size_t)size < sizeof(message)) {
+        (void)data_channel_send(ctx, stream_id, ESP_PEER_DATA_CHANNEL_STRING,
+                                (const uint8_t *)message, (size_t)size);
+    }
+}
+
+int peer_on_audio_data(esp_peer_audio_frame_t *frame, void *arg)
+{
+    transport_ctx_t *ctx = arg;
+    if (!frame || !frame->data || frame->size <= 0) {
+        return ESP_PEER_ERR_INVALID_ARG;
+    }
+    portENTER_CRITICAL(&ctx->lock);
+    const bool current = peer_session_current_locked(ctx);
+    portEXIT_CRITICAL(&ctx->lock);
+    if (current) {
+        jetkvm_microphone_push(frame->data, (size_t)frame->size, frame->pts);
+    }
+    return ESP_PEER_ERR_NONE;
 }
 
 static void close_data_channel(transport_ctx_t *ctx, const char *label)
@@ -859,6 +947,7 @@ int peer_on_channel_open(esp_peer_data_channel_info_t *channel, void *arg)
     bool reject_channel = false;
     bool guest = false;
     bool guest_current = false;
+    bool camera = false;
     webrtc_transport_guest_channels_t guest_handler = {0};
     portENTER_CRITICAL(&ctx->lock);
     ctx->stats.data_channel_opens++;
@@ -905,13 +994,25 @@ int peer_on_channel_open(esp_peer_data_channel_info_t *channel, void *arg)
         ctx->stats.hidrpc_unreliable_unordered_data_channel_stream_id =
             channel->stream_id;
         recognized = true;
+    } else if (strcmp(channel->label, "camera") == 0 &&
+               peer_session_current_locked(ctx)) {
+        ctx->camera_data_channel_open = true;
+        ctx->camera_data_channel_stream_id = channel->stream_id;
+        camera = true;
+        recognized = true;
     } else {
-        /* Production supports only RPC/HID DataChannels.  This also closes
-         * every legacy upload label immediately without retaining its label,
-         * protocol, writer, or buffering code in the firmware. */
+        /* Every other label is closed.  This also closes every legacy
+         * upload label immediately without retaining its label, protocol,
+         * writer, or buffering code in the firmware. */
         reject_channel = true;
     }
     portEXIT_CRITICAL(&ctx->lock);
+    if (camera) {
+        jetkvm_camera_reset_chunks();
+        ctx->camera_frames = 0;
+        ctx->camera_frame_start_us = 0;
+        atomic_store(&ctx->camera_stream_pending, true);
+    }
     if (guest) {
         recognized = guest_current &&
             guest_channels_open(&ctx->guest_channels, &guest_handler,
@@ -977,6 +1078,10 @@ int peer_on_channel_close(esp_peer_data_channel_info_t *channel, void *arg)
             channel->stream_id) {
         ctx->hidrpc_unreliable_unordered_data_channel_open = false;
         ctx->stats.hidrpc_unreliable_unordered_data_channel_open = false;
+    }
+    if (ctx->camera_data_channel_open &&
+        ctx->camera_data_channel_stream_id == channel->stream_id) {
+        ctx->camera_data_channel_open = false;
     }
     portEXIT_CRITICAL(&ctx->lock);
     (void)guest_channels_closed(&ctx->guest_channels, &guest_handler,
@@ -1202,6 +1307,7 @@ int peer_on_data(esp_peer_data_frame_t *frame, void *arg)
     uint32_t hid_input_generation = 0;
     uint32_t input_session_id = 0;
     bool guest_current = false;
+    bool is_camera = false;
     webrtc_transport_guest_channels_t guest_handler = {0};
     portENTER_CRITICAL(&ctx->lock);
     ctx->stats.data_channel_messages_rx++;
@@ -1230,11 +1336,20 @@ int peer_on_data(esp_peer_data_frame_t *frame, void *arg)
         hid_input_generation = ctx->active_peer_generation;
     }
     local_session = ctx->active_peer_role != WEBRTC_TRANSPORT_SESSION_CLOUD_CONTROLLED;
+    is_camera = ctx->camera_data_channel_open &&
+                ctx->camera_data_channel_stream_id == frame->stream_id;
     if (!is_rpc && !is_hidrpc) {
         guest_current = peer_session_current_locked(ctx);
         guest_handler = ctx->guest_handler;
     }
     portEXIT_CRITICAL(&ctx->lock);
+
+    if (is_camera) {
+        if (guest_current) {
+            camera_chunk(ctx, frame);
+        }
+        return ESP_PEER_ERR_NONE;
+    }
 
     hidrpc_submit_context_t hid_submit = {
         .transport = ctx,
@@ -1380,6 +1495,9 @@ int peer_on_data(esp_peer_data_frame_t *frame, void *arg)
             .usb_configuration = {
                 .get = rpc_get_usb_configuration,
             },
+            .check_usb_devices = rpc_check_usb_devices_adapter,
+            .get_camera_state = rpc_get_camera_state_adapter,
+            .get_microphone_state = rpc_get_microphone_state_adapter,
             .virtual_media = {
                 .get_space = rpc_get_virtual_media_space_adapter,
                 .list_files = rpc_list_virtual_media_files_adapter,

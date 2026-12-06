@@ -121,6 +121,8 @@ static esp_err_t select_descriptor_configuration(
         .keyboard = configuration->keyboard,
         .mass_storage = configuration->mass_storage,
         .audio = configuration->audio,
+        .microphone = configuration->microphone,
+        .camera = configuration->camera,
 #if CONFIG_JETKVM_OS_SERVICES
         /* The interface is always present; the OS Services component
          * claims it. */

@@ -5,7 +5,10 @@
 
 #include "jetkvm_usb_hid.h"
 #include "jetkvm_audio.h"
+#include "jetkvm_camera.h"
+#include "jetkvm_microphone.h"
 #include "usb_audio_descriptor.h"
+#include "usb_camera_descriptor.h"
 #include "jetkvm_virtual_media.h"
 #include "cdrom_toc.h"
 #include "keyboard_rollover.h"
@@ -106,6 +109,8 @@ enum {
  * makes it 9. With more, tinyusb_driver_install fails. */
 _Static_assert(STRING_COUNT <= 9, "esp_tinyusb accepts at most 9 strings");
 
+/* The speaker's OUT endpoint and the microphone's IN endpoint have the same
+ * number. The camera has no number of its own: see camera_in_endpoint(). */
 enum {
     ENDPOINT_KEYBOARD = 1,
     ENDPOINT_ABSOLUTE_MOUSE,
@@ -114,6 +119,9 @@ enum {
     ENDPOINT_MSC,
     ENDPOINT_AUDIO,
     ENDPOINT_OS_SERVICES,
+    /* TinyUSB gives the ESP32-P4's high-speed controller a transmit FIFO for
+     * each of the IN endpoints 1 to 7 and no more. */
+    ENDPOINT_IN_LAST = ENDPOINT_OS_SERVICES,
 };
 
 enum {
@@ -281,8 +289,8 @@ static const uint8_t s_wake_report_descriptor[] = {
 
 #define CONFIG_DESCRIPTOR_MAX_LENGTH \
     (TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN + \
-     (3U * TUD_HID_DESC_LEN) + TUD_MSC_DESC_LEN + CFG_TUD_AUDIO_FUNC_1_DESC_LEN + \
-     OS_SERVICES_DESC_LEN)
+     (3U * TUD_HID_DESC_LEN) + TUD_MSC_DESC_LEN + JETKVM_USB_AUDIO_DESC_LEN(2) + \
+     JETKVM_USB_CAMERA_DESC_LEN + OS_SERVICES_DESC_LEN)
 #define USB_STRING_STORAGE_CAPACITY \
     (JETKVM_USB_HID_USB_STRING_MAX_LENGTH + 1U)
 
@@ -295,14 +303,24 @@ typedef struct {
     uint8_t function_by_instance[HID_INSTANCE_CAPACITY];
     uint8_t instance_by_function[HID_FUNCTION_COUNT];
     uint8_t interface_by_function[HID_FUNCTION_COUNT];
+    /* The HID functions alone: their interfaces, and their descriptors with
+     * the configuration descriptor's header. */
+    uint8_t hid_interface_count;
+    uint16_t hid_configuration_length;
     uint8_t interface_count;
     uint16_t configuration_length;
     /* iConfiguration: STRING_CONFIGURATION, or 0 for an empty string. */
     uint8_t configuration_string;
     bool mass_storage;
     uint8_t mass_storage_string;
+    /* The audio function has the speaker stream (`audio`), the microphone
+     * stream, or both. Its first interface is the audio control interface. */
     bool audio;
+    bool microphone;
     uint8_t audio_interface;
+    bool camera;
+    uint8_t camera_interface;
+    uint8_t camera_endpoint;
     bool os_services;
     uint8_t os_services_interface;
     bool ready;
@@ -970,18 +988,70 @@ static esp_err_t build_configuration_descriptor(
             destination + offset, function, interface_number, interval);
     }
 
-    if (bank->audio) {
-        const uint8_t descriptor[] = {
-            JETKVM_USB_AUDIO_DESCRIPTOR(bank->audio_interface, ENDPOINT_AUDIO, interval == HID_HS_POLL_INTERVAL),
+    const bool high_speed = interval == HID_HS_POLL_INTERVAL;
+    if (bank->audio || bank->microphone) {
+        const uint8_t streams = (uint8_t)(bank->audio + bank->microphone);
+        const uint8_t category = !bank->microphone ? AUDIO_FUNC_DESKTOP_SPEAKER :
+                                 bank->audio ? AUDIO_FUNC_HEADSET :
+                                               AUDIO_FUNC_MICROPHONE;
+        uint8_t stream_interface = (uint8_t)(bank->audio_interface + 1U);
+        const uint8_t header[] = {
+            JETKVM_USB_AUDIO_HEADER(bank->audio_interface, streams, category),
         };
-        _Static_assert(sizeof(descriptor) == CFG_TUD_AUDIO_FUNC_1_DESC_LEN, "audio descriptor size");
+        _Static_assert(sizeof(header) == JETKVM_USB_AUDIO_HEADER_LEN,
+                       "audio header size");
+        memcpy(destination + offset, header, sizeof(header));
+        offset += sizeof(header);
+        if (bank->audio) {
+            const uint8_t entities[] = {JETKVM_USB_AUDIO_SPEAKER_ENTITIES};
+            _Static_assert(sizeof(entities) == JETKVM_USB_AUDIO_ENTITIES_LEN,
+                           "speaker entities size");
+            memcpy(destination + offset, entities, sizeof(entities));
+            offset += sizeof(entities);
+        }
+        if (bank->microphone) {
+            const uint8_t entities[] = {JETKVM_USB_AUDIO_MICROPHONE_ENTITIES};
+            _Static_assert(sizeof(entities) == JETKVM_USB_AUDIO_ENTITIES_LEN,
+                           "microphone entities size");
+            memcpy(destination + offset, entities, sizeof(entities));
+            offset += sizeof(entities);
+        }
+        if (bank->audio) {
+            const uint8_t stream[] = {
+                JETKVM_USB_AUDIO_SPEAKER_STREAM(stream_interface,
+                                                ENDPOINT_AUDIO, high_speed),
+            };
+            _Static_assert(sizeof(stream) == JETKVM_USB_AUDIO_STREAM_LEN,
+                           "speaker stream size");
+            memcpy(destination + offset, stream, sizeof(stream));
+            offset += sizeof(stream);
+            ++stream_interface;
+        }
+        if (bank->microphone) {
+            const uint8_t stream[] = {
+                JETKVM_USB_AUDIO_MICROPHONE_STREAM(stream_interface,
+                                                   ENDPOINT_AUDIO, high_speed),
+            };
+            _Static_assert(sizeof(stream) == JETKVM_USB_AUDIO_STREAM_LEN,
+                           "microphone stream size");
+            memcpy(destination + offset, stream, sizeof(stream));
+            offset += sizeof(stream);
+        }
+    }
+
+    if (bank->camera) {
+        const uint8_t descriptor[] = {
+            JETKVM_USB_CAMERA_DESCRIPTOR(bank->camera_interface,
+                                         bank->camera_endpoint, high_speed),
+        };
+        _Static_assert(sizeof(descriptor) == JETKVM_USB_CAMERA_DESC_LEN,
+                       "camera descriptor size");
         memcpy(destination + offset, descriptor, sizeof(descriptor));
         offset += sizeof(descriptor);
     }
 
     if (bank->os_services) {
-        const uint16_t endpoint_size = interval == HID_HS_POLL_INTERVAL ?
-                                           512U : 64U;
+        const uint16_t endpoint_size = high_speed ? 512U : 64U;
         const uint8_t descriptor[] = {
             9, TUSB_DESC_INTERFACE, bank->os_services_interface, 0, 2,
             OS_SERVICES_INTERFACE_CLASS, OS_SERVICES_INTERFACE_SUBCLASS,
@@ -998,8 +1068,7 @@ static esp_err_t build_configuration_descriptor(
     }
 
     if (bank->mass_storage) {
-        const uint16_t endpoint_size = interval == HID_HS_POLL_INTERVAL ?
-                                           512U : 64U;
+        const uint16_t endpoint_size = high_speed ? 512U : 64U;
         const uint8_t descriptor[] = {
             TUD_MSC_DESCRIPTOR(
                 (uint8_t)(bank->interface_count - 1U),
@@ -1011,6 +1080,62 @@ static esp_err_t build_configuration_descriptor(
     }
 
     return offset == bank->configuration_length ? ESP_OK : ESP_FAIL;
+}
+
+/* The lowest IN endpoint number that the configuration's other functions
+ * leave free, or 0 when they use all of them. */
+static uint8_t camera_in_endpoint(const hid_descriptor_bank_t *bank)
+{
+    bool used[ENDPOINT_IN_LAST + 1U] = {
+        [ENDPOINT_KEYBOARD] =
+            bank->interface_by_function[HID_FUNCTION_KEYBOARD] !=
+            JETKVM_USB_HID_INTERFACE_DISABLED,
+        [ENDPOINT_ABSOLUTE_MOUSE] =
+            bank->interface_by_function[HID_FUNCTION_ABSOLUTE_MOUSE] !=
+            JETKVM_USB_HID_INTERFACE_DISABLED,
+        [ENDPOINT_RELATIVE_MOUSE] =
+            bank->interface_by_function[HID_FUNCTION_RELATIVE_MOUSE] !=
+            JETKVM_USB_HID_INTERFACE_DISABLED,
+        [ENDPOINT_WAKE] = true,
+        [ENDPOINT_MSC] = bank->mass_storage,
+        [ENDPOINT_AUDIO] = bank->microphone,
+        [ENDPOINT_OS_SERVICES] = bank->os_services,
+    };
+    for (uint8_t endpoint = 1; endpoint <= ENDPOINT_IN_LAST; ++endpoint) {
+        if (!used[endpoint]) {
+            return endpoint;
+        }
+    }
+    return 0;
+}
+
+/* The interface numbers and the configuration length with the functions
+ * after HID, in the order of the descriptor: audio, camera, OS Services,
+ * mass storage. */
+static void layout_functions(hid_descriptor_bank_t *bank)
+{
+    bank->interface_count = bank->hid_interface_count;
+    bank->configuration_length = bank->hid_configuration_length;
+    bank->audio_interface = bank->interface_count;
+    if (bank->audio || bank->microphone) {
+        const uint8_t streams = (uint8_t)(bank->audio + bank->microphone);
+        bank->interface_count += 1U + streams;
+        bank->configuration_length += JETKVM_USB_AUDIO_DESC_LEN(streams);
+    }
+    bank->camera_interface = bank->interface_count;
+    if (bank->camera) {
+        bank->interface_count += 2U;
+        bank->configuration_length += JETKVM_USB_CAMERA_DESC_LEN;
+    }
+    bank->os_services_interface = JETKVM_USB_HID_INTERFACE_DISABLED;
+    if (bank->os_services) {
+        bank->os_services_interface = bank->interface_count++;
+        bank->configuration_length += OS_SERVICES_DESC_LEN;
+    }
+    if (bank->mass_storage) {
+        bank->interface_count++;
+        bank->configuration_length += TUD_MSC_DESC_LEN;
+    }
 }
 
 static esp_err_t build_descriptor_bank(
@@ -1101,24 +1226,21 @@ static esp_err_t build_descriptor_bank(
         bank->function_by_instance[index] = function;
         bank->configuration_length += descriptor_length_for_function(function);
     }
+    bank->hid_interface_count = bank->interface_count;
+    bank->hid_configuration_length = bank->configuration_length;
     bank->audio = configuration->audio;
-    bank->audio_interface = bank->interface_count;
-    if (bank->audio) {
-        bank->interface_count += 2;
-        bank->configuration_length += CFG_TUD_AUDIO_FUNC_1_DESC_LEN;
-    }
+    bank->microphone = configuration->microphone;
+    bank->camera = configuration->camera;
     bank->os_services = configuration->os_services;
-    bank->os_services_interface = JETKVM_USB_HID_INTERFACE_DISABLED;
-    if (bank->os_services) {
-        bank->os_services_interface = bank->interface_count++;
-        bank->configuration_length += OS_SERVICES_DESC_LEN;
-    }
     bank->mass_storage = configuration->mass_storage;
     bank->mass_storage_string = STRING_MSC_CDROM;
-    if (bank->mass_storage) {
-        bank->interface_count++;
-        bank->configuration_length += TUD_MSC_DESC_LEN;
+    if (bank->camera) {
+        bank->camera_endpoint = camera_in_endpoint(bank);
+        if (bank->camera_endpoint == 0U) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
     }
+    layout_functions(bank);
 
     bank->device = (tusb_desc_device_t) {
         .bLength = sizeof(tusb_desc_device_t),
@@ -1314,7 +1436,10 @@ static void tinyusb_event_callback(tinyusb_event_t *event, void *arg)
     if (wake_waiters) {
         wake_report_waiters();
     }
-    if (event->id == TINYUSB_EVENT_DETACHED) jetkvm_audio_stream_stopped();
+    if (event->id == TINYUSB_EVENT_DETACHED) {
+        jetkvm_audio_stream_stopped();
+        jetkvm_microphone_stream_stopped();
+    }
     if (clear_leds && callback != NULL) {
         callback(0, callback_ctx);
     }
@@ -2385,8 +2510,12 @@ esp_err_t jetkvm_usb_hid_init(void)
     /* MSC writes and TF card reads enter FatFs and the SD driver here, and
      * without the read worker an HTTPS READ(10) enters the HTTPS Range
      * reader. Keep enough stack for esp_http_client + TLS, not only the USB
-     * core. */
-    config.task = TINYUSB_TASK_CUSTOM(8192, 5, 0);
+     * core.
+     *
+     * This task ends each HID report before the next one can start. The Opus
+     * encoder and decoder (priority 6, this core) run for several
+     * milliseconds per frame, so the task is above them. */
+    config.task = TINYUSB_TASK_CUSTOM(8192, 7, 0);
     config.descriptor.device = &descriptor_bank->device;
     config.descriptor.qualifier = NULL;
     config.descriptor.string = descriptor_bank->string_descriptors;
@@ -2405,40 +2534,66 @@ esp_err_t jetkvm_usb_hid_init(void)
         return ESP_ERR_INVALID_STATE;
     }
 
-    esp_err_t audio_error = ESP_OK;
-    if (descriptor_bank->audio) {
-        audio_error = jetkvm_audio_prepare_usb();
-        if (audio_error != ESP_OK) {
-            /* Optional codec allocation must not remove keyboard/mouse/MSC.
-             * No driver is installed yet; rebuild this bank without UAC2.
-             * Preserve the saved preference so a later reconfigure can retry. */
+    /* An optional function whose memory cannot be allocated must not remove
+     * keyboard/mouse/MSC. No driver is installed yet; rebuild this bank
+     * without the function. The saved preference stays, so a later
+     * reconfigure can retry. */
+    esp_err_t optional_error = ESP_OK;
+    const struct {
+        bool *present;
+        esp_err_t (*prepare)(void);
+        const char *name;
+    } optional_functions[] = {
+        {&descriptor_bank->audio, jetkvm_audio_prepare_usb, "audio"},
+        {&descriptor_bank->microphone, jetkvm_microphone_prepare_usb,
+         "microphone"},
+        {&descriptor_bank->camera, jetkvm_camera_prepare_usb, "camera"},
+    };
+    for (size_t i = 0;
+         i < sizeof(optional_functions) / sizeof(optional_functions[0]); ++i) {
+        if (!*optional_functions[i].present) {
+            continue;
+        }
+        const esp_err_t prepare_error = optional_functions[i].prepare();
+        if (prepare_error == ESP_OK) {
+            continue;
+        }
+        ESP_LOGW(TAG, "USB %s unavailable; retaining the other functions: %s",
+                 optional_functions[i].name, esp_err_to_name(prepare_error));
+        if (optional_error == ESP_OK) {
+            optional_error = prepare_error;
+        }
+        portENTER_CRITICAL(&s_state_lock);
+        *optional_functions[i].present = false;
+        portEXIT_CRITICAL(&s_state_lock);
+    }
+    if (optional_error != ESP_OK) {
+        portENTER_CRITICAL(&s_state_lock);
+        layout_functions(descriptor_bank);
+        error = build_configuration_descriptor(
+            descriptor_bank, HID_FS_POLL_INTERVAL,
+            descriptor_bank->full_speed_configuration);
+        if (error == ESP_OK) {
+            error = build_configuration_descriptor(
+                descriptor_bank, HID_HS_POLL_INTERVAL,
+                descriptor_bank->high_speed_configuration);
+        }
+        portEXIT_CRITICAL(&s_state_lock);
+        if (error != ESP_OK) {
             portENTER_CRITICAL(&s_state_lock);
-            descriptor_bank->audio = false;
-            descriptor_bank->interface_count -= 2;
-            descriptor_bank->configuration_length -= CFG_TUD_AUDIO_FUNC_1_DESC_LEN;
-            /* OS Services follows audio and moves into its two numbers. */
-            if (descriptor_bank->os_services) {
-                descriptor_bank->os_services_interface -= 2;
-            }
-            error = build_configuration_descriptor(descriptor_bank, HID_FS_POLL_INTERVAL,
-                                                    descriptor_bank->full_speed_configuration);
-            if (error == ESP_OK) {
-                error = build_configuration_descriptor(descriptor_bank, HID_HS_POLL_INTERVAL,
-                                                        descriptor_bank->high_speed_configuration);
-            }
+            s_ctx.initializing = false;
+            s_ctx.state.last_error = error;
             portEXIT_CRITICAL(&s_state_lock);
-            ESP_LOGW(TAG, "USB audio unavailable; retaining HID/MSC: %s", esp_err_to_name(audio_error));
-            if (error != ESP_OK) {
-                portENTER_CRITICAL(&s_state_lock);
-                s_ctx.initializing = false;
-                s_ctx.state.last_error = error;
-                portEXIT_CRITICAL(&s_state_lock);
-                return error;
-            }
+            return error;
         }
     }
     error = msc_reader_install(&config);
     jetkvm_audio_usb_ready(error == ESP_OK && descriptor_bank->audio);
+    jetkvm_microphone_usb_ready(
+        error == ESP_OK && descriptor_bank->microphone,
+        (uint8_t)(descriptor_bank->audio_interface + 1U +
+                  descriptor_bank->audio));
+    jetkvm_camera_usb_ready(error == ESP_OK && descriptor_bank->camera);
     portENTER_CRITICAL(&s_state_lock);
     s_ctx.initializing = false;
     s_ctx.state.initialized = error == ESP_OK;
@@ -2449,7 +2604,7 @@ esp_err_t jetkvm_usb_hid_init(void)
         s_ctx.state.remote_wakeup_enabled = false;
         s_ctx.state.link_high_speed = false;
     }
-    s_ctx.state.last_error = error != ESP_OK ? error : audio_error;
+    s_ctx.state.last_error = error != ESP_OK ? error : optional_error;
     portEXIT_CRITICAL(&s_state_lock);
 
     if (error == ESP_OK) {
@@ -2505,7 +2660,10 @@ esp_err_t jetkvm_usb_hid_deinit(void)
         }
     }
     jetkvm_audio_usb_pause(true);
+    /* The camera's task makes no TinyUSB call after this. */
+    jetkvm_camera_usb_ready(false);
     portENTER_CRITICAL(&s_state_lock);
+    const bool camera = s_descriptor_banks[s_active_descriptor_bank].camera;
     const jetkvm_usb_hid_os_services_hooks_t os_services_hooks =
         s_ctx.os_services_hooks;
     portEXIT_CRITICAL(&s_state_lock);
@@ -2518,8 +2676,13 @@ esp_err_t jetkvm_usb_hid_deinit(void)
     const bool media_paused = jetkvm_virtual_media_pause_io() == ESP_OK;
     esp_err_t error = tinyusb_driver_uninstall();
     if (media_paused) jetkvm_virtual_media_resume_io();
-    if (error == ESP_OK) jetkvm_audio_usb_ready(false);
-    else jetkvm_audio_usb_pause(false);
+    if (error == ESP_OK) {
+        jetkvm_audio_usb_ready(false);
+        jetkvm_microphone_usb_ready(false, 0);
+    } else {
+        jetkvm_audio_usb_pause(false);
+        jetkvm_camera_usb_ready(camera);
+    }
     for (size_t i = HID_INSTANCE_CAPACITY; i > 0; --i) {
         xSemaphoreGive(s_report_mutex[i - 1]);
     }
@@ -2629,6 +2792,8 @@ esp_err_t jetkvm_usb_hid_get_configuration_snapshot(
     snapshot->mass_storage = bank.mass_storage;
     snapshot->serial_console = false;
     snapshot->audio = bank.audio;
+    snapshot->microphone = bank.microphone;
+    snapshot->camera = bank.camera;
     snapshot->os_services = bank.os_services;
     snapshot->os_services_interface = bank.os_services_interface;
     snapshot->emulation_enabled = emulation_enabled;

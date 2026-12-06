@@ -100,6 +100,7 @@ apply_idf_patch(patches/esp-idf-6.0.2-emac-rx-task-psram-stack.patch)
 apply_idf_patch(patches/esp-idf-6.0.2-hp-ldo-off-delay.patch)
 include(cmake/configure_lwip_tcpip_mbox.cmake)
 include(cmake/configure_usb_audio.cmake)
+include(cmake/configure_usb_camera.cmake)
 # third_party/microlink is exported from jetkvm/microlink at 80d0f8aee5; make
 # changes there and export them again.
 list(APPEND EXTRA_COMPONENT_DIRS
@@ -291,6 +292,21 @@ apply_managed_component_patch(patches/tinyusb-0.19.0-dwc2-cache-line-by-address.
 # next packet in the RX FIFO and stop EP0.
 apply_managed_component_patch(patches/tinyusb-0.19.0-dwc2-close-all-out-nak.patch)
 apply_managed_component_patch(patches/tinyusb-0.19.0-msc-async-read10-in-task.patch)
+# The audio function's length comes from its descriptor, so a configuration
+# can have the speaker stream, the microphone stream, or both.
+apply_managed_component_patch(patches/tinyusb-0.19.0-audio-length-from-descriptor.patch)
+# A host can ask for the camera's stream parameters while the stream runs
+# (PipeWire does, when another program has the camera). The video class read
+# the formats from the current alternate setting, which is then the one with
+# the endpoint, and searched past the end of the descriptor without end. The
+# request also ended the stream on the device side only.
+apply_managed_component_patch(patches/tinyusb-0.19.0-video-probe-while-streaming.patch)
+# The first packet of a camera frame is armed at any time in a microframe, and
+# about 1 in 5 misses its microframe. The DWC2 driver then tried the next
+# microframe, which the core also missed, and gave up: the host got the frame
+# without its first packet. The patch makes the driver try the microframe after
+# that.
+apply_managed_component_patch(patches/tinyusb-0.19.0-dwc2-iso-in-retry.patch)
 apply_managed_component_patch(patches/esp_tinyusb-2.2.1-custom-msc-backend.patch)
 # A ninth string descriptor, for the configuration name (iConfiguration).
 apply_managed_component_patch(patches/esp_tinyusb-2.2.1-nine-strings.patch)

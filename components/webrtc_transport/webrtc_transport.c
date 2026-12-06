@@ -1739,6 +1739,13 @@ static esp_err_t open_peer(transport_ctx_t *ctx, uint32_t session_id,
                 CONFIG_WEBRTC_TRANSPORT_DATA_CHANNEL_RECEIVE_CACHE_BYTES,
         },
         .rtp_cfg = {
+            /* The microphone plays to the host 40 ms or more after a packet
+             * came. A packet that is later than one packet time is of no
+             * use, and the packets after it must not wait for it. */
+            .audio_recv_jitter = {
+                .cache_timeout = 20,
+                .cache_size = 16U * 1024U,
+            },
             .send_pool_size = CONFIG_WEBRTC_TRANSPORT_RTP_POOL_BYTES,
             .send_queue_num = CONFIG_WEBRTC_TRANSPORT_RTP_QUEUE_PACKETS,
             .max_resend_count = 3,
@@ -1762,7 +1769,9 @@ static esp_err_t open_peer(transport_ctx_t *ctx, uint32_t session_id,
             .height = height,
             .fps = fps,
         },
-        .audio_dir = ESP_PEER_MEDIA_DIR_SEND_ONLY,
+        /* The speaker's sound goes to the browser, and the browser's
+         * microphone comes back on the same media line. */
+        .audio_dir = ESP_PEER_MEDIA_DIR_SEND_RECV,
         /* The rtpmap line of Opus is "opus/48000/2" whatever the stream
          * carries (RFC 7587); the Mini's frames are mono. */
         .audio_info = {.codec = ESP_PEER_AUDIO_CODEC_OPUS, .sample_rate = 48000, .channel = 2},
@@ -1779,6 +1788,7 @@ static esp_err_t open_peer(transport_ctx_t *ctx, uint32_t session_id,
         .on_channel_open = peer_on_channel_open,
         .on_data = peer_on_data,
         .on_channel_close = peer_on_channel_close,
+        .on_audio_data = peer_on_audio_data,
     };
 
     portENTER_CRITICAL(&ctx->lock);
@@ -2864,6 +2874,7 @@ static void peer_task(void *arg)
         /* After the replies and events, which a full send buffer would
          * otherwise hold back. */
         send_guest_channel_output(ctx, now_us);
+        send_camera_stream_state(ctx);
         const int64_t frame_after_output_us = send_frame_between_steps(ctx);
         phase_us[WEBRTC_PEER_PHASE_COUNT] = esp_timer_get_time();
         unsigned idle_runs_new[portNUM_PROCESSORS];
@@ -3018,6 +3029,7 @@ esp_err_t webrtc_transport_start(void)
     ctx->stats.started = true;
     ctx->stats.peer_state = WEBRTC_TRANSPORT_PEER_WAITING;
     portEXIT_CRITICAL(&ctx->lock);
+    jetkvm_camera_set_stream_listener(camera_stream_changed, ctx);
 
     portENTER_CRITICAL(&ctx->lock);
     ctx->reboot_task_join_pending = true;

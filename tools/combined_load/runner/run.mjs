@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MICROPHONE_TONE_AMPLITUDE, MICROPHONE_TONE_HZ, toneWav } from './audio.mjs';
 import { benchFile as findBenchFile, readBench } from './build.mjs';
 import { allOff as turnAllOff, drive, stripVariable, until, validateList, withoutVariables } from './driver.mjs';
 import { BOARDS, EXIT, changeLine, expand, finishSeconds, judge, readJsonc, readRows, report, secondsNotNormal, toolVersion, validateCriteria, validateKnown } from './judge.mjs';
@@ -98,7 +99,9 @@ try {
   process.exit(2);
 }
 
-const browser = await launchBrowser(root);
+const microphoneTone = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'combined-load-')), 'microphone.wav');
+fs.writeFileSync(microphoneTone, toneWav(MICROPHONE_TONE_HZ, 1, MICROPHONE_TONE_AMPLITUDE));
+const browser = await launchBrowser(root, { media: { origin: new URL(url).origin, audioFile: microphoneTone } });
 const hardware = await hardwareVideoDecoders(browser);
 if (hardware.length) {
   console.error(`the tool's browser decodes video in hardware (${hardware.map(decoder => decoder.profile).join(', ')}); ` +

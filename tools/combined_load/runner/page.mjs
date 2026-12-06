@@ -3,7 +3,7 @@ import path from 'node:path';
 import tls from 'node:tls';
 import { inflateRawSync } from 'node:zlib';
 
-export function launchBrowser(root, { anyCertificate = false } = {}) {
+export function launchBrowser(root, { anyCertificate = false, media = null } = {}) {
   const require = createRequire(path.join(root, 'frontend', 'jetkvm-ui', 'node_modules') + path.sep);
   const { chromium } = require('playwright-core');
   return chromium.launch({
@@ -13,7 +13,9 @@ export function launchBrowser(root, { anyCertificate = false } = {}) {
     ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
       ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : { channel: 'chrome' }),
     args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output', '--disable-accelerated-video-decode',
-      ...(anyCertificate ? ['--ignore-certificate-errors'] : [])],
+      ...(anyCertificate ? ['--ignore-certificate-errors'] : []),
+      ...(media ? ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream=fps=30',
+        `--use-file-for-fake-audio-capture=${media.audioFile}`, `--unsafely-treat-insecure-origin-as-secure=${media.origin}`] : [])],
   });
 }
 
