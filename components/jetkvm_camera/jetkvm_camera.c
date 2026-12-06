@@ -40,7 +40,7 @@ static TaskHandle_t s_task;
 static frame_t s_incoming, s_latest, s_sending;
 static bool s_incoming_overflow, s_latest_fresh;
 static bool s_usb_ready;
-static atomic_bool s_source_open;
+static atomic_bool s_source_open, s_source_ended;
 static volatile bool s_busy;
 /* What the host committed, and a count of its commits: a host commits before
  * each start of the stream. */
@@ -116,7 +116,6 @@ static void camera_task(void *arg)
     uint32_t commits = 0;
     int64_t sent_at = 0;
     bool usb_ready = false;
-    bool had_source = false;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, usb_ready ? POLL_TICKS : portMAX_DELAY);
         const int64_t now = esp_timer_get_time();
@@ -124,9 +123,7 @@ static void camera_task(void *arg)
         lock();
         usb_ready = s_usb_ready;
         const bool streaming = usb_ready && tud_video_n_streaming(0, 0);
-        const bool source = atomic_load(&s_source_open);
-        const bool source_ended = had_source && !source;
-        had_source = source;
+        const bool source_ended = atomic_exchange(&s_source_ended, false);
         if (streaming != s_stream.streaming ||
             (streaming && commits != s_commits)) {
             commits = s_commits;
@@ -283,7 +280,9 @@ void jetkvm_camera_reset_chunks(void)
 
 void jetkvm_camera_set_source(bool open)
 {
-    atomic_store(&s_source_open, open);
+    if (atomic_exchange(&s_source_open, open) && !open) {
+        atomic_store(&s_source_ended, true);
+    }
 }
 
 void jetkvm_camera_push_chunk(const uint8_t *data, size_t size, bool last)
