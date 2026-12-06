@@ -24,6 +24,8 @@ const origin = process.env.JETKVM_URL ? new URL(process.env.JETKVM_URL).origin :
 const GREEN = { r: 48, g: 192, b: 97, y: 135, u: 108, v: 72 };
 const COLOR_TOLERANCE = 16;
 const TONE_HZ = 1000;
+const TONE_PEAK = 8000;
+const TONE_DB = 20 * Math.log10(TONE_PEAK / 32768);
 
 const mediaDir = fs.mkdtempSync(path.join(os.tmpdir(), "jetkvm-host-media-"));
 const videoFile = path.join(mediaDir, "green.y4m");
@@ -57,7 +59,10 @@ function writeToneWAV(file: string, seconds: number) {
   wav.write("data", 36);
   wav.writeUInt32LE(samples * 2, 40);
   for (let i = 0; i < samples; i++) {
-    wav.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * TONE_HZ * i) / rate)), 44 + i * 2);
+    wav.writeInt16LE(
+      Math.round(TONE_PEAK * Math.sin((2 * Math.PI * TONE_HZ * i) / rate)),
+      44 + i * 2,
+    );
   }
   fs.writeFileSync(file, wav);
 }
@@ -247,6 +252,11 @@ async function shareMicrophone(page: Page) {
   await expect(page.getByTestId("host-media-microphone-stop")).toBeVisible();
 }
 
+async function shownLevel(page: Page, source: "speaker" | "microphone") {
+  const meter = page.getByTestId(`host-media-${source}-level`);
+  return Number(await meter.getAttribute("aria-valuenow"));
+}
+
 function expectColor(c: CameraCaptureResult, expected: { r: number; g: number; b: number }) {
   const detail = JSON.stringify(c);
   expect(Math.abs(c.mean.r - expected.r), detail).toBeLessThan(COLOR_TOLERANCE);
@@ -360,7 +370,9 @@ test("the mouse stays quick with speaker, microphone and camera together @camera
     await waitForCamera(true);
     await openSession(page);
     await waitForAudioStream(page);
+    await expect.poll(() => shownLevel(page, "speaker")).toBeLessThan(-50);
     await agent!.startAudioTone();
+    await expect.poll(() => shownLevel(page, "speaker")).toBeGreaterThan(-30);
     const clockOffset = await agent!.clockOffsetMs();
     await shareMicrophone(page);
     const capture = agent!.captureCamera({ width: 1280, height: 720, fps: 30, seconds: 16 });
@@ -438,6 +450,8 @@ test("the host records the browser microphone @microphone", async ({ page }) => 
   test.setTimeout(60_000);
   await openSession(page);
   await shareMicrophone(page);
+  await expect.poll(() => shownLevel(page, "microphone")).toBeGreaterThan(TONE_DB - 3);
+  expect(await shownLevel(page, "microphone")).toBeLessThan(TONE_DB + 3);
 
   const rec = await agent!.recordMicrophone({ seconds: 3, tone_hz: TONE_HZ });
   const detail = JSON.stringify(rec);
@@ -460,6 +474,7 @@ test("the host records the browser microphone @microphone", async ({ page }) => 
 
   await page.getByTestId("host-media-microphone-stop").click();
   await expect(page.getByTestId("host-media-microphone-share")).toBeVisible();
+  await expect(page.getByTestId("host-media-microphone-level")).toHaveCount(0);
   const stopped = await agent!.recordMicrophone({ seconds: 1.5, tone_hz: TONE_HZ });
   expect(stopped.peak, JSON.stringify(stopped)).toBeLessThan(100);
 });
