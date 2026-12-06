@@ -84,13 +84,18 @@ test("the popover turns the USB microphone on", async ({ page }) => {
   });
 });
 
-test("the audio settings turn USB audio on", async ({ page }) => {
+test("the speaker popover turns USB audio on", async ({ page }) => {
   test.setTimeout(120_000);
   const set = { ...FULL, audio: false };
   await withDevices(page, set, async () => {
-    await open(page, "/settings/audio");
-    await page.getByTestId("audio-usb-turn-on").click();
-    await expect(page.getByTestId("audio-usb-turn-on")).toHaveCount(0, { timeout: 30_000 });
+    await open(page, "/");
+    await page.getByTestId("action-bar-host-media").click();
+    await page.getByTestId("host-media-speaker-turn-on").click();
+    await expect(page.getByTestId("host-media-popover")).toHaveCount(0, { timeout: 30_000 });
+    await page.waitForLoadState("networkidle");
+    await waitForWebRTCReady(page);
+    await page.getByTestId("action-bar-host-media").click();
+    await expect(page.getByTestId("host-media-speaker-status")).toHaveText("On");
     expect(await devices(page)).toEqual({ ...set, audio: true });
   });
 });
