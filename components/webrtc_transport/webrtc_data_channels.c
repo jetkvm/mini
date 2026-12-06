@@ -169,10 +169,8 @@ void reset_data_channels_locked(transport_ctx_t *ctx)
     ctx->hidrpc_data_channel_open = false;
     ctx->hidrpc_unreliable_ordered_data_channel_open = false;
     ctx->hidrpc_unreliable_unordered_data_channel_open = false;
-    if (ctx->camera_data_channel_open) {
-        jetkvm_camera_end_source();
-    }
     ctx->camera_data_channel_open = false;
+    jetkvm_camera_set_source(false);
     ctx->rpc_data_channel_stream_id = 0;
     ctx->hidrpc_data_channel_stream_id = 0;
     ctx->hidrpc_unreliable_ordered_data_channel_stream_id = 0;
@@ -1000,6 +998,7 @@ int peer_on_channel_open(esp_peer_data_channel_info_t *channel, void *arg)
     } else if (strcmp(channel->label, "camera") == 0 &&
                peer_session_current_locked(ctx)) {
         ctx->camera_data_channel_open = true;
+        jetkvm_camera_set_source(true);
         ctx->camera_data_channel_stream_id = channel->stream_id;
         camera = true;
         recognized = true;
@@ -1085,7 +1084,7 @@ int peer_on_channel_close(esp_peer_data_channel_info_t *channel, void *arg)
     if (ctx->camera_data_channel_open &&
         ctx->camera_data_channel_stream_id == channel->stream_id) {
         ctx->camera_data_channel_open = false;
-        jetkvm_camera_end_source();
+        jetkvm_camera_set_source(false);
     }
     portEXIT_CRITICAL(&ctx->lock);
     (void)guest_channels_closed(&ctx->guest_channels, &guest_handler,

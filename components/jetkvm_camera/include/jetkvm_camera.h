@@ -68,9 +68,10 @@ void jetkvm_camera_get_stats(jetkvm_camera_stats_t *stats);
 void jetkvm_camera_push_chunk(const uint8_t *data, size_t size, bool last);
 /* Forget the pieces of a frame that did not end. */
 void jetkvm_camera_reset_chunks(void);
-/* The browser's picture ended. A host with an open stream gets a black frame
- * in place of the last picture. Safe in a critical section. */
-void jetkvm_camera_end_source(void);
+/* If a browser sends a picture. Without one, each frame is refused, and a
+ * host with an open stream gets a black frame in place of the last picture.
+ * Safe in a critical section. */
+void jetkvm_camera_set_source(bool open);
 
 /* Width and height from the frame header of a JPEG. */
 bool jetkvm_camera_jpeg_size(const uint8_t *jpeg, size_t size,
