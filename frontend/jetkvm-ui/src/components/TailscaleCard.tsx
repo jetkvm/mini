@@ -286,7 +286,6 @@ export default function TailscaleCard() {
           {loggedIn && (
             <div className="space-y-4 border-t border-slate-800/10 pt-4 dark:border-slate-300/20">
               <SettingsItem
-                size="SM"
                 title={m.tailscale_enable()}
                 description={m.tailscale_enabled_description()}
               >
@@ -299,7 +298,6 @@ export default function TailscaleCard() {
               </SettingsItem>
               {onlyAccess && (
                 <SettingsItem
-                  size="SM"
                   title={m.tailscale_only_title()}
                   description={m.tailscale_only_description()}
                 >
@@ -315,7 +313,6 @@ export default function TailscaleCard() {
                 </SettingsItem>
               )}
               <SettingsItem
-                size="SM"
                 title={m.tailscale_logout()}
                 description={m.tailscale_logout_description()}
               >
@@ -336,12 +333,11 @@ export default function TailscaleCard() {
       <Fold title={m.tailscale_advanced()}>
         <div className="space-y-4">
           <SettingsItem
-            size="SM"
             title={m.tailscale_control_server_title()}
             description={m.tailscale_control_server_description()}
           >
             <SelectMenuBasic
-              size="XS"
+              size="SM"
               label=""
               value={controlServerMode}
               disabled={isSavingControlURL || onlyAccessOn}
