@@ -211,14 +211,6 @@ export default function KvmIdRoute() {
       const hostMedia = useHostMediaStore.getState();
       hostMedia.stopAll();
       hostMedia.setAudioSender(pc.addTransceiver("audio", { direction: "sendrecv" }).sender);
-      pc.addEventListener("connectionstatechange", () => {
-        if (pc.connectionState !== "closed" && pc.connectionState !== "failed") return;
-        const current = useHostMediaStore.getState();
-        if (current.audioSender && pc.getSenders().includes(current.audioSender)) {
-          current.stopAll();
-          current.setAudioSender(null);
-        }
-      });
 
       const rpcDataChannel = pc.createDataChannel("rpc");
       holdRpcEvents(rpcDataChannel);
@@ -285,6 +277,17 @@ export default function KvmIdRoute() {
       setTransceiver,
     ],
   );
+
+  useEffect(() => {
+    if (!peerConnection) return;
+    const { audioSender } = useHostMediaStore.getState();
+    return () => {
+      const current = useHostMediaStore.getState();
+      if (current.audioSender !== audioSender) return;
+      current.setAudioSender(null);
+      current.stopAll();
+    };
+  }, [peerConnection]);
 
   // We only use STUN or TURN servers if we're in the cloud
   const iceServers = useMemo(

@@ -35,7 +35,8 @@
     { "while": { "osVideo": true }, "measure": "serviceVideo", "min": 1 },
     { "while": { "audio": true }, "measure": "audioLevel", "min": 0.02, "failAfterSeconds": 5 },
     { "while": { "microphone": true }, "measure": "microphoneLevel", "min": 0.02, "failAfterSeconds": 5 },
-    { "while": { "camera": true }, "measure": "cameraFramesPerSecond", "min": 1, "failAfterSeconds": 5 },
+    // The Mini repeats the last picture once a second when the browser sends none.
+    { "while": { "camera": true }, "measure": "cameraFramesPerSecond", "min": 2, "failAfterSeconds": 5 },
     { "while": { "camera": true }, "measure": "cameraRejected", "max": 0 },
     { "while": { "hid": true }, "measure": "keysLost", "max": 0 },
     { "while": { "hid": true }, "measure": "mouseMovesLost", "max": 14 },

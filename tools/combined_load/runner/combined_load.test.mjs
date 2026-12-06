@@ -12,7 +12,7 @@ import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { FIRMWARE_INPUTS, benchBuildArguments, benchVersion, outputInCheckout } from './build.mjs';
 import { beepClock, beepDelayMs, beepDetector, levelBetween, pageSound, playsTrack, toneFinder } from './audio.mjs';
-import { CHANGE_FINISH_SECONDS, SETTLE_CAP_SECONDS, SETTLE_CONFIRM_SECONDS, allOff, drive, settledAt, stripVariable, until, validateList, withoutVariables } from './driver.mjs';
+import { CHANGE_FINISH_SECONDS, SETTLE_CAP_SECONDS, SETTLE_CONFIRM_SECONDS, allOff, drive, overHttp, settledAt, until, validateList, withoutVariables } from './driver.mjs';
 import { httpsCalls, httpsSwitch } from './https.mjs';
 import { EXIT, changeLine, expand, finishSeconds, judge, readJsonc, report, secondsNotNormal, toolVersion, toolVersionNotes, validateCriteria, validateKnown } from './judge.mjs';
 import { MOUNTS, RELEASES_URL, VARIABLES, adopt, checkSenderType, mediumOnHost, noisePictureOn, otherMode, parseSize, readFirmware, senderOverride, senderToInstall, serve, updateCheckSwitch } from './switches.mjs';
@@ -1218,16 +1218,17 @@ test('audioPacketsLost and audioConcealedMs are what the browser\'s counts grew 
   assert.deepEqual(breaches(rows, { measure: 'audioConcealedMs', max: 0 }), [[5000, 20]]);
 });
 
-test('the host\'s camera and microphone measures: a closed device at the host is 0, a host without a report is not judged, the Mini\'s counts are what they grew by', () => {
+test('the host\'s camera and microphone measures: a closed device at the host and a host without a report are 0, the Mini\'s counts are what they grew by', () => {
   const rows = recording(8, { video: true, camera: true, microphone: true }).map((row, second) => ({ ...row, loads: {
-    camera: { rejected: second >= 5 ? 2 : 0, hostReports: second !== 3,
-      host: second === 2 ? null : { framesPerSecond: 30, gapMs: second === 6 ? 700 : 40 } },
+    camera: { rejected: second >= 5 ? 2 : 0, hostReports: second !== 4,
+      host: second === 2 || second === 4 ? null : { framesPerSecond: 30, gapMs: second === 6 ? 700 : 40 } },
     microphone: { underruns: second >= 4 ? 1 : 0, skippedSamples: second >= 6 ? 4800 : 0, concealedSamples: 0, hostReports: true,
       host: second === 7 ? null : { level: 0.18, quietMs: second === 1 ? 35 : 0 } },
   } }));
   const found = (line, part) => judge(rows, rules({ while: { [part]: true }, ...line })).failures
     .map(f => [f.measure, (f.t - T0) / 1000, f.value]);
-  assert.deepEqual(found({ measure: 'cameraFramesPerSecond', min: 20 }, 'camera'), [['cameraFramesPerSecond', 2, 0]]);
+  assert.deepEqual(found({ measure: 'cameraFramesPerSecond', min: 20 }, 'camera'),
+    [['cameraFramesPerSecond', 2, 0], ['cameraFramesPerSecond', 4, 0]]);
   assert.deepEqual(found({ measure: 'cameraGapMs', max: 500 }, 'camera'), [['cameraGapMs', 6, 700]]);
   assert.deepEqual(found({ measure: 'cameraRejected', max: 0 }, 'camera'), [['cameraRejected', 5, 2]]);
   assert.deepEqual(found({ measure: 'microphoneLevel', min: 0.09 }, 'microphone'), [['microphoneLevel', 7, 0]]);
@@ -2169,9 +2170,10 @@ test('lists.jsonc defines short and full, with HTTPS folded into both', () => {
     on(list[index + 1] ?? { state: {} }) === on(list[index - 1]));
   assert.equal(on(lists.full[series(lists.full) - 1]), 'video');
 
-  const plain = stripVariable(lists.full, 'https');
+  const plain = overHttp(lists.full);
   assert.equal(plain.length, lists.full.length);
   assert.ok(plain.every(step => !step.state.https));
+  assert.ok(plain.every(step => !step.state.tailscale || (!step.state.camera && !step.state.microphone)));
 });
 
 function tlsMini({ mode = 'disabled', capabilities = ['tls'], methods = true } = {}) {

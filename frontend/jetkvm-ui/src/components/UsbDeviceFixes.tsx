@@ -50,24 +50,28 @@ export function useUsbDeviceSwitch(onApplied?: (set: UsbDeviceConfig) => void) {
     }
   }, []);
 
+  const unsent = useCallback((sent: boolean) => {
+    if (!sent) setBusy(false);
+  }, []);
+
   const apply = useCallback(
     (set: UsbDeviceConfig) => {
       latestCheck.current++;
       setBusy(true);
-      send("setUsbDevices", { devices: set }, (resp: JsonRpcResponse) => {
+      void send("setUsbDevices", { devices: set }, (resp: JsonRpcResponse) => {
         if ("error" in resp) return fail(resp);
         setBusy(false);
         setChoice(null);
         onApplied?.(set);
-      });
+      }).then(unsent);
     },
-    [send, fail, onApplied],
+    [send, fail, unsent, onApplied],
   );
 
   const check = useCallback(
     (set: UsbDeviceConfig, keep: string[], whenFits?: (set: UsbDeviceConfig) => void) => {
       const id = ++latestCheck.current;
-      send("checkUsbDevices", { devices: set, keep }, (resp: JsonRpcResponse) => {
+      void send("checkUsbDevices", { devices: set, keep }, (resp: JsonRpcResponse) => {
         if (id !== latestCheck.current) return;
         if ("error" in resp) return fail(resp);
         setBusy(false);
@@ -75,20 +79,20 @@ export function useUsbDeviceSwitch(onApplied?: (set: UsbDeviceConfig) => void) {
         if (!result.fits) return setChoice({ set, fixes: result.fixes });
         setChoice(null);
         whenFits?.(set);
-      });
+      }).then(unsent);
     },
-    [send, fail],
+    [send, fail, unsent],
   );
 
   const request = useCallback(
     (change: Partial<UsbDeviceConfig>, whenFits: (set: UsbDeviceConfig) => void = apply) => {
       setBusy(true);
-      send("getUsbDevices", {}, (resp: JsonRpcResponse) => {
+      void send("getUsbDevices", {}, (resp: JsonRpcResponse) => {
         if ("error" in resp) return fail(resp);
         check({ ...(resp.result as UsbDeviceConfig), ...change }, Object.keys(change), whenFits);
-      });
+      }).then(unsent);
     },
-    [send, fail, check, apply],
+    [send, fail, unsent, check, apply],
   );
 
   const choose = useCallback(

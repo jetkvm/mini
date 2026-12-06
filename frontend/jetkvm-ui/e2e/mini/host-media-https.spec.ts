@@ -5,6 +5,7 @@ import { callJsonRpc, ensureLocalAuthMode, getDeviceHost, waitForWebRTCReady } f
 
 type Devices = Record<string, boolean>;
 
+const httpUrl = `http://${getDeviceHost()}/`;
 const httpsUrl = `https://${getDeviceHost()}/`;
 const tlsMode = (mode: string) => ({ state: { mode, certificate: "", privateKey: "" } });
 const CUSTOM_TLS = "the Mini does not give out the key of a custom certificate to put back";
@@ -41,7 +42,7 @@ async function httpsAnswers(page: Page) {
 test.beforeAll(async ({ browser }) => {
   const page = await browser.newPage();
   try {
-    await open(page, "/");
+    await open(page, httpUrl);
     await ensureLocalAuthMode(page, { mode: "noPassword" });
     await waitForWebRTCReady(page);
     const devices = (await callJsonRpc(page, "getUsbDevices")) as Devices;
@@ -65,7 +66,7 @@ test.afterAll(async ({ browser }) => {
   if (!original || original.tls === "custom") return;
   const page = await browser.newPage();
   try {
-    await open(page, "/");
+    await open(page, httpUrl);
     await callJsonRpc(page, "setTLSState", tlsMode(original.tls), 30_000);
     await callJsonRpc(page, "setUsbDevices", { devices: original.devices }, 30_000);
   } finally {
@@ -76,7 +77,7 @@ test.afterAll(async ({ browser }) => {
 test("a plain HTTP page switches to HTTPS to share the microphone", async ({ page }) => {
   test.skip(original?.tls === "custom", CUSTOM_TLS);
   test.setTimeout(90_000);
-  await open(page, "/");
+  await open(page, httpUrl);
   await openPopover(page);
   await expect(page.getByTestId("host-media-https")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("host-media-microphone-share")).toHaveCount(0);
@@ -99,7 +100,7 @@ test("a microphone permission the browser blocks shows on the microphone row", a
     navigator.mediaDevices.getUserMedia = () =>
       Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
   });
-  await open(page, "/");
+  await open(page, httpUrl);
   if ((await tls(page)) === "disabled") {
     await callJsonRpc(page, "setTLSState", tlsMode("self-signed"), 30_000);
     await expect.poll(() => httpsAnswers(page), { timeout: 20_000 }).toBe(true);

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MICROPHONE_TONE_AMPLITUDE, MICROPHONE_TONE_HZ, toneWav } from './audio.mjs';
 import { benchFile as findBenchFile, readBench } from './build.mjs';
-import { allOff as turnAllOff, drive, stripVariable, until, validateList, withoutVariables } from './driver.mjs';
+import { allOff as turnAllOff, drive, overHttp, until, validateList, withoutVariables } from './driver.mjs';
 import { BOARDS, EXIT, changeLine, expand, finishSeconds, judge, readJsonc, readRows, report, secondsNotNormal, toolVersion, validateCriteria, validateKnown } from './judge.mjs';
 import { hardwareVideoDecoders, launchBrowser } from './page.mjs';
 import { startRecorder, taskStacksRow, toolLink } from './recorder.mjs';
@@ -69,7 +69,7 @@ const withoutHttps = without.includes('https');
 const dropVariables = without.filter(name => name !== 'https');
 for (const name of names) {
   lists[name] = withoutVariables(lists[name], dropVariables);
-  if (withoutHttps) lists[name] = stripVariable(lists[name], 'https');
+  if (withoutHttps) lists[name] = overHttp(lists[name]);
 }
 const empty = names.find(name => lists[name].length === 0);
 if (empty !== undefined) {
@@ -145,7 +145,7 @@ async function run(name) {
   try {
     if (list.some(step => step.state.https) && switches.https.available && !(await switches.https.available())) {
       console.log(`HTTPS is not available on this firmware: running ${name} over HTTP`);
-      list = stripVariable(list, 'https');
+      list = overHttp(list);
     }
     for (const variable of VARIABLES.filter(variable => list.every(step => step.state[variable]))) {
       if (switches[variable].available && !(await switches[variable].available())) {

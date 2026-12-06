@@ -34,7 +34,8 @@ static const struct {
 static SemaphoreHandle_t s_mutex;
 static TaskHandle_t s_task;
 /* s_incoming belongs to the caller of jetkvm_camera_push_chunk(), s_sending
- * to TinyUSB while s_busy. The mutex protects the rest and the exchanges. */
+ * to TinyUSB while it sends a frame. The mutex protects the rest and the
+ * exchanges. */
 static frame_t s_incoming, s_latest, s_sending;
 static bool s_incoming_overflow, s_latest_fresh;
 static bool s_usb_ready;
@@ -112,8 +113,6 @@ static void camera_task(void *arg)
     (void)arg;
     uint32_t commits = 0;
     int64_t sent_at = 0;
-    bool pending = false;
-    bool repeat = false;
     bool usb_ready = false;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, usb_ready ? POLL_TICKS : portMAX_DELAY);
@@ -128,7 +127,6 @@ static void camera_task(void *arg)
             s_stream = streaming ? s_committed : (jetkvm_camera_stream_t) {0};
             s_stream.streaming = streaming;
             s_busy = false;
-            pending = false;
             s_sending.size = 0;
             s_latest_fresh = streaming;
             if (streaming) {
@@ -144,21 +142,20 @@ static void camera_task(void *arg)
             s_busy = false;
         }
         if (streaming && !s_busy) {
-            if (!pending && s_latest_fresh) {
-                exchange(&s_latest, &s_sending);
-                s_latest_fresh = false;
-                pending = true;
-                repeat = false;
-            } else if (!pending && s_sending.size != 0 &&
-                       now - sent_at >= REPEAT_INTERVAL_US) {
-                pending = true;
-                repeat = true;
-            }
-            if (pending) {
+            const bool repeat = !s_latest_fresh && s_sending.size != 0 &&
+                                now - sent_at >= REPEAT_INTERVAL_US;
+            const frame_t *const next = s_latest_fresh ? &s_latest :
+                                        repeat ? &s_sending : NULL;
+            if (next) {
                 s_busy = true;
-                if (tud_video_n_frame_xfer(0, 0, s_sending.bytes,
-                                           s_sending.size)) {
-                    pending = false;
+                /* TinyUSB refuses a frame while it sends one, also one that
+                 * s_busy no longer covers after the timeout. s_latest becomes
+                 * s_sending only when TinyUSB has taken it. */
+                if (tud_video_n_frame_xfer(0, 0, next->bytes, next->size)) {
+                    if (!repeat) {
+                        exchange(&s_latest, &s_sending);
+                        s_latest_fresh = false;
+                    }
                     sent_at = now;
                     ++s_stats.queued;
                     s_stats.repeated += repeat;

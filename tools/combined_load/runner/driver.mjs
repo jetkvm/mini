@@ -167,11 +167,22 @@ export function withoutVariables(list, names) {
   return list.filter(step => !names.some(name => step.state[name]));
 }
 
-export function stripVariable(list, name) {
+function stripVariable(list, name) {
   return list.map(step => {
     if (!step.state[name]) return step;
     const state = { ...step.state };
     delete state[name];
+    return { ...step, state };
+  });
+}
+
+// Chrome shares the camera and the microphone only with a secure page. Over
+// HTTP, the browser treats only the Mini's LAN origin as secure, and Tailscale
+// moves the page to the Mini's tailnet address.
+export function overHttp(list) {
+  return stripVariable(list, 'https').map(step => {
+    if (!step.state.tailscale) return step;
+    const { camera, microphone, ...state } = step.state;
     return { ...step, state };
   });
 }

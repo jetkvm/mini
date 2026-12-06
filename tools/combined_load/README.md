@@ -17,7 +17,7 @@ With an existing image:
 node tools/combined_load/runner/run.mjs <bench> --image=<file> [--install] [--list=short|full] [--without=<variable>,...] [--out=<dir>] [--plain-cloud]
 ```
 
-`--without=ota` skips the update; `--without=upload,tfMountCdrom,tfMountDisk` suits a Mini without a TF card; `--without=https` runs the HTTPS states over HTTP instead. Set `JETKVM_SENDER_URL` and `JETKVM_SENDER_SHA256` to test your own OS Services sender build.
+`--without=ota` skips the update; `--without=upload,tfMountCdrom,tfMountDisk` suits a Mini without a TF card; `--without=https` runs the HTTPS states over HTTP instead, and without the camera and the microphone where Tailscale is on: the browser shares them only on a secure page, and over HTTP it treats only the Mini's LAN address as one. Set `JETKVM_SENDER_URL` and `JETKVM_SENDER_SHA256` to test your own OS Services sender build.
 
 Requirements: the Mini in no-password mode with a TF card (1.1 GiB free), and with the USB devices microphone and camera on (the lists have them). At most five of keyboard, absolute mouse, relative mouse, mass storage, microphone and camera can be on, so turn the relative mouse off: the tool moves only the absolute mouse. A host reachable over SSH (`JETKVM_REMOTE_HOST` or `JETKVM_COMBINED_LOAD_HOST`) with a signed-in desktop, `curl`, `python3` and Chrome; on the machine running the tool, Chrome, `frontend/jetkvm-ui/node_modules`, `docker buildx`, OpenSSL 3 and, for HTTPS states, Node.js 22.19+ or 24.5+ (`tls.setDefaultCACertificates`). `runner/hosts.mjs` has the per-OS host details.
 

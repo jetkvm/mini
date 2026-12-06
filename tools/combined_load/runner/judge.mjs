@@ -569,7 +569,8 @@ const msOfSound = samples => (samples === undefined ? undefined : samples / 48);
 
 const atHost = (sample, part, name, closed) => {
   const load = sample.loads?.[part];
-  return load?.hostReports ? load.host?.[name] ?? closed : undefined;
+  if (!load) return undefined;
+  return load.hostReports ? load.host?.[name] ?? closed : closed;
 };
 
 const eventsSince = (now, before, list, which = () => true) =>

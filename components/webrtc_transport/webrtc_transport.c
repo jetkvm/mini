@@ -461,21 +461,20 @@ bool webrtc_transport_keyboard_change_pending(void)
     return atomic_load(&s_ctx.rpc_event_hid_dirty);
 }
 
-/* Calls of webrtc_transport_datagram_arrived() that may hold the peer
- * task's handle. The TCP/IP task makes them for every UDP datagram and is
- * not stopped with the transport, so the peer task waits for this count
- * before it deletes itself. */
-static atomic_uint s_datagram_wakers;
+/* Calls of notify_peer_task() that may hold the peer task's handle. Tasks
+ * that are not stopped with the transport make them: the TCP/IP task for
+ * every UDP datagram, the USB camera task when the host's stream changes. So
+ * the peer task waits for this count before it deletes itself. */
+static atomic_uint s_peer_task_wakers;
 
 void webrtc_transport_datagram_arrived(void)
 {
-    atomic_fetch_add(&s_datagram_wakers, 1U);
     notify_peer_task(&s_ctx);
-    atomic_fetch_sub(&s_datagram_wakers, 1U);
 }
 
 void notify_peer_task(transport_ctx_t *ctx)
 {
+    atomic_fetch_add(&s_peer_task_wakers, 1U);
     TaskHandle_t task = NULL;
     portENTER_CRITICAL(&ctx->lock);
     task = ctx->task;
@@ -483,6 +482,7 @@ void notify_peer_task(transport_ctx_t *ctx)
     if (task) {
         xTaskNotifyGive(task);
     }
+    atomic_fetch_sub(&s_peer_task_wakers, 1U);
 }
 
 static bool starts_with_annexb(const uint8_t *data, size_t size)
@@ -2917,9 +2917,9 @@ static void peer_task(void *arg)
     portENTER_CRITICAL(&ctx->lock);
     ctx->task = NULL;
     portEXIT_CRITICAL(&ctx->lock);
-    /* A datagram's wake that read the handle before it was cleared ends
-     * first; a later one finds no handle. */
-    while (atomic_load(&s_datagram_wakers) != 0U) {
+    /* A wake that read the handle before it was cleared ends first; a later
+     * one finds no handle. */
+    while (atomic_load(&s_peer_task_wakers) != 0U) {
         vTaskDelay(1);
     }
     xSemaphoreGive(ctx->task_done);

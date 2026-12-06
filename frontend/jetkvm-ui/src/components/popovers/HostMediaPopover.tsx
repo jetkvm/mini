@@ -318,7 +318,7 @@ function MicrophoneRow(props: HostMediaViewProps) {
   const testId = "host-media-microphone";
   const title = m.host_media_microphone();
   if (!state) return null;
-  if (!state.active) {
+  if (!state.active && !shared) {
     return (
       <UsbOffRow
         testId={testId}
@@ -369,7 +369,7 @@ function CameraRow(props: HostMediaViewProps) {
   const testId = "host-media-camera";
   const title = m.host_media_camera();
   if (!state) return null;
-  if (!state.active) {
+  if (!state.active && !camera) {
     return (
       <UsbOffRow
         testId={testId}
@@ -626,7 +626,10 @@ export default function HostMediaPopover() {
       usb={usb}
       onSecure={onSecure}
       onSpeaker={onSpeaker}
-      onTurnOn={device => usb.request({ [device]: true })}
+      onTurnOn={device => {
+        soundAfterUsb.current = false;
+        usb.request({ [device]: true });
+      }}
       onShareCamera={deviceId => {
         if (peerConnection) void media.startCamera(peerConnection, deviceId);
       }}
