@@ -252,6 +252,18 @@ async function shareMicrophone(page: Page) {
   await expect(page.getByTestId("host-media-microphone-stop")).toBeVisible();
 }
 
+const speakerPackets = (page: Page) =>
+  page.evaluate(async () => {
+    const stats = await window.__kvmTestHooks!._getPeerConnection!()!.getStats();
+    let packets = 0;
+    stats.forEach(report => {
+      if (report.type === "inbound-rtp" && report.kind === "audio") {
+        packets += report.packetsReceived as number;
+      }
+    });
+    return packets;
+  });
+
 async function shownLevel(page: Page, source: "speaker" | "microphone") {
   const meter = page.getByTestId(`host-media-${source}-level`);
   return Number(await meter.getAttribute("aria-valuenow"));
@@ -382,23 +394,12 @@ test("the mouse stays quick with speaker, microphone and camera together @camera
     await shareCamera(page);
     await expect.poll(async () => (await sendStats(page))?.frames ?? 0).toBeGreaterThan(40);
 
-    const speakerPackets = () =>
-      page.evaluate(async () => {
-        const stats = await window.__kvmTestHooks!._getPeerConnection!()!.getStats();
-        let packets = 0;
-        stats.forEach(report => {
-          if (report.type === "inbound-rtp" && report.kind === "audio") {
-            packets += report.packetsReceived as number;
-          }
-        });
-        return packets;
-      });
     const microphoneBefore = await microphoneState(page);
-    const speakerBefore = await speakerPackets();
+    const speakerBefore = await speakerPackets(page);
     const startedAt = Date.now();
     const { mouseMs, sent } = await moveMouseWhileCameraChanges(page, clockOffset);
     const seconds = (Date.now() - startedAt) / 1000;
-    const speakerRate = ((await speakerPackets()) - speakerBefore) / seconds;
+    const speakerRate = ((await speakerPackets(page)) - speakerBefore) / seconds;
     const microphoneAfter = await microphoneState(page);
     const stats = await sendStats(page);
 
@@ -421,6 +422,45 @@ test("the mouse stays quick with speaker, microphone and camera together @camera
   } finally {
     await agent!.stopAudioTone().catch(() => undefined);
     await callJsonRpc(page, "setAudioConfig", { params: { enabled: false } });
+    await setDevices(page, { audio: usb.audio });
+    await waitForCamera(true);
+  }
+});
+
+test("the speaker switch starts and stops the sound in one session @speaker", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openSession(page);
+  const usb = (await callJsonRpc(page, "getUsbDevices")) as Record<string, boolean>;
+  const sound = await callJsonRpc(page, "getAudioConfig");
+  try {
+    await setDevices(page, { audio: true });
+    await callJsonRpc(page, "setAudioConfig", { params: { enabled: false } });
+    await waitForCamera(true);
+    await openSession(page);
+    let loads = 0;
+    page.on("load", () => loads++);
+    const status = page.getByTestId("host-media-speaker-status");
+
+    await page.getByTestId("host-media-speaker-turn-on").click();
+    await expect(status).toHaveText("On");
+    await agent!.startAudioTone();
+    await expect.poll(() => shownLevel(page, "speaker")).toBeGreaterThan(-30);
+
+    await page.getByTestId("host-media-speaker-turn-off").click();
+    await expect(status).toHaveText("Off");
+    await page.waitForTimeout(1000);
+    const silent = await speakerPackets(page);
+    await page.waitForTimeout(2000);
+    expect(await speakerPackets(page)).toBe(silent);
+
+    await page.getByTestId("host-media-speaker-turn-on").click();
+    await expect(status).toHaveText("On");
+    await expect.poll(() => speakerPackets(page)).toBeGreaterThan(silent + 50);
+    await expect.poll(() => shownLevel(page, "speaker")).toBeGreaterThan(-30);
+    expect(loads).toBe(0);
+  } finally {
+    await agent!.stopAudioTone().catch(() => undefined);
+    await callJsonRpc(page, "setAudioConfig", { params: sound });
     await setDevices(page, { audio: usb.audio });
     await waitForCamera(true);
   }
