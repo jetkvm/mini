@@ -123,6 +123,7 @@ static void camera_task(void *arg)
         lock();
         usb_ready = s_usb_ready;
         const bool streaming = usb_ready && tud_video_n_streaming(0, 0);
+        const bool source_ended = atomic_exchange(&s_source_ended, false);
         if (streaming != s_stream.streaming ||
             (streaming && commits != s_commits)) {
             commits = s_commits;
@@ -130,17 +131,12 @@ static void camera_task(void *arg)
             s_stream.streaming = streaming;
             s_busy = false;
             s_sending.size = 0;
-            s_latest_fresh = streaming;
-            if (streaming) {
-                /* The host gets a frame at once, also when no browser sends
-                 * one. */
-                s_latest.size = jetkvm_camera_black_jpeg(
-                    s_latest.bytes, JETKVM_CAMERA_FRAME_MAX_BYTES,
-                    s_stream.width, s_stream.height);
-            }
+            s_latest_fresh = false;
             changed = true;
         }
-        if (atomic_exchange(&s_source_ended, false) && streaming) {
+        if (streaming && (changed || source_ended)) {
+            /* The host gets a frame at once, also when no browser sends
+             * one. */
             s_latest.size = jetkvm_camera_black_jpeg(
                 s_latest.bytes, JETKVM_CAMERA_FRAME_MAX_BYTES,
                 s_stream.width, s_stream.height);
