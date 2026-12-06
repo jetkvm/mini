@@ -347,12 +347,22 @@ static bool settings_rpc_get_keyboard_layout(char *output,
            ESP_OK;
 }
 
+static void use_stored_keyboard_layout(void)
+{
+    char layout[JETKVM_KEYBOARD_LAYOUT_CAPACITY] = { 0 };
+    bool stored =
+        jetkvm_settings_get_keyboard_layout(layout, sizeof(layout)) == ESP_OK;
+    jetkvm_hid_input_set_keyboard_layout(
+        jetkvm_keyboard_layout_find_or_en_us(stored ? layout : NULL));
+}
+
 static jetkvm_keyboard_layout_change_result_t
 settings_rpc_set_keyboard_layout(const char *layout, void *ctx)
 {
     (void)ctx;
     esp_err_t err = jetkvm_settings_set_keyboard_layout(layout);
     if (err == ESP_OK) {
+        use_stored_keyboard_layout();
         return JETKVM_KEYBOARD_LAYOUT_CHANGE_ACCEPTED;
     }
     if (err == ESP_ERR_INVALID_ARG || err == ESP_ERR_INVALID_SIZE) {
@@ -1169,6 +1179,7 @@ void app_main(void)
         };
         jetkvm_control_set_default_keyboard_layout_context(
             &keyboard_layout_context);
+        use_stored_keyboard_layout();
         p4_device_set_keyboard_layout_available(true);
 
         bool host_display_idle_enabled = false;

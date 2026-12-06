@@ -12,6 +12,7 @@ import { useDevicePixelRatio } from "@hooks/useDevicePixelRatio";
 import {
   RpcVideoState,
   useCapability,
+  useHidStore,
   useMouseStore,
   useRTCStore,
   useSettingsStore,
@@ -23,6 +24,8 @@ import {
 import { useHostMediaStore } from "@hooks/useHostMedia";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import VirtualKeyboard from "@components/VirtualKeyboard";
+import VideoTouch from "@components/VideoTouch";
+import usePhoneLayout from "@hooks/usePhoneLayout";
 import Actionbar from "@components/ActionBar";
 import MacroBar from "@components/MacroBar";
 import InfoBar from "@components/InfoBar";
@@ -90,6 +93,8 @@ export default function WebRTCVideo({
   const fullscreenContainerRef = useRef<HTMLDivElement>(null);
   const overlaysRef = useRef<HTMLDivElement>(null);
   const { mediaStream, mediaStreamTrackVersion, peerConnectionState } = useRTCStore();
+  const isVirtualKeyboardEnabled = useHidStore(state => state.isVirtualKeyboardEnabled);
+  const isPhone = usePhoneLayout();
   const [isPlaying, setIsPlaying] = useState(false);
   const [audioAutoplayBlocked, setAudioAutoplayBlocked] = useState(false);
   const audioEnabled = useHostMediaStore(s => s.speakerSound === true);
@@ -771,7 +776,12 @@ export default function WebRTCVideo({
       if (!videoElmRefValue) return;
 
       const isRelativeMouseMode = mouseMode === "relative";
-      const mouseHandler = isRelativeMouseMode ? relMouseMoveHandler : absMouseMoveHandler;
+      const mouseHandler = isRelativeMouseMode
+        ? relMouseMoveHandler
+        : (e: PointerEvent | MouseEvent) => {
+            if ("pointerType" in e && e.pointerType === "touch") return;
+            absMouseMoveHandler(e);
+          };
 
       const abortController = new AbortController();
       const signal = abortController.signal;
@@ -975,7 +985,11 @@ export default function WebRTCVideo({
 
   return (
     <div className="grid h-full w-full grid-rows-(--grid-layout)">
-      <div className="flex min-h-[39.5px] flex-col">
+      <div
+        className={cx("flex min-h-[39.5px] min-w-0 flex-col", {
+          "[@media(max-height:500px)_and_(pointer:coarse)]:hidden": isVirtualKeyboardEnabled,
+        })}
+      >
         <div className="flex flex-col">
           <fieldset disabled={peerConnection?.connectionState !== "connected"} className="contents">
             <Actionbar requestFullscreen={requestFullscreen} />
@@ -984,7 +998,7 @@ export default function WebRTCVideo({
         </div>
       </div>
 
-      <div ref={containerRef} className="h-full overflow-hidden">
+      <div ref={containerRef} className="row-start-2 h-full overflow-hidden">
         <div className="relative h-full">
           <div
             className={cx(
@@ -997,7 +1011,7 @@ export default function WebRTCVideo({
           <div className="flex h-full flex-col">
             <div className="relative grow overflow-hidden">
               <div className="flex h-full flex-col">
-                <div className="grid grow grid-rows-(--grid-bodyFooter) overflow-hidden">
+                <div className="grid grow grid-cols-[minmax(0,1fr)] grid-rows-(--grid-bodyFooter) overflow-hidden">
                   {/* In relative mouse mode and under https, we enable the pointer lock, and to do so we need a bar to show the user to click on the video to enable mouse control */}
                   <PointerLockBar show={showPointerLockBar} />
                   <div className="relative mx-4 my-2 flex items-center justify-center overflow-hidden">
@@ -1011,13 +1025,14 @@ export default function WebRTCVideo({
                         controls={false}
                         onPlaying={onVideoPlaying}
                         onPlay={onVideoPlaying}
+                        onPause={e => void e.currentTarget.play().catch(() => {})}
                         muted
                         playsInline
                         disablePictureInPicture
                         controlsList="nofullscreen"
                         style={videoStyle}
                         className={cx(
-                          "h-full w-full object-contain transition-[opacity,scale] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)]",
+                          "h-full w-full touch-none object-contain transition-[opacity,scale] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)]",
                           {
                             "cursor-none": settings.isCursorHidden,
                             "pointer-events-none": isOcrMode,
@@ -1033,6 +1048,11 @@ export default function WebRTCVideo({
                       />
                       {audioEnabled && <audio ref={audioElm} autoPlay playsInline hidden />}
                       <OcrOverlay />
+                      <VideoTouch
+                        video={videoElm}
+                        enabled={mouseMode === "absolute" && !isOcrMode}
+                        send={absMouseMoveHandler}
+                      />
                       {peerConnection?.connectionState == "connected" && !hasConnectionIssues && (
                         <div
                           style={{ animationDuration: "500ms" }}
@@ -1097,8 +1117,8 @@ export default function WebRTCVideo({
           </div>
         </div>
       </div>
-      {!hideStatusBar && (
-        <div>
+      {!hideStatusBar && !(isPhone && isVirtualKeyboardEnabled) && (
+        <div className="row-start-3">
           <InfoBar />
         </div>
       )}

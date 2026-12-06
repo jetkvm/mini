@@ -291,6 +291,8 @@ static const rpc_method_t s_rpc_methods[] = {
     { "setDisplaySchedule", rpc_set_display_schedule },
     { "getKeyboardLayout", rpc_get_keyboard_layout },
     { "setKeyboardLayout", rpc_set_keyboard_layout },
+    { "getKeyboardLayouts", rpc_get_keyboard_layouts },
+    { "getKeyboardLayoutData", rpc_get_keyboard_layout_data },
     { "getKeyboardLedState", rpc_get_keyboard_led_state },
     { "getKeyDownState", rpc_get_key_down_state },
     { "getUSBState", rpc_get_usb_state },

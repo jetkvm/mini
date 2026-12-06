@@ -162,9 +162,9 @@ static void test_hidrpc_render(void)
     assert(memcmp(output, expected_keys, sizeof(expected_keys)) == 0);
 
     assert(webrtc_hidrpc_state_render(
-        WEBRTC_HIDRPC_STATE_KEYBOARD_MACRO, &hid, true, true,
+        WEBRTC_HIDRPC_STATE_KEYBOARD_MACRO, &hid, true, 200U,
         output, sizeof(output), &output_size));
-    const uint8_t expected_macro[] = {0x34, 1, 1};
+    const uint8_t expected_macro[] = {0x34, 1, 200};
     assert(output_size == sizeof(expected_macro));
     assert(memcmp(output, expected_macro, sizeof(expected_macro)) == 0);
     assert(!webrtc_hidrpc_state_render(

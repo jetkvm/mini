@@ -21,6 +21,8 @@ unsigned fake_usb_wake_call_count(void);
 void fake_usb_emit_led(uint8_t leds);
 /* What jetkvm_usb_hid_keypress() returns; ESP_OK sends the report. */
 void fake_usb_set_keypress_result(esp_err_t result);
+void fake_usb_set_release_all_result(esp_err_t result);
+void fake_usb_hold_keyboard_reports(bool hold);
 /* What jetkvm_usb_hid_keyboard_report() returns; ESP_OK sends the report. */
 void fake_usb_set_keyboard_report_result(esp_err_t result);
 /* What jetkvm_usb_hid_bus_events_waiting() returns. */
@@ -33,3 +35,7 @@ fake_mouse_report_t fake_usb_mouse_at(size_t index);
 fake_mouse_report_t fake_usb_last_mouse_move(void);
 
 void fake_queue_fail_next_send(void);
+void fake_semaphore_busy_next_take(unsigned milliseconds);
+void fake_paste_buffer_limit(unsigned count);
+void fake_paste_buffer_fail(bool fail);
+unsigned fake_paste_buffers(void);

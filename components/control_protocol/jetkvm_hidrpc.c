@@ -4,6 +4,7 @@
  */
 
 #include "jetkvm_control.h"
+#include "jetkvm_keyboard_layout.h"
 
 #include <string.h>
 
@@ -142,7 +143,7 @@ jetkvm_control_result_t jetkvm_control_handle_hidrpc_with_context(
         event.data.wheel.wheel_x = (int8_t)input[2];
         break;
     case JETKVM_HIDRPC_TYPE_KEYBOARD_MACRO_REPORT: {
-        if (input_size < 6U || input[1] > 1U) {
+        if (input_size < 6U) {
             return JETKVM_CONTROL_MALFORMED_INPUT;
         }
         uint32_t step_count = read_be_u32(input + 2U);
@@ -154,10 +155,31 @@ jetkvm_control_result_t jetkvm_control_handle_hidrpc_with_context(
             return JETKVM_CONTROL_MALFORMED_INPUT;
         }
         event.type = JETKVM_HIDRPC_EVENT_KEYBOARD_MACRO_REPORT;
-        event.data.macro.is_paste = input[1] == 1U;
+        event.data.macro.run = input[1];
         event.data.macro.step_count = step_count;
         event.data.macro.encoded_steps = input + 6U;
         event.data.macro.encoded_steps_size = encoded_steps_size;
+        break;
+    }
+    case JETKVM_HIDRPC_TYPE_TYPE_TEXT: {
+        if (input_size < JETKVM_HIDRPC_TYPE_TEXT_HEADER_SIZE) {
+            return JETKVM_CONTROL_MALFORMED_INPUT;
+        }
+        const uint8_t *text = input + JETKVM_HIDRPC_TYPE_TEXT_HEADER_SIZE;
+        size_t text_size = input_size - JETKVM_HIDRPC_TYPE_TEXT_HEADER_SIZE;
+        if (!jetkvm_utf8_valid(text, text_size)) {
+            return JETKVM_CONTROL_MALFORMED_INPUT;
+        }
+        event.type = JETKVM_HIDRPC_EVENT_TYPE_TEXT;
+        event.data.type_text = (jetkvm_hidrpc_type_text_t){
+            .paste = (input[1] & JETKVM_HIDRPC_TYPE_TEXT_PASTE) != 0U,
+            .first = (input[1] & JETKVM_HIDRPC_TYPE_TEXT_FIRST) != 0U,
+            .last = (input[1] & JETKVM_HIDRPC_TYPE_TEXT_LAST) != 0U,
+            .run = input[2],
+            .delay_ms = read_be_u16(input + 3U),
+            .text = text,
+            .text_size = text_size,
+        };
         break;
     }
     case JETKVM_HIDRPC_TYPE_CANCEL_KEYBOARD_MACRO_REPORT:

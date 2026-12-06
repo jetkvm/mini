@@ -187,7 +187,7 @@ bool webrtc_rpc_event_add_params(
 bool webrtc_hidrpc_state_render(
     webrtc_hidrpc_state_kind_t kind,
     const webrtc_rpc_hid_state_t *hid,
-    bool macro_active, bool macro_is_paste,
+    bool macro_active, uint8_t macro_run,
     uint8_t *output, size_t output_capacity, size_t *output_size)
 {
     if (!hid || !output || !output_size) {
@@ -221,7 +221,7 @@ bool webrtc_hidrpc_state_render(
         }
         output[0] = 0x34U;
         output[1] = macro_active ? 1U : 0U;
-        output[2] = macro_is_paste ? 1U : 0U;
+        output[2] = macro_run;
         *output_size = 3U;
         return true;
     default:

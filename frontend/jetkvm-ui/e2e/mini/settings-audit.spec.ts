@@ -39,7 +39,7 @@ const REQUIRED_RPCS: Record<string, string[]> = {
     "getVideoState",
   ],
   "/settings/mouse": ["getJigglerState"],
-  "/settings/keyboard": ["getKeyboardLayout"],
+  "/settings/keyboard": ["getKeyboardLayouts"],
   "/settings/video": [
     "getEDID",
     "getEDIDPresets",

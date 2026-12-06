@@ -157,6 +157,12 @@ bool rpc_set_video_sleep_mode(const jetkvm_control_context_t *context,
 bool rpc_get_keyboard_layout(const jetkvm_control_context_t *context,
                              const cJSON *params,
                              rpc_dispatch_result_t *dispatch);
+bool rpc_get_keyboard_layouts(const jetkvm_control_context_t *context,
+                              const cJSON *params,
+                              rpc_dispatch_result_t *dispatch);
+bool rpc_get_keyboard_layout_data(const jetkvm_control_context_t *context,
+                                  const cJSON *params,
+                                  rpc_dispatch_result_t *dispatch);
 bool rpc_set_keyboard_layout(const jetkvm_control_context_t *context,
                              const cJSON *params,
                              rpc_dispatch_result_t *dispatch);

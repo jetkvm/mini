@@ -4,9 +4,11 @@
  */
 
 #include "control_protocol_internal.h"
+#include "jetkvm_keyboard_layout.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 const jetkvm_edid_context_t *edid_context(
@@ -343,6 +345,78 @@ bool rpc_get_keyboard_layout(
     return dispatch->result != NULL;
 }
 
+bool rpc_get_keyboard_layouts(
+    const jetkvm_control_context_t *context, const cJSON *params,
+    rpc_dispatch_result_t *dispatch)
+{
+    (void)context;
+    (void)params;
+    cJSON *layouts = cJSON_CreateArray();
+    for (size_t i = 0U; layouts && i < jetkvm_keyboard_layout_count(); ++i) {
+        const jetkvm_keyboard_layout_t *layout = jetkvm_keyboard_layout_at(i);
+        cJSON *entry = cJSON_CreateObject();
+        if (!entry || !cJSON_AddItemToArray(layouts, entry)) {
+            cJSON_Delete(entry);
+            cJSON_Delete(layouts);
+            return false;
+        }
+        if (!cJSON_AddStringToObject(entry, "id",
+                                     jetkvm_keyboard_layout_id(layout)) ||
+            !cJSON_AddStringToObject(entry, "name",
+                                     jetkvm_keyboard_layout_name(layout))) {
+            cJSON_Delete(layouts);
+            return false;
+        }
+    }
+    dispatch->result = layouts;
+    return dispatch->result != NULL;
+}
+
+bool rpc_get_keyboard_layout_data(
+    const jetkvm_control_context_t *context, const cJSON *params,
+    rpc_dispatch_result_t *dispatch)
+{
+    const cJSON *id = rpc_param(params, "id");
+    char current[JETKVM_CONTROL_KEYBOARD_LAYOUT_CAPACITY] = { 0 };
+    if (id && !cJSON_IsString(id)) {
+        dispatch->error_code = -32602;
+        dispatch->error_message = "Invalid params";
+        dispatch->error_data = "id must be a string";
+        return true;
+    }
+    if (!id) {
+        const jetkvm_keyboard_layout_context_t *layout_context =
+            keyboard_layout_context(context);
+        if (!layout_context->get ||
+            !layout_context->get(current, sizeof(current),
+                                 layout_context->ctx) ||
+            !memchr(current, '\0', sizeof(current))) {
+            dispatch->error_code = -32603;
+            dispatch->error_message = "Internal error";
+            dispatch->error_data = "Keyboard layout unavailable";
+            return true;
+        }
+    }
+    const jetkvm_keyboard_layout_t *layout =
+        id ? jetkvm_keyboard_layout_find(id->valuestring) :
+             jetkvm_keyboard_layout_find_or_en_us(current);
+    if (!layout) {
+        dispatch->error_code = -32602;
+        dispatch->error_message = "Invalid params";
+        dispatch->error_data = "Unsupported keyboard layout";
+        return true;
+    }
+    size_t length = jetkvm_keyboard_layout_json(layout, NULL, 0U);
+    char *json = malloc(length + 1U);
+    if (!json) {
+        return false;
+    }
+    (void)jetkvm_keyboard_layout_json(layout, json, length + 1U);
+    dispatch->result = cJSON_CreateRaw(json);
+    free(json);
+    return dispatch->result != NULL;
+}
+
 bool rpc_set_keyboard_layout(
     const jetkvm_control_context_t *context, const cJSON *params,
     rpc_dispatch_result_t *dispatch)
@@ -353,6 +427,12 @@ bool rpc_set_keyboard_layout(
         dispatch->error_code = -32602;
         dispatch->error_message = "Invalid params";
         dispatch->error_data = "layout must be a non-empty string";
+        return true;
+    }
+    if (!jetkvm_keyboard_layout_find(layout->valuestring)) {
+        dispatch->error_code = -32602;
+        dispatch->error_message = "Invalid params";
+        dispatch->error_data = "Unsupported keyboard layout";
         return true;
     }
 

@@ -85,9 +85,12 @@ void clear_hidrpc_state_notifications_locked(transport_ctx_t *ctx)
            sizeof(ctx->hidrpc_state_retry_not_before_us));
     ctx->hidrpc_state_cursor = 0;
     ctx->hidrpc_macro_observed_valid = false;
-    ctx->hidrpc_macro_observed_revision = 0;
+    ctx->hidrpc_macro_event_sequence = 0;
+    ctx->hidrpc_macro_events_accepted = 0;
+    ctx->hidrpc_macro_events_sent = 0;
+    ctx->hidrpc_macro_events_read = 0;
     ctx->hidrpc_macro_active = false;
-    ctx->hidrpc_macro_is_paste = false;
+    ctx->hidrpc_macro_run = 0;
     ctx->stats.hidrpc_handshake_complete = false;
     ctx->stats.hidrpc_state_pending_mask = 0;
 }
@@ -284,11 +287,46 @@ static void publish_send_queue_locked(transport_ctx_t *ctx)
         esp_timer_get_time());
 }
 
+/* The browser must get each macro event once and in order: a lost one is
+ * sent again with those after it, whose queued copies (through the number
+ * returned) are dropped. */
+static uint32_t macro_event_lost_locked(transport_ctx_t *ctx,
+                                        uint16_t stream_id, uint32_t number)
+{
+    if (!ctx->hidrpc_macro_observed_valid ||
+        stream_id != ctx->hidrpc_data_channel_stream_id) {
+        return 0;
+    }
+    uint32_t sent = ctx->hidrpc_macro_events_sent;
+    uint32_t lost = ctx->hidrpc_macro_events_accepted;
+    while (lost != sent &&
+           ctx->hidrpc_macro_event_numbers[
+               lost % JETKVM_HID_INPUT_MACRO_EVENT_COUNT] != number) {
+        lost++;
+    }
+    if (lost == sent) {
+        return 0;
+    }
+    uint32_t last = 0;
+    for (uint32_t i = lost; i != sent; ++i) {
+        uint32_t *queued = &ctx->hidrpc_macro_event_numbers[
+            i % JETKVM_HID_INPUT_MACRO_EVENT_COUNT];
+        if (*queued != 0) {
+            last = *queued;
+        }
+        *queued = 0;
+    }
+    ctx->hidrpc_macro_events_sent = lost;
+    queue_hidrpc_state_locked(ctx, WEBRTC_HIDRPC_STATE_ALL_MASK);
+    return last;
+}
+
 static void queued_message_lost(void *arg, uint16_t stream_id,
                                 uint32_t number)
 {
     transport_ctx_t *ctx = ((const peer_sender_t *)arg)->ctx;
     portENTER_CRITICAL(&ctx->lock);
+    uint32_t macro_last = macro_event_lost_locked(ctx, stream_id, number);
     const uint32_t last_queued = ctx->reboot_slot.last_queued;
     bool cancelled = webrtc_reboot_slot_message_lost(
         &ctx->reboot_slot, stream_id, number);
@@ -304,14 +342,22 @@ static void queued_message_lost(void *arg, uint16_t stream_id,
                                         last_queued);
         ESP_LOGW(TAG, "reboot cancelled: its response or willReboot was lost");
     }
+    if (macro_last != 0) {
+        data_channel_queue_drop_through(&ctx->send_queue, stream_id,
+                                        macro_last);
+    }
 }
 
 /* Sent, or waiting in the send queue until the send buffer takes it. Only a
  * message that is lost counts as a send error. */
 static bool data_channel_send_to_peer(
     transport_ctx_t *ctx, esp_peer_handle_t peer, uint16_t stream_id,
-    esp_peer_data_channel_type_t type, const uint8_t *data, size_t size)
+    esp_peer_data_channel_type_t type, const uint8_t *data, size_t size,
+    uint32_t *queued_number)
 {
+    if (queued_number) {
+        *queued_number = 0;
+    }
     if (!peer || !data || size == 0 || size > INT_MAX) {
         return false;
     }
@@ -322,6 +368,9 @@ static bool data_channel_send_to_peer(
     portENTER_CRITICAL(&ctx->lock);
     if (result == DATA_CHANNEL_QUEUED) {
         ctx->stats.data_channel_send_queued++;
+        if (queued_number) {
+            *queued_number = ctx->send_queue.queued;
+        }
     } else if (result == DATA_CHANNEL_FAILED) {
         ctx->stats.data_channel_send_errors++;
     }
@@ -360,9 +409,11 @@ void clear_data_channel_queue(transport_ctx_t *ctx)
     portEXIT_CRITICAL(&ctx->lock);
 }
 
-static bool data_channel_send(transport_ctx_t *ctx, uint16_t stream_id,
-                              esp_peer_data_channel_type_t type,
-                              const uint8_t *data, size_t size)
+static bool data_channel_send_numbered(transport_ctx_t *ctx,
+                                       uint16_t stream_id,
+                                       esp_peer_data_channel_type_t type,
+                                       const uint8_t *data, size_t size,
+                                       uint32_t *queued_number)
 {
     esp_peer_handle_t peer = NULL;
     portENTER_CRITICAL(&ctx->lock);
@@ -371,7 +422,14 @@ static bool data_channel_send(transport_ctx_t *ctx, uint16_t stream_id,
     }
     portEXIT_CRITICAL(&ctx->lock);
     return data_channel_send_to_peer(
-        ctx, peer, stream_id, type, data, size);
+        ctx, peer, stream_id, type, data, size, queued_number);
+}
+
+static bool data_channel_send(transport_ctx_t *ctx, uint16_t stream_id,
+                              esp_peer_data_channel_type_t type,
+                              const uint8_t *data, size_t size)
+{
+    return data_channel_send_numbered(ctx, stream_id, type, data, size, NULL);
 }
 
 /* The first byte of a camera chunk; the rest is JPEG bytes. */
@@ -487,7 +545,7 @@ static bool data_channel_send_exact_rpc_peer(
     }
     portEXIT_CRITICAL(&ctx->lock);
     return data_channel_send_to_peer(
-        ctx, peer, stream_id, ESP_PEER_DATA_CHANNEL_STRING, data, size);
+        ctx, peer, stream_id, ESP_PEER_DATA_CHANNEL_STRING, data, size, NULL);
 }
 
 static webrtc_rpc_usb_state_t rpc_usb_state_from_hid(
@@ -566,22 +624,34 @@ void poll_rpc_hid_state(transport_ctx_t *ctx, int64_t now_us)
             json_changed &=
                 WEBRTC_RPC_EVENT_MASK(WEBRTC_RPC_EVENT_USB_STATE);
 
-            if (!ctx->hidrpc_macro_observed_valid ||
-                ctx->hidrpc_macro_observed_revision !=
-                    hid_snapshot.macro_state_revision) {
-                bool state_changed =
-                    !ctx->hidrpc_macro_observed_valid ||
-                    ctx->hidrpc_macro_active !=
-                        hid_snapshot.macro_active ||
-                    ctx->hidrpc_macro_is_paste !=
-                        hid_snapshot.macro_is_paste;
+            if (!ctx->hidrpc_macro_observed_valid) {
                 ctx->hidrpc_macro_observed_valid = true;
-                ctx->hidrpc_macro_observed_revision =
-                    hid_snapshot.macro_state_revision;
+                ctx->hidrpc_macro_event_sequence =
+                    hid_snapshot.macro_event_sequence;
+                ctx->hidrpc_macro_events_accepted = 0;
+                ctx->hidrpc_macro_events_sent = 0;
+                ctx->hidrpc_macro_events_read = 0;
                 ctx->hidrpc_macro_active = hid_snapshot.macro_active;
-                ctx->hidrpc_macro_is_paste =
-                    hid_snapshot.macro_is_paste;
-                if (state_changed) {
+                ctx->hidrpc_macro_run = hid_snapshot.macro_run;
+                queue_hidrpc_state_locked(
+                    ctx,
+                    WEBRTC_HIDRPC_STATE_MASK(
+                        WEBRTC_HIDRPC_STATE_KEYBOARD_MACRO));
+            } else {
+                uint32_t unsent = ctx->hidrpc_macro_events_read -
+                                  ctx->hidrpc_macro_events_accepted;
+                uint32_t read = 0;
+                while (unsent + read < JETKVM_HID_INPUT_MACRO_EVENT_COUNT &&
+                       jetkvm_hid_input_read_macro_events(
+                           &ctx->hidrpc_macro_event_sequence,
+                           &ctx->hidrpc_macro_events[
+                               (ctx->hidrpc_macro_events_read + read) %
+                               JETKVM_HID_INPUT_MACRO_EVENT_COUNT],
+                           1U) == 1U) {
+                    read++;
+                }
+                ctx->hidrpc_macro_events_read += read;
+                if (read != 0) {
                     queue_hidrpc_state_locked(
                         ctx,
                         WEBRTC_HIDRPC_STATE_MASK(
@@ -776,19 +846,39 @@ void send_one_pending_rpc_event(transport_ctx_t *ctx, int64_t now_us)
     portEXIT_CRITICAL(&ctx->lock);
 }
 
+static void settle_macro_events_locked(transport_ctx_t *ctx)
+{
+    while (ctx->hidrpc_macro_events_accepted !=
+           ctx->hidrpc_macro_events_sent) {
+        uint32_t queued = ctx->hidrpc_macro_event_numbers[
+            ctx->hidrpc_macro_events_accepted %
+            JETKVM_HID_INPUT_MACRO_EVENT_COUNT];
+        if (queued != 0 &&
+            data_channel_queue_holds(&ctx->send_queue,
+                                     ctx->hidrpc_data_channel_stream_id,
+                                     queued)) {
+            break;
+        }
+        ctx->hidrpc_macro_events_accepted++;
+    }
+}
+
 void send_one_pending_hidrpc_state(transport_ctx_t *ctx,
                                           int64_t now_us)
 {
     webrtc_hidrpc_state_kind_t kind = WEBRTC_HIDRPC_STATE_COUNT;
     webrtc_rpc_hid_state_t hid = {0};
     bool macro_active = false;
-    bool macro_is_paste = false;
+    uint8_t macro_run = 0;
+    uint32_t macro_event = 0;
+    bool macro_from_events = false;
     uint32_t revision = 0;
     uint32_t generation = 0;
     uint32_t session_id = 0;
     uint16_t stream_id = 0;
 
     portENTER_CRITICAL(&ctx->lock);
+    settle_macro_events_locked(ctx);
     if (hidrpc_state_session_current_locked(ctx)) {
         for (unsigned offset = 0;
              offset < (unsigned)WEBRTC_HIDRPC_STATE_COUNT;
@@ -812,7 +902,17 @@ void send_one_pending_hidrpc_state(transport_ctx_t *ctx,
             stream_id = ctx->hidrpc_data_channel_stream_id;
             hid = ctx->rpc_event_last_hid;
             macro_active = ctx->hidrpc_macro_active;
-            macro_is_paste = ctx->hidrpc_macro_is_paste;
+            macro_run = ctx->hidrpc_macro_run;
+            macro_event = ctx->hidrpc_macro_events_sent;
+            macro_from_events =
+                macro_event != ctx->hidrpc_macro_events_read;
+            if (macro_from_events) {
+                const jetkvm_hid_input_macro_event_t *event =
+                    &ctx->hidrpc_macro_events[
+                        macro_event % JETKVM_HID_INPUT_MACRO_EVENT_COUNT];
+                macro_active = event->active;
+                macro_run = event->run;
+            }
             break;
         }
     }
@@ -824,7 +924,7 @@ void send_one_pending_hidrpc_state(transport_ctx_t *ctx,
     uint8_t output[8];
     size_t output_size = 0;
     if (!webrtc_hidrpc_state_render(
-            kind, &hid, macro_active, macro_is_paste,
+            kind, &hid, macro_active, macro_run,
             output, sizeof(output), &output_size)) {
         return;
     }
@@ -842,9 +942,11 @@ void send_one_pending_hidrpc_state(transport_ctx_t *ctx,
         return;
     }
 
-    bool sent = data_channel_send(ctx, stream_id,
-                                  ESP_PEER_DATA_CHANNEL_DATA,
-                                  output, output_size);
+    uint32_t queued_number = 0;
+    bool sent = data_channel_send_numbered(ctx, stream_id,
+                                           ESP_PEER_DATA_CHANNEL_DATA,
+                                           output, output_size,
+                                           &queued_number);
     portENTER_CRITICAL(&ctx->lock);
     if (sent) {
         ctx->stats.hidrpc_state_notifications_sent++;
@@ -855,6 +957,27 @@ void send_one_pending_hidrpc_state(transport_ctx_t *ctx,
                     ctx->hidrpc_data_channel_stream_id == stream_id &&
                     ctx->hidrpc_state_revision[kind] == revision &&
                     (ctx->hidrpc_state_pending_mask & bit);
+    bool macro_event_sent =
+        sent && macro_from_events &&
+        kind == WEBRTC_HIDRPC_STATE_KEYBOARD_MACRO &&
+        hidrpc_state_session_current_locked(ctx) &&
+        ctx->active_peer_generation == generation &&
+        ctx->active_peer_session == session_id &&
+        ctx->hidrpc_data_channel_stream_id == stream_id &&
+        ctx->hidrpc_macro_events_sent == macro_event &&
+        ctx->hidrpc_macro_events_read != macro_event;
+    if (macro_event_sent) {
+        ctx->hidrpc_macro_event_numbers[
+            macro_event % JETKVM_HID_INPUT_MACRO_EVENT_COUNT] = queued_number;
+        ctx->hidrpc_macro_events_sent++;
+        ctx->hidrpc_macro_active = macro_active;
+        ctx->hidrpc_macro_run = macro_run;
+        if (ctx->hidrpc_macro_events_sent != ctx->hidrpc_macro_events_read) {
+            ctx->hidrpc_state_retry_count[kind] = 0;
+            ctx->hidrpc_state_retry_not_before_us[kind] = 0;
+            still_current = false;
+        }
+    }
     if (still_current && sent) {
         ctx->hidrpc_state_pending_mask &= ~bit;
         ctx->hidrpc_state_retry_count[kind] = 0;
@@ -862,7 +985,14 @@ void send_one_pending_hidrpc_state(transport_ctx_t *ctx,
         ctx->stats.hidrpc_state_pending_mask =
             ctx->hidrpc_state_pending_mask;
     } else if (still_current) {
-        ctx->hidrpc_state_retry_count[kind]++;
+        /* The browser learns that its run ended only from these events, so
+         * they wait for the channel and are never dropped. */
+        bool keep_events =
+            kind == WEBRTC_HIDRPC_STATE_KEYBOARD_MACRO &&
+            ctx->hidrpc_macro_events_sent != ctx->hidrpc_macro_events_read;
+        if (!keep_events) {
+            ctx->hidrpc_state_retry_count[kind]++;
+        }
         if (ctx->hidrpc_state_retry_count[kind] >=
             JETKVM_HIDRPC_STATE_MAX_RETRIES) {
             ctx->hidrpc_state_pending_mask &= ~bit;

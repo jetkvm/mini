@@ -18,6 +18,11 @@ static void expect_rpc(const char *request, const char *expected)
     assert(jetkvm_control_handle_rpc(
         (const uint8_t *)request, strlen(request), output, sizeof(output),
         &output_size) == JETKVM_CONTROL_RESPONSE_READY);
+    if (output_size != strlen(expected) ||
+        strcmp(output, expected) != 0) {
+        fprintf(stderr, "\nMISMATCH for %s\n  actual:   %.*s\n  expected: %s\n",
+                request, (int)output_size, output, expected);
+    }
     assert(output_size == strlen(expected));
     assert(strcmp(output, expected) == 0);
 }
@@ -422,6 +427,7 @@ typedef struct {
     unsigned get_calls;
     unsigned set_calls;
     bool readable;
+    bool persist_fails;
 } observed_keyboard_layout_t;
 
 typedef struct {
@@ -456,17 +462,13 @@ static jetkvm_keyboard_layout_change_result_t set_keyboard_layout(
 {
     observed_keyboard_layout_t *observed = ctx;
     observed->set_calls++;
-    if (strcmp(layout, "invalid!") == 0) {
-        return JETKVM_KEYBOARD_LAYOUT_CHANGE_INVALID;
-    }
-    if (strcmp(layout, "persist-fail") == 0) {
+    if (observed->persist_fails) {
         return JETKVM_KEYBOARD_LAYOUT_CHANGE_FAILED;
     }
-    const char *canonical = strcmp(layout, "en_US") == 0 ? "en-US" : layout;
-    if (strlen(canonical) >= sizeof(observed->layout)) {
+    if (strlen(layout) >= sizeof(observed->layout)) {
         return JETKVM_KEYBOARD_LAYOUT_CHANGE_INVALID;
     }
-    strcpy(observed->layout, canonical);
+    strcpy(observed->layout, layout);
     return JETKVM_KEYBOARD_LAYOUT_CHANGE_ACCEPTED;
 }
 
@@ -478,9 +480,10 @@ typedef struct {
     jetkvm_hidrpc_keypress_report_t keypress;
     jetkvm_hidrpc_rel_mouse_report_t rel_mouse;
     jetkvm_hidrpc_wheel_report_t wheel;
-    bool macro_is_paste;
+    uint8_t macro_run;
     uint32_t macro_step_count;
     jetkvm_hidrpc_macro_step_t macro_steps[2];
+    jetkvm_hidrpc_type_text_t type_text;
 } observed_hidrpc_t;
 
 static void observe_hidrpc(const jetkvm_hidrpc_event_t *event, void *ctx)
@@ -505,7 +508,7 @@ static void observe_hidrpc(const jetkvm_hidrpc_event_t *event, void *ctx)
         observed->wheel = event->data.wheel;
         break;
     case JETKVM_HIDRPC_EVENT_KEYBOARD_MACRO_REPORT:
-        observed->macro_is_paste = event->data.macro.is_paste;
+        observed->macro_run = event->data.macro.run;
         observed->macro_step_count = event->data.macro.step_count;
         for (uint32_t i = 0; i < event->data.macro.step_count && i < 2U;
              ++i) {
@@ -515,6 +518,9 @@ static void observe_hidrpc(const jetkvm_hidrpc_event_t *event, void *ctx)
         assert(!jetkvm_hidrpc_macro_step_at(
             &event->data.macro, event->data.macro.step_count,
             &observed->macro_steps[0]));
+        break;
+    case JETKVM_HIDRPC_EVENT_TYPE_TEXT:
+        observed->type_text = event->data.type_text;
         break;
     case JETKVM_HIDRPC_EVENT_CANCEL_KEYBOARD_MACRO_REPORT:
     case JETKVM_HIDRPC_EVENT_KEYPRESS_KEEPALIVE_REPORT:
@@ -898,13 +904,13 @@ static void test_hidrpc(void)
     assert(observed.wheel.wheel_x == 1);
 
     const uint8_t macro[] = {
-        0x07, 0x01, 0x00, 0x00, 0x00, 0x02,
+        0x07, 0xc8, 0x00, 0x00, 0x00, 0x02,
         0x02, 0x04, 0x05, 0x00, 0x00, 0x00, 0x00, 0x01, 0x2c,
         0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
     };
     expect_hidrpc_event(macro, sizeof(macro), &observed);
     assert(observed.type == JETKVM_HIDRPC_EVENT_KEYBOARD_MACRO_REPORT);
-    assert(observed.macro_is_paste);
+    assert(observed.macro_run == 200U);
     assert(observed.macro_step_count == 2U);
     assert(observed.macro_steps[0].modifier == 0x02);
     assert(memcmp(observed.macro_steps[0].keys, macro + 7U,
@@ -919,7 +925,34 @@ static void test_hidrpc(void)
     };
     expect_hidrpc_event(empty_macro, sizeof(empty_macro), &observed);
     assert(observed.macro_step_count == 0U);
-    assert(!observed.macro_is_paste);
+    assert(observed.macro_run == 0U);
+
+    const uint8_t paste_piece[] = {
+        0x0a, 0x07, 0xff, 0x01, 0x2c, 'a', 0xc3, 0xa4,
+    };
+    expect_hidrpc_event(paste_piece, sizeof(paste_piece), &observed);
+    assert(observed.type == JETKVM_HIDRPC_EVENT_TYPE_TEXT);
+    assert(observed.type_text.paste && observed.type_text.first &&
+           observed.type_text.last);
+    assert(observed.type_text.run == 255U);
+    assert(observed.type_text.delay_ms == 300U);
+    assert(observed.type_text.text_size == 3U);
+    assert(memcmp(observed.type_text.text, "a\xc3\xa4", 3U) == 0);
+
+    const uint8_t typed[] = { 0x0a, 0x00, 0x00, 0x00, 0x00 };
+    expect_hidrpc_event(typed, sizeof(typed), &observed);
+    assert(observed.type == JETKVM_HIDRPC_EVENT_TYPE_TEXT);
+    assert(!observed.type_text.paste && !observed.type_text.first &&
+           !observed.type_text.last);
+    assert(observed.type_text.delay_ms == 0U);
+    assert(observed.type_text.text_size == 0U);
+
+    const uint8_t middle_piece[] = { 0x0a, 0x01, 0x05, 0x00, 0x14, 'x' };
+    expect_hidrpc_event(middle_piece, sizeof(middle_piece), &observed);
+    assert(observed.type_text.paste && !observed.type_text.first &&
+           !observed.type_text.last);
+    assert(observed.type_text.run == 5U);
+    assert(observed.type_text.delay_ms == 20U);
 
     const uint8_t cancel_macro[] = { 0x08 };
     expect_hidrpc_event(cancel_macro, sizeof(cancel_macro), &observed);
@@ -980,13 +1013,26 @@ static void test_hidrpc(void)
     expect_malformed_hidrpc(wheel_type_only, sizeof(wheel_type_only));
     expect_malformed_hidrpc(wheel_long, sizeof(wheel_long));
     const uint8_t macro_short[] = { 0x07, 0, 0, 0, 0 };
-    const uint8_t macro_bad_bool[] = { 0x07, 2, 0, 0, 0, 0 };
     const uint8_t macro_missing_step[] = { 0x07, 0, 0, 0, 0, 1 };
     const uint8_t macro_trailing[] = { 0x07, 0, 0, 0, 0, 0, 0 };
     expect_malformed_hidrpc(macro_short, sizeof(macro_short));
-    expect_malformed_hidrpc(macro_bad_bool, sizeof(macro_bad_bool));
     expect_malformed_hidrpc(macro_missing_step, sizeof(macro_missing_step));
     expect_malformed_hidrpc(macro_trailing, sizeof(macro_trailing));
+    const uint8_t text_short[] = { 0x0a, 0x01, 0x01, 0x00 };
+    const uint8_t text_truncated[] = { 0x0a, 0x00, 0x00, 0x00, 0x00, 0xc3 };
+    const uint8_t text_overlong[] = { 0x0a, 0x00, 0x00, 0x00, 0x00, 0xc0, 0xaf };
+    const uint8_t text_surrogate[] = {
+        0x0a, 0x00, 0x00, 0x00, 0x00, 0xed, 0xa0, 0x80,
+    };
+    const uint8_t text_beyond_unicode[] = {
+        0x0a, 0x00, 0x00, 0x00, 0x00, 0xf4, 0x90, 0x80, 0x80,
+    };
+    expect_malformed_hidrpc(text_short, sizeof(text_short));
+    expect_malformed_hidrpc(text_truncated, sizeof(text_truncated));
+    expect_malformed_hidrpc(text_overlong, sizeof(text_overlong));
+    expect_malformed_hidrpc(text_surrogate, sizeof(text_surrogate));
+    expect_malformed_hidrpc(text_beyond_unicode,
+                            sizeof(text_beyond_unicode));
 
     uint8_t max_macro[6U + JETKVM_HIDRPC_MACRO_MAX_STEPS *
                               JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE] = { 0 };
@@ -2396,6 +2442,147 @@ static void test_media_state_rpc(void)
     assert(!jetkvm_control_rpc_counts_as_activity("getMicrophoneState"));
 }
 
+static cJSON *layout_rpc_result(const jetkvm_control_context_t *context,
+                                const char *request)
+{
+    static char output[32768];
+    size_t output_size = 0U;
+    assert(jetkvm_control_handle_rpc_with_context(
+        context, (const uint8_t *)request, strlen(request), output,
+        sizeof(output), &output_size) == JETKVM_CONTROL_RESPONSE_READY);
+    cJSON *reply = cJSON_ParseWithLength(output, output_size);
+    assert(reply);
+    cJSON *result = cJSON_DetachItemFromObject(reply, "result");
+    cJSON_Delete(reply);
+    assert(result);
+    return result;
+}
+
+static void expect_strokes(const cJSON *layout, const char *character,
+                           const char *const keys[],
+                           const char *const modifiers[], int count)
+{
+    const cJSON *strokes = cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(layout, "chars"), character);
+    assert(cJSON_IsArray(strokes) && cJSON_GetArraySize(strokes) == count);
+    for (int i = 0; i < count; ++i) {
+        const cJSON *stroke = cJSON_GetArrayItem(strokes, i);
+        const cJSON *key = cJSON_GetObjectItemCaseSensitive(stroke, "key");
+        const cJSON *mods =
+            cJSON_GetObjectItemCaseSensitive(stroke, "modifiers");
+        assert(cJSON_IsString(key) && strcmp(key->valuestring, keys[i]) == 0);
+        if (modifiers[i] == NULL) {
+            assert(mods == NULL);
+        } else {
+            char *printed = cJSON_PrintUnformatted(mods);
+            assert(strcmp(printed, modifiers[i]) == 0);
+            cJSON_free(printed);
+        }
+    }
+}
+
+static void test_keyboard_layout_rpc(void)
+{
+    observed_keyboard_layout_t observed = {
+        .layout = "de-DE",
+        .readable = true,
+    };
+    jetkvm_control_context_t context = {
+        .keyboard_layout = {
+            .get = get_keyboard_layout,
+            .set = set_keyboard_layout,
+            .ctx = &observed,
+        },
+    };
+
+    cJSON *list = layout_rpc_result(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLayouts\",\"id\":1}");
+    assert(cJSON_GetArraySize(list) == 21);
+    const char *previous = "";
+    bool saw_german = false;
+    const cJSON *entry;
+    cJSON_ArrayForEach(entry, list) {
+        const char *id =
+            cJSON_GetObjectItemCaseSensitive(entry, "id")->valuestring;
+        const char *name =
+            cJSON_GetObjectItemCaseSensitive(entry, "name")->valuestring;
+        assert(strcmp(previous, id) < 0);
+        previous = id;
+        if (strcmp(id, "de-DE") == 0) {
+            assert(strcmp(name, "Deutsch") == 0);
+            saw_german = true;
+        }
+    }
+    assert(saw_german);
+    cJSON_Delete(list);
+
+    cJSON *german = layout_rpc_result(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLayoutData\",\"id\":2}");
+    assert(strcmp(cJSON_GetObjectItemCaseSensitive(german, "id")->valuestring,
+                  "de-DE") == 0);
+    assert(strcmp(cJSON_GetObjectItemCaseSensitive(german, "template")
+                      ->valuestring, "iso") == 0);
+    assert(cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(german, "dead")));
+    expect_strokes(german, "\xc3\xa4", (const char *const[]){ "Quote" },
+                   (const char *const[]){ NULL }, 1);
+    expect_strokes(german, "@", (const char *const[]){ "KeyQ" },
+                   (const char *const[]){ "[\"AltRight\"]" }, 1);
+    expect_strokes(german, "\xc3\xa9",
+                   (const char *const[]){ "Equal", "KeyE" },
+                   (const char *const[]){ NULL, NULL }, 2);
+    cJSON_Delete(german);
+
+    cJSON *french = layout_rpc_result(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLayoutData\",\"params\":{\"id\":\"fr-FR\"},\"id\":3}");
+    expect_strokes(french, "\xc3\xaa",
+                   (const char *const[]){ "BracketLeft", "KeyE" },
+                   (const char *const[]){ NULL, NULL }, 2);
+    expect_strokes(french, "\xc3\x8a",
+                   (const char *const[]){ "BracketLeft", "KeyE" },
+                   (const char *const[]){ NULL, "[\"ShiftLeft\"]" }, 2);
+    cJSON_Delete(french);
+
+    strcpy(observed.layout, "en-US");
+    cJSON *english = layout_rpc_result(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLayoutData\",\"params\":{},\"id\":4}");
+    assert(cJSON_GetObjectItemCaseSensitive(english, "dead") == NULL);
+    expect_strokes(english, "A", (const char *const[]){ "KeyA" },
+                   (const char *const[]){ "[\"ShiftLeft\"]" }, 1);
+    expect_strokes(english, "\n", (const char *const[]){ "Enter" },
+                   (const char *const[]){ NULL }, 1);
+    expect_strokes(english, "\b", (const char *const[]){ "Backspace" },
+                   (const char *const[]){ NULL }, 1);
+    assert(cJSON_GetObjectItemCaseSensitive(
+               cJSON_GetObjectItemCaseSensitive(english, "chars"),
+               "\xc3\xa4") == NULL);
+    cJSON_Delete(english);
+
+    strcpy(observed.layout, "fr-BE");
+    cJSON *fallback = layout_rpc_result(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLayoutData\",\"id\":5}");
+    assert(strcmp(cJSON_GetObjectItemCaseSensitive(fallback, "id")
+                      ->valuestring, "en-US") == 0);
+    cJSON_Delete(fallback);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLayoutData\",\"params\":{\"id\":\"fr-BE\"},\"id\":5}",
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"Unsupported keyboard layout\"}}");
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLayoutData\",\"params\":{\"id\":7},\"id\":6}",
+        "{\"jsonrpc\":\"2.0\",\"id\":6,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"id must be a string\"}}");
+    observed.readable = false;
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLayoutData\",\"id\":7}",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Keyboard layout unavailable\"}}");
+}
+
 int main(void)
 {
     test_os_services();
@@ -2406,6 +2593,7 @@ int main(void)
     test_wifi_networks_rpc();
     test_wifi_access_point_rpc();
     test_hidrpc();
+    test_keyboard_layout_rpc();
     test_tls_contract();
     test_extra_hostnames_contract();
     test_session_timeout_contract();
@@ -3295,8 +3483,13 @@ int main(void)
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardLayout\",\"params\":{\"layout\":\"en_US\"},\"id\":403}",
-        "{\"jsonrpc\":\"2.0\",\"id\":403,\"result\":null}");
-    assert(strcmp(observed_layout.layout, "en-US") == 0);
+        "{\"jsonrpc\":\"2.0\",\"id\":403,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"Unsupported keyboard layout\"}}");
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardLayout\",\"params\":{\"layout\":\"fr-BE\"},\"id\":4031}",
+        "{\"jsonrpc\":\"2.0\",\"id\":4031,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"Unsupported keyboard layout\"}}");
+    assert(observed_layout.set_calls == 1U);
+    assert(strcmp(observed_layout.layout, "fr-FR") == 0);
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardLayout\",\"params\":{},\"id\":404}",
@@ -3305,10 +3498,13 @@ int main(void)
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardLayout\",\"params\":{\"layout\":\"invalid!\"},\"id\":405}",
         "{\"jsonrpc\":\"2.0\",\"id\":405,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"Unsupported keyboard layout\"}}");
+    assert(observed_layout.set_calls == 1U);
+    observed_layout.persist_fails = true;
     expect_rpc_context(
         &context,
-        "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardLayout\",\"params\":{\"layout\":\"persist-fail\"},\"id\":406}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardLayout\",\"params\":{\"layout\":\"de-DE\"},\"id\":406}",
         "{\"jsonrpc\":\"2.0\",\"id\":406,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Failed to save keyboard layout\"}}");
+    observed_layout.persist_fails = false;
     observed_layout.readable = false;
     expect_rpc_context(
         &context,
@@ -4247,7 +4443,7 @@ int main(void)
     jetkvm_control_set_default_keyboard_layout_context(&default_layout);
     expect_rpc(
         "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLayout\",\"id\":13}",
-        "{\"jsonrpc\":\"2.0\",\"id\":13,\"result\":\"en-US\"}");
+        "{\"jsonrpc\":\"2.0\",\"id\":13,\"result\":\"fr-FR\"}");
     expect_rpc(
         "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardLayout\",\"params\":{\"layout\":\"de-DE\"},\"id\":14}",
         "{\"jsonrpc\":\"2.0\",\"id\":14,\"result\":null}");

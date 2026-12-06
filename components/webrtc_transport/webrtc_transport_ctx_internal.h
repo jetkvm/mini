@@ -26,6 +26,7 @@
 #include "controlled_session_policy.h"
 #include "adaptive_bitrate.h"
 #include "data_channel_queue.h"
+#include "jetkvm_hid_input.h"
 #include "guest_channels.h"
 #include "h264_profile.h"
 #include "network_timing.h"
@@ -217,10 +218,20 @@ typedef struct {
     uint8_t hidrpc_state_retry_count[WEBRTC_HIDRPC_STATE_COUNT];
     int64_t hidrpc_state_retry_not_before_us[WEBRTC_HIDRPC_STATE_COUNT];
     uint8_t hidrpc_state_cursor;
+    /* Each macro start and end goes to the browser, in order: it waits for
+     * the end of its run. */
     bool hidrpc_macro_observed_valid;
-    uint64_t hidrpc_macro_observed_revision;
+    uint32_t hidrpc_macro_event_sequence;
+    jetkvm_hid_input_macro_event_t
+        hidrpc_macro_events[JETKVM_HID_INPUT_MACRO_EVENT_COUNT];
+    /* A queued event can still be lost before SCTP takes it, so it is
+     * kept, with its send queue number, until SCTP has it. */
+    uint32_t hidrpc_macro_event_numbers[JETKVM_HID_INPUT_MACRO_EVENT_COUNT];
+    uint32_t hidrpc_macro_events_accepted;
+    uint32_t hidrpc_macro_events_sent;
+    uint32_t hidrpc_macro_events_read;
     bool hidrpc_macro_active;
-    bool hidrpc_macro_is_paste;
+    uint8_t hidrpc_macro_run;
 
     /* Server notifications use one coalescing bit per state family.  They
      * deliberately are not a FIFO: the browser only needs the newest USB,

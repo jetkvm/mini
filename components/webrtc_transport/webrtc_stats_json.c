@@ -974,9 +974,9 @@ static esp_err_t stats_json_create(cJSON **root_out, bool detailed)
         cJSON_AddBoolToObject(
             usb_hid, "macroActive",
             have_hid_snapshot && hid_snapshot.macro_active);
-        cJSON_AddBoolToObject(
-            usb_hid, "macroIsPaste",
-            have_hid_snapshot && hid_snapshot.macro_is_paste);
+        cJSON_AddNumberToObject(
+            usb_hid, "macroRun",
+            have_hid_snapshot ? hid_snapshot.macro_run : 0);
         cJSON_AddNumberToObject(
             usb_hid, "macroStepIndex",
             have_hid_snapshot ? hid_snapshot.macro_step_index : 0);

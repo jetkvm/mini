@@ -13,6 +13,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "jetkvm_control.h"
+#include "jetkvm_hid_input.h"
 
 static void deadline_from_now(struct timespec *deadline, TickType_t wait)
 {
@@ -148,8 +149,99 @@ SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage)
     return semaphore_create(storage, 1U);
 }
 
+void *__real_malloc(size_t size);
+void __real_free(void *pointer);
+void *__wrap_malloc(size_t size);
+void __wrap_free(void *pointer);
+
+static pthread_mutex_t s_paste_lock = PTHREAD_MUTEX_INITIALIZER;
+static void *s_paste_pointers[4];
+static unsigned s_paste_count;
+static unsigned s_paste_limit;
+static bool s_paste_fail;
+
+void fake_paste_buffer_limit(unsigned count)
+{
+    pthread_mutex_lock(&s_paste_lock);
+    s_paste_limit = count;
+    pthread_mutex_unlock(&s_paste_lock);
+}
+
+void fake_paste_buffer_fail(bool fail)
+{
+    pthread_mutex_lock(&s_paste_lock);
+    s_paste_fail = fail;
+    pthread_mutex_unlock(&s_paste_lock);
+}
+
+unsigned fake_paste_buffers(void)
+{
+    pthread_mutex_lock(&s_paste_lock);
+    unsigned count = s_paste_count;
+    pthread_mutex_unlock(&s_paste_lock);
+    return count;
+}
+
+void *__wrap_malloc(size_t size)
+{
+    if (size != JETKVM_HID_INPUT_PASTE_MAX_BYTES) {
+        return __real_malloc(size);
+    }
+    pthread_mutex_lock(&s_paste_lock);
+    void *pointer = NULL;
+    if (!s_paste_fail &&
+        (s_paste_limit == 0U || s_paste_count < s_paste_limit)) {
+        for (size_t i = 0U; i < sizeof(s_paste_pointers) /
+                                    sizeof(s_paste_pointers[0]); ++i) {
+            if (s_paste_pointers[i] == NULL) {
+                pointer = __real_malloc(size);
+                s_paste_pointers[i] = pointer;
+                s_paste_count += pointer != NULL;
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&s_paste_lock);
+    return pointer;
+}
+
+void __wrap_free(void *pointer)
+{
+    pthread_mutex_lock(&s_paste_lock);
+    for (size_t i = 0U; pointer != NULL &&
+                        i < sizeof(s_paste_pointers) /
+                                sizeof(s_paste_pointers[0]); ++i) {
+        if (s_paste_pointers[i] == pointer) {
+            s_paste_pointers[i] = NULL;
+            s_paste_count--;
+        }
+    }
+    pthread_mutex_unlock(&s_paste_lock);
+    __real_free(pointer);
+}
+
+static _Thread_local unsigned s_busy_next_take_ms;
+void fake_semaphore_busy_next_take(unsigned milliseconds)
+{
+    s_busy_next_take_ms = milliseconds;
+}
+
 BaseType_t xSemaphoreTake(SemaphoreHandle_t semaphore, TickType_t wait)
 {
+    unsigned busy_ms = s_busy_next_take_ms;
+    s_busy_next_take_ms = 0U;
+    if (busy_ms != 0U) {
+        if (wait != portMAX_DELAY && wait < busy_ms) {
+            busy_ms = wait;
+        }
+        nanosleep(&(struct timespec){ .tv_sec = busy_ms / 1000U,
+                                      .tv_nsec = (long)(busy_ms % 1000U) *
+                                                 1000000L },
+                  NULL);
+        if (busy_ms == wait) {
+            return pdFALSE;
+        }
+    }
     pthread_mutex_lock(&semaphore->lock);
     if (wait == 0U && semaphore->count == 0U) {
         pthread_mutex_unlock(&semaphore->lock);
@@ -294,6 +386,8 @@ static unsigned s_wake_call_count;
 static fake_keyboard_report_t s_reports[MAX_REPORTS];
 static size_t s_report_count;
 static unsigned s_release_all_count;
+static esp_err_t s_release_all_result = ESP_OK;
+static atomic_bool s_hold_keyboard_reports;
 static jetkvm_usb_hid_led_callback_t s_led_callback;
 static void *s_led_context;
 
@@ -443,6 +537,9 @@ esp_err_t jetkvm_usb_hid_keyboard_report(uint8_t modifier,
                                          const uint8_t keycodes[
                                              JETKVM_USB_HID_KEY_COUNT])
 {
+    while (atomic_load(&s_hold_keyboard_reports)) {
+        nanosleep(&(struct timespec){ .tv_nsec = 1000000L }, NULL);
+    }
     pthread_mutex_lock(&s_usb_lock);
     bool reports_allowed = s_usb_state.initialized && s_usb_state.mounted &&
                            !s_usb_state.suspended;
@@ -590,15 +687,31 @@ esp_err_t jetkvm_usb_hid_relative_mouse_report(int8_t dx, int8_t dy,
     return ESP_OK;
 }
 
+void fake_usb_set_release_all_result(esp_err_t result)
+{
+    pthread_mutex_lock(&s_usb_lock);
+    s_release_all_result = result;
+    pthread_mutex_unlock(&s_usb_lock);
+}
+
+void fake_usb_hold_keyboard_reports(bool hold)
+{
+    atomic_store(&s_hold_keyboard_reports, hold);
+}
+
 esp_err_t jetkvm_usb_hid_release_all(void)
 {
     pthread_mutex_lock(&s_usb_lock);
     s_release_all_count++;
     bool reports_allowed = s_usb_state.initialized && s_usb_state.mounted &&
                            !s_usb_state.suspended;
+    esp_err_t result = s_release_all_result;
     pthread_mutex_unlock(&s_usb_lock);
     if (!reports_allowed) {
         return ESP_ERR_INVALID_STATE;
+    }
+    if (result != ESP_OK) {
+        return result;
     }
     record_keyboard(0U, NULL);
     return ESP_OK;

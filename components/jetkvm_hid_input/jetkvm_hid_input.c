@@ -6,6 +6,7 @@
 #include "jetkvm_hid_input.h"
 
 #include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef ESP_PLATFORM
@@ -36,6 +37,14 @@
 #define RELEASE_IMMEDIATE_ATTEMPTS 2U
 #define RELEASE_RETRY_INTERVAL_MS 100U
 #define MACRO_QUEUE_LENGTH 1U
+#define MACRO_EVENT_MASK (JETKVM_HID_INPUT_MACRO_EVENT_COUNT - 1U)
+#define TYPE_PRESS_DELAY_MS 20U
+#define TYPE_DEFAULT_RELEASE_DELAY_MS 100U
+#define TYPE_STEPS_PER_CHARACTER (JETKVM_KEYBOARD_STROKES_MAX * 2U)
+#define TYPE_WINDOW_BYTES 32U
+#define PASTE_WINDOW_BYTES 64U
+#define DEFERRED_KEYBOARD_LENGTH JETKVM_HID_INPUT_QUEUE_LENGTH
+#define PASTE_POST_WAIT_MS 20U
 #define USB_TRANSITION_TIMEOUT_MS 1000U
 
 _Static_assert(JETKVM_USB_HID_DESCRIPTOR_STRING_CAPACITY ==
@@ -44,6 +53,23 @@ _Static_assert(JETKVM_USB_HID_DESCRIPTOR_STRING_CAPACITY ==
 _Static_assert(JETKVM_HID_KEEPALIVE_BASE_EXTENSION_US >=
                    JETKVM_HID_KEEPALIVE_MAX_LATENESS_US,
                "keepalive extension must cover the jitter budget");
+_Static_assert((JETKVM_HID_INPUT_MACRO_EVENT_COUNT & MACRO_EVENT_MASK) == 0U,
+               "the macro event ring wraps with a mask");
+_Static_assert(JETKVM_HID_INPUT_TYPE_TEXT_RING_BYTES <= UINT16_MAX &&
+                   (JETKVM_HID_INPUT_TYPE_TEXT_RING_BYTES &
+                    (JETKVM_HID_INPUT_TYPE_TEXT_RING_BYTES - 1U)) == 0U,
+               "the typed text ring wraps with a 16-bit mask");
+
+#ifdef CONFIG_SPIRAM
+static void *paste_alloc(size_t size)
+{
+    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+#define paste_free heap_caps_free
+#else
+#define paste_alloc malloc
+#define paste_free free
+#endif
 
 void jetkvm_hid_keepalive_policy_reset(
     jetkvm_hid_keepalive_policy_state_t *state)
@@ -132,6 +158,7 @@ typedef enum {
     COMMAND_RELATIVE_MOUSE,
     COMMAND_WHEEL,
     COMMAND_MOUSE_MOVE,
+    COMMAND_TYPE_TEXT,
     COMMAND_KEEPALIVE,
     COMMAND_RELEASE_ALL,
     COMMAND_PAUSE,
@@ -147,6 +174,8 @@ typedef struct {
     uint32_t barrier_token;
     /* Non-zero for a macro step: a later cancel stops its retries. */
     uint32_t macro_action_sequence;
+    uint32_t type_action_sequence;
+    uint32_t order;
     int64_t received_at_us;
     union {
         jetkvm_hidrpc_keyboard_report_t keyboard;
@@ -158,6 +187,12 @@ typedef struct {
             int8_t dx;
             int8_t dy;
         } mouse_move;
+        struct {
+            uint32_t offset;
+            uint32_t sequence;
+            uint16_t size;
+            uint16_t delay_ms;
+        } type_text;
     } data;
 } input_command_t;
 
@@ -168,7 +203,12 @@ typedef struct {
     /* A device-owned macro (MQTT, runKeyboardMacro) has no generation. It
      * lives in its epoch, so every release barrier still cancels it. */
     bool local;
-    bool is_paste;
+    bool paste;
+    bool after_text;
+    uint8_t run;
+    uint16_t delay_ms;
+    uint32_t text_epoch;
+    uint32_t text_head;
     uint32_t step_count;
     jetkvm_hidrpc_macro_step_t steps[JETKVM_HIDRPC_MACRO_MAX_STEPS];
 } macro_command_t;
@@ -178,7 +218,37 @@ typedef struct {
     uint32_t next_step;
     int64_t next_step_at_us;
     macro_command_t command;
+    bool paste_waiting;
+    bool paste_after_cr;
+    uint32_t paste_read;
+    uint32_t paste_seen;
+    int64_t paste_idle_deadline_us;
+    const jetkvm_keyboard_layout_t *layout;
 } macro_runtime_t;
+
+typedef struct {
+    bool active;
+    bool started;
+    bool after_cr;
+    uint8_t held;
+    uint8_t step_count;
+    uint8_t next_step;
+    uint32_t read;
+    int64_t next_step_at_us;
+    input_command_t command;
+    const jetkvm_keyboard_layout_t *layout;
+    jetkvm_hidrpc_macro_step_t steps[TYPE_STEPS_PER_CHARACTER];
+} type_runtime_t;
+
+typedef struct {
+    uint8_t *buffer;
+    uint32_t sequence;
+    uint32_t size;
+    uint8_t run;
+    bool last;
+    bool writing;
+    bool release;
+} paste_state_t;
 
 typedef struct {
     uint8_t usage;
@@ -202,11 +272,22 @@ typedef struct {
     bool overflow_release;
     uint32_t macro_action_sequence;
     uint32_t macro_cancel_sequence;
+    uint32_t type_cancel_sequence;
     bool macro_active;
     /* Set while the worker holds a macro it took from the mailbox and has
      * not yet started, so a submit that must not replace a macro sees it. */
     bool macro_starting;
-    bool macro_is_paste;
+    uint8_t macro_run;
+    uint8_t mailbox_run;
+    uint32_t mailbox_paste;
+    jetkvm_hid_input_macro_event_t macro_events[JETKVM_HID_INPUT_MACRO_EVENT_COUNT];
+    uint32_t macro_event_sequence;
+    paste_state_t paste;
+    uint32_t type_ring_epoch;
+    uint32_t type_ring_head;
+    uint32_t type_ring_tail;
+    uint32_t type_ring_retired;
+    const jetkvm_keyboard_layout_t *layout;
     uint32_t macro_step_index;
     uint32_t macro_step_count;
     uint64_t macro_state_revision;
@@ -238,6 +319,9 @@ static EXT_RAM_BSS_ATTR uint8_t s_macro_queue_storage[MACRO_QUEUE_LENGTH *
                                                       sizeof(macro_command_t)];
 static EXT_RAM_BSS_ATTR macro_command_t s_incoming_macro;
 static EXT_RAM_BSS_ATTR macro_command_t s_discarded_macro;
+static EXT_RAM_BSS_ATTR macro_command_t s_paste_macro;
+static EXT_RAM_BSS_ATTR uint8_t
+    s_type_ring[JETKVM_HID_INPUT_TYPE_TEXT_RING_BYTES];
 static StaticSemaphore_t s_worker_done_storage;
 static StaticSemaphore_t s_pause_done_storage;
 static StaticSemaphore_t s_resume_done_storage;
@@ -284,20 +368,62 @@ static void notify_worker(void)
     }
 }
 
-static void publish_macro_state(const macro_runtime_t *runtime)
+static void push_macro_event_locked(bool active, uint8_t run)
+{
+    s_ctx.macro_events[s_ctx.macro_event_sequence & MACRO_EVENT_MASK] =
+        (jetkvm_hid_input_macro_event_t){
+            .active = active,
+            .run = run,
+        };
+    s_ctx.macro_event_sequence++;
+}
+
+/* The writer copies outside the lock, so a paste it writes to is freed when
+ * the writer finishes. Returns the buffer to free after the lock. */
+static uint8_t *release_paste_locked(uint32_t sequence)
+{
+    if (s_ctx.paste.buffer == NULL || s_ctx.paste.sequence != sequence) {
+        return NULL;
+    }
+    if (s_ctx.paste.writing) {
+        s_ctx.paste.release = true;
+        return NULL;
+    }
+    uint8_t *buffer = s_ctx.paste.buffer;
+    memset(&s_ctx.paste, 0, sizeof(s_ctx.paste));
+    return buffer;
+}
+
+static void end_macro_run(const macro_command_t *macro)
 {
     portENTER_CRITICAL(&s_state_lock);
+    push_macro_event_locked(false, macro->run);
+    uint8_t *released =
+        macro->paste ? release_paste_locked(macro->action_sequence) : NULL;
+    portEXIT_CRITICAL(&s_state_lock);
+    paste_free(released);
+}
+
+static void publish_macro_state_locked(const macro_runtime_t *runtime)
+{
     if (runtime != NULL && runtime->active) {
         s_ctx.macro_active = true;
-        s_ctx.macro_is_paste = runtime->command.is_paste;
+        s_ctx.macro_run = runtime->command.run;
         s_ctx.macro_step_index = runtime->next_step;
         s_ctx.macro_step_count = runtime->command.step_count;
     } else {
         s_ctx.macro_active = false;
+        s_ctx.macro_run = 0U;
         s_ctx.macro_step_index = 0U;
         s_ctx.macro_step_count = 0U;
     }
     s_ctx.macro_state_revision++;
+}
+
+static void publish_macro_state(const macro_runtime_t *runtime)
+{
+    portENTER_CRITICAL(&s_state_lock);
+    publish_macro_state_locked(runtime);
     portEXIT_CRITICAL(&s_state_lock);
 }
 
@@ -647,6 +773,7 @@ static void count_processed(command_type_t type)
     case COMMAND_KEEPALIVE:
         s_ctx.stats.keepalives++;
         break;
+    case COMMAND_TYPE_TEXT:
     case COMMAND_RELEASE_ALL:
     case COMMAND_PAUSE:
     case COMMAND_RESUME:
@@ -704,6 +831,7 @@ static esp_err_t submit_usb_command(const input_command_t *command)
     case COMMAND_MOUSE_MOVE:
         return jetkvm_usb_hid_mouse_move(command->data.mouse_move.dx,
                                          command->data.mouse_move.dy);
+    case COMMAND_TYPE_TEXT:
     case COMMAND_KEEPALIVE:
     case COMMAND_RELEASE_ALL:
     case COMMAND_PAUSE:
@@ -728,6 +856,15 @@ static bool retry_is_live(const input_command_t *command,
     if (liveness != RETRY_ALWAYS && command->macro_action_sequence != 0U &&
         macro_cancel_sequence() > command->macro_action_sequence) {
         return false;
+    }
+    if (liveness != RETRY_ALWAYS && command->type_action_sequence != 0U) {
+        portENTER_CRITICAL(&s_state_lock);
+        bool cancelled =
+            s_ctx.type_cancel_sequence > command->type_action_sequence;
+        portEXIT_CRITICAL(&s_state_lock);
+        if (cancelled) {
+            return false;
+        }
     }
     switch (liveness) {
     case RETRY_WHILE_GENERATION_ACTIVE:
@@ -788,10 +925,10 @@ static void finish_macro(macro_runtime_t *runtime, bool completed,
     if (replaced) {
         s_ctx.stats.macro_replaced++;
     }
-    s_ctx.macro_is_paste = runtime->command.is_paste;
     portEXIT_CRITICAL(&s_state_lock);
     runtime->active = false;
     publish_macro_state(NULL);
+    end_macro_run(&runtime->command);
 }
 
 static bool cancel_active_macro(macro_runtime_t *runtime, bool replaced,
@@ -820,9 +957,15 @@ static bool cancel_active_macro(macro_runtime_t *runtime, bool replaced,
                              execute_release_all(releases, keepalive);
 }
 
+static int64_t macro_due_at(const macro_runtime_t *runtime)
+{
+    return runtime->paste_waiting ? runtime->paste_idle_deadline_us :
+                                    runtime->next_step_at_us;
+}
+
 static bool macro_is_due(const macro_runtime_t *runtime, int64_t now_us)
 {
-    return runtime->active && runtime->next_step_at_us <= now_us;
+    return runtime->active && macro_due_at(runtime) <= now_us;
 }
 
 static TickType_t next_macro_wait(const macro_runtime_t *runtime,
@@ -831,13 +974,152 @@ static TickType_t next_macro_wait(const macro_runtime_t *runtime,
     if (!runtime->active) {
         return portMAX_DELAY;
     }
-    if (runtime->next_step_at_us <= now_us) {
+    if (macro_due_at(runtime) <= now_us) {
         return 0;
     }
     uint64_t remaining_ms =
-        (uint64_t)(runtime->next_step_at_us - now_us + 999) / 1000U;
+        (uint64_t)(macro_due_at(runtime) - now_us + 999) / 1000U;
     TickType_t wait = pdMS_TO_TICKS(remaining_ms);
     return wait == 0 ? 1 : wait;
+}
+
+static uint16_t release_delay_ms(uint16_t delay_ms)
+{
+    return delay_ms == 0U ? TYPE_DEFAULT_RELEASE_DELAY_MS : delay_ms;
+}
+
+static const jetkvm_keyboard_layout_t *typing_layout(void)
+{
+    portENTER_CRITICAL(&s_state_lock);
+    const jetkvm_keyboard_layout_t *layout = s_ctx.layout;
+    portEXIT_CRITICAL(&s_state_lock);
+    return layout;
+}
+
+static uint32_t character_steps(const jetkvm_keyboard_layout_t *layout,
+                                uint32_t character, uint8_t held,
+                                uint16_t delay_ms,
+                                jetkvm_hidrpc_macro_step_t *steps)
+{
+    jetkvm_keyboard_stroke_t strokes[JETKVM_KEYBOARD_STROKES_MAX];
+    size_t count = jetkvm_keyboard_layout_strokes(layout, character, strokes);
+    for (size_t i = 0U; i < count; ++i) {
+        steps[2U * i] = (jetkvm_hidrpc_macro_step_t){
+            .modifier = (uint8_t)(held | strokes[i].modifier),
+            .keys = { strokes[i].key },
+            .delay_ms = TYPE_PRESS_DELAY_MS,
+        };
+        steps[2U * i + 1U] = (jetkvm_hidrpc_macro_step_t){
+            .modifier = held,
+            .delay_ms = release_delay_ms(delay_ms),
+        };
+    }
+    return (uint32_t)(2U * count);
+}
+
+static size_t paste_window(macro_runtime_t *runtime, uint8_t *window,
+                           bool *complete, bool *closed)
+{
+    size_t size = 0U;
+    portENTER_CRITICAL(&s_state_lock);
+    const paste_state_t *paste = &s_ctx.paste;
+    *closed = paste->buffer == NULL ||
+              paste->sequence != runtime->command.action_sequence;
+    if (!*closed) {
+        size = paste->size - runtime->paste_read;
+        if (size > PASTE_WINDOW_BYTES) {
+            size = PASTE_WINDOW_BYTES;
+        }
+        memcpy(window, paste->buffer + runtime->paste_read, size);
+        *complete = paste->last &&
+                    runtime->paste_read + size == paste->size;
+    }
+    portEXIT_CRITICAL(&s_state_lock);
+    return size;
+}
+
+static bool paste_has_news(const macro_runtime_t *runtime)
+{
+    portENTER_CRITICAL(&s_state_lock);
+    const paste_state_t *paste = &s_ctx.paste;
+    bool news = paste->buffer == NULL ||
+                paste->sequence != runtime->command.action_sequence ||
+                paste->last || paste->size > runtime->paste_seen;
+    portEXIT_CRITICAL(&s_state_lock);
+    return news;
+}
+
+static bool refill_paste(macro_runtime_t *runtime)
+{
+    const jetkvm_keyboard_layout_t *layout = runtime->layout;
+    macro_command_t *command = &runtime->command;
+    command->step_count = 0U;
+    runtime->next_step = 0U;
+    for (;;) {
+        uint8_t window[PASTE_WINDOW_BYTES];
+        bool complete = false;
+        bool closed = false;
+        size_t size = paste_window(runtime, window, &complete, &closed);
+        if (closed) {
+            return false;
+        }
+        size_t used = 0U;
+        while (command->step_count + TYPE_STEPS_PER_CHARACTER <=
+               JETKVM_HIDRPC_MACRO_MAX_STEPS) {
+            uint32_t character = 0U;
+            size_t length = jetkvm_keyboard_text_next(
+                window + used, size - used, complete,
+                &runtime->paste_after_cr, &character);
+            if (length == 0U && used == 0U && size == sizeof(window)) {
+                length = jetkvm_keyboard_text_next(
+                    window, size, true, &runtime->paste_after_cr,
+                    &character);
+            }
+            if (length == 0U) {
+                break;
+            }
+            used += length;
+            if (character != 0U) {
+                command->step_count += character_steps(
+                    layout, character, 0U, command->delay_ms,
+                    &command->steps[command->step_count]);
+            }
+        }
+        runtime->paste_read += (uint32_t)used;
+        if (command->step_count != 0U) {
+            return true;
+        }
+        if (used == 0U) {
+            if (complete) {
+                return false;
+            }
+            runtime->paste_seen = runtime->paste_read + (uint32_t)size;
+            runtime->paste_waiting = true;
+            runtime->paste_idle_deadline_us = esp_timer_get_time() +
+                (int64_t)JETKVM_HID_INPUT_PASTE_IDLE_TIMEOUT_MS * 1000;
+            return true;
+        }
+    }
+}
+
+static bool close_idle_paste(macro_runtime_t *runtime)
+{
+    portENTER_CRITICAL(&s_state_lock);
+    bool writing = s_ctx.paste.sequence == runtime->command.action_sequence &&
+                   s_ctx.paste.writing;
+    if (!writing &&
+        s_ctx.paste.sequence == runtime->command.action_sequence &&
+        s_ctx.paste.size <= runtime->paste_seen) {
+        s_ctx.paste.last = true;
+    }
+    portEXIT_CRITICAL(&s_state_lock);
+    if (writing) {
+        runtime->paste_idle_deadline_us = esp_timer_get_time() +
+            (int64_t)JETKVM_HID_INPUT_PASTE_IDLE_TIMEOUT_MS * 1000;
+        return false;
+    }
+    runtime->paste_waiting = false;
+    return true;
 }
 
 static bool process_macro_due(macro_runtime_t *runtime,
@@ -852,8 +1134,15 @@ static bool process_macro_due(macro_runtime_t *runtime,
         macro_cancel_sequence() > runtime->command.action_sequence) {
         return cancel_active_macro(runtime, false, releases, keepalive);
     }
-    if (runtime->next_step >= runtime->command.step_count) {
+    if (runtime->paste_waiting && !close_idle_paste(runtime)) {
+        return false;
+    }
+    if (runtime->next_step >= runtime->command.step_count &&
+        (!runtime->command.paste || !refill_paste(runtime))) {
         finish_macro(runtime, true, false, false);
+        return false;
+    }
+    if (runtime->paste_waiting) {
         return false;
     }
 
@@ -979,7 +1268,7 @@ static void process_command(const input_command_t *command,
     }
 }
 
-static void count_unstarted_macro_cancelled(bool replaced, bool failed)
+static void drop_unstarted_macro(const macro_command_t *macro, bool failed)
 {
     portENTER_CRITICAL(&s_state_lock);
     if (failed) {
@@ -987,10 +1276,30 @@ static void count_unstarted_macro_cancelled(bool replaced, bool failed)
     } else {
         s_ctx.stats.macro_cancelled++;
     }
-    if (replaced) {
-        s_ctx.stats.macro_replaced++;
-    }
     portEXIT_CRITICAL(&s_state_lock);
+    end_macro_run(macro);
+}
+
+static uint8_t keyboard_modifier(void)
+{
+    jetkvm_usb_hid_keyboard_state_t keyboard = {0};
+    return jetkvm_usb_hid_get_keyboard_state(&keyboard) == ESP_OK ?
+        keyboard.modifier : 0U;
+}
+
+static bool keyboard_is_only(uint8_t modifier)
+{
+    jetkvm_usb_hid_keyboard_state_t keyboard = {0};
+    if (jetkvm_usb_hid_get_keyboard_state(&keyboard) != ESP_OK ||
+        keyboard.modifier != modifier) {
+        return false;
+    }
+    for (size_t i = 0U; i < sizeof(keyboard.keycodes); ++i) {
+        if (keyboard.keycodes[i] != 0U) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool accept_incoming_macro(macro_runtime_t *runtime,
@@ -999,28 +1308,273 @@ static bool accept_incoming_macro(macro_runtime_t *runtime,
 {
     if (s_incoming_macro.action_sequence <= macro_cancel_sequence() ||
         !macro_is_live(&s_incoming_macro)) {
-        count_unstarted_macro_cancelled(false, false);
+        drop_unstarted_macro(&s_incoming_macro, false);
         return false;
     }
     if (runtime->active &&
         s_incoming_macro.action_sequence <=
             runtime->command.action_sequence) {
-        count_unstarted_macro_cancelled(false, false);
+        drop_unstarted_macro(&s_incoming_macro, false);
         return false;
     }
 
     if (runtime->active &&
         cancel_active_macro(runtime, true, releases, keepalive)) {
-        count_unstarted_macro_cancelled(false, true);
+        drop_unstarted_macro(&s_incoming_macro, true);
         return true;
     }
 
+    memset(runtime, 0, sizeof(*runtime));
     runtime->command = s_incoming_macro;
     runtime->active = true;
-    runtime->next_step = 0U;
+    runtime->layout = typing_layout();
     runtime->next_step_at_us = esp_timer_get_time();
-    publish_macro_state(runtime);
+    portENTER_CRITICAL(&s_state_lock);
+    push_macro_event_locked(true, runtime->command.run);
+    publish_macro_state_locked(runtime);
+    portEXIT_CRITICAL(&s_state_lock);
     return false;
+}
+
+/* Text is retired out of order only when the deferred backlog is dropped
+ * behind the running text, so every reservation between the tail and the
+ * highest retired end is retired once the oldest one is. */
+static void free_type_text(const input_command_t *command)
+{
+    uint32_t offset = command->data.type_text.offset;
+    uint32_t end = offset + command->data.type_text.size;
+    portENTER_CRITICAL(&s_state_lock);
+    if (s_ctx.type_ring_epoch == command->epoch) {
+        if ((int32_t)(end - s_ctx.type_ring_retired) > 0) {
+            s_ctx.type_ring_retired = end;
+        }
+        if (offset == s_ctx.type_ring_tail) {
+            s_ctx.type_ring_tail = s_ctx.type_ring_retired;
+        }
+    }
+    portEXIT_CRITICAL(&s_state_lock);
+}
+
+static bool waits_for_earlier_text(const macro_command_t *macro)
+{
+    if (!macro->after_text) {
+        return false;
+    }
+    portENTER_CRITICAL(&s_state_lock);
+    bool waits = s_ctx.type_ring_epoch == macro->text_epoch &&
+                 (int32_t)(s_ctx.type_ring_tail - macro->text_head) < 0;
+    portEXIT_CRITICAL(&s_state_lock);
+    return waits;
+}
+
+static bool type_text_cancelled(const input_command_t *command)
+{
+    portENTER_CRITICAL(&s_state_lock);
+    bool cancelled = s_ctx.type_cancel_sequence >
+                     command->data.type_text.sequence;
+    portEXIT_CRITICAL(&s_state_lock);
+    return cancelled;
+}
+
+static void start_typing(type_runtime_t *typing,
+                         const input_command_t *command)
+{
+    if (type_text_cancelled(command)) {
+        free_type_text(command);
+        return;
+    }
+    if (!generation_is_active(command->generation, command->epoch)) {
+        portENTER_CRITICAL(&s_state_lock);
+        s_ctx.stats.stale_generation_dropped++;
+        portEXIT_CRITICAL(&s_state_lock);
+        free_type_text(command);
+        return;
+    }
+    memset(typing, 0, sizeof(*typing));
+    typing->active = true;
+    typing->command = *command;
+}
+
+static void finish_typing(type_runtime_t *typing)
+{
+    if (typing->active) {
+        free_type_text(&typing->command);
+    }
+    typing->active = false;
+    typing->started = false;
+}
+
+static bool stop_typing(type_runtime_t *typing,
+                        automatic_release_t releases[],
+                        jetkvm_hid_keepalive_policy_state_t *keepalive)
+{
+    bool started = typing->started;
+    input_command_t clear = {
+        .type = COMMAND_KEYBOARD,
+        .generation = typing->command.generation,
+        .epoch = typing->command.epoch,
+        .data.keyboard.modifier = typing->held,
+    };
+    finish_typing(typing);
+    if (!started || keyboard_is_only(clear.data.keyboard.modifier)) {
+        return false;
+    }
+    esp_err_t error = submit_usb_command_with_retry(&clear, RETRY_ALWAYS);
+    note_keyboard_write_result(COMMAND_KEYBOARD, error);
+    if (error == ESP_OK) {
+        note_keyboard_changed();
+        clear_automatic_releases(releases, keepalive);
+    }
+    record_usb_result(error);
+    count_processed(COMMAND_KEYBOARD);
+    return error == ESP_OK ? false : execute_release_all(releases, keepalive);
+}
+
+static size_t type_window(const type_runtime_t *typing, uint8_t *window,
+                          bool *complete, bool *live)
+{
+    const input_command_t *command = &typing->command;
+    size_t size = 0U;
+    portENTER_CRITICAL(&s_state_lock);
+    *live = s_ctx.type_ring_epoch == command->epoch;
+    if (*live) {
+        size = command->data.type_text.size - typing->read;
+        if (size > TYPE_WINDOW_BYTES) {
+            size = TYPE_WINDOW_BYTES;
+        }
+        for (size_t i = 0U; i < size; ++i) {
+            window[i] = s_type_ring[
+                (command->data.type_text.offset + typing->read + i) &
+                (JETKVM_HID_INPUT_TYPE_TEXT_RING_BYTES - 1U)];
+        }
+        *complete = typing->read + size == command->data.type_text.size;
+    }
+    portEXIT_CRITICAL(&s_state_lock);
+    return size;
+}
+
+static bool refill_typing(type_runtime_t *typing)
+{
+    const jetkvm_keyboard_layout_t *layout = typing->layout;
+    typing->step_count = 0U;
+    typing->next_step = 0U;
+    while (typing->step_count == 0U) {
+        uint8_t window[TYPE_WINDOW_BYTES];
+        bool complete = false;
+        bool live = false;
+        size_t size = type_window(typing, window, &complete, &live);
+        uint32_t character = 0U;
+        size_t length = jetkvm_keyboard_text_next(
+            window, size, complete, &typing->after_cr, &character);
+        if (length == 0U && size != 0U) {
+            length = jetkvm_keyboard_text_next(
+                window, size, true, &typing->after_cr, &character);
+        }
+        if (!live || length == 0U) {
+            return false;
+        }
+        typing->read += (uint32_t)length;
+        if (character != 0U) {
+            typing->step_count = (uint8_t)character_steps(
+                layout, character, typing->held,
+                typing->command.data.type_text.delay_ms, typing->steps);
+        }
+    }
+    return true;
+}
+
+static bool process_typing_due(type_runtime_t *typing,
+                               automatic_release_t releases[],
+                               jetkvm_hid_keepalive_policy_state_t *keepalive)
+{
+    const input_command_t *source = &typing->command;
+    if (type_text_cancelled(source)) {
+        return false;
+    }
+    if (!generation_is_active(source->generation, source->epoch) ||
+        (typing->next_step >= typing->step_count &&
+         !refill_typing(typing))) {
+        finish_typing(typing);
+        return false;
+    }
+    const jetkvm_hidrpc_macro_step_t *step =
+        &typing->steps[typing->next_step];
+    input_command_t command = {
+        .type = COMMAND_KEYBOARD,
+        .generation = source->generation,
+        .epoch = source->epoch,
+        .type_action_sequence = source->data.type_text.sequence,
+        .data.keyboard.modifier = step->modifier,
+    };
+    memcpy(command.data.keyboard.keys, step->keys,
+           sizeof(command.data.keyboard.keys));
+    esp_err_t error = submit_usb_command_with_retry(
+        &command, RETRY_WHILE_GENERATION_ACTIVE);
+    record_usb_result(error);
+    note_keyboard_write_result(COMMAND_KEYBOARD, error);
+    count_processed(COMMAND_KEYBOARD);
+    if (error != ESP_OK && type_text_cancelled(source)) {
+        return false;
+    }
+    if (error != ESP_OK) {
+        finish_typing(typing);
+        return execute_release_all(releases, keepalive);
+    }
+    record_user_input_now();
+    note_keyboard_changed();
+    clear_automatic_releases(releases, keepalive);
+    typing->next_step++;
+    typing->next_step_at_us = esp_timer_get_time() +
+        (int64_t)step->delay_ms * 1000;
+    return false;
+}
+
+static bool waits_for_paste(const input_command_t *command)
+{
+    if (command->order == 0U) {
+        return false;
+    }
+    portENTER_CRITICAL(&s_state_lock);
+    bool waits = s_ctx.paste.buffer != NULL &&
+                 s_ctx.paste.sequence > s_ctx.macro_cancel_sequence &&
+                 s_ctx.paste.sequence < command->order;
+    portEXIT_CRITICAL(&s_state_lock);
+    return waits;
+}
+
+static bool waits_for_typing(command_type_t type)
+{
+    return type == COMMAND_KEYBOARD || type == COMMAND_KEYPRESS ||
+           type == COMMAND_TYPE_TEXT;
+}
+
+typedef struct {
+    input_command_t commands[DEFERRED_KEYBOARD_LENGTH];
+    size_t head;
+    size_t count;
+} deferred_input_t;
+
+static EXT_RAM_BSS_ATTR deferred_input_t s_deferred_input;
+
+static bool waits_for_earlier_keys(const deferred_input_t *deferred,
+                                   const macro_command_t *macro)
+{
+    if (!macro->paste || deferred->count == 0U) {
+        return false;
+    }
+    uint32_t order = deferred->commands[deferred->head].order;
+    return order != 0U && order < macro->action_sequence;
+}
+
+static void drop_deferred_input(deferred_input_t *deferred)
+{
+    for (; deferred->count != 0U; --deferred->count) {
+        const input_command_t *command = &deferred->commands[deferred->head];
+        if (command->type == COMMAND_TYPE_TEXT) {
+            free_type_text(command);
+        }
+        deferred->head = (deferred->head + 1U) % DEFERRED_KEYBOARD_LENGTH;
+    }
 }
 
 static void bridge_worker(void *ctx)
@@ -1029,6 +1583,10 @@ static void bridge_worker(void *ctx)
     automatic_release_t releases[AUTO_RELEASE_SLOTS] = {0};
     jetkvm_hid_keepalive_policy_state_t keepalive = {0};
     macro_runtime_t macro = {0};
+    type_runtime_t typing = {0};
+    deferred_input_t *deferred = &s_deferred_input;
+    deferred->head = 0U;
+    deferred->count = 0U;
     bool release_pending = false;
     bool worker_paused = false;
     int64_t release_retry_at_us = 0;
@@ -1087,12 +1645,24 @@ static void bridge_worker(void *ctx)
         if (macro.active &&
             (macro_cancel_sequence() > macro.command.action_sequence ||
              !macro_is_live(&macro.command))) {
-            release_pending = cancel_active_macro(
-                &macro, false, releases, &keepalive);
-            release_retry_at_us = release_pending ?
-                esp_timer_get_time() +
-                    (int64_t)RELEASE_RETRY_INTERVAL_MS * 1000 :
-                0;
+            if (cancel_active_macro(&macro, false, releases, &keepalive)) {
+                release_pending = true;
+                release_retry_at_us = esp_timer_get_time() +
+                    (int64_t)RELEASE_RETRY_INTERVAL_MS * 1000;
+            }
+            now_us = esp_timer_get_time();
+        }
+        if (typing.active &&
+            !generation_is_active(typing.command.generation,
+                                  typing.command.epoch)) {
+            finish_typing(&typing);
+        }
+        if (typing.active && type_text_cancelled(&typing.command)) {
+            if (stop_typing(&typing, releases, &keepalive)) {
+                release_pending = true;
+                release_retry_at_us = esp_timer_get_time() +
+                    (int64_t)RELEASE_RETRY_INTERVAL_MS * 1000;
+            }
             now_us = esp_timer_get_time();
         }
         if (release_pending && now_us >= release_retry_at_us) {
@@ -1113,7 +1683,46 @@ static void bridge_worker(void *ctx)
         }
 
         input_command_t command = {0};
-        if (xQueueReceive(s_ctx.queue, &command, 0) == pdTRUE) {
+        bool have_command = false;
+        if (!typing.active && deferred->count != 0U &&
+            !waits_for_paste(&deferred->commands[deferred->head])) {
+            command = deferred->commands[deferred->head];
+            deferred->head = (deferred->head + 1U) % DEFERRED_KEYBOARD_LENGTH;
+            deferred->count--;
+            have_command = true;
+        } else if (xQueueReceive(s_ctx.queue, &command, 0) == pdTRUE) {
+            have_command = !waits_for_typing(command.type) ||
+                           (!typing.active && deferred->count == 0U &&
+                            !waits_for_paste(&command));
+            if (!have_command &&
+                deferred->count == DEFERRED_KEYBOARD_LENGTH) {
+                uint32_t order = deferred->commands[deferred->head].order;
+                portENTER_CRITICAL(&s_state_lock);
+                s_ctx.stats.queue_full_dropped += deferred->count;
+                portEXIT_CRITICAL(&s_state_lock);
+                drop_deferred_input(deferred);
+                deferred->commands[deferred->head] = (input_command_t){
+                    .type = COMMAND_KEYBOARD,
+                    .local = command.local,
+                    .generation = command.generation,
+                    .epoch = command.epoch,
+                    .order = order,
+                    .received_at_us = command.received_at_us,
+                };
+                deferred->count = 1U;
+            }
+            if (!have_command) {
+                deferred->commands[(deferred->head + deferred->count) %
+                                   DEFERRED_KEYBOARD_LENGTH] = command;
+                deferred->count++;
+            }
+        }
+        if (have_command) {
+            if (command.type == COMMAND_SHUTDOWN ||
+                command.type == COMMAND_PAUSE) {
+                finish_typing(&typing);
+                drop_deferred_input(deferred);
+            }
             if (command.type == COMMAND_SHUTDOWN) {
                 if (macro.active) {
                     (void)cancel_active_macro(
@@ -1177,6 +1786,11 @@ static void bridge_worker(void *ctx)
                     portENTER_CRITICAL(&s_state_lock);
                     s_ctx.stats.release_blocked_dropped++;
                     portEXIT_CRITICAL(&s_state_lock);
+                    if (command.type == COMMAND_TYPE_TEXT) {
+                        free_type_text(&command);
+                    }
+                } else if (command.type == COMMAND_TYPE_TEXT) {
+                    start_typing(&typing, &command);
                 } else {
                     process_command(&command, releases, &keepalive);
                 }
@@ -1188,6 +1802,14 @@ static void bridge_worker(void *ctx)
             xSemaphoreTake(s_ctx.macro_mutex, portMAX_DELAY);
             BaseType_t received = xQueueReceive(
                 s_ctx.macro_queue, &s_incoming_macro, 0);
+            if (received == pdTRUE &&
+                (typing.started || waits_for_earlier_text(&s_incoming_macro) ||
+                 waits_for_earlier_keys(deferred, &s_incoming_macro)) &&
+                macro_is_live(&s_incoming_macro) &&
+                s_incoming_macro.action_sequence > macro_cancel_sequence()) {
+                (void)xQueueOverwrite(s_ctx.macro_queue, &s_incoming_macro);
+                received = pdFALSE;
+            }
             if (received == pdTRUE) {
                 portENTER_CRITICAL(&s_state_lock);
                 s_ctx.macro_starting = true;
@@ -1207,7 +1829,27 @@ static void bridge_worker(void *ctx)
             }
         }
 
+        if (typing.active && !typing.started && !macro.active) {
+            typing.started = true;
+            typing.held = keyboard_modifier();
+            typing.layout = typing_layout();
+            typing.next_step_at_us = esp_timer_get_time();
+        }
+        if (macro.active && macro.paste_waiting && paste_has_news(&macro)) {
+            macro.paste_waiting = false;
+        }
+
         now_us = esp_timer_get_time();
+        if (!release_pending && typing.started &&
+            typing.next_step_at_us <= now_us) {
+            release_pending = process_typing_due(
+                &typing, releases, &keepalive);
+            release_retry_at_us = release_pending ?
+                esp_timer_get_time() +
+                    (int64_t)RELEASE_RETRY_INTERVAL_MS * 1000 :
+                0;
+            continue;
+        }
         if (!release_pending && macro_is_due(&macro, now_us)) {
             release_pending = process_macro_due(
                 &macro, releases, &keepalive, now_us);
@@ -1222,6 +1864,18 @@ static void bridge_worker(void *ctx)
         TickType_t macro_wait = next_macro_wait(&macro, now_us);
         if (macro_wait < wait) {
             wait = macro_wait;
+        }
+        if (typing.started) {
+            TickType_t typing_wait = deadline_remaining_ticks(
+                typing.next_step_at_us);
+            if (typing_wait < wait) {
+                wait = typing_wait;
+            }
+        }
+        if ((!typing.active && deferred->count != 0U &&
+             !waits_for_paste(&deferred->commands[deferred->head])) ||
+            uxQueueMessagesWaiting(s_ctx.queue) != 0U) {
+            wait = 0;
         }
         if (release_pending) {
             uint64_t remaining_ms = release_retry_at_us > now_us ?
@@ -1334,7 +1988,7 @@ static void discard_pending_macro(void)
         s_ctx.macro_queue, &s_discarded_macro, 0);
     xSemaphoreGive(s_ctx.macro_mutex);
     if (received == pdTRUE) {
-        count_unstarted_macro_cancelled(false, false);
+        drop_unstarted_macro(&s_discarded_macro, false);
     }
 }
 
@@ -1351,7 +2005,7 @@ static esp_err_t discard_pending_macro_until(int64_t deadline_us)
         s_ctx.macro_queue, &s_discarded_macro, 0);
     xSemaphoreGive(s_ctx.macro_mutex);
     if (received == pdTRUE) {
-        count_unstarted_macro_cancelled(false, false);
+        drop_unstarted_macro(&s_discarded_macro, false);
     }
     return ESP_OK;
 }
@@ -1447,9 +2101,11 @@ esp_err_t jetkvm_hid_input_init(void)
     memset(&s_ctx.stats, 0, sizeof(s_ctx.stats));
     s_ctx.macro_action_sequence = 0U;
     s_ctx.macro_cancel_sequence = 0U;
+    s_ctx.type_cancel_sequence = 0U;
     s_ctx.macro_active = false;
     s_ctx.macro_starting = false;
-    s_ctx.macro_is_paste = false;
+    s_ctx.macro_run = 0U;
+    s_ctx.type_ring_epoch = 0U;
     s_ctx.macro_step_index = 0U;
     s_ctx.macro_step_count = 0U;
     s_ctx.macro_state_revision = 0U;
@@ -1508,7 +2164,9 @@ esp_err_t jetkvm_hid_input_deinit(void)
     s_ctx.worker_paused = false;
     s_ctx.keyboard_leds = 0U;
     s_ctx.macro_active = false;
+    uint8_t *released = release_paste_locked(s_ctx.paste.sequence);
     portEXIT_CRITICAL(&s_state_lock);
+    paste_free(released);
     return ESP_OK;
 }
 
@@ -1777,6 +2435,7 @@ static bool copy_event_to_command(const jetkvm_hidrpc_event_t *event,
         return true;
     case JETKVM_HIDRPC_EVENT_KEYBOARD_MACRO_REPORT:
     case JETKVM_HIDRPC_EVENT_CANCEL_KEYBOARD_MACRO_REPORT:
+    case JETKVM_HIDRPC_EVENT_TYPE_TEXT:
         return false;
     }
     return false;
@@ -1790,10 +2449,7 @@ static bool copy_macro_event(const jetkvm_hidrpc_event_t *event,
         return false;
     }
     memset(macro, 0, sizeof(*macro));
-    /* Match Go rpcExecuteKeyboardMacro: every remotely executed macro is
-     * surfaced as paste-in-progress, irrespective of the currently unused
-     * wire IsPaste bit (the JetKVM frontend sends that bit as false). */
-    macro->is_paste = true;
+    macro->run = event->data.macro.run;
     macro->step_count = event->data.macro.step_count;
     for (uint32_t i = 0; i < macro->step_count; ++i) {
         if (!jetkvm_hidrpc_macro_step_at(&event->data.macro, i,
@@ -1802,6 +2458,31 @@ static bool copy_macro_event(const jetkvm_hidrpc_event_t *event,
         }
     }
     return true;
+}
+
+/* Call with macro_mutex held. A run that waited in the mailbox and is
+ * replaced there ends without having started. */
+static BaseType_t post_macro(QueueHandle_t queue, const macro_command_t *macro,
+                             bool *replaced_pending)
+{
+    *replaced_pending = uxQueueMessagesWaiting(queue) != 0U;
+    BaseType_t queued = xQueueOverwrite(queue, macro);
+    if (queued != pdPASS) {
+        return queued;
+    }
+    uint8_t *released = NULL;
+    portENTER_CRITICAL(&s_state_lock);
+    if (*replaced_pending) {
+        push_macro_event_locked(false, s_ctx.mailbox_run);
+        if (s_ctx.mailbox_paste != 0U) {
+            released = release_paste_locked(s_ctx.mailbox_paste);
+        }
+    }
+    s_ctx.mailbox_run = macro->run;
+    s_ctx.mailbox_paste = macro->paste ? macro->action_sequence : 0U;
+    portEXIT_CRITICAL(&s_state_lock);
+    paste_free(released);
+    return queued;
 }
 
 static jetkvm_hid_input_submit_result_t submit_macro_event(
@@ -1821,6 +2502,9 @@ static jetkvm_hid_input_submit_result_t submit_macro_event(
     s_ctx.stats.submitted++;
     if (!s_ctx.initialized || s_ctx.stopping || !s_ctx.accepting_input) {
         s_ctx.stats.macro_rejected++;
+        if (s_ctx.initialized && generation == s_ctx.active_generation) {
+            push_macro_event_locked(false, macro.run);
+        }
         portEXIT_CRITICAL(&s_state_lock);
         return JETKVM_HID_INPUT_SUBMIT_NOT_READY;
     }
@@ -1841,15 +2525,17 @@ static jetkvm_hid_input_submit_result_t submit_macro_event(
     if (xSemaphoreTake(s_ctx.macro_mutex, 0) != pdTRUE) {
         portENTER_CRITICAL(&s_state_lock);
         s_ctx.stats.macro_rejected++;
+        push_macro_event_locked(false, macro.run);
         portEXIT_CRITICAL(&s_state_lock);
         return JETKVM_HID_INPUT_SUBMIT_BACKPRESSURE;
     }
-    bool replaced_pending = uxQueueMessagesWaiting(queue) != 0U;
-    BaseType_t queued = xQueueOverwrite(queue, &macro);
+    bool replaced_pending = false;
+    BaseType_t queued = post_macro(queue, &macro, &replaced_pending);
     xSemaphoreGive(s_ctx.macro_mutex);
     if (queued != pdPASS) {
         portENTER_CRITICAL(&s_state_lock);
         s_ctx.stats.macro_rejected++;
+        push_macro_event_locked(false, macro.run);
         portEXIT_CRITICAL(&s_state_lock);
         return JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL;
     }
@@ -1883,11 +2569,243 @@ static jetkvm_hid_input_submit_result_t submit_macro_cancel(
         return JETKVM_HID_INPUT_SUBMIT_STALE_GENERATION;
     }
     s_ctx.macro_cancel_sequence = next_macro_action_sequence_locked();
+    s_ctx.type_cancel_sequence = s_ctx.macro_cancel_sequence;
     s_ctx.stats.enqueued++;
     s_ctx.stats.macro_cancel_requests++;
     portEXIT_CRITICAL(&s_state_lock);
     notify_worker();
     return JETKVM_HID_INPUT_SUBMIT_ACCEPTED;
+}
+
+static jetkvm_hid_input_submit_result_t check_submitter_locked(
+    uint32_t generation)
+{
+    s_ctx.stats.submitted++;
+    if (!s_ctx.initialized || s_ctx.stopping || !s_ctx.accepting_input) {
+        return JETKVM_HID_INPUT_SUBMIT_NOT_READY;
+    }
+    if (generation != s_ctx.active_generation) {
+        s_ctx.stats.stale_generation_dropped++;
+        return JETKVM_HID_INPUT_SUBMIT_STALE_GENERATION;
+    }
+    return JETKVM_HID_INPUT_SUBMIT_ACCEPTED;
+}
+
+static jetkvm_hid_input_submit_result_t submit_type_text(
+    uint32_t generation, int64_t received_at_us,
+    const jetkvm_hidrpc_type_text_t *text)
+{
+    const uint32_t capacity = JETKVM_HID_INPUT_TYPE_TEXT_RING_BYTES;
+    input_command_t command = {
+        .type = COMMAND_TYPE_TEXT,
+        .generation = generation,
+        .received_at_us = received_at_us,
+        .data.type_text = {
+            .size = (uint16_t)text->text_size,
+            .delay_ms = text->delay_ms,
+        },
+    };
+    portENTER_CRITICAL(&s_state_lock);
+    jetkvm_hid_input_submit_result_t result =
+        check_submitter_locked(generation);
+    if (result == JETKVM_HID_INPUT_SUBMIT_ACCEPTED) {
+        if (s_ctx.type_ring_epoch != s_ctx.active_epoch) {
+            s_ctx.type_ring_epoch = s_ctx.active_epoch;
+            s_ctx.type_ring_head = 0U;
+            s_ctx.type_ring_tail = 0U;
+            s_ctx.type_ring_retired = 0U;
+        }
+        if (text->text_size >
+            capacity - (s_ctx.type_ring_head - s_ctx.type_ring_tail)) {
+            s_ctx.stats.type_text_dropped++;
+            result = JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL;
+        } else {
+            command.epoch = s_ctx.active_epoch;
+            command.data.type_text.sequence =
+                next_macro_action_sequence_locked();
+            command.data.type_text.offset = s_ctx.type_ring_head;
+            s_ctx.type_ring_head += (uint32_t)text->text_size;
+        }
+    }
+    QueueHandle_t queue = s_ctx.queue;
+    portEXIT_CRITICAL(&s_state_lock);
+    if (result != JETKVM_HID_INPUT_SUBMIT_ACCEPTED) {
+        return result;
+    }
+
+    for (size_t i = 0U; i < text->text_size; ++i) {
+        s_type_ring[(command.data.type_text.offset + i) & (capacity - 1U)] =
+            text->text[i];
+    }
+    if (xQueueSendToBack(queue, &command, 0) != pdTRUE) {
+        portENTER_CRITICAL(&s_state_lock);
+        s_ctx.stats.queue_full_dropped++;
+        if (s_ctx.type_ring_epoch == command.epoch &&
+            s_ctx.type_ring_head ==
+                command.data.type_text.offset + text->text_size) {
+            s_ctx.type_ring_head = command.data.type_text.offset;
+        }
+        portEXIT_CRITICAL(&s_state_lock);
+        return JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL;
+    }
+    UBaseType_t depth = uxQueueMessagesWaiting(queue);
+    portENTER_CRITICAL(&s_state_lock);
+    s_ctx.stats.enqueued++;
+    if (depth > s_ctx.stats.queue_high_watermark) {
+        s_ctx.stats.queue_high_watermark = depth;
+    }
+    portEXIT_CRITICAL(&s_state_lock);
+    notify_worker();
+    return JETKVM_HID_INPUT_SUBMIT_ACCEPTED;
+}
+
+/* Runs on the one transport thread that submits HID RPC, so a paste has one
+ * writer. */
+static jetkvm_hid_input_submit_result_t submit_paste_piece(
+    uint32_t generation, const jetkvm_hidrpc_type_text_t *piece)
+{
+    uint8_t *fresh = NULL;
+    bool posting = false;
+    if (piece->first) {
+        portENTER_CRITICAL(&s_state_lock);
+        SemaphoreHandle_t mutex = s_ctx.macro_mutex;
+        portEXIT_CRITICAL(&s_state_lock);
+        posting = mutex != NULL &&
+                  xSemaphoreTake(mutex, pdMS_TO_TICKS(PASTE_POST_WAIT_MS)) ==
+                      pdTRUE;
+    }
+    uint8_t *released = NULL;
+    uint8_t *unused = NULL;
+    uint8_t *target = NULL;
+    portENTER_CRITICAL(&s_state_lock);
+    paste_state_t *paste = &s_ctx.paste;
+    if (piece->first && posting && paste->buffer == NULL) {
+        portEXIT_CRITICAL(&s_state_lock);
+        fresh = paste_alloc(JETKVM_HID_INPUT_PASTE_MAX_BYTES);
+        portENTER_CRITICAL(&s_state_lock);
+    }
+    jetkvm_hid_input_submit_result_t result =
+        check_submitter_locked(generation);
+    if (result != JETKVM_HID_INPUT_SUBMIT_ACCEPTED) {
+        unused = fresh;
+        if (piece->first && s_ctx.initialized &&
+            generation == s_ctx.active_generation &&
+            result == JETKVM_HID_INPUT_SUBMIT_NOT_READY) {
+            push_macro_event_locked(false, piece->run);
+        }
+    } else if (piece->first && !posting) {
+        s_ctx.stats.macro_rejected++;
+        push_macro_event_locked(false, piece->run);
+        unused = fresh;
+        result = JETKVM_HID_INPUT_SUBMIT_BACKPRESSURE;
+    } else if (piece->first) {
+        uint8_t *buffer = paste->buffer;
+        const bool replacing = buffer != NULL;
+        if (buffer == NULL) {
+            buffer = fresh;
+        } else {
+            unused = fresh;
+        }
+        memset(paste, 0, sizeof(*paste));
+        if (replacing) {
+            s_ctx.macro_cancel_sequence = next_macro_action_sequence_locked();
+        }
+        paste->sequence = next_macro_action_sequence_locked();
+        paste->run = piece->run;
+        const bool refused =
+            buffer == NULL ||
+            piece->text_size > JETKVM_HID_INPUT_PASTE_MAX_BYTES;
+        if (refused) {
+            push_macro_event_locked(false, piece->run);
+            paste->last = true;
+            released = buffer;
+            result = JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL;
+        } else {
+            paste->buffer = buffer;
+            s_paste_macro = (macro_command_t){
+                .generation = generation,
+                .epoch = s_ctx.active_epoch,
+                .action_sequence = paste->sequence,
+                .paste = true,
+                .after_text =
+                    s_ctx.type_ring_epoch == s_ctx.active_epoch &&
+                    s_ctx.type_ring_tail != s_ctx.type_ring_head,
+                .run = piece->run,
+                .delay_ms = piece->delay_ms,
+                .text_epoch = s_ctx.type_ring_epoch,
+                .text_head = s_ctx.type_ring_head,
+            };
+        }
+    } else if (paste->buffer == NULL || paste->run != piece->run ||
+               paste->last ||
+               paste->sequence <= s_ctx.macro_cancel_sequence) {
+        result = JETKVM_HID_INPUT_SUBMIT_NOT_SUPPORTED;
+    }
+    if (result == JETKVM_HID_INPUT_SUBMIT_ACCEPTED &&
+        piece->text_size > JETKVM_HID_INPUT_PASTE_MAX_BYTES - paste->size) {
+        s_ctx.macro_cancel_sequence = next_macro_action_sequence_locked();
+        s_ctx.stats.paste_overflows++;
+        paste->last = true;
+        result = JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL;
+    }
+    if (result == JETKVM_HID_INPUT_SUBMIT_ACCEPTED) {
+        paste->writing = true;
+        target = paste->buffer + paste->size;
+    }
+    portEXIT_CRITICAL(&s_state_lock);
+    paste_free(released);
+    paste_free(unused);
+    released = NULL;
+    unused = NULL;
+
+    if (target != NULL) {
+        memcpy(target, piece->text, piece->text_size);
+        portENTER_CRITICAL(&s_state_lock);
+        paste->writing = false;
+        paste->size += (uint32_t)piece->text_size;
+        paste->last = paste->last || piece->last;
+        if (paste->release) {
+            released = paste->buffer;
+            memset(paste, 0, sizeof(*paste));
+        }
+        portEXIT_CRITICAL(&s_state_lock);
+        paste_free(released);
+        released = NULL;
+    }
+
+    if (result == JETKVM_HID_INPUT_SUBMIT_ACCEPTED && piece->first) {
+        bool replaced_pending = false;
+        BaseType_t queued = post_macro(s_ctx.macro_queue, &s_paste_macro,
+                                       &replaced_pending);
+        xSemaphoreGive(s_ctx.macro_mutex);
+        posting = false;
+        portENTER_CRITICAL(&s_state_lock);
+        if (queued == pdPASS) {
+            s_ctx.stats.enqueued++;
+            s_ctx.stats.macro_accepted++;
+            if (replaced_pending) {
+                s_ctx.stats.macro_cancelled++;
+                s_ctx.stats.macro_replaced++;
+            }
+        } else {
+            s_ctx.stats.macro_rejected++;
+            s_ctx.macro_cancel_sequence = s_paste_macro.action_sequence;
+            push_macro_event_locked(false, piece->run);
+            released = release_paste_locked(s_paste_macro.action_sequence);
+            result = JETKVM_HID_INPUT_SUBMIT_BACKPRESSURE;
+        }
+        portEXIT_CRITICAL(&s_state_lock);
+        paste_free(released);
+        released = NULL;
+    }
+    if (posting) {
+        xSemaphoreGive(s_ctx.macro_mutex);
+    }
+    if (result != JETKVM_HID_INPUT_SUBMIT_NOT_READY &&
+        result != JETKVM_HID_INPUT_SUBMIT_STALE_GENERATION) {
+        notify_worker();
+    }
+    return result;
 }
 
 static jetkvm_hid_input_submit_result_t submit_event(
@@ -1912,6 +2830,12 @@ static jetkvm_hid_input_submit_result_t submit_event(
     }
     if (event->type == JETKVM_HIDRPC_EVENT_CANCEL_KEYBOARD_MACRO_REPORT) {
         return submit_macro_cancel(generation);
+    }
+    if (event->type == JETKVM_HIDRPC_EVENT_TYPE_TEXT) {
+        return event->data.type_text.paste ?
+            submit_paste_piece(generation, &event->data.type_text) :
+            submit_type_text(generation, received_at_us,
+                             &event->data.type_text);
     }
 
     input_command_t command = {
@@ -1951,7 +2875,11 @@ static jetkvm_hid_input_submit_result_t submit_event(
     bool cancels_macro = command.type == COMMAND_KEYBOARD ||
                          command.type == COMMAND_KEYPRESS;
     if (cancels_macro) {
-        s_ctx.macro_cancel_sequence = next_macro_action_sequence_locked();
+        command.order = next_macro_action_sequence_locked();
+        if (s_ctx.paste.buffer == NULL ||
+            s_ctx.paste.sequence <= s_ctx.macro_cancel_sequence) {
+            s_ctx.macro_cancel_sequence = command.order;
+        }
     }
     if (command.type == COMMAND_ABSOLUTE_MOUSE) {
         pure_absolute_move = command.data.absolute_mouse.buttons ==
@@ -2094,8 +3022,6 @@ jetkvm_hid_input_submit_result_t jetkvm_hid_input_submit_local_macro(
     macro_command_t macro;
     memset(&macro, 0, sizeof(macro));
     macro.local = true;
-    /* As copy_macro_event: the browser shows a running macro as a paste. */
-    macro.is_paste = true;
     macro.step_count = step_count;
     memcpy(macro.steps, steps, (size_t)step_count * sizeof(steps[0]));
 
@@ -2134,7 +3060,7 @@ jetkvm_hid_input_submit_result_t jetkvm_hid_input_submit_local_macro(
     macro.epoch = s_ctx.active_epoch;
     macro.action_sequence = next_macro_action_sequence_locked();
     portEXIT_CRITICAL(&s_state_lock);
-    BaseType_t queued = xQueueOverwrite(queue, &macro);
+    BaseType_t queued = post_macro(queue, &macro, &replaced_pending);
     xSemaphoreGive(s_ctx.macro_mutex);
     if (queued != pdPASS) {
         portENTER_CRITICAL(&s_state_lock);
@@ -2153,6 +3079,37 @@ jetkvm_hid_input_submit_result_t jetkvm_hid_input_submit_local_macro(
     portEXIT_CRITICAL(&s_state_lock);
     notify_worker();
     return JETKVM_HID_INPUT_SUBMIT_ACCEPTED;
+}
+
+size_t jetkvm_hid_input_read_macro_events(
+    uint32_t *sequence, jetkvm_hid_input_macro_event_t *events,
+    size_t capacity)
+{
+    if (sequence == NULL || (events == NULL && capacity != 0U)) {
+        return 0U;
+    }
+    size_t count = 0U;
+    portENTER_CRITICAL(&s_state_lock);
+    uint32_t newest = s_ctx.macro_event_sequence;
+    uint32_t next = *sequence;
+    if (newest - next > JETKVM_HID_INPUT_MACRO_EVENT_COUNT) {
+        next = newest - JETKVM_HID_INPUT_MACRO_EVENT_COUNT;
+    }
+    while (next != newest && count < capacity) {
+        events[count++] = s_ctx.macro_events[next & MACRO_EVENT_MASK];
+        next++;
+    }
+    *sequence = next;
+    portEXIT_CRITICAL(&s_state_lock);
+    return count;
+}
+
+void jetkvm_hid_input_set_keyboard_layout(
+    const jetkvm_keyboard_layout_t *layout)
+{
+    portENTER_CRITICAL(&s_state_lock);
+    s_ctx.layout = layout;
+    portEXIT_CRITICAL(&s_state_lock);
 }
 
 int64_t jetkvm_hid_input_last_user_input_us(void)
@@ -2178,7 +3135,8 @@ esp_err_t jetkvm_hid_input_get_snapshot(
     snapshot->active_generation = s_ctx.active_generation;
     snapshot->keyboard_leds = s_ctx.keyboard_leds;
     snapshot->macro_active = s_ctx.macro_active;
-    snapshot->macro_is_paste = s_ctx.macro_is_paste;
+    snapshot->macro_run = s_ctx.macro_run;
+    snapshot->macro_event_sequence = s_ctx.macro_event_sequence;
     snapshot->macro_step_index = s_ctx.macro_step_index;
     snapshot->macro_step_count = s_ctx.macro_step_count;
     snapshot->macro_state_revision = s_ctx.macro_state_revision;

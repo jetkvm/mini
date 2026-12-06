@@ -6,10 +6,12 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "esp_err.h"
 #include "jetkvm_control.h"
+#include "jetkvm_keyboard_layout.h"
 #include "jetkvm_usb_hid.h"
 
 #ifdef __cplusplus
@@ -23,6 +25,20 @@ extern "C" {
 #define JETKVM_HID_INPUT_QUEUE_LENGTH 128U
 #define JETKVM_HID_INPUT_RESERVED_STATE_SLOTS 4U
 #define JETKVM_HID_INPUT_KEYPRESS_RELEASE_MS 100U
+
+/* JetKVM keeps up to 1 MiB of one paste. A paste here is one PSRAM buffer
+ * that lives while it types: 64 KiB is about two hours of typing at the
+ * default 120 ms a character, and it fits the PSRAM a session with Tailscale,
+ * camera and microphone leaves (250 kB or more). */
+#define JETKVM_HID_INPUT_PASTE_MAX_BYTES (64U * 1024U)
+#ifndef JETKVM_HID_INPUT_PASTE_IDLE_TIMEOUT_MS
+#define JETKVM_HID_INPUT_PASTE_IDLE_TIMEOUT_MS 10000U
+#endif
+/* Text typed outside a paste waits in the HID queue order; it holds at least
+ * one 512-character piece of 4-byte characters. */
+#define JETKVM_HID_INPUT_TYPE_TEXT_RING_BYTES 4096U
+/* The transport reads the events every 25 ms; each run gives two. */
+#define JETKVM_HID_INPUT_MACRO_EVENT_COUNT 16U
 
 /* Match the Go HIDRPC keypress keepalive policy. All timestamps are monotonic
  * microseconds captured at the submission boundary, never worker run time. */
@@ -79,7 +95,8 @@ typedef struct {
     uint32_t active_generation;
     uint8_t keyboard_leds;
     bool macro_active;
-    bool macro_is_paste;
+    uint8_t macro_run;
+    uint32_t macro_event_sequence;
     uint32_t macro_step_index;
     uint32_t macro_step_count;
     uint64_t macro_state_revision;
@@ -89,6 +106,11 @@ typedef struct {
     jetkvm_usb_hid_state_t usb;
     jetkvm_usb_hid_keyboard_state_t keyboard;
 } jetkvm_hid_input_snapshot_t;
+
+typedef struct {
+    bool active;
+    uint8_t run;
+} jetkvm_hid_input_macro_event_t;
 
 typedef struct {
     uint64_t submitted;
@@ -106,6 +128,8 @@ typedef struct {
     uint64_t macro_replaced;
     uint64_t macro_completed;
     uint64_t macro_failed;
+    uint64_t paste_overflows;
+    uint64_t type_text_dropped;
     uint64_t usb_errors;
     uint64_t usb_report_retries;
     /* Keyboard report latency from transport accept to USB write done. */
@@ -189,8 +213,10 @@ esp_err_t jetkvm_hid_input_invalidate_generation(uint32_t generation);
 esp_err_t jetkvm_hid_input_release_all(void);
 
 /*
- * Copy and enqueue one validated HIDRPC event without blocking. This function
- * always uses a zero-tick queue operation and never calls the USB driver.
+ * Copy and enqueue one validated HIDRPC event without blocking, except that
+ * the first piece of a paste waits up to 20 ms for the macro mailbox. This
+ * function always uses a zero-tick queue operation and never calls the USB
+ * driver.
  * Keyboard macros are copied into a fixed-size, single-entry latest mailbox.
  * Macro delays are handled by the worker's timer state machine and therefore
  * never block a regular key-up, cancellation, or generation teardown.
@@ -221,6 +247,19 @@ esp_err_t jetkvm_hid_input_submit_local_mouse_move(int8_t dx, int8_t dy);
 jetkvm_hid_input_submit_result_t jetkvm_hid_input_submit_local_macro(
     const jetkvm_hidrpc_macro_step_t *steps, uint32_t step_count,
     bool replace);
+
+/*
+ * The start and end of each macro and paste, with its run ID, in order. A run
+ * that is dropped before it starts has only its end. Copies the events after
+ * *sequence and advances it; the oldest are lost when more than
+ * JETKVM_HID_INPUT_MACRO_EVENT_COUNT are unread.
+ */
+size_t jetkvm_hid_input_read_macro_events(
+    uint32_t *sequence, jetkvm_hid_input_macro_event_t *events,
+    size_t capacity);
+
+void jetkvm_hid_input_set_keyboard_layout(
+    const jetkvm_keyboard_layout_t *layout);
 
 /** Monotonic timestamp of the last successfully delivered user/HID report. */
 int64_t jetkvm_hid_input_last_user_input_us(void);

@@ -42,6 +42,7 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 python3 "${component_dir}/tests/test_h264_au_queue.py"
 python3 "${component_dir}/tests/test_au_reservation.py"
 python3 "${component_dir}/tests/test_slot_wake.py"
+python3 "${component_dir}/tests/test_hidrpc_macro_events.py"
 python3 "${component_dir}/tests/test_guest_mode.py"
 python3 "${component_dir}/tests/test_peer_rx_slice.py"
 python3 "${component_dir}/tests/test_guest_buffers.py"

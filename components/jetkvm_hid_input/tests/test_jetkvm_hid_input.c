@@ -51,6 +51,50 @@ static bool wait_for_macro_active(bool active, unsigned timeout_ms)
     return false;
 }
 
+static uint32_t s_event_cursor;
+
+static void skip_macro_events(void)
+{
+    s_event_cursor = snapshot().macro_event_sequence;
+}
+
+static void expect_macro_events(const jetkvm_hid_input_macro_event_t *expected,
+                                size_t count)
+{
+    jetkvm_hid_input_macro_event_t events[JETKVM_HID_INPUT_MACRO_EVENT_COUNT];
+    size_t read = 0U;
+    for (unsigned elapsed = 0U; read < count && elapsed < 500U; ++elapsed) {
+        read += jetkvm_hid_input_read_macro_events(
+            &s_event_cursor, events + read,
+            JETKVM_HID_INPUT_MACRO_EVENT_COUNT - read);
+        if (read < count) {
+            sleep_ms(1U);
+        }
+    }
+    if (read != count) {
+        fprintf(stderr, "expected %zu macro events, read %zu:", count, read);
+        for (size_t i = 0U; i < read; ++i) {
+            fprintf(stderr, " %d/%u", events[i].active, events[i].run);
+        }
+        fprintf(stderr, "\n");
+    }
+    assert(read == count);
+    for (size_t i = 0U; i < count; ++i) {
+        assert(events[i].active == expected[i].active);
+        assert(events[i].run == expected[i].run);
+    }
+}
+
+#define EXPECT_MACRO_EVENTS(...)                                           \
+    do {                                                                   \
+        const jetkvm_hid_input_macro_event_t expected_events[] = {         \
+            __VA_ARGS__                                                    \
+        };                                                                 \
+        expect_macro_events(expected_events,                               \
+                            sizeof(expected_events) /                      \
+                                sizeof(expected_events[0]));               \
+    } while (0)
+
 static void encode_step(uint8_t *wire, uint8_t modifier, uint8_t key,
                         uint16_t delay_ms)
 {
@@ -62,13 +106,13 @@ static void encode_step(uint8_t *wire, uint8_t modifier, uint8_t key,
 }
 
 static jetkvm_hid_input_submit_result_t submit_macro(
-    uint32_t generation, bool is_paste, const uint8_t *wire,
+    uint32_t generation, uint8_t run, const uint8_t *wire,
     uint32_t step_count)
 {
     jetkvm_hidrpc_event_t event = {
         .type = JETKVM_HIDRPC_EVENT_KEYBOARD_MACRO_REPORT,
         .data.macro = {
-            .is_paste = is_paste,
+            .run = run,
             .step_count = step_count,
             .encoded_steps = wire,
             .encoded_steps_size =
@@ -235,10 +279,12 @@ static void test_completion(uint64_t *last_revision)
     encode_step(wire, 0x02U, 0x04U, 5U);
     encode_step(wire + JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE, 0U, 0U, 5U);
     fake_usb_reset_log();
-    assert(submit_macro(1U, false, wire, 2U) ==
+    skip_macro_events();
+    assert(submit_macro(1U, 7U, wire, 2U) ==
            JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
     assert(wait_for_reports(2U, 100U));
     assert(wait_for_macro_active(false, 100U));
+    EXPECT_MACRO_EVENTS({ true, 7U }, { false, 7U });
     fake_keyboard_report_t first = fake_usb_report_at(0U);
     fake_keyboard_report_t second = fake_usb_report_at(1U);
     assert(first.modifier == 0x02U && first.keys[0] == 0x04U);
@@ -258,10 +304,12 @@ static void test_cancel_during_delay(uint64_t *last_revision)
     uint8_t wire[JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE];
     encode_step(wire, 0U, 0x05U, 500U);
     fake_usb_reset_log();
-    assert(submit_macro(1U, true, wire, 1U) ==
+    skip_macro_events();
+    assert(submit_macro(1U, 200U, wire, 1U) ==
            JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
     assert(wait_for_reports(1U, 100U));
     assert(wait_for_macro_active(true, 100U));
+    assert(snapshot().macro_run == 200U);
     int64_t cancel_at = esp_timer_get_time();
     jetkvm_hidrpc_event_t cancel = {
         .type = JETKVM_HIDRPC_EVENT_CANCEL_KEYBOARD_MACRO_REPORT,
@@ -279,9 +327,10 @@ static void test_cancel_during_delay(uint64_t *last_revision)
     assert(stats.macro_cancel_requests >= 1U);
     assert(stats.macro_cancelled >= 1U);
     jetkvm_hid_input_snapshot_t state = snapshot();
-    assert(!state.macro_active && state.macro_is_paste);
+    assert(!state.macro_active && state.macro_run == 0U);
     assert(state.macro_state_revision > *last_revision);
     *last_revision = state.macro_state_revision;
+    EXPECT_MACRO_EVENTS({ true, 200U }, { false, 200U });
 }
 
 static void test_replacement_has_zero_barrier(uint64_t *last_revision)
@@ -293,14 +342,16 @@ static void test_replacement_has_zero_barrier(uint64_t *last_revision)
     encode_step(new_wire + JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE,
                 0U, 0U, 5U);
     fake_usb_reset_log();
-    assert(submit_macro(1U, false, old_wire, 1U) ==
+    skip_macro_events();
+    assert(submit_macro(1U, 1U, old_wire, 1U) ==
            JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
     assert(wait_for_reports(1U, 100U));
-    assert(snapshot().macro_is_paste);
-    assert(submit_macro(1U, false, new_wire, 2U) ==
+    assert(submit_macro(1U, 2U, new_wire, 2U) ==
            JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
     assert(wait_for_reports(4U, 150U));
     assert(wait_for_macro_active(false, 100U));
+    EXPECT_MACRO_EVENTS({ true, 1U }, { false, 1U }, { true, 2U },
+                        { false, 2U });
     assert(fake_usb_report_at(0U).keys[0] == 0x06U);
     assert(fake_usb_report_at(1U).keys[0] == 0U);
     assert(fake_usb_report_at(2U).keys[0] == 0x07U);
@@ -318,7 +369,7 @@ static void test_normal_key_up_not_delayed(void)
     uint8_t wire[JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE];
     encode_step(wire, 0U, 0x08U, 500U);
     fake_usb_reset_log();
-    assert(submit_macro(1U, false, wire, 1U) ==
+    assert(submit_macro(1U, 0U, wire, 1U) ==
            JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
     assert(wait_for_reports(1U, 100U));
 
@@ -334,6 +385,22 @@ static void test_normal_key_up_not_delayed(void)
     fake_keyboard_report_t final = fake_usb_report_at(2U);
     assert(final.keys[0] == 0U);
     assert(final.timestamp_us - submitted_at < 100000);
+}
+
+static void test_paste_before_init_is_not_ready(void)
+{
+    jetkvm_hidrpc_event_t event = {
+        .type = JETKVM_HIDRPC_EVENT_TYPE_TEXT,
+        .data.type_text = {
+            .paste = true,
+            .first = true,
+            .run = 1U,
+            .text = (const uint8_t *)"1",
+            .text_size = 1U,
+        },
+    };
+    assert(jetkvm_hid_input_submit_event(1U, &event) ==
+           JETKVM_HID_INPUT_SUBMIT_NOT_READY);
 }
 
 static void submit_key(uint8_t key, bool pressed)
@@ -381,7 +448,7 @@ static void test_generation_change_cancels_and_releases(void)
     encode_step(wire + JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE,
                 0U, 0x0aU, 1U);
     fake_usb_reset_log();
-    assert(submit_macro(1U, false, wire, 2U) ==
+    assert(submit_macro(1U, 0U, wire, 2U) ==
            JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
     assert(wait_for_reports(1U, 100U));
     int64_t changed_at = esp_timer_get_time();
@@ -407,7 +474,7 @@ static void test_fixed_limit_rejection(void)
                  JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE] = { 0 };
     jetkvm_hid_input_stats_t before;
     assert(jetkvm_hid_input_get_stats(&before) == ESP_OK);
-    assert(submit_macro(2U, false, wire,
+    assert(submit_macro(2U, 0U, wire,
                         JETKVM_HIDRPC_MACRO_MAX_STEPS + 1U) ==
            JETKVM_HID_INPUT_SUBMIT_INVALID_ARGUMENT);
     jetkvm_hid_input_stats_t after;
@@ -544,7 +611,7 @@ static void test_local_macro_does_not_interrupt_browser_macro(void)
     encode_step(wire, 0U, 0x0cU, 60U);
     encode_step(wire + JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE, 0U, 0x0dU, 5U);
     fake_usb_reset_log();
-    assert(submit_macro(4U, false, wire, 2U) ==
+    assert(submit_macro(4U, 0U, wire, 2U) ==
            JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
     /* The worker holds the macro mutex while it takes the browser macro
      * from the mailbox; a local macro submitted then gets BACKPRESSURE. */
@@ -575,7 +642,7 @@ static void test_local_macro_replacement(void)
     assert(wait_for_reports(1U, 100U));
     uint8_t wire[JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE];
     encode_step(wire, 0U, 0x11U, 500U);
-    assert(submit_macro(4U, false, wire, 1U) ==
+    assert(submit_macro(4U, 0U, wire, 1U) ==
            JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
     assert(wait_for_reports(3U, 100U));
     assert(fake_usb_report_at(1U).keys[0] == 0U);
@@ -728,7 +795,8 @@ static void test_detached_macro_fails_without_false_completion(
 
     fake_usb_set_state(usb_state(true, false, false, false, false));
     fake_usb_reset_log();
-    assert(submit_macro(2U, false, wire, 1U) ==
+    skip_macro_events();
+    assert(submit_macro(2U, 9U, wire, 1U) ==
            JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
     assert(wait_for_macro_failures(before.macro_failed + 1U, 100U));
     assert(wait_for_macro_active(false, 100U));
@@ -740,7 +808,8 @@ static void test_detached_macro_fails_without_false_completion(
     assert(after.macro_completed == before.macro_completed);
     assert(fake_usb_report_count() == 0U);
     jetkvm_hid_input_snapshot_t state = snapshot();
-    assert(!state.macro_active && state.macro_is_paste);
+    assert(!state.macro_active);
+    EXPECT_MACRO_EVENTS({ true, 9U }, { false, 9U });
     assert(state.macro_state_revision > *last_revision);
     *last_revision = state.macro_state_revision;
 
@@ -950,10 +1019,797 @@ static void test_write_recovery_counts_timeouts_of_the_host_only(void)
     assert(jetkvm_hid_input_set_write_recovery_handler(NULL, NULL) == ESP_OK);
 }
 
+#define TEXT_GENERATION 20U
+
+typedef struct {
+    uint8_t modifier;
+    uint8_t key;
+} expected_report_t;
+
+static void expect_reports(size_t from, const expected_report_t *expected,
+                           size_t count)
+{
+    assert(wait_for_reports(from + count, 2000U));
+    for (size_t i = 0U; i < count; ++i) {
+        fake_keyboard_report_t report = fake_usb_report_at(from + i);
+        if (report.modifier != expected[i].modifier ||
+            report.keys[0] != expected[i].key) {
+            fprintf(stderr, "report %zu: %02x/%02x, expected %02x/%02x\n",
+                    from + i, report.modifier, report.keys[0],
+                    expected[i].modifier, expected[i].key);
+        }
+        assert(report.modifier == expected[i].modifier);
+        assert(report.keys[0] == expected[i].key);
+        assert(report.keys[1] == 0U);
+    }
+}
+
+#define EXPECT_REPORTS(from, ...)                                          \
+    do {                                                                   \
+        const expected_report_t expected_reports[] = { __VA_ARGS__ };      \
+        expect_reports(from, expected_reports,                             \
+                       sizeof(expected_reports) /                          \
+                           sizeof(expected_reports[0]));                   \
+    } while (0)
+
+static jetkvm_hid_input_submit_result_t submit_text(
+    uint8_t flags, uint8_t run, uint16_t delay_ms, const char *text)
+{
+    jetkvm_hidrpc_event_t event = {
+        .type = JETKVM_HIDRPC_EVENT_TYPE_TEXT,
+        .data.type_text = {
+            .paste = (flags & JETKVM_HIDRPC_TYPE_TEXT_PASTE) != 0U,
+            .first = (flags & JETKVM_HIDRPC_TYPE_TEXT_FIRST) != 0U,
+            .last = (flags & JETKVM_HIDRPC_TYPE_TEXT_LAST) != 0U,
+            .run = run,
+            .delay_ms = delay_ms,
+            .text = (const uint8_t *)text,
+            .text_size = strlen(text),
+        },
+    };
+    return jetkvm_hid_input_submit_event(TEXT_GENERATION, &event);
+}
+
+#define PASTE JETKVM_HIDRPC_TYPE_TEXT_PASTE
+#define FIRST JETKVM_HIDRPC_TYPE_TEXT_FIRST
+#define LAST JETKVM_HIDRPC_TYPE_TEXT_LAST
+
+static void submit_keyboard(uint8_t modifier, uint8_t key)
+{
+    jetkvm_hidrpc_event_t event = {
+        .type = JETKVM_HIDRPC_EVENT_KEYBOARD_REPORT,
+        .data.keyboard = {.modifier = modifier, .keys = {key}},
+    };
+    assert(jetkvm_hid_input_submit_event(TEXT_GENERATION, &event) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+}
+
+static void start_text_tests(void)
+{
+    assert(jetkvm_hid_input_set_active_generation(TEXT_GENERATION) ==
+           ESP_OK);
+    sleep_ms(20U);
+}
+
+static void test_type_text_uses_the_layout(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("de-DE"));
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(0U, 0U, 1U, "Ze\xcc\x81\r\n\xe2\x82\xac") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_REPORTS(0U,
+                   { 0x02U, 0x1cU }, { 0U, 0U },
+                   { 0U, 0x2eU }, { 0U, 0U }, { 0U, 0x08U }, { 0U, 0U },
+                   { 0U, 0x28U }, { 0U, 0U },
+                   { 0x40U, 0x08U }, { 0U, 0U });
+    submit_keyboard(0U, 0x05U);
+    EXPECT_REPORTS(10U, { 0U, 0x05U });
+    submit_keyboard(0U, 0U);
+    assert(wait_for_reports(12U, 100U));
+    assert(jetkvm_hid_input_read_macro_events(&s_event_cursor, NULL, 0U) ==
+           0U);
+    assert(s_event_cursor == snapshot().macro_event_sequence);
+}
+
+static void test_type_text_keeps_held_modifiers_and_key_order(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    submit_keyboard(0x01U, 0U);
+    assert(submit_text(0U, 0U, 30U, "a\xc3\xa4" "A") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    submit_keyboard(0U, 0x05U);
+    EXPECT_REPORTS(0U,
+                   { 0x01U, 0U },
+                   { 0x01U, 0x04U }, { 0x01U, 0U },
+                   { 0x03U, 0x04U }, { 0x01U, 0U },
+                   { 0U, 0x05U });
+    fake_keyboard_report_t press = fake_usb_report_at(1U);
+    fake_keyboard_report_t release = fake_usb_report_at(2U);
+    fake_keyboard_report_t next = fake_usb_report_at(3U);
+    assert(release.timestamp_us - press.timestamp_us >= 20000);
+    assert(next.timestamp_us - release.timestamp_us >= 30000);
+    submit_keyboard(0U, 0U);
+    assert(wait_for_reports(7U, 100U));
+}
+
+static void test_mouse_passes_typed_text(void)
+{
+    char text[31];
+    memset(text, '1', 30U);
+    text[30] = '\0';
+    fake_usb_reset_log();
+    assert(submit_text(0U, 0U, 1U, text) == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(2U, 100U));
+    for (uint8_t i = 0U; i < 20U; ++i) {
+        submit_keyboard(0U, (uint8_t)(0x04U + i));
+    }
+    size_t mice = fake_usb_mouse_count();
+    jetkvm_hidrpc_event_t mouse = {
+        .type = JETKVM_HIDRPC_EVENT_ABS_MOUSE_REPORT,
+        .data.abs_mouse = { .x = 100 },
+    };
+    assert(jetkvm_hid_input_submit_event(TEXT_GENERATION, &mouse) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    for (unsigned i = 0U; i < 100U && fake_usb_mouse_count() == mice; ++i) {
+        sleep_ms(1U);
+    }
+    assert(fake_usb_mouse_count() == mice + 1U);
+    assert(fake_usb_report_count() < 60U);
+    assert(wait_for_reports(80U, 3000U));
+    for (size_t i = 0U; i < 60U; ++i) {
+        assert(fake_usb_report_at(i).keys[0] == (i % 2U == 0U ? 0x1eU : 0U));
+    }
+    for (size_t i = 0U; i < 20U; ++i) {
+        assert(fake_usb_report_at(60U + i).keys[0] == 0x04U + i);
+    }
+    submit_keyboard(0U, 0U);
+    assert(wait_for_reports(81U, 100U));
+}
+
+static void test_type_text_waits_for_a_macro(void)
+{
+    uint8_t wire[2U * JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE];
+    encode_step(wire, 0U, 0x06U, 40U);
+    encode_step(wire + JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE, 0U, 0U, 1U);
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_macro(TEXT_GENERATION, 3U, wire, 2U) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_macro_active(true, 100U));
+    assert(submit_text(0U, 0U, 1U, "b") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_REPORTS(0U, { 0U, 0x06U }, { 0U, 0U }, { 0U, 0x05U }, { 0U, 0U });
+    EXPECT_MACRO_EVENTS({ true, 3U }, { false, 3U });
+}
+
+static void test_paste_in_one_piece(void)
+{
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(PASTE | FIRST | LAST, 5U, 1U, "ab\n") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_REPORTS(0U, { 0U, 0x04U }, { 0U, 0U }, { 0U, 0x05U }, { 0U, 0U },
+                   { 0U, 0x28U }, { 0U, 0U });
+    assert(wait_for_macro_active(false, 200U));
+    EXPECT_MACRO_EVENTS({ true, 5U }, { false, 5U });
+}
+
+static void test_paste_pieces_of_its_run(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("fr-FR"));
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(PASTE | FIRST, 6U, 1U, "q") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(submit_text(PASTE, 7U, 1U, "x") ==
+           JETKVM_HID_INPUT_SUBMIT_NOT_SUPPORTED);
+    assert(submit_text(PASTE, 6U, 1U, "e") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_REPORTS(0U, { 0U, 0x04U }, { 0U, 0U });
+    sleep_ms(30U);
+    assert(snapshot().macro_active && snapshot().macro_run == 6U);
+    assert(fake_usb_report_count() == 2U);
+    assert(submit_text(PASTE, 6U, 1U, "\xcc\x82\r") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(submit_text(PASTE | LAST, 6U, 1U, "\nc") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_macro_active(false, 500U));
+    assert(submit_text(PASTE, 6U, 1U, "y") ==
+           JETKVM_HID_INPUT_SUBMIT_NOT_SUPPORTED);
+    EXPECT_MACRO_EVENTS({ true, 6U }, { false, 6U });
+    EXPECT_REPORTS(2U, { 0U, 0x2fU }, { 0U, 0U }, { 0U, 0x08U }, { 0U, 0U },
+                   { 0U, 0x28U }, { 0U, 0U }, { 0U, 0x06U }, { 0U, 0U });
+    assert(fake_usb_report_count() == 10U);
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+}
+
+static void test_cancel_stops_a_paste(void)
+{
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(PASTE | FIRST, 8U, 500U, "aaaa") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(2U, 100U));
+    jetkvm_hidrpc_event_t cancel = {
+        .type = JETKVM_HIDRPC_EVENT_CANCEL_KEYBOARD_MACRO_REPORT,
+    };
+    assert(jetkvm_hid_input_submit_event(TEXT_GENERATION, &cancel) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_macro_active(false, 100U));
+    EXPECT_MACRO_EVENTS({ true, 8U }, { false, 8U });
+    assert(submit_text(PASTE | LAST, 8U, 1U, "b") ==
+           JETKVM_HID_INPUT_SUBMIT_NOT_SUPPORTED);
+    sleep_ms(30U);
+    assert(fake_usb_report_count() == 3U);
+}
+
+static void test_paste_overflow_cancels_it(void)
+{
+    static char piece[JETKVM_HID_INPUT_PASTE_MAX_BYTES / 4U + 1U];
+    memset(piece, 'a', sizeof(piece) - 1U);
+    jetkvm_hid_input_stats_t before;
+    assert(jetkvm_hid_input_get_stats(&before) == ESP_OK);
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(PASTE | FIRST, 9U, 1000U, "b") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    for (unsigned i = 0U; i < 3U; ++i) {
+        assert(submit_text(PASTE, 9U, 1000U, piece) ==
+               JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    }
+    piece[sizeof(piece) - 2U] = '\0';
+    assert(submit_text(PASTE, 9U, 1000U, piece) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_macro_active(true, 100U));
+    assert(submit_text(PASTE, 9U, 1000U, "a") ==
+           JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL);
+    assert(wait_for_macro_active(false, 100U));
+    EXPECT_MACRO_EVENTS({ true, 9U }, { false, 9U });
+    jetkvm_hid_input_stats_t after;
+    assert(jetkvm_hid_input_get_stats(&after) == ESP_OK);
+    assert(after.paste_overflows == before.paste_overflows + 1U);
+    assert(submit_text(PASTE | LAST, 9U, 1U, "") ==
+           JETKVM_HID_INPUT_SUBMIT_NOT_SUPPORTED);
+}
+
+static void test_paste_replaces_a_macro_and_a_paste(void)
+{
+    uint8_t wire[JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE];
+    encode_step(wire, 0U, 0x06U, 1000U);
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_macro(TEXT_GENERATION, 3U, wire, 1U) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_macro_active(true, 100U));
+    assert(submit_text(PASTE | FIRST, 4U, 1000U, "1") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(4U, 100U));
+    assert(submit_text(PASTE | FIRST | LAST, 5U, 1U, "b") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(submit_text(PASTE | LAST, 4U, 1U, "c") ==
+           JETKVM_HID_INPUT_SUBMIT_NOT_SUPPORTED);
+    EXPECT_MACRO_EVENTS({ true, 3U }, { false, 3U }, { true, 4U },
+                        { false, 4U }, { true, 5U }, { false, 5U });
+    EXPECT_REPORTS(0U, { 0U, 0x06U }, { 0U, 0U }, { 0U, 0x1eU }, { 0U, 0U },
+                   { 0U, 0U }, { 0U, 0x05U }, { 0U, 0U });
+}
+
+static void test_paste_waits_for_a_busy_mailbox(void)
+{
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(PASTE | FIRST, 8U, 1000U, "1") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(2U, 100U));
+    fake_semaphore_busy_next_take(5U);
+    assert(submit_text(PASTE | FIRST | LAST, 9U, 1U, "2") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_MACRO_EVENTS({ true, 8U }, { false, 8U }, { true, 9U },
+                        { false, 9U });
+    EXPECT_REPORTS(0U, { 0U, 0x1eU }, { 0U, 0U }, { 0U, 0U }, { 0U, 0x1fU },
+                   { 0U, 0U });
+}
+
+static void expect_typing_stopped_at(size_t stop)
+{
+    assert(stop < 60U && stop % 2U == 0U);
+    for (size_t i = 0U; i < stop; ++i) {
+        assert(fake_usb_report_at(i).keys[0] == (i % 2U == 0U ? 0x1eU : 0U));
+    }
+}
+
+static size_t first_report_of(uint8_t key)
+{
+    size_t count = fake_usb_report_count();
+    for (size_t i = 0U; i < count; ++i) {
+        if (fake_usb_report_at(i).keys[0] == key) {
+            return i;
+        }
+    }
+    return count;
+}
+
+static void test_cancel_stops_typed_text(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    assert(submit_text(0U, 0U, 20U, "111111111111111111111111111111") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(2U, 200U));
+    assert(submit_text(0U, 0U, 1U, "2") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    submit_keyboard(0U, 0x04U);
+    submit_keyboard(0U, 0U);
+    jetkvm_hidrpc_event_t cancel = {
+        .type = JETKVM_HIDRPC_EVENT_CANCEL_KEYBOARD_MACRO_REPORT,
+    };
+    assert(jetkvm_hid_input_submit_event(TEXT_GENERATION, &cancel) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(4U, 200U));
+    sleep_ms(100U);
+    size_t count = fake_usb_report_count();
+    size_t keys = first_report_of(0x04U);
+    expect_typing_stopped_at(keys);
+    assert(keys + 2U == count);
+    EXPECT_REPORTS(keys, { 0U, 0x04U }, { 0U, 0U });
+    assert(first_report_of(0x1fU) == count);
+}
+
+static void test_paste_waits_for_earlier_typed_text(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(0U, 0U, 20U, "111") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(1U, 200U));
+    assert(submit_text(PASTE | FIRST | LAST, 21U, 1U, "2") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(submit_text(0U, 0U, 1U, "3") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_MACRO_EVENTS({ true, 21U }, { false, 21U });
+    EXPECT_REPORTS(0U, { 0U, 0x1eU }, { 0U, 0U }, { 0U, 0x1eU }, { 0U, 0U },
+                   { 0U, 0x1eU }, { 0U, 0U }, { 0U, 0x1fU }, { 0U, 0U },
+                   { 0U, 0x20U }, { 0U, 0U });
+    sleep_ms(50U);
+    assert(fake_usb_report_count() == 10U);
+}
+
+static void test_paste_ignores_held_modifiers(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    skip_macro_events();
+    submit_keyboard(0x01U, 0U);
+    assert(wait_for_reports(1U, 100U));
+    assert(submit_text(PASTE | FIRST | LAST, 37U, 1U, "c") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_MACRO_EVENTS({ true, 37U }, { false, 37U });
+    EXPECT_REPORTS(0U, { 0x01U, 0U }, { 0U, 0x06U }, { 0U, 0U });
+    submit_keyboard(0U, 0U);
+    assert(wait_for_reports(4U, 100U));
+}
+
+static void test_keys_wait_behind_a_paste(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(0U, 0U, 30U, "11") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(1U, 100U));
+    assert(submit_text(PASTE | FIRST | LAST, 38U, 30U, "22") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    submit_keyboard(0U, 0x05U);
+    assert(wait_for_macro_active(true, 300U));
+    submit_keyboard(0U, 0x06U);
+    EXPECT_MACRO_EVENTS({ true, 38U }, { false, 38U });
+    EXPECT_REPORTS(0U, { 0U, 0x1eU }, { 0U, 0U }, { 0U, 0x1eU }, { 0U, 0U },
+                   { 0U, 0x1fU }, { 0U, 0U }, { 0U, 0x1fU }, { 0U, 0U },
+                   { 0U, 0x05U }, { 0U, 0x06U });
+    submit_keyboard(0U, 0U);
+    assert(wait_for_reports(11U, 100U));
+}
+
+static void test_paste_waits_for_earlier_keys(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(0U, 0U, 30U, "11") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(1U, 100U));
+    submit_keyboard(0U, 0x05U);
+    submit_keyboard(0U, 0U);
+    submit_keyboard(0U, 0x06U);
+    submit_keyboard(0U, 0U);
+    assert(submit_text(PASTE | FIRST | LAST, 39U, 30U, "22") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_MACRO_EVENTS({ true, 39U }, { false, 39U });
+    EXPECT_REPORTS(0U, { 0U, 0x1eU }, { 0U, 0U }, { 0U, 0x1eU }, { 0U, 0U },
+                   { 0U, 0x05U }, { 0U, 0U }, { 0U, 0x06U }, { 0U, 0U },
+                   { 0U, 0x1fU }, { 0U, 0U }, { 0U, 0x1fU }, { 0U, 0U });
+}
+
+static void test_paste_reuses_the_buffer_it_replaces(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    skip_macro_events();
+    fake_paste_buffer_limit(1U);
+    assert(submit_text(PASTE | FIRST, 22U, 1000U, "1") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(2U, 100U));
+    assert(submit_text(PASTE | FIRST | LAST, 23U, 1U, "2") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_MACRO_EVENTS({ true, 22U }, { false, 22U }, { true, 23U },
+                        { false, 23U });
+    EXPECT_REPORTS(0U, { 0U, 0x1eU }, { 0U, 0U }, { 0U, 0U }, { 0U, 0x1fU },
+                   { 0U, 0U });
+    fake_paste_buffer_limit(0U);
+    for (unsigned elapsed = 0U; fake_paste_buffers() != 0U && elapsed < 100U;
+         ++elapsed) {
+        sleep_ms(1U);
+    }
+    assert(fake_paste_buffers() == 0U);
+}
+
+static void test_refused_paste_keeps_a_macro_and_typed_text(void)
+{
+    uint8_t wire[2U * JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE];
+    encode_step(wire, 0U, 0x06U, 40U);
+    encode_step(wire + JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE, 0U, 0U, 1U);
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    skip_macro_events();
+    fake_usb_hold_keyboard_reports(true);
+    assert(submit_macro(TEXT_GENERATION, 3U, wire, 2U) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_macro_active(true, 100U));
+    assert(submit_text(0U, 0U, 1U, "b") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    fake_paste_buffer_fail(true);
+    assert(submit_text(PASTE | FIRST | LAST, 30U, 1U, "2") ==
+           JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL);
+    fake_paste_buffer_fail(false);
+    fake_usb_hold_keyboard_reports(false);
+    EXPECT_MACRO_EVENTS({ true, 3U }, { false, 30U }, { false, 3U });
+    EXPECT_REPORTS(0U, { 0U, 0x06U }, { 0U, 0U }, { 0U, 0x05U }, { 0U, 0U });
+}
+
+static void test_refused_macro_ends_its_run(void)
+{
+    uint8_t wire[JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE];
+    encode_step(wire, 0U, 0U, 1U);
+    skip_macro_events();
+    fake_semaphore_busy_next_take(5U);
+    assert(submit_macro(TEXT_GENERATION, 31U, wire, 1U) ==
+           JETKVM_HID_INPUT_SUBMIT_BACKPRESSURE);
+    EXPECT_MACRO_EVENTS({ false, 31U });
+}
+
+static void test_paste_without_usb_ends_its_run(void)
+{
+    uint8_t wire[JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE];
+    encode_step(wire, 0U, 0U, 1U);
+    jetkvm_hidrpc_event_t stale_paste = {
+        .type = JETKVM_HIDRPC_EVENT_TYPE_TEXT,
+        .data.type_text = {
+            .paste = true,
+            .first = true,
+            .last = true,
+            .run = 34U,
+            .delay_ms = 1U,
+            .text = (const uint8_t *)"1",
+            .text_size = 1U,
+        },
+    };
+    skip_macro_events();
+    assert(jetkvm_hid_input_set_usb_available(false) == ESP_OK);
+    assert(submit_macro(TEXT_GENERATION - 1U, 33U, wire, 1U) ==
+           JETKVM_HID_INPUT_SUBMIT_NOT_READY);
+    assert(jetkvm_hid_input_submit_event(TEXT_GENERATION - 1U,
+                                         &stale_paste) ==
+           JETKVM_HID_INPUT_SUBMIT_NOT_READY);
+    assert(submit_text(PASTE | FIRST | LAST, 32U, 1U, "1") ==
+           JETKVM_HID_INPUT_SUBMIT_NOT_READY);
+    assert(jetkvm_hid_input_set_usb_available(true) == ESP_OK);
+    EXPECT_MACRO_EVENTS({ false, 32U });
+}
+
+static void test_stopped_text_keeps_held_modifiers(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    submit_keyboard(0x01U, 0U);
+    assert(submit_text(0U, 0U, 20U, "1111111111") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(3U, 200U));
+    jetkvm_hidrpc_event_t cancel = {
+        .type = JETKVM_HIDRPC_EVENT_CANCEL_KEYBOARD_MACRO_REPORT,
+    };
+    assert(jetkvm_hid_input_submit_event(TEXT_GENERATION, &cancel) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    sleep_ms(60U);
+    size_t count = fake_usb_report_count();
+    for (size_t i = 0U; i < count; ++i) {
+        assert(fake_usb_report_at(i).modifier == 0x01U);
+    }
+    assert(fake_usb_report_at(count - 1U).keys[0] == 0U);
+    submit_keyboard(0U, 0U);
+    assert(wait_for_reports(count + 1U, 100U));
+}
+
+static void test_stopped_text_keeps_a_pending_release(void)
+{
+    uint8_t wire[2U * JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE];
+    encode_step(wire, 0U, 0x06U, 40U);
+    encode_step(wire + JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE, 0U, 0U, 1U);
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    assert(submit_macro(TEXT_GENERATION, 35U, wire, 2U) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(1U, 100U));
+    assert(submit_text(0U, 0U, 1U, "1") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    fake_usb_set_keyboard_report_result(ESP_ERR_TIMEOUT);
+    fake_usb_set_release_all_result(ESP_ERR_TIMEOUT);
+    jetkvm_hid_input_stats_t stats = {0};
+    for (unsigned elapsed = 0U; elapsed < 500U && !stats.release_pending;
+         ++elapsed) {
+        sleep_ms(1U);
+        assert(jetkvm_hid_input_get_stats(&stats) == ESP_OK);
+    }
+    assert(stats.release_pending);
+    fake_usb_set_keyboard_report_result(ESP_OK);
+    jetkvm_hidrpc_event_t cancel = {
+        .type = JETKVM_HIDRPC_EVENT_CANCEL_KEYBOARD_MACRO_REPORT,
+    };
+    assert(jetkvm_hid_input_submit_event(TEXT_GENERATION, &cancel) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    sleep_ms(20U);
+    unsigned releases = fake_usb_release_all_count();
+    fake_usb_set_release_all_result(ESP_OK);
+    for (unsigned elapsed = 0U;
+         elapsed < 300U && fake_usb_release_all_count() == releases;
+         ++elapsed) {
+        sleep_ms(1U);
+    }
+    assert(fake_usb_release_all_count() > releases);
+    skip_macro_events();
+}
+
+static void test_cancelled_macro_keeps_a_pending_release(void)
+{
+    uint8_t wire[2U * JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE];
+    encode_step(wire, 0U, 0x06U, 400U);
+    encode_step(wire + JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE, 0U, 0U, 1U);
+    fake_usb_reset_log();
+    assert(submit_macro(TEXT_GENERATION, 36U, wire, 2U) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(1U, 100U));
+    size_t mice = fake_usb_mouse_count();
+    jetkvm_hidrpc_event_t mouse = {
+        .type = JETKVM_HIDRPC_EVENT_ABS_MOUSE_REPORT,
+        .data.abs_mouse = {.buttons = 1},
+    };
+    assert(jetkvm_hid_input_submit_event(TEXT_GENERATION, &mouse) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    for (unsigned elapsed = 0U;
+         elapsed < 200U && fake_usb_mouse_count() == mice; ++elapsed) {
+        sleep_ms(1U);
+    }
+    assert(wait_for_macro_active(true, 10U));
+    fake_usb_set_release_all_result(ESP_ERR_TIMEOUT);
+    fake_queue_fail_next_send();
+    mouse.data.abs_mouse.buttons = 0;
+    assert(jetkvm_hid_input_submit_event(TEXT_GENERATION, &mouse) ==
+           JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL);
+    assert(wait_for_macro_active(false, 100U));
+    sleep_ms(20U);
+    unsigned releases = fake_usb_release_all_count();
+    fake_usb_set_release_all_result(ESP_OK);
+    for (unsigned elapsed = 0U;
+         elapsed < 300U && fake_usb_release_all_count() == releases;
+         ++elapsed) {
+        sleep_ms(1U);
+    }
+    assert(fake_usb_release_all_count() > releases);
+    skip_macro_events();
+}
+
+static void test_cancel_stops_a_typed_key_retry(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    jetkvm_hid_input_stats_t before;
+    assert(jetkvm_hid_input_get_stats(&before) == ESP_OK);
+    fake_usb_reset_log();
+    fake_usb_set_keyboard_report_result(ESP_ERR_TIMEOUT);
+    assert(submit_text(0U, 0U, 1U, "q") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    jetkvm_hid_input_stats_t stats = before;
+    for (unsigned elapsed = 0U; elapsed < 50U &&
+             stats.usb_report_retries == before.usb_report_retries;
+         ++elapsed) {
+        sleep_ms(1U);
+        assert(jetkvm_hid_input_get_stats(&stats) == ESP_OK);
+    }
+    assert(stats.usb_report_retries > before.usb_report_retries);
+    jetkvm_hidrpc_event_t cancel = {
+        .type = JETKVM_HIDRPC_EVENT_CANCEL_KEYBOARD_MACRO_REPORT,
+    };
+    assert(jetkvm_hid_input_submit_event(TEXT_GENERATION, &cancel) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    sleep_ms(10U);
+    fake_usb_set_keyboard_report_result(ESP_OK);
+    sleep_ms(50U);
+    assert(!report_log_has_key(0x14U));
+}
+
+static void test_a_run_keeps_its_layout(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("de-DE"));
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(PASTE | FIRST, 24U, 1U, "-") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(2U, 100U));
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    assert(submit_text(PASTE | LAST, 24U, 1U, "-") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_REPORTS(0U, { 0U, 0x38U }, { 0U, 0U }, { 0U, 0x38U }, { 0U, 0U });
+    EXPECT_MACRO_EVENTS({ true, 24U }, { false, 24U });
+
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("de-DE"));
+    fake_usb_reset_log();
+    assert(submit_text(0U, 0U, 40U, "--") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(1U, 100U));
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    EXPECT_REPORTS(0U, { 0U, 0x38U }, { 0U, 0U }, { 0U, 0x38U }, { 0U, 0U });
+    fake_usb_reset_log();
+    assert(submit_text(0U, 0U, 1U, "-") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_REPORTS(0U, { 0U, 0x2dU }, { 0U, 0U });
+}
+
+static void test_type_text_composes_deprecated_marks(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("de-DE"));
+    fake_usb_reset_log();
+    assert(submit_text(0U, 0U, 1U, "e\xcd\x81") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_REPORTS(0U, { 0U, 0x2eU }, { 0U, 0U }, { 0U, 0x08U }, { 0U, 0U });
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+}
+
+static void submit_deferred_keys(unsigned count, uint8_t last_key)
+{
+    for (unsigned i = 0U; i < count; ++i) {
+        submit_keyboard(0U, i + 1U == count ? last_key :
+                            i % 2U == 0U   ? 0x04U :
+                                             0U);
+        if (i % 32U == 31U) {
+            sleep_ms(2U);
+        }
+    }
+}
+
+static void test_deferred_key_overflow_leaves_no_key_down(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    assert(submit_text(0U, 0U, 20U, "11111111") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(1U, 100U));
+    submit_deferred_keys(JETKVM_HID_INPUT_QUEUE_LENGTH, 0x05U);
+    submit_keyboard(0U, 0U);
+    assert(fake_usb_report_count() < 16U);
+    assert(wait_for_reports(18U, 2000U));
+    sleep_ms(50U);
+    assert(fake_usb_report_count() == 18U);
+    EXPECT_REPORTS(16U, { 0U, 0U }, { 0U, 0U });
+}
+
+static void test_dropped_text_keeps_the_running_text(void)
+{
+    static char overwrite[JETKVM_HID_INPUT_TYPE_TEXT_RING_BYTES - 5U];
+    char running[41];
+    memset(running, '1', 40U);
+    running[40] = '\0';
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    assert(submit_text(0U, 0U, 10U, running) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(1U, 100U));
+    assert(submit_text(0U, 0U, 1U, "3") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    submit_deferred_keys(JETKVM_HID_INPUT_QUEUE_LENGTH - 1U, 0U);
+    assert(submit_text(0U, 0U, 1U, "4") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    sleep_ms(5U);
+    memset(overwrite, '2', sizeof(overwrite) - 1U);
+    (void)submit_text(0U, 0U, 1U, overwrite);
+    assert(wait_for_reports(80U, 3000U));
+    for (size_t i = 0U; i < 80U; ++i) {
+        assert(fake_usb_report_at(i).keys[0] == (i % 2U == 0U ? 0x1eU : 0U));
+    }
+    assert(wait_for_reports(83U, 500U));
+    sleep_ms(30U);
+    assert(fake_usb_report_count() == 83U);
+    EXPECT_REPORTS(80U, { 0U, 0U }, { 0U, 0x21U }, { 0U, 0U });
+}
+
+static void test_type_text_does_not_cancel_a_paste(void)
+{
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(PASTE | FIRST, 10U, 1U, "1") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(2U, 100U));
+    assert(submit_text(0U, 0U, 1U, "b") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    sleep_ms(30U);
+    assert(snapshot().macro_active);
+    assert(fake_usb_report_count() == 2U);
+    assert(submit_text(PASTE | LAST, 10U, 1U, "c") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_REPORTS(0U, { 0U, 0x1eU }, { 0U, 0U }, { 0U, 0x06U }, { 0U, 0U },
+                   { 0U, 0x05U }, { 0U, 0U });
+    EXPECT_MACRO_EVENTS({ true, 10U }, { false, 10U });
+}
+
+static void test_overflow_release_waits_for_a_paste(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(PASTE | FIRST, 40U, 1U, "1") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(2U, 100U));
+    submit_deferred_keys(JETKVM_HID_INPUT_QUEUE_LENGTH, 0x05U);
+    assert(submit_text(0U, 0U, 1U, "b") == JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    sleep_ms(30U);
+    assert(fake_usb_report_count() == 2U);
+    assert(submit_text(PASTE | LAST, 40U, 1U, "c") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    EXPECT_MACRO_EVENTS({ true, 40U }, { false, 40U });
+    EXPECT_REPORTS(0U, { 0U, 0x1eU }, { 0U, 0U }, { 0U, 0x06U }, { 0U, 0U },
+                   { 0U, 0U }, { 0U, 0x05U }, { 0U, 0U });
+}
+
+static void test_paste_ends_when_no_piece_arrives(void)
+{
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(PASTE | FIRST, 12U, 1U, "1") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(2U, 100U));
+    int64_t typed_at = esp_timer_get_time();
+    sleep_ms(JETKVM_HID_INPUT_PASTE_IDLE_TIMEOUT_MS / 2U);
+    assert(submit_text(PASTE, 12U, 1U, "2a") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(4U, 100U));
+    sleep_ms(50U);
+    assert(fake_usb_report_count() == 4U);
+    assert(snapshot().macro_active);
+    assert(wait_for_macro_active(false, 2U * JETKVM_HID_INPUT_PASTE_IDLE_TIMEOUT_MS));
+    assert(esp_timer_get_time() - typed_at >=
+           (int64_t)JETKVM_HID_INPUT_PASTE_IDLE_TIMEOUT_MS * 1500);
+    EXPECT_MACRO_EVENTS({ true, 12U }, { false, 12U });
+    assert(submit_text(PASTE | LAST, 12U, 1U, "3") ==
+           JETKVM_HID_INPUT_SUBMIT_NOT_SUPPORTED);
+    assert(fake_usb_report_count() == 6U);
+    assert(fake_usb_report_at(4U).keys[0] == 0x04U);
+}
+
+static void test_generation_change_ends_a_paste(void)
+{
+    fake_usb_reset_log();
+    skip_macro_events();
+    assert(submit_text(PASTE | FIRST, 11U, 1U, "1") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(2U, 100U));
+    assert(jetkvm_hid_input_set_active_generation(TEXT_GENERATION + 1U) ==
+           ESP_OK);
+    assert(wait_for_macro_active(false, 100U));
+    EXPECT_MACRO_EVENTS({ true, 11U }, { false, 11U });
+}
+
 int main(void)
 {
     test_keepalive_policy_thresholds();
     test_keepalive_arrival_deadline_and_isolation();
+    test_paste_before_init_is_not_ready();
 
     assert(jetkvm_hid_input_init() == ESP_OK);
     assert(jetkvm_hid_input_set_active_generation(1U) == ESP_OK);
@@ -984,6 +1840,38 @@ int main(void)
     test_generation_change_cancels_local_macro();
     test_generation_change_stops_local_macro_retry();
     test_cancel_stops_local_macro_retry();
+    start_text_tests();
+    test_type_text_uses_the_layout();
+    test_type_text_keeps_held_modifiers_and_key_order();
+    test_mouse_passes_typed_text();
+    test_type_text_waits_for_a_macro();
+    test_paste_in_one_piece();
+    test_paste_pieces_of_its_run();
+    test_cancel_stops_a_paste();
+    test_paste_overflow_cancels_it();
+    test_paste_replaces_a_macro_and_a_paste();
+    test_paste_waits_for_a_busy_mailbox();
+    test_cancel_stops_typed_text();
+    test_paste_waits_for_earlier_typed_text();
+    test_paste_ignores_held_modifiers();
+    test_keys_wait_behind_a_paste();
+    test_paste_waits_for_earlier_keys();
+    test_paste_reuses_the_buffer_it_replaces();
+    test_refused_paste_keeps_a_macro_and_typed_text();
+    test_refused_macro_ends_its_run();
+    test_paste_without_usb_ends_its_run();
+    test_stopped_text_keeps_held_modifiers();
+    test_stopped_text_keeps_a_pending_release();
+    test_cancelled_macro_keeps_a_pending_release();
+    test_cancel_stops_a_typed_key_retry();
+    test_a_run_keeps_its_layout();
+    test_type_text_composes_deprecated_marks();
+    test_deferred_key_overflow_leaves_no_key_down();
+    test_dropped_text_keeps_the_running_text();
+    test_type_text_does_not_cancel_a_paste();
+    test_overflow_release_waits_for_a_paste();
+    test_paste_ends_when_no_piece_arrives();
+    test_generation_change_ends_a_paste();
 
     assert(jetkvm_hid_input_deinit() == ESP_OK);
     puts("JetKVM HID macro bridge: OK");

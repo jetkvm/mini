@@ -23,11 +23,16 @@ extern "C" {
 #define JETKVM_HIDRPC_TYPE_KEYBOARD_MACRO_REPORT 0x07U
 #define JETKVM_HIDRPC_TYPE_CANCEL_KEYBOARD_MACRO_REPORT 0x08U
 #define JETKVM_HIDRPC_TYPE_KEYPRESS_KEEPALIVE_REPORT 0x09U
+#define JETKVM_HIDRPC_TYPE_TYPE_TEXT 0x0AU
 #define JETKVM_HIDRPC_TYPE_KEYBOARD_LED_STATE 0x32U
 #define JETKVM_HIDRPC_TYPE_KEYS_DOWN_STATE 0x33U
 #define JETKVM_HIDRPC_TYPE_KEYBOARD_MACRO_STATE 0x34U
 
 #define JETKVM_HIDRPC_KEY_COUNT 6U
+#define JETKVM_HIDRPC_TYPE_TEXT_PASTE 0x01U
+#define JETKVM_HIDRPC_TYPE_TEXT_FIRST 0x02U
+#define JETKVM_HIDRPC_TYPE_TEXT_LAST 0x04U
+#define JETKVM_HIDRPC_TYPE_TEXT_HEADER_SIZE 5U
 #define JETKVM_HIDRPC_MACRO_STEP_WIRE_SIZE 9U
 /*
  * P4 keeps macro delivery allocation-free.  This is also a protocol parsing
@@ -86,6 +91,7 @@ typedef enum {
         JETKVM_HIDRPC_TYPE_CANCEL_KEYBOARD_MACRO_REPORT,
     JETKVM_HIDRPC_EVENT_KEYPRESS_KEEPALIVE_REPORT =
         JETKVM_HIDRPC_TYPE_KEYPRESS_KEEPALIVE_REPORT,
+    JETKVM_HIDRPC_EVENT_TYPE_TEXT = JETKVM_HIDRPC_TYPE_TYPE_TEXT,
 } jetkvm_hidrpc_event_type_t;
 
 typedef struct {
@@ -122,11 +128,23 @@ typedef struct {
 } jetkvm_hidrpc_macro_step_t;
 
 typedef struct {
-    bool is_paste;
+    uint8_t run;
     uint32_t step_count;
     const uint8_t *encoded_steps;
     size_t encoded_steps_size;
 } jetkvm_hidrpc_keyboard_macro_report_t;
+
+/* Pieces of one paste share run; a piece that is not a paste is typed at
+ * once. text is valid UTF-8. */
+typedef struct {
+    bool paste;
+    bool first;
+    bool last;
+    uint8_t run;
+    uint16_t delay_ms;
+    const uint8_t *text;
+    size_t text_size;
+} jetkvm_hidrpc_type_text_t;
 
 typedef struct {
     jetkvm_hidrpc_event_type_t type;
@@ -137,14 +155,15 @@ typedef struct {
         jetkvm_hidrpc_rel_mouse_report_t rel_mouse;
         jetkvm_hidrpc_wheel_report_t wheel;
         jetkvm_hidrpc_keyboard_macro_report_t macro;
+        jetkvm_hidrpc_type_text_t type_text;
     } data;
 } jetkvm_hidrpc_event_t;
 
 /**
  * Consume a validated HIDRPC input event.
  *
- * The event and any encoded_steps view are valid only for the duration of the
- * callback. A queueing USB implementation must copy data it retains.
+ * The event and any encoded_steps or text view are valid only for the
+ * duration of the callback. A queueing USB implementation must copy data it retains.
  */
 typedef void (*jetkvm_hidrpc_event_fn)(const jetkvm_hidrpc_event_t *event,
                                        void *ctx);
