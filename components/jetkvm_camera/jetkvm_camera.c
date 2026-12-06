@@ -40,7 +40,7 @@ static TaskHandle_t s_task;
 static frame_t s_incoming, s_latest, s_sending;
 static bool s_incoming_overflow, s_latest_fresh;
 static bool s_usb_ready;
-static atomic_bool s_source_ended;
+static atomic_bool s_source_open;
 static volatile bool s_busy;
 /* What the host committed, and a count of its commits: a host commits before
  * each start of the stream. */
@@ -116,6 +116,7 @@ static void camera_task(void *arg)
     uint32_t commits = 0;
     int64_t sent_at = 0;
     bool usb_ready = false;
+    bool had_source = false;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, usb_ready ? POLL_TICKS : portMAX_DELAY);
         const int64_t now = esp_timer_get_time();
@@ -123,7 +124,9 @@ static void camera_task(void *arg)
         lock();
         usb_ready = s_usb_ready;
         const bool streaming = usb_ready && tud_video_n_streaming(0, 0);
-        const bool source_ended = atomic_exchange(&s_source_ended, false);
+        const bool source = atomic_load(&s_source_open);
+        const bool source_ended = had_source && !source;
+        had_source = source;
         if (streaming != s_stream.streaming ||
             (streaming && commits != s_commits)) {
             commits = s_commits;
@@ -278,9 +281,9 @@ void jetkvm_camera_reset_chunks(void)
     s_incoming_overflow = false;
 }
 
-void jetkvm_camera_end_source(void)
+void jetkvm_camera_set_source(bool open)
 {
-    atomic_store(&s_source_ended, true);
+    atomic_store(&s_source_open, open);
 }
 
 void jetkvm_camera_push_chunk(const uint8_t *data, size_t size, bool last)
@@ -306,7 +309,7 @@ void jetkvm_camera_push_chunk(const uint8_t *data, size_t size, bool last)
     bool accepted = false;
     lock();
     ++s_stats.received;
-    if (!s_stream.streaming) {
+    if (!s_stream.streaming || !atomic_load(&s_source_open)) {
         ++s_stats.dropped;
     } else if (!jpeg || width != s_stream.width || height != s_stream.height ||
                s_incoming.size > s_stream.max_size) {
@@ -315,7 +318,6 @@ void jetkvm_camera_push_chunk(const uint8_t *data, size_t size, bool last)
         s_stats.dropped += s_latest_fresh;
         exchange(&s_incoming, &s_latest);
         s_latest_fresh = true;
-        atomic_store(&s_source_ended, false);
         accepted = true;
     }
     unlock();
