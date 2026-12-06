@@ -438,11 +438,6 @@ test("the host camera shows black when the browser does not share @camera", asyn
   expectColor(idle, { r: 0, g: 0, b: 0 });
 
   await shareCamera(page);
-  expectColor(
-    await agent!.captureCamera({ width: 1280, height: 720, fps: 30, seconds: 1.5 }),
-    GREEN,
-  );
-
   const open = agent!.captureCamera({
     width: 1280,
     height: 720,

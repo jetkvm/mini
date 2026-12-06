@@ -56,8 +56,7 @@ export interface HostMediaViewProps {
   cameraError: ShareError | null;
   microphoneState: MicrophoneState | null;
   microphoneReady: boolean;
-  microphone: boolean;
-  microphoneTrack: MediaStreamTrack | null;
+  microphone: MediaStreamTrack | null;
   microphoneDevices: MediaDeviceInfo[];
   microphoneDeviceId: string | null;
   microphoneError: ShareError | null;
@@ -325,7 +324,8 @@ function UsbOffRow({
 }
 
 function MicrophoneRow(props: HostMediaViewProps) {
-  const { microphoneState: state, microphone: shared, microphoneError: error } = props;
+  const { microphoneState: state, microphone, microphoneError: error } = props;
+  const shared = !!microphone;
   const testId = "host-media-microphone";
   const title = m.host_media_microphone();
   if (!state) return null;
@@ -371,12 +371,8 @@ function MicrophoneRow(props: HostMediaViewProps) {
           testId="host-media-microphone-device"
         />
       )}
-      {props.microphoneTrack && (
-        <AudioLevel
-          track={props.microphoneTrack}
-          label={title}
-          testId="host-media-microphone-level"
-        />
+      {microphone && (
+        <AudioLevel track={microphone} label={title} testId="host-media-microphone-level" />
       )}
     </Row>
   );
@@ -579,7 +575,6 @@ export default function HostMediaPopover() {
   const { speaker, reload } = useSpeaker();
   const { securing, onSecure } = useSecureSwitch();
   const peerConnection = useRTCStore(s => s.peerConnection);
-  useRTCStore(s => s.mediaStreamTrackVersion);
   const speakerTrack = useRTCStore(s => s.mediaStream?.getAudioTracks()[0] ?? null);
   const media = useHostMediaStore();
   const cameraDevices = useInputDevices("videoinput", media.camera);
@@ -640,8 +635,7 @@ export default function HostMediaPopover() {
       cameraError={media.cameraError}
       microphoneState={microphoneState}
       microphoneReady={!!media.audioSender}
-      microphone={!!media.microphone}
-      microphoneTrack={media.microphone?.getAudioTracks()[0] ?? null}
+      microphone={media.microphone?.getAudioTracks()[0] ?? null}
       microphoneDevices={microphoneDevices}
       microphoneDeviceId={media.microphoneDeviceId}
       microphoneError={media.microphoneError}

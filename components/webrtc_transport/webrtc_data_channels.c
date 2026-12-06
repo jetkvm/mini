@@ -169,8 +169,10 @@ void reset_data_channels_locked(transport_ctx_t *ctx)
     ctx->hidrpc_data_channel_open = false;
     ctx->hidrpc_unreliable_ordered_data_channel_open = false;
     ctx->hidrpc_unreliable_unordered_data_channel_open = false;
+    if (ctx->camera_data_channel_open) {
+        jetkvm_camera_end_source();
+    }
     ctx->camera_data_channel_open = false;
-    jetkvm_camera_end_source();
     ctx->rpc_data_channel_stream_id = 0;
     ctx->hidrpc_data_channel_stream_id = 0;
     ctx->hidrpc_unreliable_ordered_data_channel_stream_id = 0;
