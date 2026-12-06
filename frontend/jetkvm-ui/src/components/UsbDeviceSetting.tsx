@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { type MouseMode, useCapability, useMouseStore, useUiStore } from "@hooks/stores";
-import { useUsbDevices } from "@hooks/useUsbDevices";
+import { syncMouseMode, useUsbDevices } from "@hooks/useUsbDevices";
 import { m } from "@localizations/messages.js";
 import { SettingsItem } from "@components/SettingsItem";
 import Checkbox from "@components/Checkbox";
@@ -115,6 +115,7 @@ export function UsbDeviceSetting() {
           ...(resp.result as UsbDeviceConfig),
         };
         setUsbDeviceConfig(usbConfigState);
+        syncMouseMode(usbConfigState);
         setUsbSerialConsoleEnabled(usbConfigState.serial_console);
 
         // Set the appropriate preset based on current config
