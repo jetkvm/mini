@@ -1,5 +1,6 @@
 #include "jetkvm_camera.h"
 
+#include <stdatomic.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
@@ -39,6 +40,7 @@ static TaskHandle_t s_task;
 static frame_t s_incoming, s_latest, s_sending;
 static bool s_incoming_overflow, s_latest_fresh;
 static bool s_usb_ready;
+static atomic_bool s_source_ended;
 static volatile bool s_busy;
 /* What the host committed, and a count of its commits: a host commits before
  * each start of the stream. */
@@ -137,6 +139,12 @@ static void camera_task(void *arg)
                     s_stream.width, s_stream.height);
             }
             changed = true;
+        }
+        if (atomic_exchange(&s_source_ended, false) && streaming) {
+            s_latest.size = jetkvm_camera_black_jpeg(
+                s_latest.bytes, JETKVM_CAMERA_FRAME_MAX_BYTES,
+                s_stream.width, s_stream.height);
+            s_latest_fresh = true;
         }
         if (streaming && s_busy && now - sent_at > TRANSFER_TIMEOUT_US) {
             s_busy = false;
@@ -274,6 +282,11 @@ void jetkvm_camera_reset_chunks(void)
     s_incoming_overflow = false;
 }
 
+void jetkvm_camera_end_source(void)
+{
+    atomic_store(&s_source_ended, true);
+}
+
 void jetkvm_camera_push_chunk(const uint8_t *data, size_t size, bool last)
 {
     if (!s_task) {
@@ -306,6 +319,7 @@ void jetkvm_camera_push_chunk(const uint8_t *data, size_t size, bool last)
         s_stats.dropped += s_latest_fresh;
         exchange(&s_incoming, &s_latest);
         s_latest_fresh = true;
+        atomic_store(&s_source_ended, false);
         accepted = true;
     }
     unlock();

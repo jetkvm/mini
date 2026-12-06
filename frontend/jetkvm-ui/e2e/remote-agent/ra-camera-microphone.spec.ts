@@ -257,11 +257,15 @@ async function shownLevel(page: Page, source: "speaker" | "microphone") {
   return Number(await meter.getAttribute("aria-valuenow"));
 }
 
-function expectColor(c: CameraCaptureResult, expected: { r: number; g: number; b: number }) {
+function expectColor(
+  c: CameraCaptureResult,
+  expected: { r: number; g: number; b: number },
+  actual = c.mean,
+) {
   const detail = JSON.stringify(c);
-  expect(Math.abs(c.mean.r - expected.r), detail).toBeLessThan(COLOR_TOLERANCE);
-  expect(Math.abs(c.mean.g - expected.g), detail).toBeLessThan(COLOR_TOLERANCE);
-  expect(Math.abs(c.mean.b - expected.b), detail).toBeLessThan(COLOR_TOLERANCE);
+  expect(Math.abs(actual.r - expected.r), detail).toBeLessThan(COLOR_TOLERANCE);
+  expect(Math.abs(actual.g - expected.g), detail).toBeLessThan(COLOR_TOLERANCE);
+  expect(Math.abs(actual.b - expected.b), detail).toBeLessThan(COLOR_TOLERANCE);
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -439,11 +443,24 @@ test("the host camera shows black when the browser does not share @camera", asyn
     GREEN,
   );
 
+  const open = agent!.captureCamera({
+    width: 1280,
+    height: 720,
+    fps: 30,
+    seconds: 6,
+    timeline: true,
+  });
+  await page.waitForTimeout(2_500);
   await page.getByTestId("host-media-camera-stop").click();
   await expect(page.getByTestId("host-media-camera-share")).toBeVisible();
-  const stopped = await agent!.captureCamera({ width: 1280, height: 720, fps: 30, seconds: 3 });
+  const stopped = await open;
+  const samples = stopped.timeline ?? [];
   expect(stopped.invalid, JSON.stringify(stopped)).toBe(0);
-  expectColor(stopped, { r: 0, g: 0, b: 0 });
+  expect(
+    samples.some(s => s.center.g > 128),
+    JSON.stringify(stopped),
+  ).toBe(true);
+  expectColor(stopped, { r: 0, g: 0, b: 0 }, samples.at(-1)!.center);
 });
 
 test("the host records the browser microphone @microphone", async ({ page }) => {
