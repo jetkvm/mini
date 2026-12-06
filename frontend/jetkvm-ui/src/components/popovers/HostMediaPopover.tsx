@@ -40,6 +40,8 @@ export interface SpeakerState {
   sound: boolean;
 }
 
+export type HostMediaRow = "speaker" | "camera" | "microphone";
+
 type UsbSwitch = ReturnType<typeof useUsbDeviceSwitch>;
 
 export interface HostMediaViewProps {
@@ -54,12 +56,15 @@ export interface HostMediaViewProps {
   cameraDevices: MediaDeviceInfo[];
   cameraDeviceId: string | null;
   cameraError: ShareError | null;
+  cameraStarting: boolean;
   microphoneState: MicrophoneState | null;
   microphoneReady: boolean;
   microphone: MediaStreamTrack | null;
   microphoneDevices: MediaDeviceInfo[];
   microphoneDeviceId: string | null;
   microphoneError: ShareError | null;
+  microphoneStarting: boolean;
+  switching: HostMediaRow | null;
   usb: Pick<UsbSwitch, "busy" | "choice" | "choose" | "dismiss">;
   onSecure: () => void;
   onSpeaker: (on: boolean) => void;
@@ -206,15 +211,25 @@ function shareStatus(shared: boolean, used: boolean, live: string): Status {
   return { tone: "off", status: m.host_media_status_not_shared() };
 }
 
+const startingStatus = (): Status => ({ tone: "wait", status: m.host_media_status_starting() });
+
+function offStatus(starting: boolean, failed = false): Status {
+  if (starting) return startingStatus();
+  if (failed) return { tone: "error", status: m.host_media_error_failed() };
+  return { tone: "off", status: m.host_media_status_off() };
+}
+
 function ShareButton({
   testId,
   shared,
+  starting,
   disabled,
   onShare,
   onStop,
 }: {
   testId: string;
   shared: boolean;
+  starting: boolean;
   disabled: boolean;
   onShare: () => void;
   onStop: () => void;
@@ -233,7 +248,8 @@ function ShareButton({
       theme="primary"
       text={m.host_media_share()}
       data-testid={`${testId}-share`}
-      disabled={disabled}
+      disabled={disabled || starting}
+      loading={starting}
       onClick={onShare}
     />
   );
@@ -242,10 +258,12 @@ function ShareButton({
 function TurnOnButton({
   testId,
   disabled,
+  loading,
   onClick,
 }: {
   testId: string;
   disabled: boolean;
+  loading: boolean;
   onClick: () => void;
 }) {
   return (
@@ -254,21 +272,25 @@ function TurnOnButton({
       theme="primary"
       text={m.usb_device_turn_on()}
       data-testid={`${testId}-turn-on`}
-      disabled={disabled}
+      disabled={disabled || loading}
+      loading={loading}
       onClick={onClick}
     />
   );
 }
 
-function SpeakerRow({ speaker, speakerTrack, usb, onSpeaker }: HostMediaViewProps) {
+function SpeakerRow({ speaker, speakerTrack, usb, switching, onSpeaker }: HostMediaViewProps) {
   if (!speaker) return null;
   const on = speaker.usb && speaker.sound;
+  const pending = switching === "speaker";
+  const status: Status = on
+    ? { tone: "live", status: m.host_media_status_on() }
+    : offStatus(pending);
   return (
     <Row
       testId="host-media-speaker"
       title={m.host_media_speaker()}
-      tone={on ? "live" : "off"}
-      status={on ? m.host_media_status_on() : m.host_media_status_off()}
+      {...status}
       action={
         on ? (
           <Button
@@ -276,13 +298,15 @@ function SpeakerRow({ speaker, speakerTrack, usb, onSpeaker }: HostMediaViewProp
             theme="light"
             text={m.usb_device_turn_off()}
             data-testid="host-media-speaker-turn-off"
-            disabled={usb.busy}
+            disabled={usb.busy || pending}
+            loading={pending}
             onClick={() => onSpeaker(false)}
           />
         ) : (
           <TurnOnButton
             testId="host-media-speaker"
             disabled={usb.busy}
+            loading={pending}
             onClick={() => onSpeaker(true)}
           />
         )
@@ -316,9 +340,10 @@ function UsbOffRow({
     <Row
       testId={testId}
       title={title}
-      tone="off"
-      status={starting ? m.host_media_status_starting() : m.host_media_status_off()}
-      action={<TurnOnButton testId={testId} disabled={busy || starting} onClick={onTurnOn} />}
+      {...offStatus(starting)}
+      action={
+        <TurnOnButton testId={testId} disabled={busy} loading={starting} onClick={onTurnOn} />
+      }
     />
   );
 }
@@ -334,7 +359,7 @@ function MicrophoneRow(props: HostMediaViewProps) {
       <UsbOffRow
         testId={testId}
         title={title}
-        starting={state.enabled}
+        starting={state.enabled || props.switching === "microphone"}
         busy={props.usb.busy}
         onTurnOn={() => props.onTurnOn("microphone")}
       />
@@ -345,9 +370,12 @@ function MicrophoneRow(props: HostMediaViewProps) {
       <Row testId={testId} title={title} tone="off" status={m.host_media_status_needs_https()} />
     );
   }
-  const status = error
-    ? errorStatus(error, m.host_media_error_microphone_not_found())
-    : shareStatus(shared, state.hostListening, m.host_media_status_live());
+  const starting = props.microphoneStarting && !shared;
+  const status = starting
+    ? startingStatus()
+    : error
+      ? errorStatus(error, m.host_media_error_microphone_not_found())
+      : shareStatus(shared, state.hostListening, m.host_media_status_live());
   return (
     <Row
       testId={testId}
@@ -357,6 +385,7 @@ function MicrophoneRow(props: HostMediaViewProps) {
         <ShareButton
           testId={testId}
           shared={shared}
+          starting={starting}
           disabled={!props.microphoneReady}
           onShare={() => props.onShareMicrophone()}
           onStop={props.onStopMicrophone}
@@ -388,7 +417,7 @@ function CameraRow(props: HostMediaViewProps) {
       <UsbOffRow
         testId={testId}
         title={title}
-        starting={state.enabled}
+        starting={state.enabled || props.switching === "camera"}
         busy={props.usb.busy}
         onTurnOn={() => props.onTurnOn("camera")}
       />
@@ -399,17 +428,20 @@ function CameraRow(props: HostMediaViewProps) {
       <Row testId={testId} title={title} tone="off" status={m.host_media_status_needs_https()} />
     );
   }
-  const status = error
-    ? errorStatus(error, m.host_media_error_camera_not_found())
-    : shareStatus(
-        !!camera,
-        state.streaming || cameraStream.streaming,
-        m.host_media_camera_live({
-          width: state.width || cameraStream.width,
-          height: state.height || cameraStream.height,
-          fps: Math.round(camera?.stats.fps ?? 0),
-        }),
-      );
+  const starting = props.cameraStarting && !camera;
+  const status = starting
+    ? startingStatus()
+    : error
+      ? errorStatus(error, m.host_media_error_camera_not_found())
+      : shareStatus(
+          !!camera,
+          state.streaming || cameraStream.streaming,
+          m.host_media_camera_live({
+            width: state.width || cameraStream.width,
+            height: state.height || cameraStream.height,
+            fps: Math.round(camera?.stats.fps ?? 0),
+          }),
+        );
   return (
     <Row
       testId={testId}
@@ -419,6 +451,7 @@ function CameraRow(props: HostMediaViewProps) {
         <ShareButton
           testId={testId}
           shared={!!camera}
+          starting={starting}
           disabled={!props.session}
           onShare={() => props.onShareCamera()}
           onStop={props.onStopCamera}
@@ -490,20 +523,20 @@ function useDevicePoll() {
   const { send } = useJsonRpc();
   const [camera, setCamera] = useState<CameraState | null>(null);
   const [microphone, setMicrophone] = useState<MicrophoneState | null>(null);
+  const poll = useCallback(() => {
+    send("getCameraState", {}, (resp: JsonRpcResponse) => {
+      if ("result" in resp) setCamera(resp.result as CameraState);
+    });
+    send("getMicrophoneState", {}, (resp: JsonRpcResponse) => {
+      if ("result" in resp) setMicrophone(resp.result as MicrophoneState);
+    });
+  }, [send]);
   useEffect(() => {
-    const poll = () => {
-      send("getCameraState", {}, (resp: JsonRpcResponse) => {
-        if ("result" in resp) setCamera(resp.result as CameraState);
-      });
-      send("getMicrophoneState", {}, (resp: JsonRpcResponse) => {
-        if ("result" in resp) setMicrophone(resp.result as MicrophoneState);
-      });
-    };
     poll();
     const timer = setInterval(poll, 1000);
     return () => clearInterval(timer);
-  }, [send]);
-  return { camera, microphone };
+  }, [poll]);
+  return { camera, microphone, poll };
 }
 
 function useSpeaker() {
@@ -571,7 +604,7 @@ function useSecureSwitch() {
 
 export default function HostMediaPopover() {
   const { send } = useJsonRpc();
-  const { camera: cameraState, microphone: microphoneState } = useDevicePoll();
+  const { camera: cameraState, microphone: microphoneState, poll } = useDevicePoll();
   const { speaker, reload } = useSpeaker();
   const { securing, onSecure } = useSecureSwitch();
   const peerConnection = useRTCStore(s => s.peerConnection);
@@ -581,6 +614,8 @@ export default function HostMediaPopover() {
   const microphoneDevices = useInputDevices("audioinput", media.microphone);
   const [, setTick] = useState(0);
   const soundAfterUsb = useRef(false);
+  const [switched, setSwitched] = useState<HostMediaRow | null>(null);
+  const [soundBusy, setSoundBusy] = useState(false);
 
   useEffect(() => {
     if (!media.camera) return;
@@ -590,14 +625,18 @@ export default function HostMediaPopover() {
 
   const setSound = useCallback(
     (enabled: boolean) => {
-      send("setAudioConfig", { params: { enabled } }, (resp: JsonRpcResponse) => {
+      setSoundBusy(true);
+      void send("setAudioConfig", { params: { enabled } }, (resp: JsonRpcResponse) => {
         if ("error" in resp) {
+          setSoundBusy(false);
           notifications.error(resp.error.data || m.unknown_error());
           return;
         }
         /* The session negotiates the sound track at its start. */
         useRTCStore.getState().peerConnection?.close();
         window.location.reload();
+      }).then(sent => {
+        if (!sent) setSoundBusy(false);
       });
     },
     [send],
@@ -605,14 +644,16 @@ export default function HostMediaPopover() {
 
   const onUsbApplied = useCallback(() => {
     reload();
+    poll();
     if (!soundAfterUsb.current) return;
     soundAfterUsb.current = false;
     setSound(true);
-  }, [reload, setSound]);
+  }, [reload, poll, setSound]);
   const usb = useUsbDeviceSwitch(onUsbApplied);
 
   const onSpeaker = useCallback(
     (on: boolean) => {
+      setSwitched("speaker");
       if (!on || speaker?.usb) return setSound(on);
       soundAfterUsb.current = true;
       usb.request({ audio: true });
@@ -633,16 +674,20 @@ export default function HostMediaPopover() {
       cameraDevices={cameraDevices}
       cameraDeviceId={media.cameraDeviceId}
       cameraError={media.cameraError}
+      cameraStarting={media.cameraStarting}
       microphoneState={microphoneState}
       microphoneReady={!!media.audioSender}
       microphone={media.microphone?.getAudioTracks()[0] ?? null}
       microphoneDevices={microphoneDevices}
       microphoneDeviceId={media.microphoneDeviceId}
       microphoneError={media.microphoneError}
+      microphoneStarting={media.microphoneStarting}
+      switching={usb.busy || soundBusy ? switched : null}
       usb={usb}
       onSecure={onSecure}
       onSpeaker={onSpeaker}
       onTurnOn={device => {
+        setSwitched(device);
         soundAfterUsb.current = false;
         usb.request({ [device]: true });
       }}
