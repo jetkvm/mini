@@ -64,7 +64,12 @@ const badAnswer = JSON.stringify({
   data: Buffer.from(JSON.stringify({ type: "answer", sdp: "v=0\r\n" })).toString("base64"),
 });
 
-async function fixture({ deferFirstOffer = false, takeoverHub, answer } = {}) {
+async function fixture({
+  deferFirstOffer = false,
+  takeoverHub,
+  answer,
+  deviceVersions = ["1.0.0"],
+} = {}) {
   const context = await browser.newContext();
   const sockets = [];
   const messages = [];
@@ -111,7 +116,8 @@ async function fixture({ deferFirstOffer = false, takeoverHub, answer } = {}) {
       messages.push(message);
       if (answer && message.type === "offer") socket.send(answer);
     });
-    socket.send(JSON.stringify({ type: "device-metadata", data: { deviceVersion: "1.0.0" } }));
+    const deviceVersion = deviceVersions[Math.min(sockets.length, deviceVersions.length) - 1];
+    socket.send(JSON.stringify({ type: "device-metadata", data: { deviceVersion } }));
   });
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => window.probe.peers.length === 1);
@@ -289,6 +295,18 @@ try {
     await page.waitForTimeout(800);
     assert.equal(sockets.length, 1);
   });
+  const newFirmware = async ({ page, sockets }) => {
+    let loads = 0;
+    page.on("load", () => loads++);
+    sockets[0].close({ code: 1001, reason: "offline test restart" });
+    await waitFor(() => sockets.length === 3, "the open tab kept the old UI");
+    await page.waitForFunction(() => window.probe.peers.length === 1);
+    await page.waitForTimeout(800);
+    assert.equal(loads, 1, "the tab must reload once");
+    assert.equal(sockets.length, 3, "the reloaded tab must stay connected");
+  };
+  newFirmware.options = { deviceVersions: ["1.0.0", "1.0.1"] };
+  await test("an open tab reloads when the device returns with another version", newFirmware);
   const takeoverHub = {};
   const twoClients = async first => {
     const second = await fixture({ takeoverHub });
