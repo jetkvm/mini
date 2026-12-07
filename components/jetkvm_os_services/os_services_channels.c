@@ -230,8 +230,8 @@ static bool parse_file_label(const char *label, uint32_t *drop_id)
     return true;
 }
 
-bool osvc_channels_claim(osvc_channels_t *t, uint32_t channel,
-                         const char *label)
+static bool claim(osvc_channels_t *t, uint32_t channel, const char *label,
+                  bool local, uint32_t rows, uint32_t cols)
 {
     if (channel == 0U || label == NULL) {
         return false;
@@ -295,6 +295,13 @@ bool osvc_channels_claim(osvc_channels_t *t, uint32_t channel,
         term->input.capacity = OSVC_TERMINAL_INPUT_BYTES;
         term->output.data = term->input.data + OSVC_TERMINAL_INPUT_BYTES;
         term->output.capacity = OSVC_TERMINAL_OUTPUT_BYTES;
+        c->local = local;
+        if (rows != 0U && cols != 0U && rows <= UINT16_MAX &&
+            cols <= UINT16_MAX) {
+            term->resize = true;
+            term->rows = (uint16_t)rows;
+            term->cols = (uint16_t)cols;
+        }
     } else {
         osvc_file_channel_t *f = c->file;
         memset(f, 0, sizeof(*f));
@@ -306,6 +313,18 @@ bool osvc_channels_claim(osvc_channels_t *t, uint32_t channel,
     unlock(t);
     service_pending(t);
     return true;
+}
+
+bool osvc_channels_claim(osvc_channels_t *t, uint32_t channel,
+                         const char *label)
+{
+    return claim(t, channel, label, false, 0U, 0U);
+}
+
+bool osvc_channels_claim_local(osvc_channels_t *t, uint32_t channel,
+                               uint32_t rows, uint32_t cols)
+{
+    return claim(t, channel, OSVC_TERMINAL_CHANNEL_LABEL, true, rows, cols);
 }
 
 static void terminal_message(osvc_channels_t *t, osvc_channel_t *c, bool text,
@@ -597,15 +616,16 @@ static bool channel_output(osvc_channels_t *t, osvc_channel_t *c,
     return true;
 }
 
-bool osvc_channels_next_output(osvc_channels_t *t, osvc_channel_output_t *out)
+static bool next_output(osvc_channels_t *t, osvc_channel_output_t *out,
+                        bool local)
 {
     lock(t);
     for (size_t k = 0U; k < OSVC_CHANNELS_MAX; ++k) {
         const size_t i = (t->next_output + k) % OSVC_CHANNELS_MAX;
         osvc_channel_t *c = &t->channels[i];
         int kind = OUTPUT_NONE;
-        if (c->kind == OSVC_CHANNEL_FREE || c->closed || c->close_sent ||
-            c->output_busy || c->release ||
+        if (c->kind == OSVC_CHANNEL_FREE || c->local != local || c->closed ||
+            c->close_sent || c->output_busy || c->release ||
             !channel_output(t, c, out, &kind)) {
             continue;
         }
@@ -620,6 +640,17 @@ bool osvc_channels_next_output(osvc_channels_t *t, osvc_channel_output_t *out)
     return false;
 }
 
+bool osvc_channels_next_output(osvc_channels_t *t, osvc_channel_output_t *out)
+{
+    return next_output(t, out, false);
+}
+
+bool osvc_channels_next_local_output(osvc_channels_t *t,
+                                     osvc_channel_output_t *out)
+{
+    return next_output(t, out, true);
+}
+
 void osvc_channels_output_done(osvc_channels_t *t, uint32_t channel, bool sent)
 {
     void *memory = NULL;
@@ -631,6 +662,7 @@ void osvc_channels_output_done(osvc_channels_t *t, uint32_t channel, bool sent)
         unlock(t);
         return;
     }
+    const bool local = c->local;
     c->output_busy = false;
     if (sent && !c->release) {
         t->counters.messages_out++;
@@ -680,7 +712,7 @@ void osvc_channels_output_done(osvc_channels_t *t, uint32_t channel, bool sent)
     }
     unlock(t);
     free_memory(t, memory);
-    if (more) {
+    if (more && !local) {
         output_pending(t);
     }
     if (drained) {
@@ -731,8 +763,11 @@ bool osvc_channels_terminal_output(osvc_channels_t *t, uint32_t terminal_id,
         return false;
     }
     ring_write(&c->terminal->output, data, length);
+    const bool local = c->local;
     unlock(t);
-    output_pending(t);
+    if (!local) {
+        output_pending(t);
+    }
     return true;
 }
 
@@ -749,7 +784,7 @@ static void end_terminal_channel(osvc_channel_t *c, const char *reason)
     if (reason != NULL && reason[0] != '\0') {
         /* The reasons are ASCII; a long one is cut. */
         const int n = snprintf(term->closing, sizeof(term->closing),
-                               "\r\n[%.*s]\r\n",
+                               c->local ? "%.*s" : "\r\n[%.*s]\r\n",
                                (int)(sizeof(term->closing) - 7U), reason);
         term->closing_length = n > 0 ? (size_t)n : 0U;
     }
@@ -760,11 +795,12 @@ void osvc_channels_terminal_closed(osvc_channels_t *t, uint32_t terminal_id,
 {
     lock(t);
     osvc_channel_t *c = find_terminal(t, terminal_id);
+    const bool local = c != NULL && c->local;
     if (c != NULL) {
         end_terminal_channel(c, reason);
     }
     unlock(t);
-    if (c != NULL) {
+    if (c != NULL && !local) {
         output_pending(t);
     }
 }

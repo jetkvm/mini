@@ -78,6 +78,17 @@ _Static_assert(WRITE_TIMEOUT_MS + OSVC_TERMINAL_OUTPUT_HOLD_MS < CLIPBOARD_WAIT_
 #define BUFFER_SWITCH_TIMEOUT_MS 3000U
 /* Channel buffers this large are admitted by the memory policy first. */
 #define CHANNEL_ADMISSION_BYTES 4096U
+/* The channel IDs of the KVM's own terminals. The transport counts its IDs
+ * up from 1 in the same table. */
+#define LOCAL_TERMINAL_FIRST 0x80000000U
+/* Terminal output the KVM's readers take in one interval: at most these
+ * bytes and one message more. A browser takes output as fast as its channel
+ * sends. A reader in the KVM has no such limit, and a shell that prints
+ * without end then keeps this task busy: on the rig the HTTP server, which
+ * has a lower priority, got no time until the shell was killed. At the
+ * limit the sender's window closes and the shell waits. */
+#define LOCAL_TERMINAL_INTERVAL_MS 100
+#define LOCAL_TERMINAL_INTERVAL_BYTES (16U * 1024U)
 
 #define ERROR_UNAVAILABLE "no OS Services clipboard is connected"
 #define ERROR_DISABLED \
@@ -180,6 +191,10 @@ static struct {
 
     portMUX_TYPE listener_lock;
     jetkvm_os_services_listener_t listener;
+    jetkvm_os_services_terminal_reader_t terminal_reader;
+    uint32_t last_terminal;
+    int64_t terminal_interval_ms;
+    size_t terminal_interval_bytes;
 } s_osvc = {
     .listener_lock = portMUX_INITIALIZER_UNLOCKED,
 };
@@ -883,7 +898,8 @@ static void channels_output_pending(void *ctx)
 
 bool jetkvm_os_services_channel_claim(uint32_t channel, const char *label)
 {
-    return started() && osvc_channels_claim(s_osvc.channels, channel, label);
+    return started() && channel < LOCAL_TERMINAL_FIRST &&
+           osvc_channels_claim(s_osvc.channels, channel, label);
 }
 
 void jetkvm_os_services_channel_message(uint32_t channel, bool text,
@@ -922,6 +938,104 @@ void jetkvm_os_services_channel_output_done(uint32_t channel, bool sent)
 {
     if (started()) {
         osvc_channels_output_done(s_osvc.channels, channel, sent);
+    }
+}
+
+/* --- The KVM's own terminals --------------------------------------------- */
+
+void jetkvm_os_services_set_terminal_reader(
+    const jetkvm_os_services_terminal_reader_t *reader)
+{
+    portENTER_CRITICAL(&s_osvc.listener_lock);
+    s_osvc.terminal_reader = *reader;
+    portEXIT_CRITICAL(&s_osvc.listener_lock);
+}
+
+const char *jetkvm_os_services_terminal_open(uint32_t rows, uint32_t cols,
+                                             uint32_t *terminal)
+{
+    *terminal = 0U;
+    bool connected = false;
+    bool available = false;
+    if (started()) {
+        xSemaphoreTake(s_osvc.view_lock, portMAX_DELAY);
+        connected = s_osvc.view->connected;
+        available = s_osvc.view->terminal;
+        xSemaphoreGive(s_osvc.view_lock);
+    }
+    if (!connected) {
+        return "the terminal needs OS Services on the connected computer, "
+               "and it is not connected";
+    }
+    xSemaphoreTake(s_osvc.settings_lock, portMAX_DELAY);
+    const bool enabled = s_osvc.settings.terminal_enabled;
+    xSemaphoreGive(s_osvc.settings_lock);
+    if (!enabled) {
+        return "the terminal is turned off in the OS Services settings of "
+               "the JetKVM. A person can turn it on there";
+    }
+    if (!available) {
+        return "the terminal needs OS Services on the connected computer, "
+               "and it is not connected or it has no shell";
+    }
+    const uint32_t count =
+        __atomic_add_fetch(&s_osvc.last_terminal, 1U, __ATOMIC_RELAXED);
+    const uint32_t channel = LOCAL_TERMINAL_FIRST | count;
+    if (!osvc_channels_claim_local(s_osvc.channels, channel, rows, cols)) {
+        return "the JetKVM has no room for another terminal";
+    }
+    *terminal = channel;
+    return NULL;
+}
+
+void jetkvm_os_services_terminal_input(uint32_t terminal, const uint8_t *data,
+                                       size_t length)
+{
+    if (started() && terminal >= LOCAL_TERMINAL_FIRST) {
+        osvc_channels_message(s_osvc.channels, terminal, false, data, length);
+    }
+}
+
+void jetkvm_os_services_terminal_close(uint32_t terminal)
+{
+    if (started() && terminal >= LOCAL_TERMINAL_FIRST) {
+        osvc_channels_closed(s_osvc.channels, terminal);
+    }
+}
+
+/* On the service task, which fills these channels. */
+static void relay_local_terminals(void)
+{
+    portENTER_CRITICAL(&s_osvc.listener_lock);
+    const jetkvm_os_services_terminal_reader_t reader = s_osvc.terminal_reader;
+    portEXIT_CRITICAL(&s_osvc.listener_lock);
+    const int64_t now = esp_timer_get_time() / 1000;
+    if (now - s_osvc.terminal_interval_ms >= LOCAL_TERMINAL_INTERVAL_MS) {
+        s_osvc.terminal_interval_ms = now;
+        s_osvc.terminal_interval_bytes = 0U;
+    }
+    osvc_channel_output_t next;
+    while (s_osvc.terminal_interval_bytes < LOCAL_TERMINAL_INTERVAL_BYTES &&
+           osvc_channels_next_local_output(s_osvc.channels, &next)) {
+        s_osvc.terminal_interval_bytes += next.length;
+        if (next.close || next.text) {
+            char reason[sizeof(((osvc_terminal_channel_t *)0)->closing)];
+            const size_t length =
+                next.text && next.length < sizeof(reason) ? next.length : 0U;
+            if (length > 0U) {
+                memcpy(reason, next.data, length);
+            }
+            reason[length] = '\0';
+            if (reader.ended != NULL) {
+                reader.ended(next.channel, reason);
+            }
+        } else if (reader.output != NULL) {
+            reader.output(next.channel, next.data, next.length);
+        }
+        osvc_channels_output_done(s_osvc.channels, next.channel, true);
+        if (next.close) {
+            osvc_channels_closed(s_osvc.channels, next.channel);
+        }
     }
 }
 
@@ -1430,6 +1544,7 @@ static void service_task(void *arg)
             return_capture_buffers();
         }
         osvc_session_tick(s_osvc.session);
+        relay_local_terminals();
         if (osvc_relay_service(s_osvc.session)) {
             s_osvc.view_dirty = true;
         }

@@ -62,6 +62,7 @@
 #include "jetkvm_usb_service.h"
 #include "jetkvm_audio.h"
 #include "jetkvm_os_services.h"
+#include "webrtc_api_terminal.h"
 #include "webrtc_transport.h"
 
 #if JETKVM_BOARD_WIFI
@@ -874,6 +875,17 @@ static void start_os_services(void)
         .output_done = jetkvm_os_services_channel_output_done,
     };
     webrtc_transport_set_guest_channels(&channels);
+    const jetkvm_os_services_terminal_reader_t reader = {
+        .output = webrtc_transport_api_terminal_output,
+        .ended = webrtc_transport_api_terminal_ended,
+    };
+    jetkvm_os_services_set_terminal_reader(&reader);
+    const webrtc_transport_api_terminal_t terminal = {
+        .open = jetkvm_os_services_terminal_open,
+        .input = jetkvm_os_services_terminal_input,
+        .close = jetkvm_os_services_terminal_close,
+    };
+    webrtc_transport_set_api_terminal(&terminal);
 }
 #endif
 

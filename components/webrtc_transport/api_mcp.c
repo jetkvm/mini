@@ -38,8 +38,9 @@ static const char MCP_INSTRUCTIONS[] =
     "through its screen, keyboard and mouse. Start with the screenshot tool. "
     "All coordinates are pixels in the screenshot image. Each action returns "
     "a new screenshot. A person can watch the screen, and can take control "
-    "of the keyboard and mouse at any time. For exact text, use copy_text "
-    "and paste_text; they need OS Services on the connected computer.";
+    "of the keyboard and mouse at any time. For exact text, use copy_text, "
+    "paste_text and terminal; they need OS Services on the connected "
+    "computer.";
 
 static const char *const MCP_PROTOCOL_VERSIONS[] = {
     "2025-06-18", "2025-03-26", "2024-11-05",
@@ -888,6 +889,18 @@ static bool tool_unmount_image(tool_run_t *run)
     return done(run, "Removed the virtual disk.");
 }
 
+static bool tool_terminal(tool_run_t *run)
+{
+    char *text = NULL;
+    if (!api_terminal_call(run->call, arg_text(run, "input", ""), &text,
+                           run->result->text, sizeof(run->result->text))) {
+        return false;
+    }
+    run->result->long_text = text;
+    run->result->long_text_heap = text;
+    return true;
+}
+
 static bool tool_screenshot(tool_run_t *run)
 {
     const jetkvm_video_screenshot_request_t whole = { 0 };
@@ -1167,6 +1180,25 @@ static const tool_t TOOLS[] = {
         .name = "unmount_image", .role = JETKVM_API_ROLE_CONTROL,
         .run = tool_unmount_image,
         .description = "Remove the virtual USB drive from the computer.",
+    },
+    {
+        .name = "terminal", .role = JETKVM_API_ROLE_CONTROL,
+        .run = tool_terminal,
+        .description = "Run commands in a shell on the connected computer, "
+            "as text, without the screen. Needs OS Services on the connected "
+            "computer, with the terminal turned on; without it, the call "
+            "returns an error and you use the screenshot, type_text and "
+            "press_key tools. The call sends the input, then returns the "
+            "output that arrives until the output stops for a moment, 5 "
+            "seconds at most. Call without input to read more output of a "
+            "long command. The session stays open between calls, and closes "
+            "after 10 minutes without a call.",
+        .properties = {
+            { "input", "string",
+              "Text to send. Write \\n for Enter. Control characters work, "
+              "for example \\u0003 for ctrl+c. Leave it out to read new "
+              "output only.", NULL, false },
+        },
     },
     {
         .name = "list_methods", .role = JETKVM_API_ROLE_ADMIN,

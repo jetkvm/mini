@@ -15,7 +15,7 @@ idf_component_register(
          "webrtc_transport_rpc_adapters.c" "webrtc_stats_json.c"
          "webrtc_sessions.c" "webrtc_data_channels.c" "data_channel_queue.c" "guest_channels.c" "rtcp_feedback.c" "rpc_worker.c"
          "peer_sctp_hid.c" "peer_sctp_reconfig.c" "peer_sctp_receive.c" "peer_ice_reflexive.c"
-         "diagnostics.c" "diagnostics_zip.c" "api_http.c" "api_mcp.c"
+         "diagnostics.c" "diagnostics_zip.c" "api_http.c" "api_mcp.c" "api_terminal.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     REQUIRES esp_https_server jetkvm_access esp_app_format esp_eth esp_http_server esp_netif esp_ringbuf esp_timer esp_system heap lwip mbedtls

@@ -963,6 +963,115 @@ static void test_terminal_streams(void)
 
 /* --- File drops ---------------------------------------------------------------- */
 
+typedef struct {
+    uint8_t binary[64U * 1024U];
+    size_t binary_length;
+    char text[160];
+    unsigned texts;
+    bool closed;
+} local_reader_t;
+
+static unsigned local_pump(uint32_t channel, local_reader_t *reader)
+{
+    unsigned taken = 0U;
+    osvc_channel_output_t out;
+    while (osvc_channels_next_local_output(&s_channels, &out)) {
+        assert(s_lock_depth == 0 && out.channel == channel && !reader->closed);
+        if (out.close) {
+            reader->closed = true;
+        } else if (out.text) {
+            assert(out.length < sizeof(reader->text));
+            memcpy(reader->text, out.data, out.length);
+            reader->text[out.length] = '\0';
+            reader->texts++;
+        } else {
+            assert(reader->binary_length + out.length <=
+                   sizeof(reader->binary));
+            memcpy(reader->binary + reader->binary_length, out.data,
+                   out.length);
+            reader->binary_length += out.length;
+        }
+        osvc_channels_output_done(&s_channels, out.channel, true);
+        if (out.close) {
+            osvc_channels_closed(&s_channels, out.channel);
+        }
+        taken++;
+    }
+    return taken;
+}
+
+static void test_local_terminal(void)
+{
+    static local_reader_t reader;
+    const uint32_t local = 0x80000001U;
+    setup(true, false);
+    memset(&reader, 0, sizeof(reader));
+    memset(s_terminal_credit, 0, sizeof(s_terminal_credit));
+
+    assert(osvc_channels_claim(&s_channels, 1U, "guest-terminal"));
+    service();
+    const uint32_t browser_id = expect_terminal_open(0U, 0U);
+    assert(osvc_channels_claim_local(&s_channels, local, 50U, 200U));
+    osvc_channels_message(&s_channels, local, false,
+                          (const uint8_t *)"ls\r", 3U);
+    service();
+    const uint32_t local_id = expect_terminal_open(50U, 200U);
+    fake_message_t input = expect_message(OSVC_SERVICE_TERMINAL,
+                                          OSVC_TERMINAL_INPUT);
+    assert(input.length == 7U && osvc_get_u32(input.payload) == local_id &&
+           memcmp(input.payload + 4, "ls\r", 3U) == 0);
+    sender_terminal_status(OSVC_TERMINAL_OPENED, browser_id,
+                           OSVC_TERMINAL_OPENED_OK);
+    sender_terminal_status(OSVC_TERMINAL_OPENED, local_id,
+                           OSVC_TERMINAL_OPENED_OK);
+
+    s_output_pending = 0U;
+    sender_output(local_id, (const uint8_t *)"file\r\n", 6U);
+    assert(s_output_pending == 0U);
+    assert(pump(0U) == 0U);
+    sender_output(browser_id, (const uint8_t *)"$ ", 2U);
+    assert(s_output_pending == 1U);
+    assert(local_pump(local, &reader) == 1U);
+    assert(reader.binary_length == 6U &&
+           memcmp(reader.binary, "file\r\n", 6U) == 0);
+    assert(pump(0U) == 1U);
+    assert(browser(1U)->binary_length == 2U);
+
+    static uint8_t block[OSVC_TERMINAL_CREDIT_STEP];
+    memset(block, 'x', sizeof(block));
+    sender_output(local_id, block, sizeof(block));
+    assert(local_pump(local, &reader) == 1U);
+    service();
+    uint8_t unused[1];
+    assert(read_terminal_input(local_id, unused, sizeof(unused)) == 0U);
+    assert(s_terminal_credit[local_id] == 6U + sizeof(block));
+
+    sender_terminal_status(OSVC_TERMINAL_EXITED, local_id,
+                           OSVC_TERMINAL_EXIT_EXITED);
+    assert(pump(0U) == 0U);
+    assert(local_pump(local, &reader) == 2U);
+    assert(reader.texts == 1U && reader.closed &&
+           strcmp(reader.text, "The shell exited") == 0);
+    service();
+    expect_no_message();
+
+    memset(&reader, 0, sizeof(reader));
+    assert(osvc_channels_claim_local(&s_channels, local + 1U, 0U, 0U));
+    service();
+    const uint32_t second_id = expect_terminal_open(0U, 0U);
+    osvc_channels_closed(&s_channels, local + 1U);
+    service();
+    fake_message_t close = expect_message(OSVC_SERVICE_TERMINAL,
+                                          OSVC_TERMINAL_CLOSE);
+    assert(osvc_get_u32(close.payload) == second_id);
+    assert(local_pump(local + 1U, &reader) == 0U);
+
+    osvc_channels_closed(&s_channels, 1U);
+    service();
+    expect_table_empty();
+    browser_reset();
+}
+
 static uint32_t drop_files(const char *const *names, const uint64_t *sizes,
                            size_t count, uint32_t *transfer_ids)
 {
@@ -1718,6 +1827,7 @@ int main(void)
     test_terminal_slow_browser();
     test_terminal_input_overflow();
     test_terminal_streams();
+    test_local_terminal();
     test_file_round_trip();
     test_file_unknown_and_late_channels();
     test_file_cancel_and_close();

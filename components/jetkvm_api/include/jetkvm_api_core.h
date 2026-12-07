@@ -221,6 +221,65 @@ size_t jetkvm_api_terminal_text(const uint8_t *input, size_t size,
                                 char *output, size_t capacity,
                                 size_t *consumed);
 
+/* The output of a terminal between the calls of the tool that reads it
+ * (JetKVM's api_stream.go). A call sends its input, then returns the output
+ * that arrives until the output stops for QUIET_MS, MAX_WAIT_MS at most.
+ * The newest UNREAD_BYTES of output stay for the next call. The caller
+ * serializes the calls and gives the time in milliseconds. */
+#define JETKVM_API_STREAM_QUIET_MS 300
+#define JETKVM_API_STREAM_MAX_WAIT_MS 5000
+#define JETKVM_API_STREAM_IDLE_MS (10 * 60 * 1000)
+#define JETKVM_API_STREAM_UNREAD_BYTES (16U * 1024U)
+#define JETKVM_API_STREAM_REASON_CAPACITY 160U
+/* Room for the text of one call: the output and the notes around it. */
+#define JETKVM_API_STREAM_TEXT_CAPACITY \
+    (JETKVM_API_STREAM_UNREAD_BYTES + JETKVM_API_STREAM_REASON_CAPACITY + 128U)
+
+typedef struct {
+    uint8_t *unread;
+    size_t limit;
+    size_t used;
+    /* The start of unread that the last call could not turn into text. */
+    size_t held;
+    bool dropped;
+    bool fresh;
+    bool ended;
+    /* A call returned the end of the session. */
+    bool reported;
+    int64_t last_output_ms;
+    int64_t last_use_ms;
+    int64_t deadline_ms;
+    char reason[JETKVM_API_STREAM_REASON_CAPACITY];
+} jetkvm_api_stream_t;
+
+/* A new session that keeps the newest `limit` bytes of output. `unread` has
+ * room for twice that. */
+void jetkvm_api_stream_start(jetkvm_api_stream_t *stream, uint8_t *unread,
+                             size_t limit, int64_t now_ms);
+void jetkvm_api_stream_write(jetkvm_api_stream_t *stream, const uint8_t *data,
+                             size_t length, int64_t now_ms);
+/* true when this call ended the session. A reason is a sentence without its
+ * period; NULL or "" gives a general one. */
+bool jetkvm_api_stream_end(jetkvm_api_stream_t *stream, const char *reason);
+/* A call starts. */
+void jetkvm_api_stream_begin(jetkvm_api_stream_t *stream, bool has_input,
+                             int64_t now_ms);
+/* How long the call still waits for output; 0 when it takes the text. */
+int64_t jetkvm_api_stream_wait_ms(const jetkvm_api_stream_t *stream,
+                                  int64_t now_ms);
+/* The text of the call, with a NUL; returns its length. */
+size_t jetkvm_api_stream_take(jetkvm_api_stream_t *stream, int64_t now_ms,
+                              char *text, size_t capacity);
+/* The output that no call read of a session that ended, and a line that
+ * says so, for the start of the first call of the next session. */
+size_t jetkvm_api_stream_last_words(jetkvm_api_stream_t *stream, char *text,
+                                    size_t capacity);
+bool jetkvm_api_stream_idle(const jetkvm_api_stream_t *stream, int64_t now_ms);
+
+/* The start of a terminal input for the activity line: a control character
+ * shows as ^C, a line end stays. */
+void jetkvm_api_caret_text(const char *text, char *output, size_t capacity);
+
 #ifdef __cplusplus
 }
 #endif

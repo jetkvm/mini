@@ -86,6 +86,12 @@ void api_report_activity(const api_call_t *call, const char *action,
                          const jetkvm_api_point_t *pointer, bool click,
                          const jetkvm_api_point_t *drag_from);
 
+/* One call of the terminal tool: sends `input` ("" for none) to the shell
+ * on the connected computer, and waits for its output. true with the text,
+ * which the caller frees with cJSON_free(); false with the reason. */
+bool api_terminal_call(const api_call_t *call, const char *input, char **text,
+                       char *error, size_t error_capacity);
+
 void api_delay_ms(uint32_t milliseconds);
 
 void api_set_json_headers(httpd_req_t *req, int status);

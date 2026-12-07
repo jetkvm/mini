@@ -133,7 +133,8 @@ typedef struct {
 
 /* A channel opened. Returns true when it is a terminal or file channel and
  * the service took it (it has memory for its buffers); the transport closes
- * it otherwise. */
+ * it otherwise. channel is below 0x80000000: the IDs from there on are the
+ * service's own (jetkvm_os_services_terminal_open()). */
 bool jetkvm_os_services_channel_claim(uint32_t channel, const char *label);
 /* A message of a claimed channel; data is only valid for the call. */
 void jetkvm_os_services_channel_message(uint32_t channel, bool text,
@@ -148,6 +149,37 @@ bool jetkvm_os_services_channel_next_output(
 /* sent is false when the transport could not send it now; the same output
  * comes again. */
 void jetkvm_os_services_channel_output_done(uint32_t channel, bool sent);
+
+/*
+ * A terminal on the target for a reader in the KVM (the API's terminal
+ * tool), beside the browser's terminals and with the same shell service.
+ */
+
+/* Both calls come from the service's task and must not block for long. */
+typedef struct {
+    /* Shell output; data is only valid for the call. */
+    void (*output)(uint32_t terminal, const uint8_t *data, size_t length);
+    /* The terminal ended other than by jetkvm_os_services_terminal_close().
+     * reason is a line such as "The shell exited", or "" for none. */
+    void (*ended)(uint32_t terminal, const char *reason);
+} jetkvm_os_services_terminal_reader_t;
+
+/* Main calls it once, before the first open. */
+void jetkvm_os_services_set_terminal_reader(
+    const jetkvm_os_services_terminal_reader_t *reader);
+
+/* Opens a terminal of rows by cols. Returns NULL with *terminal set, or why
+ * none opens, as a sentence without its period. The shell starts after the
+ * call: a refusal of the target arrives through ended(). The reader's calls
+ * for the terminal can start before this call returns. */
+const char *jetkvm_os_services_terminal_open(uint32_t rows, uint32_t cols,
+                                             uint32_t *terminal);
+/* Keystrokes for the shell. More than 64 KiB that the target has not taken
+ * end the terminal. */
+void jetkvm_os_services_terminal_input(uint32_t terminal, const uint8_t *data,
+                                       size_t length);
+/* No reader call follows for long: one that is under way can still come. */
+void jetkvm_os_services_terminal_close(uint32_t terminal);
 
 #ifdef __cplusplus
 }
