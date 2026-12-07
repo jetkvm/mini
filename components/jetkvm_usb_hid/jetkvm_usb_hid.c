@@ -504,6 +504,7 @@ typedef struct {
     jetkvm_keyboard_usage_state_t keyboard_usages;
     absolute_pointer_report_t absolute_pointer;
     uint8_t absolute_relative_buttons;
+    bool absolute_relative_active;
     uint8_t relative_buttons;
     jetkvm_usb_hid_led_callback_t led_callback;
     void *led_callback_ctx;
@@ -832,6 +833,7 @@ static void reset_input_state(void)
     jetkvm_keyboard_usage_clear(&s_ctx.keyboard_usages);
     s_ctx.absolute_pointer.buttons = 0;
     s_ctx.absolute_relative_buttons = 0;
+    s_ctx.absolute_relative_active = false;
     s_ctx.relative_buttons = 0;
     portEXIT_CRITICAL(&s_state_lock);
 }
@@ -1455,6 +1457,7 @@ static void tinyusb_event_callback(tinyusb_event_t *event, void *arg)
         jetkvm_keyboard_usage_clear(&s_ctx.keyboard_usages);
         s_ctx.absolute_pointer.buttons = 0;
         s_ctx.absolute_relative_buttons = 0;
+        s_ctx.absolute_relative_active = false;
         s_ctx.relative_buttons = 0;
         wake_waiters = true;
         break;
@@ -3092,6 +3095,7 @@ esp_err_t jetkvm_usb_hid_absolute_mouse_report(int32_t x,
     if (error == ESP_OK) {
         portENTER_CRITICAL(&s_state_lock);
         s_ctx.absolute_pointer = report;
+        s_ctx.absolute_relative_active = false;
         portEXIT_CRITICAL(&s_state_lock);
     }
     xSemaphoreGive(s_report_mutex[instance]);
@@ -3141,6 +3145,7 @@ static esp_err_t absolute_relative_report(int8_t dx, int8_t dy, uint8_t buttons)
     if (error == ESP_OK) {
         portENTER_CRITICAL(&s_state_lock);
         s_ctx.absolute_relative_buttons = report.buttons;
+        s_ctx.absolute_relative_active = true;
         portEXIT_CRITICAL(&s_state_lock);
     }
     xSemaphoreGive(s_report_mutex[instance]);
@@ -3196,7 +3201,12 @@ esp_err_t jetkvm_usb_hid_mouse_move(int8_t dx, int8_t dy)
     if (active_function_enabled(HID_FUNCTION_ABSOLUTE_MOUSE)) {
         portENTER_CRITICAL(&s_state_lock);
         const absolute_pointer_report_t pointer = s_ctx.absolute_pointer;
+        const bool relative_active = s_ctx.absolute_relative_active;
+        const uint8_t relative_buttons = s_ctx.absolute_relative_buttons;
         portEXIT_CRITICAL(&s_state_lock);
+        if (relative_active) {
+            return absolute_relative_report(dx, dy, relative_buttons);
+        }
         return jetkvm_usb_hid_absolute_mouse_report(
             (int32_t)pointer.x + (int32_t)dx * ABSOLUTE_MOVE_STEP,
             (int32_t)pointer.y + (int32_t)dy * ABSOLUTE_MOVE_STEP,
