@@ -107,12 +107,15 @@ static esp_err_t load(void)
         for (size_t i = 0U; i < s_tokens.count; ++i) {
             s_saved_last_used[i] = s_tokens.tokens[i].last_used_at;
         }
-    } else if (error != ESP_ERR_NVS_NOT_FOUND) {
+    } else if (error == ESP_OK || error == ESP_ERR_NVS_INVALID_LENGTH) {
         ESP_LOGW(TAG, "stored API access is not valid; API access is off");
+        error = ESP_OK;
+    } else if (error == ESP_ERR_NVS_NOT_FOUND) {
+        error = ESP_OK;
     }
     memset(record, 0, sizeof(*record));
     free(record);
-    return ESP_OK;
+    return error;
 }
 
 esp_err_t jetkvm_api_init(void)
