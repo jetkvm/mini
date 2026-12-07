@@ -162,7 +162,7 @@ A failed call has an `error` object with a `code` and a `message`. The message s
   - A call sends its `input`, then returns the output that arrives until the output stops for 0.3 seconds, for a maximum of 5 seconds. A call without `input` returns new output only.
   - The Mini keeps the newest 16 KB of output between calls. A call says when older output was dropped.
   - The Mini reads the output of the shell at about 160 KB per second. A command that prints faster waits.
-  - All tokens use one shell session. The session closes after 10 minutes without a call, when its last token is revoked, and when API access is turned off.
+  - All tokens use one shell session. The session closes after 10 minutes without a call, when its last token is revoked, and when API access is turned off. The Mini checks these conditions each second, for the token of the last call.
   - While a person has control, a call with `input` returns an error. A call without `input` still returns output.
   - The session is one of the four terminals that OS Services has at a time. While it is open, the web UI has three.
 - With **Web interface through Tailscale only**, the API is available through Tailscale only.
