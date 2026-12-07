@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""docs/api.md lists each JSON-RPC method under the role that it needs.
-
-Run with --update to write the lists again.
-"""
 import pathlib
 import re
 import sys

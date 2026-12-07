@@ -3,9 +3,6 @@
  * SPDX-License-Identifier: MIT
  */
 
-/* API access for AI agents and scripts: the stored tokens, and the priority
- * of a person at the keyboard and mouse. */
-
 #pragma once
 
 #include <stdbool.h>

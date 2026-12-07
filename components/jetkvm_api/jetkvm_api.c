@@ -84,14 +84,17 @@ static esp_err_t save(const jetkvm_api_tokens_t *tokens)
     return error;
 }
 
-static void load(void)
+static esp_err_t load(void)
 {
     api_record_t *record = calloc(1U, sizeof(*record));
+    if (record == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
     nvs_handle_t handle = 0;
-    if (record == NULL ||
-        nvs_open(API_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) {
+    esp_err_t opened = nvs_open(API_NAMESPACE, NVS_READONLY, &handle);
+    if (opened != ESP_OK) {
         free(record);
-        return;
+        return opened == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : opened;
     }
     size_t size = sizeof(*record);
     esp_err_t error = nvs_get_blob(handle, API_KEY, record, &size);
@@ -105,11 +108,11 @@ static void load(void)
             s_saved_last_used[i] = s_tokens.tokens[i].last_used_at;
         }
     } else if (error != ESP_ERR_NVS_NOT_FOUND) {
-        /* A record that cannot be trusted gives no access. */
         ESP_LOGW(TAG, "stored API access is not valid; API access is off");
     }
     memset(record, 0, sizeof(*record));
     free(record);
+    return ESP_OK;
 }
 
 esp_err_t jetkvm_api_init(void)
@@ -120,7 +123,10 @@ esp_err_t jetkvm_api_init(void)
     if (psa_crypto_init() != PSA_SUCCESS) {
         return ESP_FAIL;
     }
-    load();
+    esp_err_t error = load();
+    if (error != ESP_OK) {
+        return error;
+    }
     s_lock = xSemaphoreCreateMutexStatic(&s_lock_storage);
     return ESP_OK;
 }
@@ -336,10 +342,10 @@ bool jetkvm_api_authenticate(const char *authorization,
     const bool bearer =
         jetkvm_api_bearer_secret(authorization, &secret, &secret_size);
     const bool hashed = bearer && sha256(secret, secret_size, hash);
-    const bool clock_ready = jetkvm_time_sync_ready();
-    const int64_t now = (int64_t)time(NULL);
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool clock_ready = jetkvm_time_sync_ready();
+    const int64_t now = (int64_t)time(NULL);
     const int index = hashed ?
         jetkvm_api_tokens_find_hash(&s_tokens, hash) : -1;
     if (!s_tokens.enabled) {
@@ -369,45 +375,48 @@ bool jetkvm_api_authenticate(const char *authorization,
     return error->status == 0;
 }
 
-bool jetkvm_api_access_allowed(const jetkvm_api_identity_t *identity,
-                               jetkvm_api_error_t *error)
+static bool check_access(const jetkvm_api_identity_t *identity, bool input,
+                         jetkvm_api_error_t *error)
 {
     memset(error, 0, sizeof(*error));
     if (s_lock == NULL) {
         jetkvm_api_error_disabled(error);
         return false;
     }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
     const bool clock_ready = jetkvm_time_sync_ready();
     const int64_t now = (int64_t)time(NULL);
-    xSemaphoreTake(s_lock, portMAX_DELAY);
     const int index = jetkvm_api_tokens_find_id(&s_tokens, identity->id);
     if (!s_tokens.enabled) {
         jetkvm_api_error_disabled(error);
     } else if (index < 0) {
         jetkvm_api_error_revoked(error);
-    } else {
-        (void)jetkvm_api_token_expired(&s_tokens.tokens[index], clock_ready,
-                                       now, error);
+    } else if (!jetkvm_api_token_expired(&s_tokens.tokens[index], clock_ready,
+                                         now, error) && input) {
+        const int64_t now_us = esp_timer_get_time();
+        portENTER_CRITICAL(&s_person_lock);
+        const bool control = s_person_control_session != 0U;
+        const bool using =
+            jetkvm_api_person_input_holds(&s_person_input, now_us);
+        portEXIT_CRITICAL(&s_person_lock);
+        if (control) {
+            jetkvm_api_error_person_control(error);
+        } else if (using) {
+            jetkvm_api_error_person_input(error);
+        }
     }
     xSemaphoreGive(s_lock);
     return error->status == 0;
 }
 
+bool jetkvm_api_access_allowed(const jetkvm_api_identity_t *identity,
+                               jetkvm_api_error_t *error)
+{
+    return check_access(identity, false, error);
+}
+
 bool jetkvm_api_input_allowed(const jetkvm_api_identity_t *identity,
                               jetkvm_api_error_t *error)
 {
-    if (!jetkvm_api_access_allowed(identity, error)) {
-        return false;
-    }
-    const int64_t now_us = esp_timer_get_time();
-    portENTER_CRITICAL(&s_person_lock);
-    const bool control = s_person_control_session != 0U;
-    const bool input = jetkvm_api_person_input_holds(&s_person_input, now_us);
-    portEXIT_CRITICAL(&s_person_lock);
-    if (control) {
-        jetkvm_api_error_person_control(error);
-    } else if (input) {
-        jetkvm_api_error_person_input(error);
-    }
-    return error->status == 0;
+    return check_access(identity, true, error);
 }

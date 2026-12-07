@@ -1,12 +1,4 @@
-// The HTTP API for tokens: /api/rpc, /api/screenshot and /api/mcp.
-
-/**
- * Turns API access on and returns { token, restore }. token(role) creates a
- * token and returns { id, secret, rpc, mcp, tool, screenshot, revoke }; its
- * requests go through the page's browser without the session's data channel,
- * so they also work after mini.leave(). restore() revokes the tokens that are
- * left and stores the switch as found.
- */
+// Requests use the page's browser, so they work after mini.leave().
 export async function apiAccess(mini) {
   const found = (await mini.rpc('getApiAccess')).enabled;
   if (!found) await mini.rpc('setApiAccessEnabled', { enabled: true });
@@ -54,7 +46,6 @@ export async function apiAccess(mini) {
   return { token, restore, anonymous: (method, params) => call('/api/rpc', null, method, params), call };
 }
 
-// The picture size in a JPEG's SOF0 segment.
 export function jpegSize(bytes) {
   if (bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new Error('not a JPEG: no SOI marker');
   for (let at = 2; at + 9 < bytes.length;) {

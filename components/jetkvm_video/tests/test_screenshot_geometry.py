@@ -36,6 +36,15 @@ static void check_plan(uint16_t fw, uint16_t fh, uint16_t x, uint16_t y,
         assert(!ok);
         return;
     }
+    unsigned left = w ? (x & ~1u) : 0;
+    unsigned top = w ? (y & ~1u) : 0;
+    unsigned right = w ? ((x + w + 1u) & ~1u) : (fw & ~1u);
+    unsigned bottom = w ? ((y + h + 1u) & ~1u) : (fh & ~1u);
+    right = right < (fw & ~1u) ? right : (fw & ~1u);
+    bottom = bottom < (fh & ~1u) ? bottom : (fh & ~1u);
+    if (right >= left + 16 && bottom >= top + 16) {
+        assert(ok);
+    }
     if (!ok) {
         return;
     }
@@ -69,12 +78,6 @@ static void check_plan(uint16_t fw, uint16_t fh, uint16_t x, uint16_t y,
     assert((size_t)p.encode_width * p.encode_height * 3 / 2 <=
            VIDEO_SCREENSHOT_PICTURE_MAX_BYTES);
     if (k < 8) {
-        unsigned left = w ? (x & ~1u) : 0;
-        unsigned top = w ? (y & ~1u) : 0;
-        unsigned right = w ? ((x + w + 1u) & ~1u) : (fw & ~1u);
-        unsigned bottom = w ? ((y + h + 1u) & ~1u) : (fh & ~1u);
-        right = right < (fw & ~1u) ? right : (fw & ~1u);
-        bottom = bottom < (fh & ~1u) ? bottom : (fh & ~1u);
         assert((right - left) * (k + 1) / 8 > 1280 ||
                (bottom - top) * (k + 1) / 8 > 720);
     }

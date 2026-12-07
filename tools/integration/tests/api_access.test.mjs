@@ -5,7 +5,6 @@ import { hostAgent } from '../lib/host.mjs';
 import { keyboard, spaceReachesHost } from '../lib/keys.mjs';
 import { connect, until } from '../lib/mini.mjs';
 
-// JSON-RPC error codes of the API.
 const NO_TOKEN = -32001;
 const ROLE_TOO_LOW = -32002;
 const API_OFF = -32004;
@@ -13,7 +12,6 @@ const PERSON_INPUT = -32005;
 const NO_METHOD = -32601;
 const BAD_PARAMETER = -32602;
 
-// Linux input codes of the host's events, and the HID usage of the space key.
 const KEY_J = 36;
 const KEY_E = 18;
 const KEY_T = 20;
@@ -24,7 +22,6 @@ const RELEASE_KEYS = { modifier: 0, keys: [0, 0, 0, 0, 0, 0] };
 
 const refusal = reply => [reply.status, reply.json?.error?.code];
 
-// The Mini decodes nothing itself: the browser of the test decodes the JPEG.
 const decoded = (mini, bytes) => mini.page.evaluate(async base64 => {
   const binary = Uint8Array.from(atob(base64), character => character.charCodeAt(0));
   const bitmap = await createImageBitmap(new Blob([binary], { type: 'image/jpeg' }));
@@ -77,9 +74,8 @@ test('a token calls the methods of its role without a browser session, until a p
   assert.equal((await control.rpc('getDeviceID')).status, 200, 'the token works again when API access is on');
 });
 
-// Needs the picture of the HDMI input: OS Services video replaces it, so the
-// test turns that off. connect() records the OS Services settings and close()
-// stores them again.
+// OS Services video replaces the picture of the HDMI input, so the test
+// turns it off.
 test('a screenshot is a JPEG of the screen, also with no browser session, and a region gives a part of it', { timeout: 180_000 }, async t => {
   const mini = await connect();
   let api = null;
@@ -109,11 +105,10 @@ test('a screenshot is a JPEG of the screen, also with no browser session, and a 
   const size = jpegSize(whole.bytes);
   assert.deepEqual(await decoded(mini, whole.bytes), size, 'the browser decodes the JPEG at the size of its header');
   assert.ok(size.width <= 1280 && size.height <= 720, `at most 1280x720: ${size.width}x${size.height}`);
-  // The picture can lack 14 screen pixels at the right and at the bottom.
+  // The PPA scale can drop up to 14 source pixels at the right and bottom.
   const shape = (size.width / size.height) / (source.width / source.height);
   assert.ok(Math.abs(shape - 1) < 0.03, `${size.width}x${size.height} keeps the shape of the ${source.width}x${source.height} screen`);
 
-  // A quarter of the picture, from its middle.
   const region = { x: size.width / 4 & ~1, y: size.height / 4 & ~1, width: size.width / 2 & ~1, height: size.height / 2 & ~1 };
   const part = await view.screenshot(`?region=${region.x},${region.y},${region.width},${region.height}`);
   assert.deepEqual([part.status, part.type], [200, 'image/jpeg'], part.json?.error?.message);
@@ -131,7 +126,6 @@ test('a screenshot is a JPEG of the screen, also with no browser session, and a 
   assert.deepEqual(tool.content.map(item => item.type), ['text', 'image']);
   assert.deepEqual(await decoded(mini, Buffer.from(tool.content[1].data, 'base64')), size, 'the picture of the screenshot tool');
 
-  // A browser session starts while tokens take screenshots.
   let stop = false;
   const shots = (async () => {
     const statuses = [];
@@ -175,7 +169,7 @@ test('text that a token types reaches the host, and a person has priority over t
   const inputReply = async () => refusal(await control.rpc('keyboardReport', RELEASE_KEYS));
   const inputAllowed = () => until(inputReply, ([status, code]) => status === 200 && code === undefined, 10);
 
-  // The 5 seconds of the person's space key above.
+  // The person's space key above holds token input for 5 seconds.
   await inputAllowed();
   await host.clear('/events/keyboard');
   const result = await control.tool('type_text', { text: 'jet' });
@@ -184,7 +178,6 @@ test('text that a token types reaches the host, and a person has priority over t
   const activity = await until(() => mini.events('apiActivity'), events => events.some(event => event.token === control.name), 5);
   assert.ok(activity.some(event => event.token === control.name && event.client === 'api'), 'the web UI gets the name of the token that types');
 
-  // A person presses a key.
   await keys.press(SPACE, true);
   await keys.press(SPACE, false);
   const pressedAt = Date.now();
@@ -195,7 +188,6 @@ test('text that a token types reaches the host, and a person has priority over t
   const heldMs = Date.now() - pressedAt;
   assert.ok(heldMs >= 4000 && heldMs <= 8000, `the token's input is held back for 5 seconds: ${heldMs} ms`);
 
-  // A person takes control.
   await mini.rpc('setPersonControl', { held: true });
   assert.equal((await mini.rpc('getApiAccess')).personControl, true);
   await host.clear('/events/keyboard');
@@ -207,7 +199,6 @@ test('text that a token types reaches the host, and a person has priority over t
   await mini.rpc('setPersonControl', { held: false });
   await inputAllowed();
 
-  // A person presses a key while the token types.
   await host.clear('/events/keyboard');
   const text = 'j'.repeat(200);
   const typing = control.tool('type_text', { text });

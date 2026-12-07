@@ -269,6 +269,8 @@ typedef struct {
     uint8_t keyboard_leds;
     uint8_t submitted_absolute_buttons;
     uint8_t submitted_relative_buttons;
+    bool local_mouse_held;
+    bool local_keys_held;
     bool overflow_release;
     uint32_t macro_action_sequence;
     uint32_t macro_cancel_sequence;
@@ -750,7 +752,9 @@ static bool process_expired_releases(
             continue;
         }
         memset(&releases[i], 0, sizeof(releases[i]));
-        if (!generation_is_active(release.generation, release.epoch)) {
+        if (release.generation == 0U ?
+                !local_epoch_is_active(release.epoch) :
+                !generation_is_active(release.generation, release.epoch)) {
             continue;
         }
 
@@ -1211,8 +1215,9 @@ static void process_command(const input_command_t *command,
                             automatic_release_t releases[],
                             jetkvm_hid_keepalive_policy_state_t *keepalive)
 {
-    if (!command->local &&
-        !generation_is_active(command->generation, command->epoch)) {
+    if (command->local ? !local_epoch_is_active(command->epoch) :
+                         !generation_is_active(command->generation,
+                                               command->epoch)) {
         portENTER_CRITICAL(&s_state_lock);
         s_ctx.stats.stale_generation_dropped++;
         portEXIT_CRITICAL(&s_state_lock);
@@ -3074,14 +3079,47 @@ jetkvm_hid_input_submit_result_t jetkvm_hid_input_submit_local_event(
     QueueHandle_t queue = s_ctx.queue;
     portEXIT_CRITICAL(&s_state_lock);
 
+    static const jetkvm_hidrpc_keyboard_report_t no_keys = {0};
+    const bool mouse = command.type == COMMAND_ABSOLUTE_MOUSE ||
+                       command.type == COMMAND_RELATIVE_MOUSE;
+    const bool keyboard = command.type == COMMAND_KEYBOARD;
+    const bool all_up =
+        (command.type == COMMAND_ABSOLUTE_MOUSE &&
+         command.data.absolute_mouse.buttons == 0U) ||
+        (command.type == COMMAND_RELATIVE_MOUSE &&
+         command.data.relative_mouse.buttons == 0U) ||
+        (keyboard &&
+         memcmp(&command.data.keyboard, &no_keys, sizeof(no_keys)) == 0);
     if (xQueueSendToBack(queue, &command, 0) != pdTRUE) {
+        /* The host keeps a button or key of the token down when its release
+         * finds the queue full: release all, as the browser path does. */
         portENTER_CRITICAL(&s_state_lock);
         s_ctx.stats.queue_full_dropped++;
+        const bool release =
+            all_up && command.epoch == s_ctx.active_epoch &&
+            (mouse ? s_ctx.local_mouse_held : s_ctx.local_keys_held);
+        if (release) {
+            s_ctx.active_epoch++;
+            s_ctx.submitted_absolute_buttons = 0;
+            s_ctx.submitted_relative_buttons = 0;
+            s_ctx.local_mouse_held = false;
+            s_ctx.local_keys_held = false;
+            s_ctx.overflow_release = true;
+            s_ctx.stats.release_requests++;
+        }
         portEXIT_CRITICAL(&s_state_lock);
+        if (release) {
+            notify_worker();
+        }
         return JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL;
     }
     UBaseType_t depth = uxQueueMessagesWaiting(queue);
     portENTER_CRITICAL(&s_state_lock);
+    if (mouse) {
+        s_ctx.local_mouse_held = !all_up;
+    } else if (keyboard) {
+        s_ctx.local_keys_held = !all_up;
+    }
     s_ctx.stats.enqueued++;
     if (depth > s_ctx.stats.queue_high_watermark) {
         s_ctx.stats.queue_high_watermark = depth;

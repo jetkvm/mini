@@ -125,8 +125,6 @@ int main(void)
     assert(p4_host_display_sync(&ctx, &advertised) == ESP_OK);
     assert(hpd && advertised);
 
-    /* A screenshot raises a hidden display as a session does, and the
-     * display hides one grace after its demand ends. */
     session_active = false;
     run_until(&ctx, &advertised, now_us + HOST_DISPLAY_IDLE_GRACE_US + 100000);
     assert(!hpd);

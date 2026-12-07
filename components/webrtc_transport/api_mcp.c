@@ -3,9 +3,6 @@
  * SPDX-License-Identifier: MIT
  */
 
-/* The MCP server (JetKVM's api_mcp.go): tools that let an AI agent operate
- * the connected computer through its screen, keyboard and mouse. */
-
 #include "api_server.h"
 
 #include <stdarg.h>
@@ -66,7 +63,6 @@ typedef struct {
     tool_result_t *result;
 } tool_run_t;
 
-/* false with the reason in result->text. */
 typedef bool (*tool_fn)(tool_run_t *run);
 
 static bool fail(tool_run_t *run, const char *format, ...)
@@ -98,7 +94,6 @@ static bool arg_number(tool_run_t *run, const char *name, int *value)
     return true;
 }
 
-/* false when the argument is present and is not a number. */
 static bool arg_number_or(tool_run_t *run, const char *name, int fallback,
                           int *value)
 {
@@ -260,7 +255,6 @@ static const char *settled_screenshot(jetkvm_video_screenshot_t *screenshot)
     return api_screenshot(&whole, screenshot);
 }
 
-/* The result of an action: what was done, and the screen after it. */
 static bool after_action(tool_run_t *run, const char *format, ...)
 {
     char text[sizeof(run->result->text)];
@@ -529,8 +523,6 @@ static bool tool_scroll(tool_run_t *run)
         direction, amount, at.x, at.y);
 }
 
-/* Types the steps and waits for their end. A person who uses the keyboard
- * stops them, as the person stops a macro of the web UI. */
 static bool run_keys(tool_run_t *run, const jetkvm_hidrpc_macro_step_t *steps,
                      size_t count)
 {
@@ -604,8 +596,6 @@ static bool tool_type_text(tool_run_t *run)
                     layout_name);
     }
 
-    /* First every character is checked, so that a text with a character
-     * that the layout cannot type types nothing. */
     jetkvm_hidrpc_macro_step_t steps[JETKVM_HIDRPC_MACRO_MAX_STEPS];
     for (int pass = 0; pass < 2; ++pass) {
         size_t step_count = 0;
@@ -798,7 +788,6 @@ static bool tool_paste_text(tool_run_t *run)
     snprintf(action, sizeof(action), "Pasted “%s”", shown);
     activity(run, action);
 
-    /* The paste shortcut of the web UI (useGuestClipboard.ts). */
     const char *keys = NULL;
     cJSON *video = NULL;
     if (call_method(run, "getVideoState", NULL, false, &video, error,
@@ -1016,7 +1005,6 @@ typedef struct {
     const char *name;
     const char *type;
     const char *description;
-    /* NULL-terminated, or NULL. */
     const char *const *values;
     bool required;
 } tool_property_t;
@@ -1025,7 +1013,6 @@ typedef struct {
     const char *name;
     const char *description;
     jetkvm_api_role_t role;
-    /* The tool sends keyboard or mouse input: a person has priority. */
     bool input;
     tool_fn run;
     tool_property_t properties[4];

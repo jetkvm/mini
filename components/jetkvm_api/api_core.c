@@ -460,6 +460,16 @@ static int maximum(int left, int right)
     return left > right ? left : right;
 }
 
+static void source_span(int start, int size, int view, int shown,
+                        int *source_start, int *source_size)
+{
+    const int64_t first = (int64_t)start * shown / view;
+    const int64_t end = ((int64_t)(start + size) * shown + view - 1) / view;
+    *source_size = minimum(shown,
+                           maximum(JETKVM_API_REGION_MIN, (int)(end - first)));
+    *source_start = minimum((int)first, shown - *source_size);
+}
+
 bool jetkvm_api_screen_region(const jetkvm_api_screen_t *screen,
                               const jetkvm_api_region_t *view,
                               jetkvm_api_region_t *source)
@@ -470,20 +480,10 @@ bool jetkvm_api_screen_region(const jetkvm_api_screen_t *screen,
         view->y > screen->view_height - view->height) {
         return false;
     }
-    const int64_t shown_width = screen->shown_width;
-    const int64_t shown_height = screen->shown_height;
-    source->width = minimum(
-        screen->shown_width,
-        maximum(JETKVM_API_REGION_MIN,
-                (int)(view->width * shown_width / screen->view_width)));
-    source->height = minimum(
-        screen->shown_height,
-        maximum(JETKVM_API_REGION_MIN,
-                (int)(view->height * shown_height / screen->view_height)));
-    source->x = minimum((int)(view->x * shown_width / screen->view_width),
-                        screen->shown_width - source->width);
-    source->y = minimum((int)(view->y * shown_height / screen->view_height),
-                        screen->shown_height - source->height);
+    source_span(view->x, view->width, screen->view_width, screen->shown_width,
+                &source->x, &source->width);
+    source_span(view->y, view->height, screen->view_height,
+                screen->shown_height, &source->y, &source->height);
     return true;
 }
 
@@ -558,7 +558,6 @@ static bool all_digits(const char *text)
     return true;
 }
 
-/* The web key code name of one part of a combination. */
 static void key_code_name(const char *part, const char *lower,
                           char code[KEY_NAME_CAPACITY])
 {

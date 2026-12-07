@@ -269,7 +269,6 @@ test('settings survive a reboot', { timeout: 600_000 }, async t => {
   after.push(() => mini.rpc('setExtraHostnames', { hostnames: namesFound }));
   const names = await mini.rpc('setExtraHostnames', { hostnames: [...namesFound, `kvm-${stamp.slice(-6)}.bench.example`] });
 
-  // API access on, and a token.
   const api = await apiAccess(mini);
   after.push(() => api.restore());
   const apiToken = await api.token('view');

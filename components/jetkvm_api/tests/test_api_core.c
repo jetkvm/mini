@@ -94,7 +94,6 @@ static void test_tokens(void)
                                  ID_B, hash_b) != NULL);
     assert(jetkvm_api_tokens_add(&tokens, "n", "view", "", 3651, true, NOW,
                                  ID_B, hash_b) != NULL);
-    /* Without the time an expiry date would have no meaning. */
     assert(jetkvm_api_tokens_add(&tokens, "n", "view", "", 1, false, 0, ID_B,
                                  hash_b) != NULL);
     assert(tokens.count == 2U);
@@ -145,7 +144,6 @@ static void test_expiry(void)
     assert(jetkvm_api_token_expired(&token, true, NOW, &error));
     assert(error.status == 401 && error.code == -32001);
     assert(strstr(error.message, "\"Month\" expired on 2027-01-15") != NULL);
-    /* The expiry cannot be checked, so the token is refused. */
     memset(&error, 0, sizeof(error));
     assert(jetkvm_api_token_expired(&token, false, 0, &error));
     assert(error.status == 401 && strstr(error.message, "no time") != NULL);
@@ -181,11 +179,9 @@ static void test_method_roles(void)
     assert(!refused(JETKVM_API_ROLE_CONTROL, "absMouseReport", &error));
     assert(!refused(JETKVM_API_ROLE_CONTROL, "getVideoState", &error));
     assert(!refused(JETKVM_API_ROLE_CONTROL, "mountWithHTTP", &error));
-    /* A method without an entry changes settings: Admin only. */
     assert(refused(JETKVM_API_ROLE_CONTROL, "setNetworkSettings", &error));
     assert(!refused(JETKVM_API_ROLE_ADMIN, "setNetworkSettings", &error));
     assert(!refused(JETKVM_API_ROLE_ADMIN, "factoryReset", &error));
-    /* No token makes tokens or takes the role of the person. */
     assert(refused(JETKVM_API_ROLE_ADMIN, "createApiToken", &error));
     assert(strcmp(error.message, "The method createApiToken works only in "
                                  "the JetKVM web UI.") == 0);
@@ -214,14 +210,12 @@ static void test_person_input_hold(void)
     const int64_t second = 1000000;
     jetkvm_api_person_input_t input = { 0 };
     assert(!jetkvm_api_person_input_holds(&input, 0));
-    /* A mouse that only moves starts no hold. */
     jetkvm_api_person_input_note(&input, true, 10 * second);
     assert(!jetkvm_api_person_input_holds(&input, 10 * second));
     jetkvm_api_person_input_note(&input, false, 20 * second);
     assert(jetkvm_api_person_input_holds(&input, 20 * second));
     assert(jetkvm_api_person_input_holds(&input, 25 * second - 1));
     assert(!jetkvm_api_person_input_holds(&input, 25 * second));
-    /* A move during the hold makes it longer; a move after it does not. */
     jetkvm_api_person_input_note(&input, true, 24 * second);
     assert(jetkvm_api_person_input_holds(&input, 28 * second));
     assert(!jetkvm_api_person_input_holds(&input, 29 * second));
@@ -276,8 +270,10 @@ static void test_screen_regions(void)
     assert(jetkvm_api_screen_region(&screen, &view, &source));
     assert(source.x == 480 && source.y == 270 && source.width == 960 &&
            source.height == 540);
-    /* A region too small to read still gives 32 source pixels, kept inside
-     * the picture. */
+    view = (jetkvm_api_region_t){ 1, 1, 33, 33 };
+    assert(jetkvm_api_screen_region(&screen, &view, &source));
+    assert(source.x == 1 && source.y == 1 && source.width == 50 &&
+           source.height == 50);
     view = (jetkvm_api_region_t){ 1275, 715, 5, 5 };
     assert(jetkvm_api_screen_region(&screen, &view, &source));
     assert(source.width == 32 && source.height == 32);
@@ -359,7 +355,6 @@ static void test_key_combinations(void)
     assert(combination("f5", &modifier, keys));
     assert(modifier == 0 && keys[0] == 0x3e);
     assert(combination("return", &modifier, keys) && keys[0] == 0x28);
-    /* A web key code name passes as it is. */
     assert(combination("NumpadEnter", &modifier, keys) && keys[0] == 0x58);
     assert(combination("shift", &modifier, keys));
     assert(modifier == 0x02 && keys[0] == 0);
@@ -392,7 +387,6 @@ static void test_action_text(void)
         "0123456789012345678901234567890123456789x", text, sizeof(text));
     assert(strcmp(text, "0123456789012345678901234567890123456789"
                         "\xe2\x80\xa6") == 0);
-    /* The limit counts characters: 40 two-byte letters stay whole. */
     char umlauts[2 * 41 + 1];
     for (size_t i = 0U; i < 41U; ++i) {
         memcpy(umlauts + 2U * i, "\xc3\xa4", 2U);
@@ -422,8 +416,6 @@ static void test_terminal_text(void)
     assert(strcmp(text, "user@host:~$ ls\nfile\n") == 0);
     assert(consumed == strlen(colors));
 
-    /* A progress line that a carriage return restarts shows its last
-     * state. */
     terminal("done\n10%\r50%\r100%\n", text, sizeof(text), &consumed);
     assert(strcmp(text, "done\n100%\n") == 0);
 
@@ -437,7 +429,6 @@ static void test_terminal_text(void)
              &consumed);
     assert(strcmp(text, "ab") == 0);
 
-    /* A sequence that the read cut waits for its end. */
     const char *cut = "ok\x1b[3";
     terminal(cut, text, sizeof(text), &consumed);
     assert(strcmp(text, "ok") == 0 && consumed == 2U);
@@ -457,7 +448,6 @@ static void test_terminal_text(void)
     assert(consumed == strlen(endless));
     assert(length == 302U && long_text[0] == ']');
 
-    /* A full output buffer stops the read; the rest stays. */
     char tiny[4];
     length = terminal("abcdef", tiny, sizeof(tiny), &consumed);
     assert(length == 3U && strcmp(tiny, "abc") == 0 && consumed == 3U);

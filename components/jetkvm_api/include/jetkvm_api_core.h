@@ -3,10 +3,6 @@
  * SPDX-License-Identifier: MIT
  */
 
-/* The rules of API access (JetKVM's api_access.go and api_mcp.go) without a
- * platform dependency: tokens, roles, the priority of a person, and the
- * arithmetic of the MCP tools. */
-
 #pragma once
 
 #include <stdbool.h>

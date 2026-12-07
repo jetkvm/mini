@@ -721,6 +721,36 @@ static void test_local_events_without_live_generation(void)
     };
     assert(jetkvm_hid_input_submit_local_event(&keepalive) ==
            JETKVM_HID_INPUT_SUBMIT_INVALID_ARGUMENT);
+
+    fake_usb_reset_log();
+    jetkvm_hidrpc_event_t key_down = {
+        .type = JETKVM_HIDRPC_EVENT_KEYPRESS_REPORT,
+        .data.keypress = {.key = 0x04U, .pressed = true},
+    };
+    assert(jetkvm_hid_input_submit_local_event(&key_down) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(2U, 500U));
+    assert(fake_usb_report_at(0U).keys[0] == 0x04U);
+    assert(fake_usb_report_at(1U).keys[0] == 0U);
+
+    const unsigned releases_before = fake_usb_release_all_count();
+    fake_queue_fail_next_send();
+    assert(jetkvm_hid_input_submit_local_event(&release) ==
+           JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL);
+    sleep_ms(30U);
+    assert(fake_usb_release_all_count() == releases_before);
+
+    assert(jetkvm_hid_input_submit_local_event(&press) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    fake_queue_fail_next_send();
+    assert(jetkvm_hid_input_submit_local_event(&release) ==
+           JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL);
+    for (unsigned elapsed = 0; elapsed < 100U &&
+                               fake_usb_release_all_count() == releases_before;
+         ++elapsed) {
+        sleep_ms(1U);
+    }
+    assert(fake_usb_release_all_count() > releases_before);
 }
 
 /* A token that types in pieces waits for each piece: busy covers the macro

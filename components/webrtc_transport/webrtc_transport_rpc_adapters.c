@@ -445,7 +445,13 @@ static const char *api_access_set_enabled(bool enabled, void *ctx)
 
 static bool api_access_set_person_control(bool held, void *ctx)
 {
-    return jetkvm_api_set_person_control((uint32_t)(uintptr_t)ctx, held);
+    if (!jetkvm_api_set_person_control((uint32_t)(uintptr_t)ctx, held)) {
+        return false;
+    }
+    if (held) {
+        (void)jetkvm_hid_input_release_all();
+    }
+    return true;
 }
 
 static const char *api_access_create_token(

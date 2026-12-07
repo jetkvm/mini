@@ -35,6 +35,9 @@
 #define API_RESTART_DELAY_MS 500U
 #define API_MACRO_POLL_MS 10U
 #define API_MACRO_SLACK_MS 2000U
+/* The HID worker sees a stop request at its next wake, after the USB write
+ * in progress. */
+#define API_MACRO_STOP_MS 200U
 
 typedef enum {
     API_ROUTE_RPC,
@@ -246,6 +249,7 @@ bool api_wait_token_macro(const api_call_t *call, uint32_t run,
 {
     const uint32_t budget_ms = steps_ms + API_MACRO_SLACK_MS;
     jetkvm_hid_input_token_macro_state_t state;
+    bool cancelled = false;
     for (uint32_t waited = 0;
          (state = jetkvm_hid_input_token_macro_state(run)) ==
              JETKVM_HID_INPUT_TOKEN_MACRO_RUNNING;
@@ -254,8 +258,11 @@ bool api_wait_token_macro(const api_call_t *call, uint32_t run,
             jetkvm_hid_input_cancel_token_macro(run);
             return false;
         }
-        if (waited >= budget_ms) {
+        if (!cancelled && waited >= budget_ms) {
             jetkvm_hid_input_cancel_token_macro(run);
+            cancelled = true;
+        }
+        if (waited >= budget_ms + API_MACRO_STOP_MS) {
             break;
         }
         api_delay_ms(API_MACRO_POLL_MS);
@@ -273,7 +280,6 @@ bool api_wait_token_macro(const api_call_t *call, uint32_t run,
     return false;
 }
 
-/* Puts the error in the place of the reply to `request`. */
 static bool reply_with_error(api_call_t *call, const char *request,
                              size_t size, const jetkvm_api_error_t *error,
                              const char **reply, size_t *reply_size)
@@ -307,6 +313,13 @@ static bool reply_with_error(api_call_t *call, const char *request,
     return true;
 }
 
+static bool token_still_allowed(void *ctx)
+{
+    const api_call_t *call = ctx;
+    jetkvm_api_error_t error;
+    return jetkvm_api_access_allowed(&call->identity, &error);
+}
+
 static void finish_worker_reply(api_call_t *call)
 {
     if (call->worker_held) {
@@ -325,10 +338,17 @@ bool api_rpc_run(api_call_t *call, const char *request, size_t size,
     call->effects.macro_run = 0U;
     /* A method that blocks runs on its RPC worker, behind the requests of
      * the session. */
-    if (rpc_worker_call((const uint8_t *)request, size, &call->worker)) {
+    jetkvm_api_error_t error;
+    if (rpc_worker_call((const uint8_t *)request, size, token_still_allowed,
+                        call, &call->worker)) {
         call->worker_held = true;
         *reply = rpc_worker_reply_text(&call->worker);
         *reply_size = call->worker.length;
+        if (call->worker.length == 0 &&
+            !jetkvm_api_access_allowed(&call->identity, &error)) {
+            return reply_with_error(call, request, size, &error, reply,
+                                    reply_size);
+        }
         return call->worker.length > 0;
     }
     size_t written = 0;
@@ -342,7 +362,6 @@ bool api_rpc_run(api_call_t *call, const char *request, size_t size,
     }
     *reply = call->reply;
     *reply_size = written;
-    jetkvm_api_error_t error;
     if (call->effects.macro_busy) {
         error = make_error(409, JETKVM_API_ERROR_PERSON_INPUT,
                            "The keyboard is in use by a paste or a macro. "
@@ -506,6 +525,8 @@ static void run_screenshot(const api_job_t *job, api_call_t *call)
         api_send_error(job->req, NULL, &error, call);
         return;
     }
+    uint16_t probe_width = 0;
+    uint16_t probe_height = 0;
     if (job->has_region) {
         jetkvm_api_region_t view;
         jetkvm_api_region_t source;
@@ -535,13 +556,23 @@ static void run_screenshot(const api_job_t *job, api_call_t *call)
             api_send_error(job->req, NULL, &error, call);
             return;
         }
-        request.crop_x = (uint16_t)source.x;
-        request.crop_y = (uint16_t)source.y;
-        request.crop_width = (uint16_t)source.width;
-        request.crop_height = (uint16_t)source.height;
+        if (!reason) {
+            request.crop_x = (uint16_t)source.x;
+            request.crop_y = (uint16_t)source.y;
+            request.crop_width = (uint16_t)source.width;
+            request.crop_height = (uint16_t)source.height;
+            probe_width = screenshot.source_width;
+            probe_height = screenshot.source_height;
+        }
     }
     if (!reason) {
         reason = api_screenshot(&request, &screenshot);
+        if (!reason && job->has_region &&
+            (screenshot.source_width != probe_width ||
+             screenshot.source_height != probe_height)) {
+            jetkvm_video_screenshot_free(&screenshot);
+            reason = "the screen changed its resolution. Try again";
+        }
     }
     if (reason) {
         ESP_LOGW(TAG, "no screenshot for token %s: %s", call->identity.name,
@@ -674,15 +705,15 @@ static esp_err_t receive_body(httpd_req_t *req, char **body)
     while (received < req->content_len) {
         int ret = httpd_req_recv(req, buffer + received,
                                  req->content_len - received);
-        if (ret == HTTPD_SOCK_ERR_TIMEOUT &&
-            esp_timer_get_time() < deadline) {
-            continue;
+        if (ret > 0) {
+            received += (size_t)ret;
         }
-        if (ret <= 0) {
+        if ((ret <= 0 && ret != HTTPD_SOCK_ERR_TIMEOUT) ||
+            (received < req->content_len &&
+             esp_timer_get_time() >= deadline)) {
             jetkvm_memory_policy_control_free(buffer);
             return ESP_FAIL;
         }
-        received += (size_t)ret;
     }
     buffer[received] = '\0';
     *body = buffer;
@@ -801,14 +832,14 @@ esp_err_t api_server_register(httpd_handle_t server)
 {
     esp_err_t err = jetkvm_api_init();
     if (err != ESP_OK) {
-        /* The web UI works without the API. */
         ESP_LOGE(TAG, "API access unavailable: %s", esp_err_to_name(err));
         return ESP_OK;
     }
     if (!s_queue) {
         s_queue = xQueueCreate(API_QUEUE_LENGTH, sizeof(api_job_t *));
         if (!s_queue) {
-            return ESP_ERR_NO_MEM;
+            ESP_LOGE(TAG, "API access unavailable: no memory for its queue");
+            return ESP_OK;
         }
     }
     jetkvm_api_set_state_listener(api_state_changed);

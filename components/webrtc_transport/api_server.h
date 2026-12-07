@@ -19,13 +19,10 @@
  * of about 100 KiB, which only the web UI sends. */
 #define API_BODY_MAX (64U * 1024U)
 
-/* What a method left for its caller, from webrtc_api_rpc_dispatch(). */
 typedef struct {
     /* A method asked for a restart. It runs after the HTTP response. */
     bool restart;
-    /* An input report did not reach the USB worker. */
     bool input_dropped;
-    /* runKeyboardMacro found a paste or a macro of another source. */
     bool macro_busy;
     /* The macro that runKeyboardMacro started, 0 without one, and the time
      * that its steps take. */
@@ -33,12 +30,10 @@ typedef struct {
     uint32_t macro_ms;
 } api_rpc_effects_t;
 
-/* One request of a token, on the task of the API calls. */
 typedef struct {
     jetkvm_api_identity_t identity;
     bool through_tailscale;
     api_rpc_effects_t effects;
-    /* The HTTP status of the reply of the last api_rpc_run(). */
     int rpc_status;
     /* JETKVM_MEMORY_RPC_SCRATCH_BYTES in PSRAM: the reply of a method that
      * runs on this task. */
@@ -49,7 +44,6 @@ typedef struct {
     bool worker_held;
 } api_call_t;
 
-/* POST /api/rpc, GET /api/screenshot and POST /api/mcp. */
 esp_err_t api_server_register(httpd_handle_t server);
 
 /* One JSON-RPC request with the control context of an API token, on the
@@ -102,6 +96,5 @@ void api_send_json(httpd_req_t *req, int status, cJSON *response,
 void api_send_error(httpd_req_t *req, const cJSON *id,
                     const jetkvm_api_error_t *error, api_call_t *call);
 
-/* In api_mcp.c: one MCP request. */
 void api_mcp_handle(api_call_t *call, httpd_req_t *req, const char *body,
                     size_t size);

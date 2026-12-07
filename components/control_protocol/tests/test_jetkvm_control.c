@@ -4458,6 +4458,17 @@ int main(void)
         "{\"jsonrpc\":\"2.0\",\"id\":66,\"result\":null}");
     assert(observed_video_stream_pause.calls == 2U);
     assert(observed_video_stream_pause.paused);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setVideoStreamPaused\",\"params\":{\"hiddenTab\":false,\"paused\":false},\"id\":66}",
+        "{\"jsonrpc\":\"2.0\",\"id\":66,\"result\":null}");
+    assert(observed_video_stream_pause.calls == 3U);
+    assert(!observed_video_stream_pause.paused);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setVideoStreamPaused\",\"params\":{\"hiddenTab\":true,\"paused\":true,\"hiddenTab\":true},\"id\":66}",
+        "{\"jsonrpc\":\"2.0\",\"id\":66,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"paused must be boolean; hiddenTab, a boolean, is optional\"}}");
+    assert(observed_video_stream_pause.calls == 3U);
     observed_video_stream_pause.calls = 1U;
     observed_video_stream_pause.available = false;
     expect_rpc_context(
