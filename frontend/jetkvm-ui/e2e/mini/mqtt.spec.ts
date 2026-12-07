@@ -108,7 +108,6 @@ test.describe("MQTT settings page (Mini)", () => {
       port: b.port,
       base_topic: configuredBase,
       use_tls: false,
-      tls_insecure: false,
       enable_ha_discovery: true,
       enable_actions: true,
     };
