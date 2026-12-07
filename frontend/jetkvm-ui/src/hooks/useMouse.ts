@@ -28,24 +28,21 @@ export default function useMouse() {
 
   const sendRelMouseMovement = useCallback(
     (x: number, y: number, buttons: number) => {
-      if (mouseMode !== "relative") return;
       // Keep L/R/M/X1/X2; drop pen-eraser and any future high bits.
       const b = buttons & 0x1f;
       reportRelMouseEvent(x, y, b);
       setMouseMove({ x, y, buttons: b });
     },
-    [reportRelMouseEvent, setMouseMove, mouseMode],
+    [reportRelMouseEvent, setMouseMove],
   );
 
   const getRelMouseMoveHandler = useCallback(
     () => (e: MouseEvent) => {
-      if (mouseMode !== "relative") return;
-
       // Send mouse movement
       const { buttons } = e;
       sendRelMouseMovement(e.movementX, e.movementY, buttons);
     },
-    [sendRelMouseMovement, mouseMode],
+    [sendRelMouseMovement],
   );
 
   const sendAbsMouseMovement = useCallback(

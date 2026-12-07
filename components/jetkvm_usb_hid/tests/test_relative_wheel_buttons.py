@@ -88,6 +88,14 @@ static esp_err_t jetkvm_usb_hid_absolute_wheel_report(int8_t y, int8_t x)
     assert(!"relative mouse only");
     return ESP_OK;
 }
+static esp_err_t absolute_relative_report(int8_t dx, int8_t dy, uint8_t buttons)
+{
+    (void)dx;
+    (void)dy;
+    (void)buttons;
+    assert(!"relative mouse only");
+    return ESP_OK;
+}
 esp_err_t jetkvm_usb_hid_wheel_report(int8_t wheel_y, int8_t wheel_x);
 esp_err_t jetkvm_usb_hid_relative_mouse_report(int8_t dx, int8_t dy,
                                                uint8_t buttons,

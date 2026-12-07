@@ -4,7 +4,8 @@
 Fixture provenance: jetkvm/kvm commit
 b3c29a44d9e2862b8ff7530830781803ce27b060, files
 internal/usbgadget/hid_keyboard.go, hid_mouse_absolute.go,
-hid_mouse_relative.go and config.go.
+hid_mouse_relative.go and config.go. The absolute mouse descriptor is the one
+of jetkvm/kvm pull request 1870, which adds the relative pointer report.
 """
 
 from hashlib import sha256
@@ -22,8 +23,8 @@ EXPECTED = {
         "f3e62a32638f14efff361d5f49be6a23cce36f13ff900522aedd41935b3c3721",
     ),
     "s_absolute_mouse_report_descriptor": (
-        93,
-        "31ed91fe5a53642cefa538d1376b92c2e6034e533648aa21a3d6ac156a8acb94",
+        145,
+        "e94537ea12879bd1570aabe423071e28b7cc6d58855e2eebb65e020f3dc73851",
     ),
     "s_relative_mouse_report_descriptor": (
         61,

@@ -8,7 +8,6 @@ import useGuestClipboard from "@hooks/useGuestClipboard";
 import useGuestFileDrop from "@hooks/useGuestFileDrop";
 import useKeyboard from "@hooks/useKeyboard";
 import useMouse from "@hooks/useMouse";
-import usePointerLockMouse from "@hooks/usePointerLockMouse";
 import { useDevicePixelRatio } from "@hooks/useDevicePixelRatio";
 import {
   RpcVideoState,
@@ -296,21 +295,6 @@ export default function WebRTCVideo({
   // Pointer lock and keyboard lock related
   const isFullscreenEnabled = document.fullscreenEnabled;
 
-  const checkNavigatorPermissions = useCallback(async (permissionName: string) => {
-    if (!navigator || !navigator.permissions || !navigator.permissions.query) {
-      return false; // if can't query permissions, assume NOT granted
-    }
-
-    try {
-      const name = permissionName as PermissionName;
-      const { state } = await navigator.permissions.query({ name });
-      return state === "granted";
-    } catch {
-      // ignore errors
-    }
-    return false; // if query fails, assume NOT granted
-  }, []);
-
   const requestPointerLock = useCallback(async () => {
     if (!isPointerLockPossible || videoElm.current === null || document.pointerLockElement) return;
 
@@ -321,14 +305,10 @@ export default function WebRTCVideo({
     }
   }, [isPointerLockPossible]);
 
-  usePointerLockMouse(isPointerLockActive);
-
   const requestKeyboardLock = useCallback(async () => {
     if (videoElm.current === null) return;
 
-    const isKeyboardLockGranted = await checkNavigatorPermissions("keyboard-lock");
-
-    if (isKeyboardLockGranted && navigator && "keyboard" in navigator) {
+    if (navigator && "keyboard" in navigator) {
       try {
         // @ts-expect-error - keyboard lock is not supported in all browsers
         await navigator.keyboard.lock();
@@ -337,7 +317,7 @@ export default function WebRTCVideo({
         // ignore errors
       }
     }
-  }, [checkNavigatorPermissions, setIsKeyboardLockActive]);
+  }, [setIsKeyboardLockActive]);
 
   const releaseKeyboardLock = useCallback(async () => {
     if (
@@ -778,13 +758,13 @@ export default function WebRTCVideo({
       if (!videoElmRefValue) return;
 
       const isRelativeMouseMode = mouseMode === "relative";
-      const mouseHandler = isRelativeMouseMode
-        ? relMouseMoveHandler
-        : (e: PointerEvent | MouseEvent) => {
-            if ("pointerType" in e && e.pointerType === "touch") return;
-            if (document.pointerLockElement) return;
-            absMouseMoveHandler(e);
-          };
+      const mouseHandler =
+        isRelativeMouseMode || isPointerLockActive
+          ? relMouseMoveHandler
+          : (e: PointerEvent | MouseEvent) => {
+              if ("pointerType" in e && e.pointerType === "touch") return;
+              absMouseMoveHandler(e);
+            };
 
       const abortController = new AbortController();
       const signal = abortController.signal;
@@ -952,7 +932,11 @@ export default function WebRTCVideo({
     isPlaying &&
     videoWidth > 0 &&
     videoHeight > 0 &&
-    !hdmiError;
+    !hdmiError &&
+    !showSourceSwitchOverlay &&
+    !updatePausesVideo &&
+    !downloadPausesVideo &&
+    !uploadPausesVideo;
 
   // Conditionally set the filter style so we don't fallback to software rendering if these values are default of 1.0
   const videoStyle = useMemo(() => {

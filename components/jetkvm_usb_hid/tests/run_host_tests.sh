@@ -22,5 +22,6 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic \
 "$build_dir/test_cdrom_toc"
 
 python3 "$component_dir/tests/test_relative_wheel_buttons.py"
+python3 "$component_dir/tests/test_absolute_relative_report.py"
 python3 "$component_dir/tests/test_configuration_descriptor.py"
 echo "jetkvm_usb_hid host tests: OK"
