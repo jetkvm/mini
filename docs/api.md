@@ -165,7 +165,8 @@ The methods are the methods of the web UI. They follow the firmware version, and
 
 ## Differences from the JetKVM
 
-- The Mini has no power control extension, serial console, or shell. The MCP server has no `terminal`, `serial`, and `shell` tools, and `power` has the `wake` action only.
+- The Mini has no power control extension, no serial console extension, and no shell of its own. The MCP server has no `serial` and `shell` tools, and `power` has the `wake` action only.
+- The MCP server has no `terminal` tool yet. To run commands on the connected computer, use `type_text` and `screenshot`.
 - `list_methods` gives the method names without their parameters.
 - The Mini keeps a maximum of 16 tokens.
 - A screenshot is the screen scaled by a whole number of eighths, so its size can be smaller than 1280 by 720 for a screen of that shape.
