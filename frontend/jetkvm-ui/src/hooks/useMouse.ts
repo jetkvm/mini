@@ -30,7 +30,15 @@ export default function useMouse() {
     (x: number, y: number, buttons: number) => {
       // Keep L/R/M/X1/X2; drop pen-eraser and any future high bits.
       const b = buttons & 0x1f;
-      reportRelMouseEvent(x, y, b);
+      let dx = Math.trunc(x);
+      let dy = Math.trunc(y);
+      do {
+        const stepX = Math.max(-127, Math.min(127, dx));
+        const stepY = Math.max(-127, Math.min(127, dy));
+        reportRelMouseEvent(stepX, stepY, b);
+        dx -= stepX;
+        dy -= stepY;
+      } while (dx !== 0 || dy !== 0);
       setMouseMove({ x, y, buttons: b });
     },
     [reportRelMouseEvent, setMouseMove],

@@ -758,13 +758,14 @@ export default function WebRTCVideo({
       if (!videoElmRefValue) return;
 
       const isRelativeMouseMode = mouseMode === "relative";
-      const mouseHandler =
-        isRelativeMouseMode || isPointerLockActive
-          ? relMouseMoveHandler
-          : (e: PointerEvent | MouseEvent) => {
-              if ("pointerType" in e && e.pointerType === "touch") return;
-              absMouseMoveHandler(e);
-            };
+      const mouseHandler = (e: PointerEvent | MouseEvent) => {
+        if (isRelativeMouseMode || document.pointerLockElement) {
+          relMouseMoveHandler(e);
+          return;
+        }
+        if ("pointerType" in e && e.pointerType === "touch") return;
+        absMouseMoveHandler(e);
+      };
 
       const abortController = new AbortController();
       const signal = abortController.signal;
