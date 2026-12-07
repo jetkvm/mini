@@ -606,6 +606,23 @@ static void test_stream_keeps_the_output_of_a_session_that_ended_unread(void)
     assert(strcmp(text, "last words\n[The earlier session ended: The shell "
                         "exited. This is a new session.]\n") == 0);
     assert(size == strlen(text) && stream.reported);
+
+    jetkvm_api_stream_start(&stream, unread, sizeof(unread) / 2U, 0);
+    char large[1500];
+    memset(large, 'x', sizeof(large) - 1U);
+    large[sizeof(large) - 1U] = '\0';
+    stream_write(&stream, large, 1);
+    stream_write(&stream, "tail\n", 2);
+    assert(jetkvm_api_stream_end(&stream, "The shell exited"));
+    jetkvm_api_stream_last_words(&stream, text, sizeof(text));
+    static const char notice[] =
+        "[Older output was dropped. This is the newest 1 KB.]\nx";
+    static const char end[] =
+        "xtail\n[The earlier session ended: The shell exited. This is a new "
+        "session.]\n";
+    assert(strncmp(text, notice, strlen(notice)) == 0);
+    assert(strlen(text) == strlen(notice) - 1U + 1024U + strlen(end) - 6U);
+    assert(strcmp(text + strlen(text) - strlen(end), end) == 0);
 }
 
 static void test_stream_joins_what_arrives_in_parts(void)
@@ -638,8 +655,33 @@ static void test_stream_joins_what_arrives_in_parts(void)
     stream_write(&stream, " \xed\xa0\x80 \xe2\x82\xac \xf0\x9f\x98\x80 \xe2\x82", 5002);
     jetkvm_api_stream_begin(&stream, false, 6000);
     jetkvm_api_stream_take(&stream, 6000, text, sizeof(text));
-    assert(strcmp(text, "a?b\xc3\xa4 ??? \xe2\x82\xac \xf0\x9f\x98\x80 ??") ==
+    assert(strcmp(text, "a?b\xc3\xa4 ??? \xe2\x82\xac \xf0\x9f\x98\x80 ") ==
            0);
+    jetkvm_api_stream_begin(&stream, false, 7000);
+    assert(jetkvm_api_stream_wait_ms(&stream, 7000) == 5000);
+    stream_write(&stream, "\xac.", 7001);
+    jetkvm_api_stream_take(&stream, 7400, text, sizeof(text));
+    assert(strcmp(text, "\xe2\x82\xac.") == 0);
+
+    stream_write(&stream, "end \xf0\x9f", 8000);
+    jetkvm_api_stream_end(&stream, "The shell exited");
+    jetkvm_api_stream_take(&stream, 8000, text, sizeof(text));
+    assert(strncmp(text, "end ??\n[The session ended:", 26) == 0);
+}
+
+static void test_stream_takes_whole_characters_into_a_short_text(void)
+{
+    uint8_t unread[2048];
+    char text[JETKVM_API_STREAM_REASON_CAPACITY + 64U + 6U];
+    jetkvm_api_stream_t stream;
+    jetkvm_api_stream_start(&stream, unread, sizeof(unread) / 2U, 0);
+    stream_write(&stream, "abc\xe2\x82\xac" "de", 0);
+    jetkvm_api_stream_begin(&stream, false, 1000);
+    jetkvm_api_stream_take(&stream, 1000, text, sizeof(text));
+    assert(strncmp(text, "abc", 3) == 0 && text[3] != '\xe2');
+    jetkvm_api_stream_begin(&stream, false, 2000);
+    jetkvm_api_stream_take(&stream, 2000, text, sizeof(text));
+    assert(strncmp(text, "\xe2\x82\xac" "d", 4) == 0);
 }
 
 static void test_stream_is_idle_10_minutes_after_its_last_call(void)
@@ -687,6 +729,7 @@ int main(void)
     test_stream_reports_the_end_of_the_session();
     test_stream_keeps_the_output_of_a_session_that_ended_unread();
     test_stream_joins_what_arrives_in_parts();
+    test_stream_takes_whole_characters_into_a_short_text();
     test_stream_is_idle_10_minutes_after_its_last_call();
     test_caret_text();
     puts("JetKVM API core: OK");

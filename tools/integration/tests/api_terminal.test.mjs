@@ -126,10 +126,11 @@ describe('the terminal tool of the API', () => {
     await mini.rpc('setPersonControl', { held: true });
     const held = await call(control, 'echo held_$((1+1))\n');
     assert.ok(held.error && /A person has control/.test(held.text), `input while a person has control: ${held.text}`);
-    assert.equal((await call(control, undefined)).error, false, 'a read while a person has control');
+    const read = await call(control, undefined);
+    assert.equal(read.error, false, 'a read while a person has control');
     await mini.rpc('setPersonControl', { held: false });
     const after = await run(control, 'echo free_$((3+3))', /free_6/);
-    assert.doesNotMatch(after, /held_2/, 'the refused input did not reach the shell');
+    assert.doesNotMatch(read.text + after, /held_2/, 'the refused input did not reach the shell');
 
     await run(other, 'echo "same_$$_"', new RegExp(`same_${pid}_`));
     await run(control, 'true', /true/);
@@ -150,7 +151,8 @@ describe('the terminal tool of the API', () => {
       await mini.rpc('setOsServicesSettings', { settings: { terminal_enabled: true } });
     }
     await until(() => videoState(mini), offered, 30);
-    await run(other, 'echo again_$((5+5))', /again_10/);
+    const again = await run(other, 'echo again_$((5+5))', /again_10/);
+    assert.match(again, /^\[The earlier session ended: /, 'the refused call did not take the report of the end');
 
     const last = /last_(\d+)_/.exec(await run(other, 'echo "last_$$_"', /last_\d+_/))[1];
     await mini.rpc('setApiAccessEnabled', { enabled: false });

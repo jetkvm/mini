@@ -37,6 +37,7 @@ static EXT_RAM_BSS_ATTR struct {
     uint32_t terminal;
     /* The token of the last call. */
     jetkvm_api_identity_t owner;
+    uint32_t calls;
     jetkvm_api_stream_t stream;
     uint8_t unread[2U * JETKVM_API_STREAM_UNREAD_BYTES];
 } s_terminal;
@@ -87,6 +88,7 @@ static void terminal_watch(void *arg)
     xSemaphoreTake(s_terminal.lock, portMAX_DELAY);
     const bool live = s_terminal.exists && !s_terminal.stream.ended;
     const uint32_t terminal = s_terminal.terminal;
+    const uint32_t calls = s_terminal.calls;
     const bool idle =
         live && jetkvm_api_stream_idle(&s_terminal.stream, now_ms());
     owner = s_terminal.owner;
@@ -106,8 +108,11 @@ static void terminal_watch(void *arg)
     if (!reason) {
         return;
     }
+    /* A call since the first look has a new owner or a new last use: the
+     * next watch decides on those. */
     xSemaphoreTake(s_terminal.lock, portMAX_DELAY);
     const bool ended = s_terminal.exists && s_terminal.terminal == terminal &&
+                       s_terminal.calls == calls &&
                        jetkvm_api_stream_end(&s_terminal.stream, reason);
     xSemaphoreGive(s_terminal.lock);
     if (ended) {
@@ -190,16 +195,10 @@ bool api_terminal_call(const api_call_t *call, const char *input, char **text,
     }
     size_t used = 0U;
     xSemaphoreTake(s_terminal.lock, portMAX_DELAY);
-    if (s_terminal.exists && s_terminal.stream.ended) {
-        if (!s_terminal.stream.reported) {
-            used = jetkvm_api_stream_last_words(&s_terminal.stream, out,
-                                                TERMINAL_TEXT_BYTES);
-        }
-        s_terminal.exists = false;
-    }
-    if (!s_terminal.exists) {
+    if (!s_terminal.exists || s_terminal.stream.ended) {
         /* Under the lock: the output of the new shell waits until the
-         * session has its terminal. */
+         * session has its terminal. After a refusal, the unread output of
+         * the session that ended stays for the call that opens the next. */
         uint32_t terminal = 0U;
         const char *refusal =
             s_terminal.host.open(TERMINAL_ROWS, TERMINAL_COLS, &terminal);
@@ -211,6 +210,10 @@ bool api_terminal_call(const api_call_t *call, const char *input, char **text,
                      TERMINAL_INSTEAD);
             return false;
         }
+        if (s_terminal.exists && !s_terminal.stream.reported) {
+            used = jetkvm_api_stream_last_words(&s_terminal.stream, out,
+                                                TERMINAL_TEXT_BYTES);
+        }
         jetkvm_api_stream_start(&s_terminal.stream, s_terminal.unread,
                                 JETKVM_API_STREAM_UNREAD_BYTES, now_ms());
         s_terminal.terminal = terminal;
@@ -221,6 +224,7 @@ bool api_terminal_call(const api_call_t *call, const char *input, char **text,
         }
     }
     s_terminal.owner = call->identity;
+    s_terminal.calls++;
     jetkvm_api_stream_begin(&s_terminal.stream, has_input, now_ms());
     const uint32_t terminal = s_terminal.terminal;
     xSemaphoreGive(s_terminal.lock);

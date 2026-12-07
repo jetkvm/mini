@@ -914,15 +914,44 @@ int64_t jetkvm_api_stream_wait_ms(const jetkvm_api_stream_t *stream,
     return wait > 0 ? wait : 0;
 }
 
-/* The unread output as text at text[used..]; what an escape sequence or a
- * carriage return at the end holds back stays unread. */
+/* The bytes at the end of the text that start a UTF-8 character and do not
+ * complete it, when they are also the end of the consumed input. */
+static size_t cut_character(const uint8_t *input, size_t consumed,
+                            const char *text, size_t size)
+{
+    for (size_t length = 1U; length <= 3U && length <= size; ++length) {
+        const uint8_t byte = (uint8_t)text[size - length];
+        if ((byte & 0xc0U) == 0x80U) {
+            continue;
+        }
+        const bool cut = byte >= 0xc2U && byte <= 0xf4U &&
+                         utf8_size(byte) > length && consumed >= length &&
+                         memcmp(input + consumed - length,
+                                text + size - length, length) == 0;
+        return cut ? length : 0U;
+    }
+    return 0U;
+}
+
+/* The unread output as text at text[used..]; what an escape sequence, a
+ * carriage return or a cut character at the end holds back stays unread.
+ * A character that the end of the session cuts becomes '?'. */
 static size_t stream_text(jetkvm_api_stream_t *stream, char *text,
                           size_t capacity, size_t used)
 {
     size_t consumed = 0U;
-    const size_t size = used < capacity ?
+    size_t size = used < capacity ?
         jetkvm_api_terminal_text(stream->unread, stream->used, text + used,
                                  capacity - used, &consumed) : 0U;
+    if (!stream->ended) {
+        const size_t cut =
+            cut_character(stream->unread, consumed, text + used, size);
+        size -= cut;
+        consumed -= cut;
+        if (cut > 0U) {
+            text[used + size] = '\0';
+        }
+    }
     replace_invalid_utf8(text + used, size);
     memmove(stream->unread, stream->unread + consumed,
             stream->used - consumed);
@@ -932,6 +961,15 @@ static size_t stream_text(jetkvm_api_stream_t *stream, char *text,
 }
 
 #define STREAM_NOTES_BYTES (JETKVM_API_STREAM_REASON_CAPACITY + 64U)
+
+static size_t stream_dropped_notice(jetkvm_api_stream_t *stream, char *text,
+                                    size_t capacity, size_t used)
+{
+    stream->dropped = false;
+    return stream_append(text, capacity, used,
+                         "[Older output was dropped. This is the newest "
+                         "%u KB.]\n", (unsigned)(stream->limit / 1024U));
+}
 
 size_t jetkvm_api_stream_take(jetkvm_api_stream_t *stream, int64_t now_ms,
                               char *text, size_t capacity)
@@ -944,10 +982,7 @@ size_t jetkvm_api_stream_take(jetkvm_api_stream_t *stream, int64_t now_ms,
     stream->last_use_ms = now_ms;
     stream_keep_newest(stream);
     if (stream->dropped) {
-        used = stream_append(text, capacity, used,
-                             "[Older output was dropped. This is the newest "
-                             "%u KB.]\n", (unsigned)(stream->limit / 1024U));
-        stream->dropped = false;
+        used = stream_dropped_notice(stream, text, capacity, used);
     }
     const size_t room =
         capacity > STREAM_NOTES_BYTES ? capacity - STREAM_NOTES_BYTES : 0U;
@@ -983,10 +1018,12 @@ size_t jetkvm_api_stream_last_words(jetkvm_api_stream_t *stream, char *text,
     }
     text[0] = '\0';
     stream_keep_newest(stream);
+    const size_t notice = stream->dropped ? stream_dropped_notice(
+        stream, text, capacity, 0U) : 0U;
     const size_t room =
         capacity > STREAM_NOTES_BYTES ? capacity - STREAM_NOTES_BYTES : 0U;
-    const size_t used = stream_text(stream, text, room, 0U);
-    const bool open_line = used > 0U && text[used - 1U] != '\n';
+    const size_t used = notice + stream_text(stream, text, room, notice);
+    const bool open_line = used > notice && text[used - 1U] != '\n';
     stream->used = 0U;
     stream->held = 0U;
     stream->reported = true;
