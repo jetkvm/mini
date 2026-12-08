@@ -28,24 +28,34 @@ export default function useMouse() {
 
   const sendRelMouseMovement = useCallback(
     (x: number, y: number, buttons: number) => {
-      if (mouseMode !== "relative") return;
       // Keep L/R/M/X1/X2; drop pen-eraser and any future high bits.
       const b = buttons & 0x1f;
-      reportRelMouseEvent(x, y, b);
+      let dx = Math.trunc(x);
+      let dy = Math.trunc(y);
+      do {
+        const stepX = Math.max(-127, Math.min(127, dx));
+        const stepY = Math.max(-127, Math.min(127, dy));
+        reportRelMouseEvent(stepX, stepY, b);
+        dx -= stepX;
+        dy -= stepY;
+      } while (dx !== 0 || dy !== 0);
       setMouseMove({ x, y, buttons: b });
     },
-    [reportRelMouseEvent, setMouseMove, mouseMode],
+    [reportRelMouseEvent, setMouseMove],
+  );
+
+  const releaseRelMouseButtons = useCallback(
+    () => sendRelMouseMovement(0, 0, 0),
+    [sendRelMouseMovement],
   );
 
   const getRelMouseMoveHandler = useCallback(
     () => (e: MouseEvent) => {
-      if (mouseMode !== "relative") return;
-
       // Send mouse movement
       const { buttons } = e;
       sendRelMouseMovement(e.movementX, e.movementY, buttons);
     },
-    [sendRelMouseMovement, mouseMode],
+    [sendRelMouseMovement],
   );
 
   const sendAbsMouseMovement = useCallback(
@@ -146,5 +156,6 @@ export default function useMouse() {
     getAbsMouseMoveHandler,
     getMouseWheelHandler,
     resetMousePosition,
+    releaseRelMouseButtons,
   };
 }

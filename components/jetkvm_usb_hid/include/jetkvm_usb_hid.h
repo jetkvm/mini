@@ -280,6 +280,10 @@ esp_err_t jetkvm_usb_hid_mouse_move(int8_t dx, int8_t dy);
 /*
  * Relative mouse reports carry eight buttons, X/Y, vertical wheel and
  * horizontal AC Pan. Deltas are never repeated by this component.
+ *
+ * While the absolute mouse is on, the movement and the first five buttons go
+ * out as the relative pointer report of the absolute mouse, and the wheel
+ * values are not sent.
  */
 esp_err_t jetkvm_usb_hid_relative_mouse_report(
     int8_t dx,

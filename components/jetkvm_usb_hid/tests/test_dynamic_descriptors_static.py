@@ -119,12 +119,18 @@ for sender, function in (
     ("jetkvm_usb_hid_keypress", "HID_FUNCTION_KEYBOARD"),
     ("jetkvm_usb_hid_absolute_mouse_report", "HID_FUNCTION_ABSOLUTE_MOUSE"),
     ("jetkvm_usb_hid_absolute_wheel_report", "HID_FUNCTION_ABSOLUTE_MOUSE"),
-    ("jetkvm_usb_hid_relative_mouse_report", "HID_FUNCTION_RELATIVE_MOUSE"),
+    ("absolute_relative_report", "HID_FUNCTION_ABSOLUTE_MOUSE"),
 ):
     sender_body = body(sender)
     assert f"active_instance_for_function({function})" in sender_body
     assert "JETKVM_USB_HID_INTERFACE_DISABLED" in sender_body
     assert "ESP_ERR_NOT_SUPPORTED" in sender_body
+
+# Without the relative mouse, relative movement goes to the absolute mouse.
+relative = body("jetkvm_usb_hid_relative_mouse_report")
+assert "active_instance_for_function(HID_FUNCTION_RELATIVE_MOUSE)" in relative
+assert "JETKVM_USB_HID_INTERFACE_DISABLED" in relative
+assert "return absolute_relative_report(dx, dy, buttons)" in relative
 
 # The wheel goes to the mouse that is on.
 wheel = body("jetkvm_usb_hid_wheel_report")

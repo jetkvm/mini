@@ -12,7 +12,7 @@ This component owns the target-facing USB device on the ESP32-P4 USB 2.0 high-sp
 
 ## HID functions
 
-The device has these HID functions in this order: boot keyboard (with an LED OUT endpoint), absolute mouse with wheel, boot relative mouse, and a vendor-defined remote-wake interface. The wake interface is always present and its report descriptor is byte-identical to JetKVM's Linux `wake_hid` gadget. The keyboard can be disabled, and at most one of the two mice is present: the user's mouse mode selects it.
+The device has these HID functions in this order: boot keyboard (with an LED OUT endpoint), absolute mouse with wheel and a relative pointer report, boot relative mouse, and a vendor-defined remote-wake interface. The wake interface is always present and its report descriptor is byte-identical to JetKVM's Linux `wake_hid` gadget. The keyboard can be disabled, and at most one of the two mice is present: the user's mouse mode selects it.
 
 Interface and TinyUSB instance numbers are assigned densely in that order, and every report path resolves the saved function-to-instance map, so a disabled function never redirects reports into the next one. Wheel input and `jetkvm_usb_hid_mouse_move()` (the jiggler) go to the mouse that is present.
 
