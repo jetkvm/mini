@@ -128,6 +128,10 @@ export default function useKeyboard() {
     sendKeyboardEventHidRpc(keys, modifier);
   }, [sendKeyboardEventHidRpc, cancelKeepAlive]);
 
+  const releaseHeldKeys = useCallback(() => {
+    if (heldKeysRef.current.size > 0) void resetKeyboardState();
+  }, [resetKeyboardState]);
+
   const sendKeypress = useCallback(
     (key: number, press: boolean) => {
       if (press) {
@@ -259,6 +263,7 @@ export default function useKeyboard() {
   return {
     handleKeyPress,
     resetKeyboardState,
+    releaseHeldKeys,
     executeMacro,
     pasteText,
     typeText,

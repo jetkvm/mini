@@ -27,6 +27,7 @@ cc -std=c11 -Wall -Wextra -Werror \
   "$repo_root/components/control_protocol/keyboard_layouts.c" \
   "$repo_root/components/control_protocol/rpc_virtual_media.c" \
   "$repo_root/components/control_protocol/rpc_os_services.c" \
+  "$repo_root/components/control_protocol/rpc_api_access.c" \
   "$repo_root/components/control_protocol/jetkvm_hidrpc.c" \
   "$repo_root/components/control_protocol/tests/test_jetkvm_control.c" \
   "$repo_root/components/control_protocol/tests/test_os_services.c" \

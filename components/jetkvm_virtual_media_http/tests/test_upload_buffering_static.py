@@ -193,7 +193,7 @@ assert "default n" in discard_kconfig
 assert "depends on JETKVM_VIRTUAL_MEDIA_HTTP_LOCAL_CONTROL" in discard_kconfig
 
 # Both authenticated listeners reserve space for diagnostics and optional discard.
-assert "config->max_uri_handlers = 30;" in WEBRTC_HTTP
+assert "config->max_uri_handlers = 33;" in WEBRTC_HTTP
 
 # A build-local receive-window A/B must change both lwIP and the physical/
 # logical HTTP admission lease, and expose all three effective values in stats.

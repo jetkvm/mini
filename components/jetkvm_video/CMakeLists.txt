@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "jetkvm_video.c" "jetkvm_video_helpers.c"
+    SRCS "jetkvm_video.c" "jetkvm_video_helpers.c" "jetkvm_video_screenshot.c"
     INCLUDE_DIRS "include"
     REQUIRES
         device_api
@@ -21,7 +21,7 @@ idf_component_register(
         esp_system
         esp_timer
         espressif__esp_h264
-    PRIV_REQUIRES soc esp_rom
+    PRIV_REQUIRES soc esp_rom esp_driver_jpeg esp_driver_ppa
     LDFRAGMENTS "linker.lf"
 )
 

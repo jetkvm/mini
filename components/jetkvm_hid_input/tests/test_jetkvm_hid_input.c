@@ -661,6 +661,218 @@ static void test_local_macro_replacement(void)
     assert(!report_log_has_key(0x10U));
 }
 
+static bool wait_for_mouse_reports(size_t count, unsigned timeout_ms)
+{
+    for (unsigned elapsed = 0; elapsed < timeout_ms; ++elapsed) {
+        if (fake_usb_mouse_count() >= count) {
+            return true;
+        }
+        sleep_ms(1U);
+    }
+    return fake_usb_mouse_count() >= count;
+}
+
+/* An API token clicks and types with no browser session. */
+static void test_local_events_without_live_generation(void)
+{
+    const unsigned releases = fake_usb_release_all_count();
+    assert(jetkvm_hid_input_invalidate_generation(4U) == ESP_OK);
+    assert(!snapshot().accepting_input);
+    for (unsigned elapsed = 0; elapsed < 100U &&
+                               fake_usb_release_all_count() == releases;
+         ++elapsed) {
+        sleep_ms(1U);
+    }
+    assert(fake_usb_release_all_count() > releases);
+    fake_usb_reset_log();
+    const size_t mouse_before = fake_usb_mouse_count();
+    jetkvm_hidrpc_event_t press = {
+        .type = JETKVM_HIDRPC_EVENT_ABS_MOUSE_REPORT,
+        .data.abs_mouse = {.x = 1200, .y = 3400, .buttons = 1U},
+    };
+    jetkvm_hidrpc_event_t release = press;
+    release.data.abs_mouse.buttons = 0U;
+    assert(jetkvm_hid_input_submit_local_event(&press) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(jetkvm_hid_input_submit_local_event(&release) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_mouse_reports(mouse_before + 2U, 100U));
+    fake_mouse_report_t pressed = fake_usb_mouse_at(mouse_before);
+    assert(!pressed.relative && pressed.x == 1200 && pressed.y == 3400 &&
+           pressed.buttons == 1U);
+    assert(fake_usb_mouse_at(mouse_before + 1U).buttons == 0U);
+
+    jetkvm_hidrpc_event_t keys = {
+        .type = JETKVM_HIDRPC_EVENT_KEYBOARD_REPORT,
+        .data.keyboard = {.modifier = 0x02U, .keys = {0x04U}},
+    };
+    assert(jetkvm_hid_input_submit_local_event(&keys) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(1U, 100U));
+    assert(fake_usb_report_at(0U).modifier == 0x02U &&
+           fake_usb_report_at(0U).keys[0] == 0x04U);
+    keys.data.keyboard = (jetkvm_hidrpc_keyboard_report_t){0};
+    assert(jetkvm_hid_input_submit_local_event(&keys) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(2U, 100U));
+
+    jetkvm_hidrpc_event_t keepalive = {
+        .type = JETKVM_HIDRPC_EVENT_KEYPRESS_KEEPALIVE_REPORT,
+    };
+    assert(jetkvm_hid_input_submit_local_event(&keepalive) ==
+           JETKVM_HID_INPUT_SUBMIT_INVALID_ARGUMENT);
+
+    fake_usb_reset_log();
+    jetkvm_hidrpc_event_t key_down = {
+        .type = JETKVM_HIDRPC_EVENT_KEYPRESS_REPORT,
+        .data.keypress = {.key = 0x04U, .pressed = true},
+    };
+    assert(jetkvm_hid_input_submit_local_event(&key_down) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(2U, 500U));
+    assert(fake_usb_report_at(0U).keys[0] == 0x04U);
+    assert(fake_usb_report_at(1U).keys[0] == 0U);
+
+    const unsigned releases_before = fake_usb_release_all_count();
+    fake_queue_fail_next_send();
+    assert(jetkvm_hid_input_submit_local_event(&release) ==
+           JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL);
+    sleep_ms(30U);
+    assert(fake_usb_release_all_count() == releases_before);
+
+    assert(jetkvm_hid_input_submit_local_event(&press) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    fake_queue_fail_next_send();
+    assert(jetkvm_hid_input_submit_local_event(&release) ==
+           JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL);
+    for (unsigned elapsed = 0; elapsed < 100U &&
+                               fake_usb_release_all_count() == releases_before;
+         ++elapsed) {
+        sleep_ms(1U);
+    }
+    assert(fake_usb_release_all_count() > releases_before);
+}
+
+/* A token that types in pieces waits for each piece: busy covers the macro
+ * from its submit to its last step. A key report of a token stops it. */
+static void test_macro_busy_and_local_key_cancel(void)
+{
+    assert(!jetkvm_hid_input_macro_busy());
+    const jetkvm_hidrpc_macro_step_t slow[] = {
+        macro_step(0x15U, 300U), macro_step(0x16U, 5U), macro_step(0U, 5U),
+    };
+    fake_usb_reset_log();
+    assert(jetkvm_hid_input_submit_local_macro(slow, 3U, false) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(jetkvm_hid_input_macro_busy());
+    assert(wait_for_reports(1U, 100U));
+    assert(jetkvm_hid_input_macro_busy());
+
+    jetkvm_hidrpc_event_t keys = {
+        .type = JETKVM_HIDRPC_EVENT_KEYBOARD_REPORT,
+        .data.keyboard = {.keys = {0x17U}},
+    };
+    assert(jetkvm_hid_input_submit_local_event(&keys) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_macro_active(false, 100U));
+    assert(!jetkvm_hid_input_macro_busy());
+    sleep_ms(350U);
+    assert(!report_log_has_key(0x16U));
+    assert(report_log_has_key(0x17U));
+    keys.data.keyboard = (jetkvm_hidrpc_keyboard_report_t){0};
+    assert(jetkvm_hid_input_submit_local_event(&keys) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    sleep_ms(20U);
+}
+
+static bool wait_for_token_macro(
+    uint32_t run, jetkvm_hid_input_token_macro_state_t state,
+    uint32_t timeout_ms)
+{
+    for (uint32_t waited = 0U; waited < timeout_ms; waited += 5U) {
+        if (jetkvm_hid_input_token_macro_state(run) == state) {
+            return true;
+        }
+        sleep_ms(5U);
+    }
+    return jetkvm_hid_input_token_macro_state(run) == state;
+}
+
+static void test_token_macro_reports_how_it_ended(void)
+{
+    const jetkvm_hidrpc_macro_step_t quick[] = {
+        macro_step(0x18U, 20U), macro_step(0x19U, 5U), macro_step(0U, 5U),
+    };
+    const jetkvm_hidrpc_macro_step_t slow[] = {
+        macro_step(0x18U, 300U), macro_step(0x19U, 5U), macro_step(0U, 5U),
+    };
+    uint32_t run = 0U;
+    fake_usb_reset_log();
+    assert(jetkvm_hid_input_submit_token_macro(quick, 3U, &run) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(run != 0U);
+    assert(jetkvm_hid_input_token_macro_state(run) ==
+           JETKVM_HID_INPUT_TOKEN_MACRO_RUNNING);
+    assert(wait_for_token_macro(run, JETKVM_HID_INPUT_TOKEN_MACRO_COMPLETED,
+                                400U));
+    assert(report_log_has_key(0x19U));
+
+    fake_usb_reset_log();
+    assert(jetkvm_hid_input_submit_token_macro(slow, 3U, &run) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(1U, 100U));
+    uint32_t refused = 0U;
+    assert(jetkvm_hid_input_submit_token_macro(slow, 3U, &refused) ==
+           JETKVM_HID_INPUT_SUBMIT_BUSY);
+    assert(jetkvm_hid_input_token_macro_state(run) ==
+           JETKVM_HID_INPUT_TOKEN_MACRO_RUNNING);
+
+    jetkvm_hid_input_cancel_token_macro(run);
+    assert(wait_for_token_macro(run, JETKVM_HID_INPUT_TOKEN_MACRO_STOPPED,
+                                100U));
+    assert(wait_for_reports(2U, 100U));
+    assert(fake_usb_report_at(1U).keys[0] == 0U);
+    sleep_ms(350U);
+    assert(!report_log_has_key(0x19U));
+
+    /* A person's macro replaces the token's. The token's cancel, which is
+     * late, leaves the person's macro alone. */
+    fake_usb_reset_log();
+    assert(jetkvm_hid_input_submit_token_macro(slow, 3U, &run) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(1U, 100U));
+    const jetkvm_hidrpc_macro_step_t person[] = {
+        macro_step(0x1aU, 100U), macro_step(0x1bU, 5U), macro_step(0U, 5U),
+    };
+    assert(jetkvm_hid_input_submit_local_macro(person, 3U, true) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_token_macro(run, JETKVM_HID_INPUT_TOKEN_MACRO_STOPPED,
+                                100U));
+    jetkvm_hid_input_cancel_token_macro(run);
+    assert(wait_for_macro_active(false, 400U));
+    assert(report_log_has_key(0x1bU));
+    assert(!report_log_has_key(0x19U));
+
+    /* A person's key ends the token's macro: it is not complete. */
+    fake_usb_reset_log();
+    assert(jetkvm_hid_input_submit_token_macro(slow, 3U, &run) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(1U, 100U));
+    jetkvm_hidrpc_event_t keys = {
+        .type = JETKVM_HIDRPC_EVENT_KEYBOARD_REPORT,
+        .data.keyboard = {.keys = {0x1cU}},
+    };
+    assert(jetkvm_hid_input_submit_local_event(&keys) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_token_macro(run, JETKVM_HID_INPUT_TOKEN_MACRO_STOPPED,
+                                100U));
+    keys.data.keyboard = (jetkvm_hidrpc_keyboard_report_t){0};
+    assert(jetkvm_hid_input_submit_local_event(&keys) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    sleep_ms(350U);
+    assert(!report_log_has_key(0x19U));
+}
+
 /* A peer that connects passes the release barrier; the device-owned macro
  * stops there like a browser macro. */
 static void test_generation_change_cancels_local_macro(void)
@@ -1837,6 +2049,9 @@ int main(void)
     test_local_macro_without_live_generation();
     test_local_macro_does_not_interrupt_browser_macro();
     test_local_macro_replacement();
+    test_local_events_without_live_generation();
+    test_macro_busy_and_local_key_cancel();
+    test_token_macro_reports_how_it_ended();
     test_generation_change_cancels_local_macro();
     test_generation_change_stops_local_macro_retry();
     test_cancel_stops_local_macro_retry();

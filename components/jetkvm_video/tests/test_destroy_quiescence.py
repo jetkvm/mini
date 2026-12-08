@@ -61,11 +61,12 @@ static volatile bool s_video_hdmi_connected;
 bool jetkvm_video_is_hdmi_connected(void);
 static int cam_token, encoder_token, isp_token, candidate_token;
 static struct {
- int stop_result, drain_result, preview_result, disable_result, del_result,
-     transport_result;
- unsigned stop, drain, preview, preview_stop, transport, sync_failed,
-     disable, del, isp_disable, isp_del, cache_free;
- bool producer_stopped, encoder_drained, preview_drained, camera_consumed;
+ int stop_result, drain_result, screenshot_result, preview_result,
+     disable_result, del_result, transport_result;
+ unsigned stop, drain, screenshot, preview, preview_stop, transport,
+     sync_failed, disable, del, isp_disable, isp_del, cache_free;
+ bool producer_stopped, encoder_drained, screenshot_drained, preview_drained,
+     camera_consumed;
 } calls;
 static const char *esp_err_to_name(int err) { (void)err; return "injected"; }
 static void direct_h264_pipeline_deactivate(app_ctx_t *ctx)
@@ -83,6 +84,13 @@ static int direct_h264_pipeline_drain(app_ctx_t *ctx,unsigned timeout)
  assert(timeout==DIRECT_H264_DRAIN_MS); ++calls.drain;
  calls.encoder_drained=calls.drain_result==ESP_OK;
  return calls.drain_result;
+}
+static int video_screenshot_drain(unsigned timeout)
+{
+ assert(calls.producer_stopped && calls.encoder_drained);
+ assert(timeout==SCREEN_PREVIEW_DRAIN_MS); ++calls.screenshot;
+ calls.screenshot_drained=calls.screenshot_result==ESP_OK;
+ return calls.screenshot_result;
 }
 static int screen_preview_pipeline_drain(app_ctx_t *ctx,unsigned timeout)
 {
@@ -121,6 +129,7 @@ static int dma_cache_fastpath_unregister(int handle)
 {
  assert(handle>0 && handle<=CSI_FRAME_BUFFER_COUNT);
  assert(calls.camera_consumed && calls.encoder_drained && calls.preview_drained);
+ assert(calls.screenshot_drained);
  ++calls.cache_free; return ESP_OK;
 }
 static app_ctx_t initial(void)
@@ -194,6 +203,13 @@ int main(void)
  app_ctx_t ctx=initial(); calls.drain_result=ESP_ERR_TIMEOUT;
  assert(csi_destroy(&ctx)==ESP_ERR_TIMEOUT); raw_preserved(&ctx);
  assert(ctx.h264_enc==&encoder_token && calls.drain==1);
+ assert(!calls.preview && !calls.transport && !calls.sync_failed && !calls.del);
+
+ /* A screenshot still scaling from a capture buffer keeps its LOCKED bit
+  * and the camera; nothing after the drain may run. */
+ ctx=initial(); calls.screenshot_result=ESP_ERR_TIMEOUT;
+ assert(csi_destroy(&ctx)==ESP_ERR_TIMEOUT); raw_preserved(&ctx);
+ assert(ctx.h264_enc==&encoder_token && calls.screenshot==1);
  assert(!calls.preview && !calls.transport && !calls.sync_failed && !calls.del);
 
  ctx=initial(); calls.preview_result=ESP_ERR_TIMEOUT;

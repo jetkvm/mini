@@ -15,14 +15,14 @@ idf_component_register(
          "webrtc_transport_rpc_adapters.c" "webrtc_stats_json.c"
          "webrtc_sessions.c" "webrtc_data_channels.c" "data_channel_queue.c" "guest_channels.c" "rtcp_feedback.c" "rpc_worker.c"
          "peer_sctp_hid.c" "peer_sctp_reconfig.c" "peer_sctp_receive.c" "peer_ice_reflexive.c"
-         "diagnostics.c" "diagnostics_zip.c"
+         "diagnostics.c" "diagnostics_zip.c" "api_http.c" "api_mcp.c" "api_terminal.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     REQUIRES esp_https_server jetkvm_access esp_app_format esp_eth esp_http_server esp_netif esp_ringbuf esp_timer esp_system heap lwip mbedtls
              jetkvm_factory_reset cloud_signaling control_protocol device_api jetkvm_cloud_registration espressif__cjson espressif__esp_libsrtp
              esp_peer jetkvm_device_state jetkvm_ethernet_stats jetkvm_hid_input jetkvm_hid_profiles jetkvm_memory_policy jetkvm_timing_log
              jetkvm_audio jetkvm_camera jetkvm_screen jetkvm_settings jetkvm_network_settings jetkvm_c5_wifi jetkvm_usb_service jetkvm_video_quality
-             jetkvm_ota jetkvm_virtual_media jetkvm_virtual_media_http jetkvm_wol web_app
+             jetkvm_ota jetkvm_virtual_media jetkvm_virtual_media_http jetkvm_wol web_app jetkvm_api jetkvm_video
     EMBED_TXTFILES "acceptance_page.html"
     LDFRAGMENTS "linker.lf"
     PRIV_REQUIRES esp_mm jetkvm_board_config jetkvm_flash_read_mode jetkvm_memory_owners

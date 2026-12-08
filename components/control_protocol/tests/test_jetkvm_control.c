@@ -2583,8 +2583,203 @@ static void test_keyboard_layout_rpc(void)
         "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Keyboard layout unavailable\"}}");
 }
 
+typedef struct {
+    bool enabled;
+    bool held;
+    bool session;
+    unsigned created;
+    char name[JETKVM_CONTROL_API_TOKEN_NAME_CAPACITY];
+    char role[8];
+    char client[JETKVM_CONTROL_API_TOKEN_NAME_CAPACITY];
+    int days;
+    char revoked[JETKVM_CONTROL_API_TOKEN_ID_CAPACITY];
+    bool unreadable;
+} observed_api_access_t;
+
+static bool get_api_access(jetkvm_control_api_access_t *state, void *ctx)
+{
+    observed_api_access_t *observed = ctx;
+    if (observed->unreadable) {
+        return false;
+    }
+    state->enabled = observed->enabled;
+    state->person_control = observed->held;
+    state->count = 2U;
+    state->tokens[0] = (jetkvm_control_api_token_t){
+        .id = "0123456789abcdef", .name = "Build \"agent\"", .role = "control",
+        .client = "claude-code", .last_used_at = "2027-01-15T08:00:00Z",
+    };
+    state->tokens[1] = (jetkvm_control_api_token_t){
+        .id = "1111111111111111", .name = "Script", .role = "view",
+        .client = "api", .expires_at = "2027-02-14T08:00:00Z",
+    };
+    return true;
+}
+
+static const char *set_api_access_enabled(bool enabled, void *ctx)
+{
+    observed_api_access_t *observed = ctx;
+    observed->enabled = enabled;
+    return NULL;
+}
+
+static bool set_person_control(bool held, void *ctx)
+{
+    observed_api_access_t *observed = ctx;
+    if (!observed->session) return false;
+    observed->held = held;
+    return true;
+}
+
+static const char *create_api_token(
+    const char *name, const char *role, const char *client,
+    int expires_in_days, char id[JETKVM_CONTROL_API_TOKEN_ID_CAPACITY],
+    char token[JETKVM_CONTROL_API_TOKEN_SECRET_CAPACITY], void *ctx)
+{
+    observed_api_access_t *observed = ctx;
+    if (strcmp(role, "root") == 0) return "unknown role";
+    observed->created++;
+    snprintf(observed->name, sizeof(observed->name), "%s", name);
+    snprintf(observed->role, sizeof(observed->role), "%s", role);
+    snprintf(observed->client, sizeof(observed->client), "%s", client);
+    observed->days = expires_in_days;
+    memcpy(id, "2222222222222222", JETKVM_CONTROL_API_TOKEN_ID_CAPACITY);
+    snprintf(token, JETKVM_CONTROL_API_TOKEN_SECRET_CAPACITY,
+             "jk_000102030405060708090a0b0c0d0e0f1011121314151617");
+    return NULL;
+}
+
+static const char *revoke_api_token(const char *id, void *ctx)
+{
+    observed_api_access_t *observed = ctx;
+    if (strcmp(id, "0123456789abcdef") != 0) return "unknown token";
+    snprintf(observed->revoked, sizeof(observed->revoked), "%s", id);
+    return NULL;
+}
+
+static void test_api_access_rpc(void)
+{
+    /* Only a web UI session has these methods: the local display and a
+     * token's call do not. */
+    expect_rpc(
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getApiAccess\",\"id\":1}",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}");
+    expect_rpc(
+        "{\"jsonrpc\":\"2.0\",\"method\":\"createApiToken\",\"params\":{\"name\":\"n\",\"role\":\"admin\"},\"id\":2}",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}");
+
+    observed_api_access_t observed = { .enabled = true, .session = true };
+    const jetkvm_control_context_t context = {
+        .api_access = {
+            .get = get_api_access,
+            .set_enabled = set_api_access_enabled,
+            .set_person_control = set_person_control,
+            .create_token = create_api_token,
+            .revoke_token = revoke_api_token,
+            .ctx = &observed,
+        },
+    };
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getApiAccess\",\"id\":3}",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tokens\":["
+        "{\"id\":\"0123456789abcdef\",\"name\":\"Build \\\"agent\\\"\",\"role\":\"control\",\"client\":\"claude-code\",\"lastUsedAt\":\"2027-01-15T08:00:00Z\",\"expiresAt\":null},"
+        "{\"id\":\"1111111111111111\",\"name\":\"Script\",\"role\":\"view\",\"client\":\"api\",\"lastUsedAt\":null,\"expiresAt\":\"2027-02-14T08:00:00Z\"}],"
+        "\"enabled\":true,\"personControl\":false}}");
+
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setApiAccessEnabled\",\"params\":{\"enabled\":false},\"id\":4}",
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":null}");
+    assert(!observed.enabled);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setApiAccessEnabled\",\"params\":{\"enabled\":\"yes\"},\"id\":5}",
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
+
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setPersonControl\",\"params\":{\"held\":true},\"id\":6}",
+        "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":null}");
+    assert(observed.held);
+    observed.session = false;
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setPersonControl\",\"params\":{\"held\":false},\"id\":7}",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"this session does not have the keyboard and mouse\"}}");
+    assert(observed.held);
+
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"createApiToken\",\"params\":{\"name\":\"Agent\",\"role\":\"control\",\"client\":\"codex\",\"expiresInDays\":30},\"id\":8}",
+        "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"id\":\"2222222222222222\",\"token\":\"jk_000102030405060708090a0b0c0d0e0f1011121314151617\"}}");
+    assert(observed.created == 1U && observed.days == 30);
+    assert(strcmp(observed.name, "Agent") == 0 &&
+           strcmp(observed.role, "control") == 0 &&
+           strcmp(observed.client, "codex") == 0);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"createApiToken\",\"params\":{\"name\":\"Plain\",\"role\":\"view\"},\"id\":9}",
+        "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"id\":\"2222222222222222\",\"token\":\"jk_000102030405060708090a0b0c0d0e0f1011121314151617\"}}");
+    assert(observed.created == 2U && observed.days == 0 &&
+           observed.client[0] == '\0');
+    /* The person reads the reason of a refusal in the web UI. */
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"createApiToken\",\"params\":{\"name\":\"n\",\"role\":\"root\"},\"id\":10}",
+        "{\"jsonrpc\":\"2.0\",\"id\":10,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"unknown role\"}}");
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"createApiToken\",\"params\":{\"name\":\"n\",\"role\":\"view\",\"expiresInDays\":1.5},\"id\":11}",
+        "{\"jsonrpc\":\"2.0\",\"id\":11,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"name and role must be strings; client, a string, and expiresInDays, a whole number, are optional\"}}");
+    assert(observed.created == 2U);
+
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"revokeApiToken\",\"params\":{\"id\":\"0123456789abcdef\"},\"id\":12}",
+        "{\"jsonrpc\":\"2.0\",\"id\":12,\"result\":null}");
+    assert(strcmp(observed.revoked, "0123456789abcdef") == 0);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"revokeApiToken\",\"params\":{\"id\":\"ffffffffffffffff\"},\"id\":13}",
+        "{\"jsonrpc\":\"2.0\",\"id\":13,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"unknown token\"}}");
+
+    /* A list that the Mini cannot read is an error, not an empty list with
+     * API access off. */
+    observed.unreadable = true;
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getApiAccess\",\"id\":14}",
+        "{\"jsonrpc\":\"2.0\",\"id\":14,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"no memory\"}}");
+}
+
+static void test_method_names_and_key_usages(void)
+{
+    /* list_methods and the role check of a token's call read the names. */
+    bool wheel = false;
+    bool ping = false;
+    size_t count = 0;
+    for (const char *name; (name = jetkvm_control_rpc_method_name(count)); ++count) {
+        wheel = wheel || strcmp(name, "wheelReport") == 0;
+        ping = ping || strcmp(name, "ping") == 0;
+    }
+    assert(wheel && ping && count > 100U);
+    assert(jetkvm_control_rpc_method_name(count + 1U) == NULL);
+
+    uint8_t usage = 0;
+    assert(jetkvm_control_keyboard_key_usage("KeyA", &usage) && usage == 0x04);
+    assert(jetkvm_control_keyboard_key_usage("Enter", &usage) && usage == 0x28);
+    assert(jetkvm_control_keyboard_key_usage("ArrowUp", &usage) && usage == 0x52);
+    assert(jetkvm_control_keyboard_key_usage("F12", &usage) && usage == 0x45);
+    assert(jetkvm_control_keyboard_key_usage("Delete", &usage) && usage == 0x4c);
+    assert(!jetkvm_control_keyboard_key_usage("keya", &usage));
+    assert(!jetkvm_control_keyboard_key_usage(NULL, &usage));
+}
+
 int main(void)
 {
+    test_api_access_rpc();
+    test_method_names_and_key_usages();
     test_os_services();
     test_media_state_rpc();
     test_storage_download_rpc();
@@ -4250,8 +4445,31 @@ int main(void)
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"setVideoStreamPaused\",\"params\":{\"paused\":false,\"extra\":true},\"id\":66}",
-        "{\"jsonrpc\":\"2.0\",\"id\":66,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"paused must be the only parameter and must be boolean\"}}");
+        "{\"jsonrpc\":\"2.0\",\"id\":66,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"paused must be boolean; hiddenTab, a boolean, is optional\"}}");
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setVideoStreamPaused\",\"params\":{\"paused\":false,\"hiddenTab\":1},\"id\":66}",
+        "{\"jsonrpc\":\"2.0\",\"id\":66,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"paused must be boolean; hiddenTab, a boolean, is optional\"}}");
     assert(observed_video_stream_pause.calls == 1U);
+    /* The web UI of JetKVM sends the reason of the pause too. */
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setVideoStreamPaused\",\"params\":{\"paused\":true,\"hiddenTab\":true},\"id\":66}",
+        "{\"jsonrpc\":\"2.0\",\"id\":66,\"result\":null}");
+    assert(observed_video_stream_pause.calls == 2U);
+    assert(observed_video_stream_pause.paused);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setVideoStreamPaused\",\"params\":{\"hiddenTab\":false,\"paused\":false},\"id\":66}",
+        "{\"jsonrpc\":\"2.0\",\"id\":66,\"result\":null}");
+    assert(observed_video_stream_pause.calls == 3U);
+    assert(!observed_video_stream_pause.paused);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setVideoStreamPaused\",\"params\":{\"hiddenTab\":true,\"paused\":true,\"hiddenTab\":true},\"id\":66}",
+        "{\"jsonrpc\":\"2.0\",\"id\":66,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"paused must be boolean; hiddenTab, a boolean, is optional\"}}");
+    assert(observed_video_stream_pause.calls == 3U);
+    observed_video_stream_pause.calls = 1U;
     observed_video_stream_pause.available = false;
     expect_rpc_context(
         &context,
@@ -4320,6 +4538,25 @@ int main(void)
     assert(observed_hid.rel_mouse.dx == INT8_MIN);
     assert(observed_hid.rel_mouse.dy == INT8_MAX);
     assert(observed_hid.rel_mouse.buttons == 31U);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"wheelReport\",\"params\":{\"wheelY\":-3,\"wheelX\":2},\"id\":76}",
+        "{\"jsonrpc\":\"2.0\",\"id\":76,\"result\":null}");
+    assert(observed_hid.type == JETKVM_HIDRPC_EVENT_WHEEL_REPORT);
+    assert(observed_hid.wheel.wheel_y == -3 && observed_hid.wheel.wheel_x == 2);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"wheelReport\",\"params\":{\"wheelY\":1},\"id\":77}",
+        "{\"jsonrpc\":\"2.0\",\"id\":77,\"result\":null}");
+    assert(observed_hid.wheel.wheel_y == 1 && observed_hid.wheel.wheel_x == 0);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"wheelReport\",\"params\":{\"wheelY\":128},\"id\":78}",
+        "{\"jsonrpc\":\"2.0\",\"id\":78,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"wheelY and wheelX must be int8\"}}");
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"wheelReport\",\"params\":{\"wheelX\":1},\"id\":79}",
+        "{\"jsonrpc\":\"2.0\",\"id\":79,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"wheelY and wheelX must be int8\"}}");
 
     expect_rpc_context(
         &context,

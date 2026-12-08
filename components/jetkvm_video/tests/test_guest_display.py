@@ -124,6 +124,8 @@ static esp_err_t webrtc_transport_get_stats(webrtc_transport_stats_t *stats)
     stats->browser_session_active = false;
     return ESP_OK;
 }
+static bool s_screenshot_demand;
+static bool video_screenshot_demand_active(void) { return s_screenshot_demand; }
 bool jetkvm_video_guest_owns_display(void);
 bool jetkvm_video_guest_display_presented(void);
 esp_err_t jetkvm_video_present_guest(const uint8_t edid[256]);
@@ -520,6 +522,35 @@ static void test_host_display_stays_advertised(void)
     rebuild_physical_capture();
 }
 
+/* A screenshot shows a hidden display again while its demand lasts; when
+ * the demand ends the idle grace starts over. */
+static void test_screenshot_demand_shows_display(void)
+{
+    s_host_display_idle_enabled = true;
+    s_screenshot_demand = true;
+    assert(p4_host_display_should_advertise());
+    s_screenshot_demand = false;
+    assert(p4_host_display_should_advertise());
+    s_now_us += HOST_DISPLAY_IDLE_GRACE_US + 1;
+    assert(!p4_host_display_should_advertise());
+
+    s_screenshot_demand = true;
+    assert(p4_host_display_should_advertise());
+    s_now_us += 10 * HOST_DISPLAY_IDLE_GRACE_US;
+    assert(p4_host_display_should_advertise());
+
+    s_screenshot_demand = false;
+    assert(p4_host_display_should_advertise());
+    s_now_us += HOST_DISPLAY_IDLE_GRACE_US - 1;
+    assert(p4_host_display_should_advertise());
+    s_now_us += 2;
+    assert(!p4_host_display_should_advertise());
+
+    /* With the idle setting off the display shows anyway. */
+    s_host_display_idle_enabled = false;
+    assert(p4_host_display_should_advertise());
+}
+
 /* Service video borrows capture buffers only while the guest display is
  * presented, and hardware capture stays down until they are back, also
  * after the restore. */
@@ -568,6 +599,7 @@ int main(void)
     test_restore_writes_the_applied_preset();
     test_rejected_edids();
     test_host_display_stays_advertised();
+    test_screenshot_demand_shows_display();
     test_lent_buffers_hold_capture();
     assert(s_critical == 0 && s_guest_mode_cleared == 0);
     puts("guest display mailbox: present, restore, coalescing, races, failures, OTA, HPD policy, lent buffers: PASS");

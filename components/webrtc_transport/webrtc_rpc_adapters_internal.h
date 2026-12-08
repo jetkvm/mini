@@ -34,6 +34,13 @@ bool rpc_get_virtual_media_space_adapter(
     jetkvm_control_storage_space_t *output, void *ctx);
 bool rpc_list_virtual_media_files_adapter(
     jetkvm_visit_storage_file_fn visit, void *visit_ctx, void *ctx);
+/* For the call of an API token: ctx is its reply buffer, which holds the
+ * list until the dispatcher writes the reply. */
+bool rpc_list_virtual_media_files_api_adapter(
+    jetkvm_visit_storage_file_fn visit, void *visit_ctx, void *ctx);
+/* The API access methods of a web UI session. session is its HID input
+ * generation, or 0 for a session without the keyboard and mouse. */
+jetkvm_api_access_context_t rpc_api_access_context(uint32_t session);
 jetkvm_control_storage_format_result_t rpc_format_virtual_media_storage_adapter(
     jetkvm_control_storage_space_t *space, void *ctx);
 jetkvm_virtual_media_change_result_t rpc_mount_virtual_media_http_adapter(

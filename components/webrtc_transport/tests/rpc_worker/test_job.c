@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rpc_worker.h"
+#include "freertos/semphr.h"
 #include "esp_heap_caps.h"
 #include "jetkvm_cloud_registration.h"
 #include "jetkvm_control.h"
@@ -26,6 +27,7 @@ jetkvm_usb_service_configuration_result_t jetkvm_usb_service_set_enabled(bool en
     return usb_fails ? JETKVM_USB_SERVICE_CONFIGURATION_FAILED : JETKVM_USB_SERVICE_CONFIGURATION_COMPLETED;
 }
 static bool create_fails;
+static void (*create_hook)(void);
 static const char *last_task;
 static esp_err_t delete_error;
 static jetkvm_control_result_t rpc_result = JETKVM_CONTROL_RESPONSE_READY;
@@ -37,6 +39,7 @@ int xTaskCreateWithCaps(void (*fn)(void *), const char *name, uint32_t stack,
     bool writes_flash = !strcmp(name, "jk_reset_rpc") || !strcmp(name, "jk_cloud_rpc");
     assert(caps == ((writes_flash ? MALLOC_CAP_INTERNAL : MALLOC_CAP_SPIRAM) | MALLOC_CAP_8BIT));
     last_task = name;
+    if (create_hook) create_hook();
     if (create_fails) return 0;
     assert(!pending_worker);
     pending_worker = fn;
@@ -163,8 +166,106 @@ static void complete(void)
     pending_worker = NULL;
     fn(pending_arg);
 }
+/* The session ends while the call of a token waits for its worker. */
+static void session_ends_then_worker_runs(void)
+{
+    rpc_worker_reply_t none;
+    rpc_worker_cancel_replies();
+    assert(!rpc_worker_take_reply(&none));
+    complete();
+    assert(!rpc_worker_take_reply(&none));
+}
+static bool revoked;
+static int checks;
+static bool token_allowed(void *ctx)
+{
+    assert(ctx == &revoked);
+    ++checks;
+    return !revoked;
+}
+static void revoke_then_worker_runs(void)
+{
+    revoked = true;
+    complete();
+}
+static void unmount_while_media_worker_starts(void)
+{
+    static const char unmount[] = "{\"id\":2,\"method\":\"unmountImage\"}";
+    create_hook = NULL;
+    assert(!rpc_worker_defer((const uint8_t *)unmount, strlen(unmount), &origin));
+}
+static void test_api_call_revoked_while_queued(void)
+{
+    static const char input[] = "{\"id\":1,\"method\":\"deregisterDevice\"}";
+    rpc_worker_reply_t reply;
+    const int prepared_before = prepared;
+    semaphore_wait_hook = revoke_then_worker_runs;
+    assert(rpc_worker_call((const uint8_t *)input, strlen(input), token_allowed,
+                           &revoked, &reply));
+    assert(checks == 1 && reply.length == 0 && prepared == prepared_before);
+    assert(!reply.publish_deregistration && !control_busy());
+    rpc_worker_call_finish(&reply);
+    revoked = false;
+    checks = 0;
+    puts("Token revoked while its worker call waits: OK");
+}
+static void test_admission_while_worker_starts(void)
+{
+    static const char mount[] = "{\"id\":1,\"method\":\"mountBuiltinInstaller\"}";
+    create_fails = true;
+    create_hook = unmount_while_media_worker_starts;
+    assert(!rpc_worker_defer((const uint8_t *)mount, strlen(mount), &origin));
+    assert(!create_hook && control_arena_blocks == 0);
+    create_fails = false;
+    puts("Admission while a worker starts: OK");
+}
+static void test_api_call(void)
+{
+    static const char input[] = "{\"id\":1,\"method\":\"deregisterDevice\"}";
+    rpc_worker_reply_t reply;
+    const int prepared_before = prepared, published_before = published;
+    semaphore_wait_hook = session_ends_then_worker_runs;
+    /* No login epoch applies: jetkvm_access_lock_epoch() here admits only
+     * epoch 1, and the call has none. */
+    assert(rpc_worker_call((const uint8_t *)input, strlen(input), NULL, NULL, &reply));
+    assert(!strcmp(rpc_worker_reply_text(&reply), "ok") && reply.length == 2);
+    assert(prepared == prepared_before + 1);
+    assert(reply.publish_deregistration && published == published_before);
+    assert(!control_busy());
+    rpc_worker_call_finish(&reply);
+    assert(published == published_before + 1);
+    rpc_worker_call_finish(&reply);
+    assert(published == published_before + 1);
+
+    const char reset[] = "{\"id\":1,\"method\":\"factoryReset\"}";
+    const unsigned dispatches = reset_dispatches;
+    semaphore_wait_hook = complete;
+    assert(rpc_worker_call((const uint8_t *)reset, strlen(reset), NULL, NULL, &reply));
+    assert(reply.will_reboot && reset_dispatches == dispatches);
+    rpc_worker_call_finish(&reply);
+    assert(reset_dispatches == dispatches + 1U);
+
+    /* A full queue refuses the call, as it refuses the session's request. */
+    assert(enqueue());
+    assert(!rpc_worker_call((const uint8_t *)input, strlen(input), NULL, NULL, &reply));
+    complete();
+    assert(rpc_worker_take_reply(&reply));
+    jetkvm_device_state_cloud_finish_deregistration();
+    const char unknown[] = "{\"id\":1,\"method\":\"ping\"}";
+    assert(!rpc_worker_call((const uint8_t *)unknown, strlen(unknown), NULL, NULL, &reply));
+    assert(control_arena_blocks == 0);
+    prepared = prepared_before;
+    published = published_before;
+    deletes = 0;
+    resets = 0;
+    reset_dispatches = 0;
+    puts("Worker call of an API token: OK");
+}
 int main(void)
 {
+    test_api_call();
+    test_api_call_revoked_while_queued();
+    test_admission_while_worker_starts();
     rpc_worker_reply_t reply;
     assert(!control_busy());
     assert(enqueue());

@@ -342,6 +342,7 @@ static const rpc_method_t s_rpc_methods[] = {
     { "keypressReport", rpc_keypress_report },
     { "absMouseReport", rpc_abs_mouse_report },
     { "relMouseReport", rpc_rel_mouse_report },
+    { "wheelReport", rpc_wheel_report },
     { "getStreamQualityFactor", rpc_get_stream_quality },
     { "setStreamQualityFactor", rpc_set_stream_quality },
     { "setCloudUrl", rpc_set_cloud_url },
@@ -377,7 +378,18 @@ static const rpc_method_t s_rpc_methods[] = {
     { "guestClipboardSet", rpc_guest_clipboard_set },
     { "guestFileDrop", rpc_guest_file_drop },
     { "guestUpdateStart", rpc_guest_update_start },
+    { "getApiAccess", rpc_get_api_access },
+    { "setApiAccessEnabled", rpc_set_api_access_enabled },
+    { "setPersonControl", rpc_set_person_control },
+    { "createApiToken", rpc_create_api_token },
+    { "revokeApiToken", rpc_revoke_api_token },
 };
+
+const char *jetkvm_control_rpc_method_name(size_t index)
+{
+    return index < sizeof(s_rpc_methods) / sizeof(s_rpc_methods[0]) ?
+        s_rpc_methods[index].name : NULL;
+}
 
 static const rpc_method_t *find_method(const char *name)
 {

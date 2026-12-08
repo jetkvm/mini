@@ -39,6 +39,19 @@ typedef struct {
  * then dispatches with rpc_worker_peer_fallbacks() installed. */
 bool rpc_worker_defer(const uint8_t *input, size_t length,
                       const rpc_worker_origin_t *origin);
+/* Runs a worker method for an API token and waits for its reply: the request
+ * joins the queue of its method, behind the requests of the session. No
+ * login epoch applies; the worker calls still_allowed on its own task just
+ * before the method runs, and a false result leaves the reply empty. false
+ * as for rpc_worker_defer(). The reply's text is rpc_worker_reply_text(); the
+ * caller sends it and then calls rpc_worker_call_finish(), which frees the
+ * reply's buffer and starts the restart or the deregistration that the reply
+ * announced. */
+typedef bool (*rpc_worker_check_t)(void *ctx);
+bool rpc_worker_call(const uint8_t *input, size_t length,
+                     rpc_worker_check_t still_allowed, void *still_allowed_ctx,
+                     rpc_worker_reply_t *reply);
+void rpc_worker_call_finish(rpc_worker_reply_t *reply);
 /* A taken reply's large buffer belongs to the caller, who frees it with
  * rpc_worker_release_reply() once the send was attempted, sent or not. */
 bool rpc_worker_take_reply(rpc_worker_reply_t *reply);

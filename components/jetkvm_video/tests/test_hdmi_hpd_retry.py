@@ -66,6 +66,8 @@ static int rises;
 static int64_t rise_at_us[16];
 static int64_t esp_timer_get_time(void) { return now_us; }
 static bool jetkvm_video_guest_owns_display(void) { return false; }
+static bool screenshot_demand;
+static bool video_screenshot_demand_active(void) { return screenshot_demand; }
 static esp_err_t webrtc_transport_get_stats(webrtc_transport_stats_t *stats)
 {
     stats->browser_session_active = session_active;

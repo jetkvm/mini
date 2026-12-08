@@ -62,6 +62,8 @@ static bool hpd = true;
 static int64_t hpd_low_at_us;
 static int64_t esp_timer_get_time(void) { return now_us; }
 static bool jetkvm_video_guest_owns_display(void) { return false; }
+static bool screenshot_demand;
+static bool video_screenshot_demand_active(void) { return screenshot_demand; }
 static esp_err_t webrtc_transport_get_stats(webrtc_transport_stats_t *stats)
 {
     stats->browser_session_active = session_active;
@@ -122,7 +124,25 @@ int main(void)
     session_active = true;
     assert(p4_host_display_sync(&ctx, &advertised) == ESP_OK);
     assert(hpd && advertised);
-    puts("host display HPD stays low for TC_HPD_LOW_MIN_MS before a raise: PASS");
+
+    session_active = false;
+    run_until(&ctx, &advertised, now_us + HOST_DISPLAY_IDLE_GRACE_US + 100000);
+    assert(!hpd);
+    const int64_t demand_low_us = hpd_low_at_us;
+    screenshot_demand = true;
+    run_until(&ctx, &advertised, demand_low_us + min_low_us);
+    assert(!hpd);
+    run_until(&ctx, &advertised, demand_low_us + min_low_us + 50000);
+    assert(hpd);
+    run_until(&ctx, &advertised, now_us + 30000000);
+    assert(hpd);
+    screenshot_demand = false;
+    run_until(&ctx, &advertised, now_us + HOST_DISPLAY_IDLE_GRACE_US - 100000);
+    assert(hpd);
+    run_until(&ctx, &advertised, now_us + 200000);
+    assert(!hpd);
+    puts("host display HPD stays low for TC_HPD_LOW_MIN_MS before a raise, "
+         "also for a screenshot: PASS");
 }
 '''
 

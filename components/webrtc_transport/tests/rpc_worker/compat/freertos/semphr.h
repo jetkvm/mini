@@ -10,6 +10,7 @@ typedef StaticSemaphore_t *SemaphoreHandle_t;
 #define pdTRUE 1
 #define pdFALSE 0
 #define pdMS_TO_TICKS(ms) ((TickType_t)(ms))
+#define portMAX_DELAY ((TickType_t)0xffffffffU)
 SemaphoreHandle_t xSemaphoreCreateBinaryStatic(StaticSemaphore_t *buffer);
 int xSemaphoreTake(SemaphoreHandle_t semaphore, TickType_t wait);
 int xSemaphoreGive(SemaphoreHandle_t semaphore);

@@ -1,6 +1,7 @@
 #include "jetkvm_board_config.h"
 #include "jetkvm_factory_reset.h"
 #include "jetkvm_access.h"
+#include "jetkvm_api.h"
 #include "jetkvm_camera.h"
 #include "jetkvm_microphone.h"
 /* WebRTC DataChannel, JSON-RPC, and HIDRPC control plane. */
@@ -31,7 +32,9 @@
 #include "jetkvm_mac_address.h"
 #include "jetkvm_c5_wifi.h"
 #include "jetkvm_video_quality.h"
+#include "jetkvm_virtual_media.h"
 #include "webrtc_rpc_adapters_internal.h"
+#include "api_server.h"
 #include "webrtc_sessions_internal.h"
 #include "guest_channels.h"
 #include "peer_sctp_streams.h"
@@ -717,6 +720,125 @@ static void set_capability_providers(jetkvm_control_context_t *context)
     context->network_ipv6 = jetkvm_network_settings_ipv6_supported();
 }
 
+/* The buffers that a control context points into. */
+typedef struct {
+    char device_id[32];
+    char video_codec_preference[JETKVM_VIDEO_CODEC_PREFERENCE_CAPACITY];
+    char app_version[JETKVM_OTA_VERSION_CAPACITY];
+    char system_version[JETKVM_OTA_VERSION_CAPACITY];
+    jetkvm_device_cloud_public_state_t cloud_state;
+} rpc_context_storage_t;
+
+/* The control context of one JSON-RPC request, of a session and of an API
+ * token alike. The caller adds what belongs to the origin of the request:
+ * the login activity, the Tailscale origin, the restart request, the HID
+ * events and the API access methods. */
+static void rpc_context_build(transport_ctx_t *ctx,
+                              rpc_context_storage_t *storage,
+                              jetkvm_control_context_t *context)
+{
+    memcpy(storage->video_codec_preference, "auto", sizeof("auto"));
+    if (jetkvm_device_state_get_id(storage->device_id,
+                                   sizeof(storage->device_id)) != ESP_OK) {
+        memcpy(storage->device_id, "unknown_device_id",
+               sizeof("unknown_device_id"));
+    }
+    bool have_cloud_state =
+        jetkvm_device_state_cloud_public_snapshot(&storage->cloud_state) ==
+        ESP_OK;
+    (void)jetkvm_settings_get_video_codec_preference(
+        storage->video_codec_preference,
+        sizeof(storage->video_codec_preference));
+    jetkvm_ota_local_versions(storage->app_version,
+                              sizeof(storage->app_version),
+                              storage->system_version,
+                              sizeof(storage->system_version));
+    *context = (jetkvm_control_context_t) {
+        .app_version = storage->app_version,
+        .system_version = storage->system_version,
+        .sku = JETKVM_DEVICE_SKU,
+        .device_id = storage->device_id,
+        .cloud_registered = have_cloud_state && storage->cloud_state.registered,
+        .cloud_url = have_cloud_state ? storage->cloud_state.cloud_url : NULL,
+        .cloud_app_url = have_cloud_state ?
+                             storage->cloud_state.cloud_app_url : NULL,
+        .stream_quality_factor = jetkvm_video_quality_get(),
+        .get_video_log_status = rpc_get_video_log_status_adapter,
+        .video_log_status_ctx = ctx,
+        .queue_quality_change = rpc_queue_video_quality_change,
+        .video_codec_preference = storage->video_codec_preference,
+        .set_video_codec_preference = rpc_set_video_codec_preference,
+        .set_video_stream_paused = rpc_set_video_stream_paused_adapter,
+        .set_video_stream_paused_ctx = ctx,
+        .set_cloud_urls = rpc_set_cloud_urls,
+        .get_keyboard_led_state =
+            jetkvm_hid_input_get_keyboard_led_state,
+        .get_key_down_state = jetkvm_hid_input_get_key_down_state,
+        .get_usb_state = jetkvm_hid_input_get_usb_state,
+        .usb_configuration = {
+            .get = rpc_get_usb_configuration,
+        },
+        .get_camera_state = rpc_get_camera_state_adapter,
+        .get_microphone_state = rpc_get_microphone_state_adapter,
+        .virtual_media = {
+            .get_space = rpc_get_virtual_media_space_adapter,
+            .list_files = rpc_list_virtual_media_files_adapter,
+            .delete_file = rpc_delete_virtual_media_file_adapter,
+            .ctx = ctx,
+        },
+        .wake_host = jetkvm_hid_input_wake_host,
+        .send_wol = rpc_send_wol,
+        .wol_devices = {
+            .get = rpc_get_wol_devices_adapter,
+            .set = rpc_set_wol_devices_adapter,
+        },
+        .keyboard_macros = {
+            .get = rpc_get_keyboard_macros_adapter,
+            .set = rpc_set_keyboard_macros_adapter,
+            .run = rpc_run_keyboard_macro_adapter,
+        },
+        .jiggler = {
+            .get_state = rpc_get_jiggler_state_adapter,
+            .set_state = rpc_set_jiggler_state_adapter,
+            .get_config = rpc_get_jiggler_config_adapter,
+            .set_config = rpc_set_jiggler_config_adapter,
+        },
+    };
+    /* Taken on demand by getNetworkState through the hook; every other
+     * RPC frame skips the network lock and the lwIP lease inspection. */
+    context->snapshot_network = jetkvm_network_snapshot;
+    set_capability_providers(context);
+    context->set_wifi_band = jetkvm_c5_wifi_set_band;
+    context->scan_wifi_networks = jetkvm_c5_wifi_scan_networks;
+    context->save_wifi_network = jetkvm_c5_wifi_save_network;
+    context->remove_wifi_network = jetkvm_c5_wifi_remove_network;
+    context->connect_wifi_network = jetkvm_c5_wifi_connect_network;
+    context->get_wifi_access_point = jetkvm_c5_wifi_get_access_point;
+    context->set_wifi_access_point = jetkvm_c5_wifi_set_access_point_rpc;
+    context->renew_dhcp_lease = jetkvm_network_renew_dhcp;
+    context->get_mac_address_settings = jetkvm_mac_address_settings_get;
+    context->set_mac_address_settings = jetkvm_mac_address_settings_set;
+    context->get_public_ip = jetkvm_cloud_public_ip_get;
+    /* Methods that block (USB re-enumeration, HTTP(S), flash, the card
+     * work of an upload's start) run on the RPC worker; here they only
+     * report BUSY or unavailable. */
+    rpc_worker_peer_fallbacks(context);
+    portENTER_CRITICAL(&ctx->lock);
+    context->video.ready = ctx->mode_valid;
+    context->video.streaming =
+        ctx->started && ctx->mode_valid && !ctx->video_paused ?
+            JETKVM_VIDEO_STREAM_ACTIVE : JETKVM_VIDEO_STREAM_INACTIVE;
+    context->video.upload_pauses_video =
+        (ctx->video_pause_sources &
+         WEBRTC_VIDEO_PAUSE_STORAGE_UPLOAD) != 0;
+    context->video.error =
+        ctx->mode_valid || ctx->video_switching ? "" : "no_signal";
+    context->video.width = ctx->mode_valid ? ctx->width : 0;
+    context->video.height = ctx->mode_valid ? ctx->height : 0;
+    context->video.fps = ctx->mode_valid ? ctx->fps : 0;
+    portEXIT_CRITICAL(&ctx->lock);
+}
+
 static bool render_rpc_event(transport_ctx_t *ctx, webrtc_rpc_event_kind_t kind,
                              const webrtc_rpc_event_snapshot_t *snapshot,
                              char *output, size_t capacity, size_t *size)
@@ -1279,6 +1401,13 @@ static void hidrpc_submit_event(const jetkvm_hidrpc_event_t *event, void *arg)
         jetkvm_access_note_activity();
     }
 
+    jetkvm_api_note_person_input(
+        submit->movement_only ||
+        event->type == JETKVM_HIDRPC_EVENT_KEYPRESS_KEEPALIVE_REPORT ||
+        (event->type == JETKVM_HIDRPC_EVENT_ABS_MOUSE_REPORT &&
+         event->data.abs_mouse.buttons == 0U) ||
+        (event->type == JETKVM_HIDRPC_EVENT_REL_MOUSE_REPORT &&
+         event->data.rel_mouse.buttons == 0U));
     jetkvm_hid_input_submit_result_t result =
         submit->movement_only
             ? jetkvm_hid_input_submit_movement(submit->generation, event)
@@ -1303,6 +1432,7 @@ void hid_input_invalidate_generation(uint32_t generation,
     if (generation == 0U) {
         return;
     }
+    jetkvm_api_session_ended(generation);
     esp_err_t err = jetkvm_hid_input_invalidate_generation(generation);
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
         ESP_LOGW(TAG, "HID generation %" PRIu32
@@ -1576,22 +1706,6 @@ int peer_on_data(esp_peer_data_frame_t *frame, void *arg)
             portEXIT_CRITICAL(&ctx->lock);
             return ESP_PEER_ERR_NO_MEM;
         }
-        char device_id[32] = "unknown_device_id";
-        char video_codec_preference[
-            JETKVM_VIDEO_CODEC_PREFERENCE_CAPACITY] = "auto";
-        if (jetkvm_device_state_get_id(device_id, sizeof(device_id)) != ESP_OK) {
-            memcpy(device_id, "unknown_device_id",
-                   sizeof("unknown_device_id"));
-        }
-        jetkvm_device_cloud_public_state_t cloud_state = { 0 };
-        bool have_cloud_state =
-            jetkvm_device_state_cloud_public_snapshot(&cloud_state) == ESP_OK;
-        (void)jetkvm_settings_get_video_codec_preference(
-            video_codec_preference, sizeof(video_codec_preference));
-        char app_version[JETKVM_OTA_VERSION_CAPACITY];
-        char system_version[JETKVM_OTA_VERSION_CAPACITY];
-        jetkvm_ota_local_versions(app_version, sizeof(app_version),
-                                  system_version, sizeof(system_version));
         size_t response_size = 0;
         reboot_request_context_t reboot_request = {
             .transport = ctx,
@@ -1599,100 +1713,21 @@ int peer_on_data(esp_peer_data_frame_t *frame, void *arg)
             .generation = rpc_input_generation,
             .stream_id = frame->stream_id,
         };
-        jetkvm_control_context_t control_context = {
-            .note_local_activity = rpc_cloud_authority ? NULL : jetkvm_access_note_activity,
-            .session_through_tailscale = rpc_through_tailscale,
-            .app_version = app_version,
-            .system_version = system_version,
-            .sku = JETKVM_DEVICE_SKU,
-            .device_id = device_id,
-            .cloud_registered = have_cloud_state && cloud_state.registered,
-            .cloud_url = have_cloud_state ? cloud_state.cloud_url : NULL,
-            .cloud_app_url = have_cloud_state ?
-                                 cloud_state.cloud_app_url : NULL,
-            .stream_quality_factor = jetkvm_video_quality_get(),
-            .get_video_log_status = rpc_get_video_log_status_adapter,
-            .video_log_status_ctx = ctx,
-            .queue_quality_change = rpc_queue_video_quality_change,
-            .video_codec_preference = video_codec_preference,
-            .set_video_codec_preference = rpc_set_video_codec_preference,
-            .set_video_stream_paused = rpc_set_video_stream_paused_adapter,
-            .set_video_stream_paused_ctx = ctx,
-            .set_cloud_urls = rpc_set_cloud_urls,
-            .request_reboot = rpc_request_reboot,
-            .request_reboot_ctx = &reboot_request,
-            .get_keyboard_led_state =
-                jetkvm_hid_input_get_keyboard_led_state,
-            .get_key_down_state = jetkvm_hid_input_get_key_down_state,
-            .get_usb_state = jetkvm_hid_input_get_usb_state,
-            .usb_configuration = {
-                .get = rpc_get_usb_configuration,
-            },
-            .get_camera_state = rpc_get_camera_state_adapter,
-            .get_microphone_state = rpc_get_microphone_state_adapter,
-            .virtual_media = {
-                .get_space = rpc_get_virtual_media_space_adapter,
-                .list_files = rpc_list_virtual_media_files_adapter,
-                .delete_file = rpc_delete_virtual_media_file_adapter,
-                .ctx = ctx,
-            },
-            .wake_host = jetkvm_hid_input_wake_host,
-            .send_wol = rpc_send_wol,
-            .wol_devices = {
-                .get = rpc_get_wol_devices_adapter,
-                .set = rpc_set_wol_devices_adapter,
-            },
-            .keyboard_macros = {
-                .get = rpc_get_keyboard_macros_adapter,
-                .set = rpc_set_keyboard_macros_adapter,
-                .run = rpc_run_keyboard_macro_adapter,
-            },
-            .jiggler = {
-                .get_state = rpc_get_jiggler_state_adapter,
-                .set_state = rpc_set_jiggler_state_adapter,
-                .get_config = rpc_get_jiggler_config_adapter,
-                .set_config = rpc_set_jiggler_config_adapter,
-            },
-        };
-        /* Taken on demand by getNetworkState through the hook; every other
-         * RPC frame skips the network lock and the lwIP lease inspection. */
-        control_context.snapshot_network = jetkvm_network_snapshot;
-        set_capability_providers(&control_context);
-        control_context.set_wifi_band = jetkvm_c5_wifi_set_band;
-        control_context.scan_wifi_networks = jetkvm_c5_wifi_scan_networks;
-        control_context.save_wifi_network = jetkvm_c5_wifi_save_network;
-        control_context.remove_wifi_network = jetkvm_c5_wifi_remove_network;
-        control_context.connect_wifi_network = jetkvm_c5_wifi_connect_network;
-        control_context.get_wifi_access_point = jetkvm_c5_wifi_get_access_point;
-        control_context.set_wifi_access_point = jetkvm_c5_wifi_set_access_point_rpc;
-        control_context.renew_dhcp_lease = jetkvm_network_renew_dhcp;
-        control_context.get_mac_address_settings = jetkvm_mac_address_settings_get;
-        control_context.set_mac_address_settings = jetkvm_mac_address_settings_set;
-        control_context.get_public_ip = jetkvm_cloud_public_ip_get;
-        /* Methods that block (USB re-enumeration, HTTP(S), flash, the card
-         * work of an upload's start) run on the RPC worker; here they only
-         * report BUSY or unavailable. */
-        rpc_worker_peer_fallbacks(&control_context);
+        rpc_context_storage_t context_storage;
+        jetkvm_control_context_t control_context;
+        rpc_context_build(ctx, &context_storage, &control_context);
+        control_context.note_local_activity =
+            rpc_cloud_authority ? NULL : jetkvm_access_note_activity;
+        control_context.session_through_tailscale = rpc_through_tailscale;
+        control_context.request_reboot = rpc_request_reboot;
+        control_context.request_reboot_ctx = &reboot_request;
+        control_context.api_access = rpc_api_access_context(hid_input_generation);
         if (hid_input_generation != 0U) {
             control_context.hidrpc = (jetkvm_hidrpc_context_t) {
                 .on_event = hidrpc_submit_event,
                 .ctx = &hid_submit,
             };
         }
-        portENTER_CRITICAL(&ctx->lock);
-        control_context.video.ready = ctx->mode_valid;
-        control_context.video.streaming =
-            ctx->started && ctx->mode_valid && !ctx->video_paused ?
-                JETKVM_VIDEO_STREAM_ACTIVE : JETKVM_VIDEO_STREAM_INACTIVE;
-        control_context.video.upload_pauses_video =
-            (ctx->video_pause_sources &
-             WEBRTC_VIDEO_PAUSE_STORAGE_UPLOAD) != 0;
-        control_context.video.error =
-            ctx->mode_valid || ctx->video_switching ? "" : "no_signal";
-        control_context.video.width = ctx->mode_valid ? ctx->width : 0;
-        control_context.video.height = ctx->mode_valid ? ctx->height : 0;
-        control_context.video.fps = ctx->mode_valid ? ctx->fps : 0;
-        portEXIT_CRITICAL(&ctx->lock);
         bool access_locked = !rpc_cloud_authority && jetkvm_access_lock_epoch(rpc_access_epoch);
         portENTER_CRITICAL(&ctx->lock);
         bool current = rpc_input_generation && rpc_event_session_current_locked(ctx) &&
@@ -1764,6 +1799,79 @@ int peer_on_data(esp_peer_data_frame_t *frame, void *arg)
     ctx->stats.data_channel_protocol_errors++;
     portEXIT_CRITICAL(&ctx->lock);
     return ESP_PEER_ERR_NONE;
+}
+
+static void api_hid_event(const jetkvm_hidrpc_event_t *event, void *arg)
+{
+    api_rpc_effects_t *effects = arg;
+    if (jetkvm_hid_input_submit_local_event(event) !=
+        JETKVM_HID_INPUT_SUBMIT_ACCEPTED) {
+        effects->input_dropped = true;
+    }
+}
+
+static jetkvm_reboot_request_result_t api_request_reboot(bool force,
+                                                         void *arg)
+{
+    (void)force;
+    ((api_rpc_effects_t *)arg)->restart = true;
+    return JETKVM_REBOOT_REQUEST_ACCEPTED;
+}
+
+/* A token's macro does not replace a macro that runs, and its caller waits
+ * for it and stops it when a person takes the keyboard. */
+static jetkvm_keyboard_macro_run_result_t api_run_keyboard_macro(
+    const jetkvm_hidrpc_macro_step_t *steps, size_t step_count, void *arg)
+{
+    api_rpc_effects_t *effects = arg;
+    if (step_count > JETKVM_HIDRPC_MACRO_MAX_STEPS) {
+        return JETKVM_KEYBOARD_MACRO_RUN_UNAVAILABLE;
+    }
+    uint32_t run = 0U;
+    switch (jetkvm_hid_input_submit_token_macro(steps, (uint32_t)step_count,
+                                                &run)) {
+    case JETKVM_HID_INPUT_SUBMIT_ACCEPTED:
+        break;
+    case JETKVM_HID_INPUT_SUBMIT_BUSY:
+    case JETKVM_HID_INPUT_SUBMIT_BACKPRESSURE:
+        effects->macro_busy = true;
+        return JETKVM_KEYBOARD_MACRO_RUN_BUSY;
+    default:
+        return JETKVM_KEYBOARD_MACRO_RUN_UNAVAILABLE;
+    }
+    uint32_t steps_ms = 0U;
+    for (size_t i = 0U; i < step_count; ++i) {
+        steps_ms += steps[i].delay_ms;
+    }
+    effects->macro_run = run;
+    effects->macro_ms = steps_ms;
+    return JETKVM_KEYBOARD_MACRO_RUN_ACCEPTED;
+}
+
+jetkvm_control_result_t webrtc_api_rpc_dispatch(
+    const uint8_t *input, size_t size, bool through_tailscale, char *output,
+    size_t capacity, size_t *written, api_rpc_effects_t *effects)
+{
+    transport_ctx_t *ctx = webrtc_transport_context();
+    rpc_context_storage_t storage;
+    jetkvm_control_context_t context;
+    rpc_context_build(ctx, &storage, &context);
+    context.session_through_tailscale = through_tailscale;
+    context.request_reboot = api_request_reboot;
+    context.request_reboot_ctx = effects;
+    context.hidrpc = (jetkvm_hidrpc_context_t) {
+        .on_event = api_hid_event,
+        .ctx = effects,
+    };
+    context.keyboard_macros.run = api_run_keyboard_macro;
+    context.keyboard_macros.ctx = effects;
+    /* The peer task owns the transport's scratch. This call lists the files
+     * into its own reply buffer, which the dispatcher fills only later. */
+    context.virtual_media.list_files = rpc_list_virtual_media_files_api_adapter;
+    context.virtual_media.ctx =
+        capacity >= sizeof(jetkvm_virtual_media_file_list_t) ? output : NULL;
+    return jetkvm_control_handle_rpc_with_context(
+        &context, input, size, output, capacity, written);
 }
 
 esp_err_t webrtc_transport_send_rpc_notification(const uint8_t *data,

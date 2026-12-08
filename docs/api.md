@@ -1,0 +1,210 @@
+# JetKVM Mini API
+
+The JetKVM Mini has an HTTP API for your own code and for AI agents. A script can read the state of the Mini, take a screenshot, send keyboard and mouse input, mount disk images, and change settings.
+
+| Endpoint | Use |
+|---|---|
+| `POST /api/rpc` | Call the methods of the web UI from your own code. |
+| `GET /api/screenshot` | Get the screen of the connected computer as a JPEG image. |
+| `POST /api/mcp` | Connect an AI agent through the Model Context Protocol (MCP). |
+
+All endpoints use the same tokens, roles, and rules. The API is the API of the [JetKVM](https://github.com/jetkvm/kvm/blob/dev/API.md); [Differences from the JetKVM](#differences-from-the-jetkvm) lists what the Mini does in a different way.
+
+## Before you begin
+
+1. In the web UI, go to **Settings > Agents and API**.
+1. Turn on **Allow agents and API access**.
+1. Select **Create API token**, select a role, and give the token a name.
+1. Copy the token. The Mini shows it one time only.
+
+The examples use `jetkvm.local`. Use the address that the display of your Mini shows.
+
+## Make a call
+
+Send a JSON-RPC 2.0 request with `POST` to `/api/rpc`. Put the token in the `Authorization` header.
+
+```sh
+export JETKVM_TOKEN=jk_...
+curl http://jetkvm.local/api/rpc \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"getDeviceID"}'
+```
+
+The response is a JSON-RPC 2.0 response:
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "result": "0123456789ab" }
+```
+
+Methods with parameters take them by name in `params`:
+
+```sh
+curl http://jetkvm.local/api/rpc \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"mountWithHTTP","params":{"url":"https://example.com/disk.iso","mode":"CDROM"}}'
+```
+
+Send one request object for each call. Batch requests are not supported. A request body has a maximum of 64 KiB.
+
+## Take a screenshot
+
+`GET /api/screenshot` returns the screen of the connected computer as a JPEG image. A browser does not have to be connected. The call needs the View role.
+
+```sh
+curl http://jetkvm.local/api/screenshot \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -o screen.jpg
+```
+
+The image is at most 1280 by 720 pixels and keeps the aspect ratio of the screen. A 1920 by 1080 screen gives an image of 1200 by 670 pixels. To read small text, get a part of the screen. A smaller part has more detail:
+
+```sh
+curl "http://jetkvm.local/api/screenshot?region=600,0,300,168" \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -o part.jpg
+```
+
+`region` is `x,y,width,height` in pixels of the screenshot.
+
+If video capture is off, the Mini starts it for the call. That first call can take some seconds. Capture stops 30 seconds after the last call.
+
+While a person has the web UI open on a 1920 by 1080 screen, each screenshot of the whole screen removes approximately one frame from the video of that person. A screenshot of a small region removes none. Each MCP tool that returns a screenshot removes two frames or more.
+
+The call returns status 503 when the computer sends no picture, for example when it is off or asleep, while OS Services sends the video, while the Mini installs an update, and at the moment a person connects to the web UI. To get screenshots while OS Services is connected, turn off **Video** in the OS Services settings.
+
+## Connect an AI agent
+
+`/api/mcp` is an MCP server with the Streamable HTTP transport. An agent can see the screen and operate the connected computer with it.
+
+1. In the web UI, go to **Settings > Agents and API**.
+1. Select **Connect an agent**, select the client and a role, and give the token a name.
+1. Run the command that the page shows. For Claude Code, the command is:
+
+   ```sh
+   claude mcp add --transport http jetkvm http://jetkvm.local/api/mcp \
+     --header "Authorization: Bearer jk_..."
+   ```
+
+The role of the token sets the tools that the agent gets.
+
+| Tool | Role | The agent can |
+|---|---|---|
+| `screenshot` | View | See the screen. |
+| `zoom` | View | See a part of the screen in more detail, to read small text. |
+| `click` | Control | Click, double-click, or right-click at a point. |
+| `move_mouse` | Control | Move the pointer to a point. |
+| `drag` | Control | Drag from one point to a second point. |
+| `scroll` | Control | Turn the mouse wheel at a point. A computer with natural scrolling, which is the default on macOS, moves the content the opposite way. |
+| `type_text` | Control | Type text. |
+| `paste_text` | Control | Paste text through the clipboard. Needs OS Services. |
+| `copy_text` | Control | Get the clipboard text as exact characters. Needs OS Services. |
+| `press_key` | Control | Press a key or a key combination, for example `ctrl+c`. |
+| `power` | Control | Wake the computer from sleep through USB. |
+| `mount_image` | Control | Connect a disk image from a URL as a virtual USB drive. |
+| `unmount_image` | Control | Remove the virtual USB drive. |
+| `terminal` | Control | Run commands in a shell on the computer, as text. Needs OS Services. |
+| `list_methods` | Admin | List the methods of `/api/rpc`. |
+| `call_method` | Admin | Call a method of `/api/rpc`. |
+
+- All coordinates are pixels in the image from `screenshot`.
+- `click`, `move_mouse`, `drag`, and `scroll` need the absolute mouse. With the relative mode in **Settings > Mouse**, they return an error.
+- Each tool that changes the screen returns a new screenshot. The Mini waits until the screen stops changing, for a maximum of 1.2 seconds.
+- `type_text` uses the keyboard layout from **Settings > Keyboard**. Set it to the layout of the connected computer. One call types a maximum of 2000 characters. If the layout cannot type a character of the text, the call types nothing and returns an error.
+- `paste_text` and `copy_text` use the clipboard of the connected computer. They need OS Services on that computer, with clipboard sharing on. Without it, the call returns an error that tells the agent to use `type_text` or to read the text from a screenshot. `copy_text` returns the text that is on the clipboard, so the agent selects the text and presses the copy shortcut first.
+- A failed tool call returns a result with `isError` and a message that says what to do.
+
+## Roles
+
+Each token has one role. A role includes the methods of the roles before it.
+
+| Role | The token can |
+|---|---|
+| View | Read the state of the Mini and of the connected computer. |
+| Control | Operate the connected computer: keyboard, mouse, wake, disk images, and the clipboard. |
+| Admin | Change the settings of the Mini, update it, and reset it. |
+
+A method that is not in the View or Control list needs the Admin role.
+
+Some methods work only in the web UI. No token can call them through `/api/rpc` or `call_method`. Thus no token can create or revoke tokens, turn API access on, take or release control, or turn on USB debugging.
+
+## Errors
+
+A failed call has an `error` object with a `code` and a `message`. The message says what to do.
+
+| HTTP status | Code | Cause |
+|---|---|---|
+| 400 | -32700 | The body is not one JSON-RPC request object, or it is larger than 64 KiB. |
+| 400 | -32602 | A parameter of `/api/screenshot` is not valid. |
+| 401 | -32001 | The token is missing, not valid, revoked, or expired. |
+| 403 | -32002 | The role of the token does not include the method. |
+| 403 | -32004 | API access is off. |
+| 409 | -32005 | A person is using the keyboard or mouse, or has control of them. |
+| 200 | -32601 | The method does not exist. |
+| 200 | -32602 | A parameter of the method is not valid. |
+| 200 | -32603 | The method failed. The cause is in `data`. |
+| 503 | -32603 | No screenshot is available, or the Mini is busy with other API calls. The message gives the cause. |
+
+## Rules
+
+- **A person has priority.** After a person presses a key, clicks, or scrolls in the web UI, input methods return error -32005 for 5 seconds. Wait and send the call again. Other methods are not affected. Text that a token types and a keyboard macro that a token runs stop at that moment, and the call returns the error. A token gets the same error while a paste or a keyboard macro runs. A mouse move alone does not start the 5 seconds. It extends them while they run.
+- **A person can take control.** A person selects **Take control** in the web UI. Then input methods and input tools return error -32005 until that person selects **Resume**. Input that is in progress stops. Screenshots and all other methods continue to work, so a token can see what the person does. Wait and send the call again. Control also ends when that person closes or reloads the web UI, or when a different browser connects.
+- **Tokens can expire.** A token with an expiry date stops on that date. Create a new token in the web UI. The Mini gets the time from the network. Until it has the time, it refuses a token with an expiry date.
+- **The name of the token is visible.** While a token sends input or takes a screenshot, the web UI shows a border around the screen, the name of the token, and its last action.
+- **One call at a time.** The Mini runs the calls of all tokens one after the other. Two more calls can wait. A call that finds no place returns status 503.
+
+## Security
+
+- The Mini stores a hash of each token. It cannot show a token again.
+- With `http://`, the token is sent as clear text. Use the API on a network that you trust, use `https://`, or use the Tailscale address of the Mini.
+- Give each script its own token with the lowest role that works. Revoke a token when you stop using it.
+- An Admin token can change the network settings, install an update, and reset the Mini to the factory state. Treat an Admin token as control of the Mini.
+- `terminal` uses a shell on the connected computer. It needs OS Services on that computer, with the terminal on in **Settings > OS Services**. Without it, the call returns an error that tells the agent to use `screenshot`, `type_text`, and `press_key`.
+  - A call sends its `input`, then returns the output that arrives until the output stops for 0.3 seconds, for a maximum of 5 seconds. A call without `input` returns new output only.
+  - The Mini keeps the newest 16 KB of unread output, between calls and during a call. A call says when older output was dropped.
+  - The Mini reads the output of the shell at about 160 KB per second. A command that prints faster waits.
+  - All tokens use one shell session. The session closes after 10 minutes without a call, when its last token is revoked, and when API access is turned off. The Mini checks these conditions each second, for the token of the last call.
+  - While a person has control, a call with `input` returns an error. A call without `input` still returns output.
+  - The session is one of the four terminals that OS Services has at a time. While it is open, the web UI has three.
+- With **Web interface through Tailscale only**, the API is available through Tailscale only.
+
+## Stability
+
+The methods are the methods of the web UI. They follow the firmware version, and a new version can change or remove a method. Read `getLocalVersion` if your code depends on a version.
+
+## Differences from the JetKVM
+
+- The Mini has no power control extension, no serial console extension, and no shell of its own. The MCP server has no `serial` and `shell` tools, and `power` has the `wake` action only.
+- The Mini runs one API call at a time. While a `terminal` call waits for output, the other calls wait.
+- The Mini limits the rate of the output that `terminal` reads. The JetKVM does not.
+- `list_methods` gives the method names without their parameters.
+- The Mini keeps a maximum of 16 tokens.
+- A screenshot is the screen scaled by a whole number of eighths, so its size can be smaller than 1280 by 720 for a screen of that shape.
+- A screenshot can lack a maximum of 14 screen pixels at the right edge and at the bottom edge. For a 1920 by 1080 screen, the last 8 lines are absent.
+- For a 1680 by 1050 screen, a screenshot returns status 503 while a person has the web UI open. Other screen sizes do not have this limit.
+- `setUsbDebuggingState` works only in the web UI.
+
+## Methods
+
+The lists come from the method table of the firmware. To update them, run:
+
+```sh
+components/jetkvm_api/tests/test_api_reference.py --update
+```
+
+<!-- methods:start -->
+### View
+
+`getDeviceCapabilities`, `getDeviceID`, `getJigglerState`, `getKeyboardLayout`, `getKeyboardLedState`, `getKeyDownState`, `getLocalVersion`, `getStorageDownloadState`, `getStorageSpace`, `getUsbEmulationState`, `getUSBState`, `getVideoState`, `getVirtualMediaState`, `listStorageFiles`, `ping`
+
+### Control
+
+`absMouseReport`, `cancelStorageDownload`, `checkMountUrl`, `getKeyboardMacros`, `getWakeOnLanDevices`, `guestClipboardGet`, `guestClipboardSet`, `keyboardReport`, `keypressReport`, `mountBuiltinInstaller`, `mountWithHTTP`, `mountWithStorage`, `relMouseReport`, `runKeyboardMacro`, `sendWOLMagicPacket`, `setJigglerState`, `startStorageDownload`, `unmountImage`, `wakeHost`, `wheelReport`
+
+### Admin
+
+`checkUpdateComponents`, `connectWifiNetwork`, `deleteStorageFile`, `deregisterDevice`, `downloadToStorage`, `factoryReset`, `formatStorage`, `getAudioConfig`, `getAutoUpdateState`, `getBacklightSettings`, `getCameraState`, `getCloudState`, `getDevChannelState`, `getDisplayRotation`, `getDisplaySchedule`, `getDisplayScheduleTimezones`, `getEDID`, `getEDIDPresets`, `getExtraHostnames`, `getHostDisplayIdleMode`, `getJigglerConfig`, `getKeyboardLayoutData`, `getKeyboardLayouts`, `getLocalAuthSessionTimeout`, `getMacAddressSettings`, `getMicrophoneState`, `getMqttSettings`, `getMqttStatus`, `getNetworkSettings`, `getNetworkState`, `getOsServicesSettings`, `getPublicIPAddresses`, `getStorageState`, `getStreamQualityFactor`, `getSupportedVideoCodecs`, `getTailscaleConfig`, `getTailscaleControlURL`, `getTailscaleOnlyAccess`, `getTailscaleStatus`, `getTimezones`, `getTLSState`, `getUpdateApiUrl`, `getUpdateStatus`, `getUsbConfig`, `getUsbDebuggingState`, `getUsbDevices`, `getVideoCodecPreference`, `getVideoLogStatus`, `getVideoSleepMode`, `getWifiAccessPoint`, `getWifiSettings`, `guestFileDrop`, `guestUpdateStart`, `isUpdatePending`, `logoutTailscale`, `reboot`, `removeWifiNetwork`, `renewDHCPLease`, `saveWifiNetwork`, `scanWifiNetworks`, `setAudioConfig`, `setAutoUpdateState`, `setBacklightSettings`, `setCloudUrl`, `setDevChannelState`, `setDisplayRotation`, `setDisplaySchedule`, `setEDID`, `setExtraHostnames`, `setHostDisplayIdleMode`, `setJigglerConfig`, `setKeyboardLayout`, `setKeyboardMacros`, `setLocalAuthSessionTimeout`, `setMacAddressSettings`, `setMqttSettings`, `setNetworkSettings`, `setOsServicesSettings`, `setStreamQualityFactor`, `setTailscaleConfig`, `setTailscaleControlURL`, `setTailscaleOnlyAccess`, `setTLSState`, `setUpdateApiUrl`, `setUsbConfig`, `setUsbDevices`, `setUsbDeviceState`, `setUsbEmulationState`, `setVideoCodecPreference`, `setVideoSleepMode`, `setWakeOnLanDevices`, `setWifiAccessPoint`, `setWifiBand`, `startStorageFileUpload`, `testMqttConnection`, `testTfCardOut`, `tryUpdate`, `tryUpdateComponents`
+
+### Web UI only
+
+`createApiToken`, `getApiAccess`, `revokeApiToken`, `setApiAccessEnabled`, `setPersonControl`, `setUsbDebuggingState`, `setVideoStreamPaused`
+<!-- methods:end -->

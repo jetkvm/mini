@@ -47,6 +47,7 @@
 #include "jetkvm_network_settings.h"
 #include "jetkvm_settings.h"
 #include "jetkvm_usb_service.h"
+#include "jetkvm_video.h"
 #include "jetkvm_video_quality.h"
 #include "jetkvm_virtual_media.h"
 #include "jetkvm_wol.h"
@@ -100,6 +101,7 @@ _Static_assert(JETKVM_CONTROL_WOL_BROADCAST_CAPACITY ==
 #define JETKVM_REBOOT_TASK_STACK 3072U
 #define JETKVM_REBOOT_TASK_PRIORITY 1U
 #define JETKVM_MEMORY_RETRY_DELAY_MS 30000U
+#define WEBRTC_SCREENSHOT_PAUSE_MS 1000U
 _Static_assert(CONFIG_WEBRTC_TRANSPORT_DATA_CHANNEL_RECEIVE_CACHE_BYTES ==
                    JETKVM_MEMORY_SCTP_RECEIVE_MAX_BYTES,
                "SCTP receive cache must match the ingress ledger");
@@ -1836,8 +1838,12 @@ static esp_err_t open_peer(transport_ctx_t *ctx, uint32_t session_id,
     /* The video buffers are allocated once at boot, so the peer needs its
      * real 1 MiB largest block and the PSRAM floor, whether or not a capture
      * mode is valid. */
+    /* A screenshot of an API token holds up to 2 MiB of PSRAM for a moment;
+     * a refusal here keeps the person out for 30 s. */
+    (void)jetkvm_video_screenshot_pause(WEBRTC_SCREENSHOT_PAUSE_MS);
     esp_err_t reservation_ret = jetkvm_memory_policy_try_reserve_peer(
         "webrtc-peer", &peer_memory, &peer_memory_reservation);
+    jetkvm_video_screenshot_resume();
     if (reservation_ret != ESP_OK) {
         return reservation_ret;
     }
