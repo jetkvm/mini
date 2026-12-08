@@ -392,10 +392,12 @@ export default function WebRTCVideo({
       } catch {
         releaseKeyboardLock();
         if (lockPointer && !pointerWasLocked) document.exitPointerLock();
+        return;
       } finally {
         fullscreenPendingRef.current = false;
-        announcePointerLock();
       }
+
+      announcePointerLock();
     },
     [
       announcePointerLock,
