@@ -102,6 +102,7 @@ The role of the token sets the tools that the agent gets.
 | `power` | Control | Wake the computer from sleep through USB. |
 | `mount_image` | Control | Connect a disk image from a URL as a virtual USB drive. |
 | `unmount_image` | Control | Remove the virtual USB drive. |
+| `terminal` | Control | Run commands in a shell on the computer, as text. Needs OS Services. |
 | `list_methods` | Admin | List the methods of `/api/rpc`. |
 | `call_method` | Admin | Call a method of `/api/rpc`. |
 
@@ -157,6 +158,13 @@ A failed call has an `error` object with a `code` and a `message`. The message s
 - With `http://`, the token is sent as clear text. Use the API on a network that you trust, use `https://`, or use the Tailscale address of the Mini.
 - Give each script its own token with the lowest role that works. Revoke a token when you stop using it.
 - An Admin token can change the network settings, install an update, and reset the Mini to the factory state. Treat an Admin token as control of the Mini.
+- `terminal` uses a shell on the connected computer. It needs OS Services on that computer, with the terminal on in **Settings > OS Services**. Without it, the call returns an error that tells the agent to use `screenshot`, `type_text`, and `press_key`.
+  - A call sends its `input`, then returns the output that arrives until the output stops for 0.3 seconds, for a maximum of 5 seconds. A call without `input` returns new output only.
+  - The Mini keeps the newest 16 KB of unread output, between calls and during a call. A call says when older output was dropped.
+  - The Mini reads the output of the shell at about 160 KB per second. A command that prints faster waits.
+  - All tokens use one shell session. The session closes after 10 minutes without a call, when its last token is revoked, and when API access is turned off. The Mini checks these conditions each second, for the token of the last call.
+  - While a person has control, a call with `input` returns an error. A call without `input` still returns output.
+  - The session is one of the four terminals that OS Services has at a time. While it is open, the web UI has three.
 - With **Web interface through Tailscale only**, the API is available through Tailscale only.
 
 ## Stability
@@ -166,7 +174,8 @@ The methods are the methods of the web UI. They follow the firmware version, and
 ## Differences from the JetKVM
 
 - The Mini has no power control extension, no serial console extension, and no shell of its own. The MCP server has no `serial` and `shell` tools, and `power` has the `wake` action only.
-- The MCP server has no `terminal` tool yet. To run commands on the connected computer, use `type_text` and `screenshot`.
+- The Mini runs one API call at a time. While a `terminal` call waits for output, the other calls wait.
+- The Mini limits the rate of the output that `terminal` reads. The JetKVM does not.
 - `list_methods` gives the method names without their parameters.
 - The Mini keeps a maximum of 16 tokens.
 - A screenshot is the screen scaled by a whole number of eighths, so its size can be smaller than 1280 by 720 for a screen of that shape.

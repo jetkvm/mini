@@ -179,6 +179,8 @@ typedef struct {
     osvc_channel_kind_t kind;
     /* The transport's ID for the channel. */
     uint32_t channel;
+    /* A terminal that the KVM reads itself: the transport never sees it. */
+    bool local;
     /* The service task opened it in the session. */
     bool opened;
     /* The transport reported its close: nothing more goes either way. */
@@ -248,6 +250,13 @@ void osvc_channels_init(osvc_channels_t *channels,
  * the table takes it; the transport closes any other. */
 bool osvc_channels_claim(osvc_channels_t *channels, uint32_t channel,
                          const char *label);
+/* A terminal of rows by cols (0 by 0: the shell's default size) for a
+ * reader in the KVM, which takes the transport's part for it: it sends the
+ * messages, reports the close, and takes the output with
+ * osvc_channels_next_local_output(). The reason of an end arrives as a text
+ * message without the frame that a browser shows. */
+bool osvc_channels_claim_local(osvc_channels_t *channels, uint32_t channel,
+                               uint32_t rows, uint32_t cols);
 /* A message of a claimed channel; data is only valid for the call. */
 void osvc_channels_message(osvc_channels_t *channels, uint32_t channel,
                            bool text, const uint8_t *data, size_t length);
@@ -258,6 +267,11 @@ void osvc_channels_closed(osvc_channels_t *channels, uint32_t channel);
  * is none. Then osvc_channels_output_done() before any other output. */
 bool osvc_channels_next_output(osvc_channels_t *channels,
                                osvc_channel_output_t *output);
+/* As osvc_channels_next_output(), for the channels of
+ * osvc_channels_claim_local(), which osvc_channels_next_output() leaves
+ * out. On the service task. */
+bool osvc_channels_next_local_output(osvc_channels_t *channels,
+                                     osvc_channel_output_t *output);
 /* sent is false when the transport could not send it now (its buffer is
  * full); the same output then comes again. */
 void osvc_channels_output_done(osvc_channels_t *channels, uint32_t channel,
