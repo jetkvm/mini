@@ -237,6 +237,19 @@ jetkvm_hid_input_submit_result_t jetkvm_hid_input_submit_movement(
 esp_err_t jetkvm_hid_input_submit_local_mouse_move(int8_t dx, int8_t dy);
 
 /**
+ * Queue one keyboard, mouse or wheel report of an API token without a live
+ * WebRTC generation. It goes through the single USB worker as browser input
+ * does, and every release barrier still drops it. A keyboard report cancels a
+ * running macro. The caller decides whether a token may send input now. The
+ * call never blocks.
+ */
+jetkvm_hid_input_submit_result_t jetkvm_hid_input_submit_local_event(
+    const jetkvm_hidrpc_event_t *event);
+
+/* A macro from any source runs or waits in the mailbox. */
+bool jetkvm_hid_input_macro_busy(void);
+
+/**
  * Queue a device-owned keyboard macro without a live WebRTC generation, for
  * MQTT and runKeyboardMacro. It shares the one-entry macro mailbox: with
  * `replace`, it replaces a running or pending macro as a browser macro does;
@@ -247,6 +260,28 @@ esp_err_t jetkvm_hid_input_submit_local_mouse_move(int8_t dx, int8_t dy);
 jetkvm_hid_input_submit_result_t jetkvm_hid_input_submit_local_macro(
     const jetkvm_hidrpc_macro_step_t *steps, uint32_t step_count,
     bool replace);
+
+typedef enum {
+    /* Replaced, cancelled, failed, or not the last macro of a token. */
+    JETKVM_HID_INPUT_TOKEN_MACRO_STOPPED = 0,
+    JETKVM_HID_INPUT_TOKEN_MACRO_RUNNING,
+    /* Every step reached the USB host. */
+    JETKVM_HID_INPUT_TOKEN_MACRO_COMPLETED,
+} jetkvm_hid_input_token_macro_state_t;
+
+/**
+ * jetkvm_hid_input_submit_local_macro() without `replace`, for an API token.
+ * `*run` names the accepted macro for the two calls below, so that the token
+ * waits for and stops only its own macro: a macro of a person can replace it
+ * at any time. One token macro at a time: the calls below know the last one.
+ */
+jetkvm_hid_input_submit_result_t jetkvm_hid_input_submit_token_macro(
+    const jetkvm_hidrpc_macro_step_t *steps, uint32_t step_count,
+    uint32_t *run);
+jetkvm_hid_input_token_macro_state_t jetkvm_hid_input_token_macro_state(
+    uint32_t run);
+/* Stops the macro `run` and releases its keys. No effect on other input. */
+void jetkvm_hid_input_cancel_token_macro(uint32_t run);
 
 /*
  * The start and end of each macro and paste, with its run ID, in order. A run

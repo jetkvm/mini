@@ -18,6 +18,7 @@ idf_component_register(
          "rpc_usb.c"
          "rpc_virtual_media.c"
          "rpc_os_services.c"
+         "rpc_api_access.c"
     INCLUDE_DIRS "include"
     REQUIRES espressif__cjson
     PRIV_REQUIRES jetkvm_virtual_media

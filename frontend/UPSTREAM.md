@@ -37,6 +37,7 @@ These should stay in the Mini:
 - The Mini's USB vendor and product IDs in `UsbInfoSetting.tsx`.
 - The MAC address source setting (`MacAddressSourceSetting.tsx`), which chooses between the factory address and the ESP32's.
 - USB debugging in the advanced settings, which is the ESP32-P4's USB Serial/JTAG port.
+- The Agents and API page (`AgentAccessSettings.tsx`) lists what the Mini's API can do: its `power` tool only wakes the host, and it has no terminal, serial or shell tools. Its API reference link goes to `docs/api.md` of this repository.
 - `e2e/mini/`, and the e2e changes that remove or shorten upstream specs for hardware or OTA paths the Mini doesn't have.
 
 ## Exporting a patch

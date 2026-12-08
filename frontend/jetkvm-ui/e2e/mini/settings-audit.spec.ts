@@ -65,6 +65,7 @@ const REQUIRED_RPCS: Record<string, string[]> = {
     "getNetworkSettings",
     "getNetworkState",
   ],
+  "/settings/agents": ["getApiAccess", "getNetworkSettings", "getNetworkState"],
   "/settings/mqtt": ["getMqttSettings", "getMqttStatus"],
   "/settings/advanced": ["getDevChannelState", "getUsbEmulationState"],
 };

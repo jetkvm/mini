@@ -47,6 +47,7 @@ const SettingsHardwareRoute = lazy(() => import("@routes/devices.$id.settings.ha
 const SettingsVideoRoute = lazy(() => import("@routes/devices.$id.settings.video"));
 const SettingsOsServicesRoute = lazy(() => import("@routes/devices.$id.settings.os-services"));
 const SettingsTailscaleRoute = lazy(() => import("@routes/devices.$id.settings.tailscale"));
+const SettingsAgentsRoute = lazy(() => import("@routes/devices.$id.settings.agents"));
 const SettingsAppearanceRoute = lazy(() => import("@routes/devices.$id.settings.appearance"));
 const SettingsGeneralIndexRoute = lazy(() => import("@routes/devices.$id.settings.general._index"));
 const SettingsGeneralRebootRoute = lazy(
@@ -214,6 +215,10 @@ const getDeviceRoute = (r: Omit<RouteObject, "children" | "index">): RouteObject
           element: <SettingsTailscaleRoute />,
         },
         {
+          path: "agents",
+          element: <SettingsAgentsRoute />,
+        },
+        {
           path: "appearance",
           element: <SettingsAppearanceRoute />,
         },
@@ -248,6 +253,10 @@ const devRoutes: RouteObject[] = import.meta.env.DEV
       {
         path: "/playground/media",
         lazy: async () => ({ Component: (await import("@routes/playground.media")).default }),
+      },
+      {
+        path: "/playground/agent",
+        lazy: async () => ({ Component: (await import("@routes/playground.agent")).default }),
       },
     ]
   : [];

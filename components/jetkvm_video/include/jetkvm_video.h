@@ -80,6 +80,92 @@ esp_err_t jetkvm_video_lend_guest_buffers(uint8_t *buffers[], size_t count,
                                           size_t *bytes);
 void jetkvm_video_return_guest_buffers(void);
 
+typedef enum {
+    JETKVM_VIDEO_SCREENSHOT_OK = 0,
+    /* No picture from the connected computer within the wait. */
+    JETKVM_VIDEO_SCREENSHOT_NO_SIGNAL,
+    /* OS Services sends the video (jetkvm_video_guest_owns_display()). */
+    JETKVM_VIDEO_SCREENSHOT_GUEST_VIDEO,
+    /* Capture is suspended (jetkvm_video_capture_suspended()). */
+    JETKVM_VIDEO_SCREENSHOT_SUSPENDED,
+    JETKVM_VIDEO_SCREENSHOT_INVALID_REGION,
+    JETKVM_VIDEO_SCREENSHOT_NO_MEMORY,
+    /* A browser session starts and needs the memory of a screenshot. */
+    JETKVM_VIDEO_SCREENSHOT_SESSION_START,
+    JETKVM_VIDEO_SCREENSHOT_FAILED,
+} jetkvm_video_screenshot_result_t;
+
+typedef struct {
+    /* Source pixels. crop_width 0 is the whole frame. The region grows to
+     * even edges. */
+    uint16_t crop_x;
+    uint16_t crop_y;
+    uint16_t crop_width;
+    uint16_t crop_height;
+    /* The sizes only. The call scales nothing, so it costs the video
+     * stream no frame. */
+    bool sizes_only;
+    /* No JPEG: the sizes and the fingerprint only. */
+    bool fingerprint_only;
+    /* With fingerprint_only: the JPEG also, when the fingerprint is
+     * unchanged_fingerprint. */
+    bool jpeg_if_unchanged;
+    uint32_t unchanged_fingerprint;
+    /* The wait for a frame while frames come. When no frame came in the
+     * last second (video sleep, hidden host display, a new mode), the wait
+     * is at least JETKVM_VIDEO_SCREENSHOT_COLD_START_MS. */
+    uint32_t timeout_ms;
+} jetkvm_video_screenshot_request_t;
+
+#define JETKVM_VIDEO_SCREENSHOT_COLD_START_MS 8000U
+
+typedef struct {
+    /* The HDMI frame. */
+    uint16_t source_width;
+    uint16_t source_height;
+    /* The whole frame as a screenshot shows it: the source scaled by a whole
+     * number of eighths to fit 1280x720, never up, rounded down to even. */
+    uint16_t width;
+    uint16_t height;
+    /* The part of the HDMI frame, from its top left corner, that the whole
+     * frame screenshot shows: up to 14 pixels less than the frame at the
+     * right and at the bottom. */
+    uint16_t shown_width;
+    uint16_t shown_height;
+    /* This JPEG: width x height for the whole frame, the region at the
+     * largest such scale that fits 1280x720 for a crop. */
+    uint16_t jpeg_width;
+    uint16_t jpeg_height;
+    /* With fingerprint_only, a hash of the scaled picture of this request:
+     * equal for equal pictures, so it changes when the screen changes. */
+    uint32_t fingerprint;
+    /* NULL when the request asked for no JPEG. Free with
+     * jetkvm_video_screenshot_free(). */
+    uint8_t *jpeg;
+    size_t jpeg_size;
+} jetkvm_video_screenshot_t;
+
+/* Scales the next captured frame with the PPA and encodes it with the
+ * hardware JPEG encoder. Blocks; callable from any task, one call at a time.
+ * The scale of a whole 1080p frame takes PSRAM bus time from the H.264
+ * encoder, which has none to spare at 1080p30: the stream of a browser
+ * session loses about one frame for each such call.
+ * Each call keeps capture running for 30 s after it, also without a browser
+ * session and against video sleep and the idle host display setting. The
+ * sizes are filled as far as known, also on failure. */
+jetkvm_video_screenshot_result_t jetkvm_video_screenshot(
+    const jetkvm_video_screenshot_request_t *request,
+    jetkvm_video_screenshot_t *screenshot);
+void jetkvm_video_screenshot_free(jetkvm_video_screenshot_t *screenshot);
+
+/* A browser session that starts needs the PSRAM that a screenshot holds for
+ * its picture. pause() refuses new screenshots, ends the wait of the one that
+ * runs and waits until it has freed its memory; false when it still runs
+ * after timeout_ms. Call resume() once after each pause(), when the session
+ * has reserved its memory. */
+bool jetkvm_video_screenshot_pause(uint32_t timeout_ms);
+void jetkvm_video_screenshot_resume(void);
+
 #ifdef __cplusplus
 }
 #endif

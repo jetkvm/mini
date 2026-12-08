@@ -35,6 +35,7 @@ typedef int esp_err_t;
 #define ESP_ERR_TIMEOUT 2
 #define ESP_ERR_NOT_ALLOWED 3
 #define DIRECT_H264_DRAIN_MS 3000
+#define SCREEN_PREVIEW_DRAIN_MS 3000
 #define CAM_CTLR_COLOR_YUV420 1
 #define TC_CSI_OUTPUT_YUV_COLOR CAM_CTLR_COLOR_YUV420
 #define CSI_BUF_AFULL_THRD_OVERRIDE 0
@@ -75,9 +76,10 @@ typedef struct {
 } bridge_registers_t;
 static bridge_registers_t MIPI_CSI_BRIDGE;
 static struct {
-    int stop_result, drain_result;
-    unsigned stops, drains, starts, deactivations, activations, delays;
-    bool producer_stopped, encoder_owned;
+    int stop_result, drain_result, screenshot_result;
+    unsigned stops, drains, screenshot_drains, starts, deactivations,
+        activations, delays;
+    bool producer_stopped, encoder_owned, screenshot_owned;
 } calls;
 
 static uint32_t csi_all_buffer_mask(const app_ctx_t *ctx)
@@ -121,9 +123,21 @@ static int direct_h264_pipeline_drain(app_ctx_t *ctx, unsigned timeout)
     return calls.drain_result;
 }
 
+static int video_screenshot_drain(unsigned timeout)
+{
+    assert(calls.producer_stopped && !calls.encoder_owned);
+    assert(timeout == SCREEN_PREVIEW_DRAIN_MS);
+    ++calls.screenshot_drains;
+    if (calls.screenshot_result == ESP_OK) {
+        calls.screenshot_owned = false;
+    }
+    return calls.screenshot_result;
+}
+
 static void esp_rom_delay_us(unsigned delay)
 {
     assert(delay == 2 && calls.drains != 0 && !calls.encoder_owned);
+    assert(!calls.screenshot_owned);
     ++calls.delays;
 }
 
@@ -136,7 +150,7 @@ static unsigned ulTaskNotifyTake(int clear, unsigned timeout)
 static int esp_cam_ctlr_start(void *cam)
 {
     assert(cam == &camera_token && calls.producer_stopped);
-    assert(calls.drains != 0 && !calls.encoder_owned);
+    assert(calls.drains != 0 && !calls.encoder_owned && !calls.screenshot_owned);
     ++calls.starts;
     return ESP_OK;
 }
@@ -147,6 +161,7 @@ static app_ctx_t initial(bool active)
 {
     memset(&calls, 0, sizeof(calls));
     calls.encoder_owned = true;
+    calls.screenshot_owned = true;
     memset(&MIPI_CSI_BRIDGE, 0xa5, sizeof(MIPI_CSI_BRIDGE));
     app_ctx_t ctx = {
         .cam = &camera_token, .direct_h264_active = active,
@@ -173,12 +188,14 @@ static void assert_preserved(app_ctx_t *ctx, app_ctx_t before,
     before.direct_h264_active = false; /* The only permitted state change. */
     assert(memcmp(ctx, &before, sizeof(before)) == 0);
     assert(memcmp(&MIPI_CSI_BRIDGE, &registers_before, sizeof(registers_before)) == 0);
-    assert(calls.encoder_owned && calls.starts == 0 && calls.delays == 0);
+    assert(calls.starts == 0 && calls.delays == 0);
+    assert(calls.encoder_owned || calls.screenshot_owned);
 }
 
 static void assert_restarted(const app_ctx_t *ctx)
 {
     assert(calls.starts == 1 && calls.drains != 0 && !calls.encoder_owned);
+    assert(calls.screenshot_drains != 0 && !calls.screenshot_owned);
     assert(ctx->direct_h264_encoding_index == -1);
     assert(ctx->free_buffers == 15 && ctx->locked_buffers == 0);
     assert(ctx->inflight_buffers == 0 && ctx->ready_buffers == 0);
@@ -208,6 +225,20 @@ int main(void)
     assert(csi_restart_rx(&ctx) == ESP_ERR_TIMEOUT);
     assert_preserved(&ctx, before, registers_before);
     assert(calls.drains == 1);
+
+    /* A screenshot still scaling from a capture buffer holds its LOCKED
+     * bit: the buffer state must not be reset under it. */
+    ctx = initial(true);
+    before = ctx;
+    registers_before = MIPI_CSI_BRIDGE;
+    calls.screenshot_result = ESP_ERR_TIMEOUT;
+    assert(csi_restart_rx(&ctx) == ESP_ERR_TIMEOUT);
+    before.direct_h264_encoding_index = -1; /* The encoder did drain. */
+    assert_preserved(&ctx, before, registers_before);
+    assert(calls.screenshot_owned && calls.screenshot_drains == 1);
+    calls.screenshot_result = ESP_OK;
+    assert(csi_restart_rx(&ctx) == ESP_OK);
+    assert_restarted(&ctx);
 
     /* First stop fails after deactivation. The retry must still drain even
      * though direct_h264_active is now false. A later success may rearm. */
@@ -240,7 +271,7 @@ int main(void)
     assert(csi_restart_rx(&ctx) == ESP_OK);
     assert_restarted(&ctx);
     assert(calls.drains == 1);
-    puts("CSI restart: inactive encoding owner, failed stop/drain, retry ordering: PASS");
+    puts("CSI restart: inactive encoding owner, screenshot owner, failed stop/drain, retry ordering: PASS");
 }
 """
 

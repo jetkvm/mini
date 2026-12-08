@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { lookup } from 'node:dns/promises';
 import { test } from 'node:test';
 import { quote } from '../../combined_load/runner/hosts.mjs';
+import { apiAccess } from '../lib/api.mjs';
 import { approveMini } from '../lib/approval.mjs';
 import { connectHost, ntpResponder } from '../lib/host.mjs';
 import { connect, until } from '../lib/mini.mjs';
@@ -268,6 +269,10 @@ test('settings survive a reboot', { timeout: 600_000 }, async t => {
   after.push(() => mini.rpc('setExtraHostnames', { hostnames: namesFound }));
   const names = await mini.rpc('setExtraHostnames', { hostnames: [...namesFound, `kvm-${stamp.slice(-6)}.bench.example`] });
 
+  const api = await apiAccess(mini);
+  after.push(() => api.restore());
+  const apiToken = await api.token('view');
+
   // The video mode before the reboot.
   const { width, height } = await until(() => videoStats(mini), stats => stats.modeValid === true, 30);
 
@@ -324,6 +329,14 @@ test('settings survive a reboot', { timeout: 600_000 }, async t => {
 
   await t.test('the Wake-on-LAN target survives the reboot', async () => {
     assert.deepEqual(wakeTargets(await mini.rpc('getWakeOnLanDevices')), targets);
+  });
+
+  await t.test('API access and its token survive the reboot', async () => {
+    const access = await mini.rpc('getApiAccess');
+    assert.equal(access.enabled, true, 'API access is on');
+    assert.ok(access.tokens.some(token => token.id === apiToken.id && token.role === 'view'), 'the token is in the list, with its role');
+    const reply = await apiToken.rpc('getDeviceID');
+    assert.deepEqual([reply.status, reply.json?.result], [200, await mini.rpc('getDeviceID')], 'the token works');
   });
 
   await t.test('the stream quality survives the reboot', async () => {

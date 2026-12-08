@@ -20,6 +20,10 @@ static const uint8_t s_keyboard_macro_key_codes[] = {
 #include "keyboard_key_codes.inc"
 };
 
+static const char *const s_keyboard_key_names[] = {
+#include "keyboard_key_names.inc"
+};
+
 /* Modifier bits, in the order of s_keyboard_macro_modifier_names in
  * rpc_macros.c, from keyboardMappings.ts `modifiers`. */
 static const uint8_t s_keyboard_macro_modifier_masks[] = {
@@ -47,6 +51,19 @@ static bool ascii_equal_fold(const char *left, const char *right)
         right++;
     }
     return *left == '\0' && *right == '\0';
+}
+
+bool jetkvm_control_keyboard_key_usage(const char *name, uint8_t *usage)
+{
+    for (size_t i = 0U; name != NULL &&
+                        i < JETKVM_CONTROL_KEYBOARD_MACRO_KEY_NAME_COUNT;
+         ++i) {
+        if (strcmp(s_keyboard_key_names[i], name) == 0) {
+            *usage = s_keyboard_macro_key_codes[i];
+            return true;
+        }
+    }
+    return false;
 }
 
 int jetkvm_control_keyboard_macro_find(

@@ -12,6 +12,7 @@ entries:
         jetkvm_video:video_metrics_record_failed_encode (noflash)
         jetkvm_video:video_metrics_record_frame (noflash)
         jetkvm_video:csi_release_consumed_buffer (noflash)
+        jetkvm_video_screenshot:video_screenshot_offer (noflash)
         jetkvm_video_helpers:h264_raw_frame_size (noflash)
 
 # Keep encoder frame work resident, but leave codec creation, destruction and

@@ -17,11 +17,13 @@
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
 
+#include "jetkvm_api.h"
 #include "jetkvm_camera.h"
 #include "jetkvm_control.h"
 #include "jetkvm_device_state.h"
 #include "jetkvm_hid_input.h"
 #include "jetkvm_hid_profiles.h"
+#include "jetkvm_memory_policy.h"
 #include "jetkvm_microphone.h"
 #include "jetkvm_settings.h"
 #include "jetkvm_usb_service.h"
@@ -381,6 +383,103 @@ bool rpc_list_virtual_media_files_adapter(
         }
     }
     return true;
+}
+
+bool rpc_list_virtual_media_files_api_adapter(
+    jetkvm_visit_storage_file_fn visit, void *visit_ctx, void *ctx)
+{
+    jetkvm_virtual_media_file_list_t *files = ctx;
+    if (files == NULL || visit == NULL ||
+        jetkvm_virtual_media_list_files(files) != ESP_OK) {
+        return false;
+    }
+    for (size_t i = 0U; i < files->count; ++i) {
+        jetkvm_control_storage_file_t file = {
+            .size = files->files[i].size,
+            .created_at = (int64_t)files->files[i].created_at,
+        };
+        memcpy(file.filename, files->files[i].filename,
+               sizeof(file.filename));
+        if (!visit(&file, visit_ctx)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool api_access_get(jetkvm_control_api_access_t *state, void *ctx)
+{
+    (void)ctx;
+    jetkvm_api_tokens_t *tokens =
+        jetkvm_memory_policy_control_alloc(sizeof(*tokens));
+    if (tokens == NULL) {
+        return false;
+    }
+    jetkvm_api_get_state(tokens, &state->person_control);
+    state->enabled = tokens->enabled;
+    state->count = tokens->count;
+    for (size_t i = 0U; i < tokens->count; ++i) {
+        const jetkvm_api_token_t *token = &tokens->tokens[i];
+        jetkvm_control_api_token_t *out = &state->tokens[i];
+        snprintf(out->id, sizeof(out->id), "%s", token->id);
+        snprintf(out->name, sizeof(out->name), "%s", token->name);
+        snprintf(out->client, sizeof(out->client), "%s", token->client);
+        snprintf(out->role, sizeof(out->role), "%s",
+                 jetkvm_api_role_name((jetkvm_api_role_t)token->role));
+        if (token->last_used_at != 0) {
+            jetkvm_api_time_text(token->last_used_at, out->last_used_at);
+        }
+        if (token->expires_at != 0) {
+            jetkvm_api_time_text(token->expires_at, out->expires_at);
+        }
+    }
+    jetkvm_memory_policy_control_free(tokens);
+    return true;
+}
+
+static const char *api_access_set_enabled(bool enabled, void *ctx)
+{
+    (void)ctx;
+    return jetkvm_api_set_enabled(enabled);
+}
+
+static bool api_access_set_person_control(bool held, void *ctx)
+{
+    if (!jetkvm_api_set_person_control((uint32_t)(uintptr_t)ctx, held)) {
+        return false;
+    }
+    if (held) {
+        (void)jetkvm_hid_input_release_all();
+    }
+    return true;
+}
+
+static const char *api_access_create_token(
+    const char *name, const char *role, const char *client,
+    int expires_in_days, char id[JETKVM_CONTROL_API_TOKEN_ID_CAPACITY],
+    char token[JETKVM_CONTROL_API_TOKEN_SECRET_CAPACITY], void *ctx)
+{
+    (void)ctx;
+    return jetkvm_api_create_token(name, role, client, expires_in_days, id,
+                                   token);
+}
+
+static const char *api_access_revoke_token(const char *id, void *ctx)
+{
+    (void)ctx;
+    return jetkvm_api_revoke_token(id);
+}
+
+jetkvm_api_access_context_t rpc_api_access_context(uint32_t session)
+{
+    return (jetkvm_api_access_context_t) {
+        .get = api_access_get,
+        .set_enabled = api_access_set_enabled,
+        .set_person_control = api_access_set_person_control,
+        .create_token = api_access_create_token,
+        .revoke_token = api_access_revoke_token,
+        .ctx = (void *)(uintptr_t)session,
+    };
 }
 
 jetkvm_control_storage_format_result_t

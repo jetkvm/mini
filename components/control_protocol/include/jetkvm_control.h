@@ -1338,6 +1338,46 @@ typedef struct {
     void *ctx;
 } jetkvm_guest_file_context_t;
 
+#define JETKVM_CONTROL_API_TOKEN_MAX 16U
+#define JETKVM_CONTROL_API_TOKEN_ID_CAPACITY 17U
+#define JETKVM_CONTROL_API_TOKEN_NAME_CAPACITY 65U
+#define JETKVM_CONTROL_API_TOKEN_SECRET_CAPACITY 52U
+#define JETKVM_CONTROL_API_TIME_CAPACITY 21U
+
+typedef struct {
+    char id[JETKVM_CONTROL_API_TOKEN_ID_CAPACITY];
+    char name[JETKVM_CONTROL_API_TOKEN_NAME_CAPACITY];
+    char role[8];
+    char client[JETKVM_CONTROL_API_TOKEN_NAME_CAPACITY];
+    /* ISO 8601; empty when the token was never used or has no expiry. */
+    char last_used_at[JETKVM_CONTROL_API_TIME_CAPACITY];
+    char expires_at[JETKVM_CONTROL_API_TIME_CAPACITY];
+} jetkvm_control_api_token_t;
+
+typedef struct {
+    bool enabled;
+    bool person_control;
+    size_t count;
+    jetkvm_control_api_token_t tokens[JETKVM_CONTROL_API_TOKEN_MAX];
+} jetkvm_control_api_access_t;
+
+/* API access for AI agents and scripts, for a web UI session only: a
+ * context without these callbacks answers "Method not found". The setters
+ * return NULL, or why they refused; set_enabled, create_token and
+ * revoke_token write flash. set_person_control returns false when the
+ * request's session does not have the keyboard and mouse. */
+typedef struct {
+    bool (*get)(jetkvm_control_api_access_t *state, void *ctx);
+    const char *(*set_enabled)(bool enabled, void *ctx);
+    bool (*set_person_control)(bool held, void *ctx);
+    const char *(*create_token)(
+        const char *name, const char *role, const char *client,
+        int expires_in_days, char id[JETKVM_CONTROL_API_TOKEN_ID_CAPACITY],
+        char token[JETKVM_CONTROL_API_TOKEN_SECRET_CAPACITY], void *ctx);
+    const char *(*revoke_token)(const char *id, void *ctx);
+    void *ctx;
+} jetkvm_api_access_context_t;
+
 /* OS Services settings and state from the OS Services component. */
 typedef struct {
     /* Adds the settings' fields to object. */
@@ -1456,6 +1496,8 @@ typedef struct {
     jetkvm_guest_clipboard_context_t guest_clipboard;
     /** Per request, as guest_clipboard. */
     jetkvm_guest_file_context_t guest_file;
+    /** Per request, for a web UI session. */
+    jetkvm_api_access_context_t api_access;
     void *network_ctx;
     void *hid_state_ctx;
     /** Called for each known method that counts as activity
@@ -1588,6 +1630,13 @@ jetkvm_control_result_t jetkvm_control_handle_rpc_with_context(
     const jetkvm_control_context_t *context,
     const uint8_t *input, size_t input_size,
     char *output, size_t output_capacity, size_t *output_size);
+
+/** The name of the JSON-RPC method at index, or NULL past the last one. */
+const char *jetkvm_control_rpc_method_name(size_t index);
+
+/** The USB keyboard usage of a web key code name such as "KeyA" or
+ *  "ArrowUp" (keyboardMappings.ts `keys`). */
+bool jetkvm_control_keyboard_key_usage(const char *name, uint8_t *usage);
 
 /** Handle RPC with conservative P4 defaults, primarily for host probes. */
 jetkvm_control_result_t jetkvm_control_handle_rpc(

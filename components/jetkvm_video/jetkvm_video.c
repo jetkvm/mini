@@ -61,6 +61,7 @@
 #include "jetkvm_video_quality.h"
 #include "jetkvm_video_tuning.h"
 #include "video_encode_totals.h"
+#include "video_screenshot.h"
 #include "hdmi_hpd_retry.h"
 #include "hdmi_bridge_fault.h"
 #include "hdmi_health.h"
@@ -2877,6 +2878,42 @@ static esp_err_t screen_preview_pipeline_drain(app_ctx_t *ctx,
     return ESP_OK;
 }
 
+static void screenshot_release_capture(void *arg, int8_t buffer_index)
+{
+    csi_release_consumed_buffer((app_ctx_t *)arg, buffer_index);
+}
+
+FORCE_INLINE_ATTR bool screenshot_offer_capture(app_ctx_t *ctx,
+                                                int8_t buffer_index)
+{
+    /* A ring of fewer slots than the pool leaves the last slot unused and
+     * unregistered. A ring of all slots has frames smaller than 1080p, and
+     * the rest of this slot after its frame is unused. A rebuild that
+     * changes the ring first waits for the screenshot to release its
+     * buffer. */
+    const bool spare = ctx->capture_buffer_count < VIDEO_POOL_CAPTURE_SLOTS;
+    const size_t frame_bytes =
+        (size_t)ctx->capture_width * ctx->capture_height * 3U / 2U;
+    uint8_t *const slot = ctx->capture_buffers[(uint8_t)buffer_index];
+    const video_screenshot_frame_t frame = {
+        .pixels = ctx->capture_buffers[(uint8_t)buffer_index],
+        .width = ctx->capture_width,
+        .height = ctx->capture_height,
+        .buffer_index = buffer_index,
+        .fastpath = ctx->capture_cache_fastpaths[(uint8_t)buffer_index],
+        .scratch = spare ?
+            ctx->capture_buffers[VIDEO_POOL_CAPTURE_SLOTS - 1U] :
+            slot + frame_bytes,
+        .scratch_bytes = spare ? ctx->capture_buffers_capacity :
+            (frame_bytes < ctx->capture_buffers_capacity ?
+                ctx->capture_buffers_capacity - frame_bytes : 0U),
+        .scratch_in_buffer = !spare,
+        .release = screenshot_release_capture,
+        .release_arg = ctx,
+    };
+    return video_screenshot_offer(&frame);
+}
+
 static void direct_h264_pipeline_encode_task(void *arg)
 {
     app_ctx_t *ctx = (app_ctx_t *)arg;
@@ -2918,9 +2955,10 @@ static void direct_h264_pipeline_encode_task(void *arg)
                                      ctx->direct_h264_ready_index >= 0;
                 portEXIT_CRITICAL(&s_direct_h264_pipeline_mux);
                 bool preview_owned = job.capture_complete && !job.cancelled &&
-                    screen_preview_pipeline_submit(ctx, buffer_index,
-                                                   job.capture_sequence,
-                                                   raw_size);
+                    (screenshot_offer_capture(ctx, buffer_index) ||
+                     screen_preview_pipeline_submit(ctx, buffer_index,
+                                                    job.capture_sequence,
+                                                    raw_size));
                 if (!preview_owned) {
                     csi_release_consumed_buffer(ctx, buffer_index);
                 }
@@ -3034,8 +3072,9 @@ static void direct_h264_pipeline_encode_task(void *arg)
                 job.generation);
 
             /* H.264 mode is deliberately exclusive: once the synchronous
-             * encoder is done, return the source directly to CSI. Never hand
-             * an encoded source to the PPA preview task. */
+             * encoder is done, return the source directly to CSI, or to a
+             * waiting screenshot. Never hand an encoded source to the PPA
+             * preview task. */
             portENTER_CRITICAL(&s_direct_h264_pipeline_mux);
             if (ctx->direct_h264_encoding_index == buffer_index) {
                 ctx->direct_h264_encoding_index = DIRECT_H264_INVALID_INDEX;
@@ -3043,7 +3082,9 @@ static void direct_h264_pipeline_encode_task(void *arg)
             bool another_ready = ctx->direct_h264_active &&
                                      ctx->direct_h264_ready_index >= 0;
             portEXIT_CRITICAL(&s_direct_h264_pipeline_mux);
-            csi_release_consumed_buffer(ctx, buffer_index);
+            if (overlap_job || !screenshot_offer_capture(ctx, buffer_index)) {
+                csi_release_consumed_buffer(ctx, buffer_index);
+            }
             if (!another_ready) {
                 break;
             }
@@ -3081,6 +3122,10 @@ static esp_err_t csi_destroy(app_ctx_t *ctx)
     if (drain_ret != ESP_OK) {
         /* The encoder task can still own a raw frame and its output lease.
          * Preserve both until fatal recovery or a later successful drain. */
+        return drain_ret;
+    }
+    drain_ret = video_screenshot_drain(SCREEN_PREVIEW_DRAIN_MS);
+    if (drain_ret != ESP_OK) {
         return drain_ret;
     }
     esp_err_t preview_drain_ret = screen_preview_pipeline_drain(
@@ -3391,6 +3436,10 @@ static bool p4_host_display_should_advertise(void)
     if (!__atomic_load_n(&s_host_display_idle_enabled, __ATOMIC_ACQUIRE)) {
         return true;
     }
+    if (video_screenshot_demand_active()) {
+        idle_since_us = 0;
+        return true;
+    }
     webrtc_transport_stats_t stats = {0};
     if (webrtc_transport_get_stats(&stats) != ESP_OK) {
         /* Fail open: a diagnostics failure must never strand the host with
@@ -3493,8 +3542,9 @@ static esp_err_t p4_video_sleep_sync(app_ctx_t *ctx,
     webrtc_transport_stats_t stats = {0};
     const bool stats_available = webrtc_transport_get_stats(&stats) == ESP_OK;
     const bool session_active = !stats_available || stats.browser_session_active;
+    const bool screenshot_demand = video_screenshot_demand_active();
 
-    if (configured < 0 || session_active) {
+    if (configured < 0 || session_active || screenshot_demand) {
         *idle_since_us = 0;
         if (__atomic_load_n(&s_video_sleep_active, __ATOMIC_ACQUIRE)) {
             ESP_RETURN_ON_ERROR(p4_video_sleep_resume_capture(ctx), TAG,
@@ -3503,7 +3553,8 @@ static esp_err_t p4_video_sleep_sync(app_ctx_t *ctx,
                              __ATOMIC_RELEASE);
             ESP_LOGI(TAG,
                      "HDMI video sleep exited reason=%s HPD remains advertised",
-                     configured < 0 ? "disabled" : "browser-session");
+                     configured < 0 ? "disabled" :
+                     session_active ? "browser-session" : "screenshot");
         }
         return ESP_OK;
     }
@@ -3623,6 +3674,10 @@ static esp_err_t csi_restart_rx(app_ctx_t *ctx)
      * still owns a raw frame. Drain that owner before resetting buffer state,
      * even when this restart does not need to reactivate the pipeline. */
     ret = direct_h264_pipeline_drain(ctx, DIRECT_H264_DRAIN_MS);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = video_screenshot_drain(SCREEN_PREVIEW_DRAIN_MS);
     if (ret != ESP_OK) {
         return ret;
     }

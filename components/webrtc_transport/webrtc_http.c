@@ -30,6 +30,7 @@
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
 
+#include "api_server.h"
 #include "http_candidate_policy.h"
 #include "jetkvm_ethernet_stats.h"
 #include "jetkvm_hid_input.h"
@@ -737,6 +738,7 @@ static esp_err_t register_routes(httpd_handle_t server)
         (err = webrtc_websocket_start(server)) != ESP_OK ||
         (err = p4_device_api_register_handlers(server)) != ESP_OK ||
         (err = jetkvm_virtual_media_http_register(server)) != ESP_OK ||
+        (err = api_server_register(server)) != ESP_OK ||
         (web_app_is_ready() && (err = web_app_register_handlers(server)) != ESP_OK) ||
         (web_app_is_ready() && (err = web_app_register_spa_fallback(server)) != ESP_OK)) return err;
     return ESP_OK;
@@ -793,7 +795,7 @@ static void configure_http(httpd_config_t *config)
      * 134 ms instead of 7 ms. */
     config->task_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
     /* Access includes the public /device/setup route on both listeners. */
-    config->max_uri_handlers = 30;
+    config->max_uri_handlers = 33;
     /* A browser page load runs six asset connections in parallel next to
      * the signaling WebSocket; six slots made every load purge one, and the
      * long-lived WebSocket lost the LRU tie. */

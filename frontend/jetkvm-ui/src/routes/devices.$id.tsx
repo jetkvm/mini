@@ -36,6 +36,8 @@ import {
   RpcVideoState,
   VideoState,
   useFailsafeModeStore,
+  useAgentStore,
+  AgentActivity,
   useSettingsStore,
   useCapability,
   useDeviceStore,
@@ -394,6 +396,8 @@ export default function KvmIdRoute() {
   const { keyboardLedState, setKeyboardLedState, keysDownState, setKeysDownState, setUsbState } =
     useHidStore();
   const { setFailsafeMode } = useFailsafeModeStore();
+  const applyAgentActivity = useAgentStore(state => state.applyActivity);
+  const setPersonControl = useAgentStore(state => state.setPersonControl);
 
   // Keyboard handler for E2E tests
   const { handleKeyPress, pauseKeepAlive } = useKeyboard();
@@ -417,6 +421,15 @@ export default function KvmIdRoute() {
 
     if (resp.method === "videoInputState") {
       applyVideoState(resp.params as unknown as RpcVideoState);
+    }
+
+    if (resp.method === "apiActivity") {
+      applyAgentActivity(resp.params as unknown as AgentActivity);
+    }
+
+    if (resp.method === "apiAccessState") {
+      const access = resp.params as unknown as { enabled: boolean; personControl: boolean };
+      setPersonControl(access.enabled && access.personControl);
     }
 
     if (resp.method === "osServicesSettings") {
@@ -541,6 +554,12 @@ export default function KvmIdRoute() {
       syncMouseMode(resp.result as { absolute_mouse: boolean; relative_mouse: boolean });
     });
 
+    send("getApiAccess", {}, (resp: JsonRpcResponse) => {
+      if ("error" in resp) return;
+      const access = resp.result as { enabled: boolean; personControl: boolean };
+      setPersonControl(access.enabled && access.personControl);
+    });
+
     console.log("Requesting network settings");
     send("getNetworkSettings", {}, (resp: JsonRpcResponse) => {
       if ("error" in resp) return;
@@ -557,6 +576,7 @@ export default function KvmIdRoute() {
     applyVideoState,
     resetOsServicesSettings,
     setStorageDownload,
+    setPersonControl,
   ]);
 
   const [needLedState, setNeedLedState] = useState(true);

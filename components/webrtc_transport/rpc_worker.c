@@ -82,6 +82,11 @@ typedef struct rpc_job {
     bool started;
     bool done;
     bool cancelled;
+    /* The call of an API token: its task waits here for the reply, and no
+     * session owns or cancels the job. */
+    SemaphoreHandle_t waiter;
+    rpc_worker_check_t still_allowed;
+    void *still_allowed_ctx;
     jetkvm_cloud_config_t config;
     uint32_t config_generation;
     char device_id[JETKVM_DEVICE_ID_CAPACITY];
@@ -104,6 +109,9 @@ typedef struct rpc_job {
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static rpc_job_t *s_queues[QUEUE_COUNT];
 static bool s_worker_running[QUEUE_COUNT];
+/* Set from the admission that creates a worker until the creation returns:
+ * a job admitted in between would stay without a worker if it fails. */
+static bool s_worker_starting[QUEUE_COUNT];
 /* Given when a job joins a queue whose worker runs; a waiting worker takes
  * it. A token left from a job that the worker already took only makes it
  * look at its queue once more. */
@@ -273,8 +281,10 @@ static void run_job(rpc_job_t *job, rpc_queue_t queue)
         .deregister_device_ctx = job,
         .guest_clipboard = jetkvm_control_default_guest_clipboard_context(),
         .guest_file = jetkvm_control_default_guest_file_context(),
-        /* Input of a cloud session does not keep the local login. */
-        .note_local_activity = job->cloud_authority ? NULL : jetkvm_access_note_activity,
+        /* Input of a cloud session or of an API token does not keep the
+         * local login. */
+        .note_local_activity = job->cloud_authority || job->waiter ?
+            NULL : jetkvm_access_note_activity,
     };
     char *output = job->reply.json;
     size_t capacity = sizeof(job->reply.json);
@@ -310,8 +320,10 @@ static void run_job(rpc_job_t *job, rpc_queue_t queue)
     /* A password change between admission and here revokes the request. The
      * mutex is not held across the operation: the peer task takes it for
      * every RPC and must not wait for a USB transaction. */
-    bool allowed = job->cloud_authority || jetkvm_access_lock_epoch(job->access_epoch);
-    if (allowed && !job->cloud_authority) jetkvm_access_unlock();
+    const bool local_login = !job->cloud_authority && !job->waiter;
+    bool allowed = local_login ? jetkvm_access_lock_epoch(job->access_epoch) :
+        !job->still_allowed || job->still_allowed(job->still_allowed_ctx);
+    if (allowed && local_login) jetkvm_access_unlock();
     jetkvm_control_result_t result = allowed ? jetkvm_control_handle_rpc_with_context(
         &context, (const uint8_t *)job->input, job->input_length,
         output, capacity, &job->reply.length) :
@@ -338,12 +350,14 @@ static void worker(void *arg)
         portENTER_CRITICAL(&s_lock);
         job->done = true;
         bool cancelled = job->cancelled;
+        SemaphoreHandle_t waiter = job->waiter;
         if (cancelled) unlink_locked(queue, job);
         /* The control worker stops here, under the lock, so that the next
          * admission starts a new worker with the stack its request needs. */
         rpc_job_t *next = start_next_locked(queue, !lingers);
         portEXIT_CRITICAL(&s_lock);
         if (cancelled) free_job(job);
+        else if (waiter) (void)xSemaphoreGive(waiter);
         else rpc_worker_notify_done();
         job = next ? next : lingers ? wait_for_job(queue) : NULL;
     }
@@ -367,13 +381,17 @@ static bool may_be_guest_request(const uint8_t *input, size_t length)
     return false;
 }
 
-bool rpc_worker_defer(const uint8_t *input, size_t length,
-                      const rpc_worker_origin_t *origin)
+/* Puts the request in the queue of its method and starts the queue's worker
+ * if none runs. With a waiter the job is the call of an API token. NULL when
+ * the request is not admitted. */
+static rpc_job_t *admit(const uint8_t *input, size_t length,
+                        const rpc_worker_origin_t *origin,
+                        SemaphoreHandle_t waiter, rpc_worker_check_t still_allowed,
+                        void *still_allowed_ctx, rpc_queue_t *admitted_queue)
 {
-    s_over_guest_capacity = length >= RPC_WORKER_GUEST_INPUT_CAPACITY;
-    if (!origin->generation || s_over_guest_capacity ||
+    if (length >= RPC_WORKER_GUEST_INPUT_CAPACITY ||
         (length >= RPC_WORKER_INPUT_CAPACITY && !may_be_guest_request(input, length))) {
-        return false;
+        return NULL;
     }
     cJSON *request = cJSON_ParseWithLength((const char *)input, length);
     const cJSON *method = cJSON_GetObjectItemCaseSensitive(request, "method");
@@ -389,12 +407,12 @@ bool rpc_worker_defer(const uint8_t *input, size_t length,
     cJSON_Delete(request);
     if (!name || length >= (queue == QUEUE_GUEST ? RPC_WORKER_GUEST_INPUT_CAPACITY :
                             RPC_WORKER_INPUT_CAPACITY)) {
-        return false;
+        return NULL;
     }
     bool reset = strcmp(name, "factoryReset") == 0;
     bool cloud = strcmp(name, "deregisterDevice") == 0;
     rpc_job_t *job = jetkvm_memory_policy_control_alloc(sizeof(*job) + length + 1U);
-    if (!job) return false;
+    if (!job) return NULL;
     memset(job, 0, sizeof(*job));
     job->input_length = length;
     memcpy(job->input, input, length);
@@ -403,39 +421,46 @@ bool rpc_worker_defer(const uint8_t *input, size_t length,
             &job->config_generation) != ESP_OK ||
         jetkvm_device_state_get_id(job->device_id, sizeof(job->device_id)) != ESP_OK)) {
         free_job(job);
-        return false;
+        return NULL;
     }
-    job->access_epoch = origin->access_epoch;
-    job->cloud_authority = origin->cloud_authority;
-    job->reply.session_id = origin->session_id;
-    job->reply.generation = origin->generation;
-    job->reply.stream_id = origin->stream_id;
-    /* The peer task is the only caller, so the queue's semaphore is made
-     * once, before the first worker of its queue can wait on it. */
+    job->waiter = waiter;
+    job->still_allowed = still_allowed;
+    job->still_allowed_ctx = still_allowed_ctx;
+    if (origin) {
+        job->access_epoch = origin->access_epoch;
+        job->cloud_authority = origin->cloud_authority;
+        job->reply.session_id = origin->session_id;
+        job->reply.generation = origin->generation;
+        job->reply.stream_id = origin->stream_id;
+    }
+    /* The peer task and the task of the API calls admit jobs. The queue's
+     * semaphore is made once, under the lock, before the first worker of its
+     * queue can wait on it. */
+    portENTER_CRITICAL(&s_lock);
     if (!s_job_added[queue]) {
         s_job_added[queue] = xSemaphoreCreateBinaryStatic(&s_job_added_buffers[queue]);
     }
-    portENTER_CRITICAL(&s_lock);
     size_t queued = 0;
     rpc_job_t **tail = &s_queues[queue];
     for (; *tail; tail = &(*tail)->next) ++queued;
-    bool admitted = queued < s_capacity[queue];
+    bool admitted = queued < s_capacity[queue] && !s_worker_starting[queue];
     bool start_worker = admitted && !s_worker_running[queue];
     if (admitted) *tail = job;
-    if (start_worker) s_worker_running[queue] = true;
+    if (start_worker) s_worker_running[queue] = s_worker_starting[queue] = true;
     portEXIT_CRITICAL(&s_lock);
     if (!admitted) {
         free_job(job);
-        return false;
+        return NULL;
     }
+    *admitted_queue = queue;
     /* The request counts from here, as one the peer task dispatches: its wait
      * in the queue must not let the login expire before it runs. */
-    if (!origin->cloud_authority && jetkvm_control_rpc_counts_as_activity(name)) {
+    if (origin && !origin->cloud_authority && jetkvm_control_rpc_counts_as_activity(name)) {
         jetkvm_access_note_activity();
     }
     if (!start_worker) {
         (void)xSemaphoreGive(s_job_added[queue]);
-        return true;
+        return job;
     }
     /* Reset persists its intent directly to NVS, and deregistration clears
      * the cloud configuration there. Flash writes disable cache, so those
@@ -458,16 +483,62 @@ bool rpc_worker_defer(const uint8_t *input, size_t length,
      * makes an HTTPS request with its TLS handshake, as the media worker's
      * HTTPS requests do: 12 KiB too. */
     const bool large_stack = queue == QUEUE_MEDIA || queue == QUEUE_MQTT || queue == QUEUE_UPDATE;
-    if (xTaskCreateWithCaps(worker, task_name, large_stack ? 12288 : 8192,
-                            (void *)(uintptr_t)queue, 4, NULL, stack_caps) != pdPASS) {
-        portENTER_CRITICAL(&s_lock);
+    const bool created = xTaskCreateWithCaps(worker, task_name, large_stack ? 12288 : 8192,
+        (void *)(uintptr_t)queue, 4, NULL, stack_caps) == pdPASS;
+    portENTER_CRITICAL(&s_lock);
+    s_worker_starting[queue] = false;
+    if (!created) {
         unlink_locked(queue, job);
         s_worker_running[queue] = false;
-        portEXIT_CRITICAL(&s_lock);
-        free_job(job);
-        return false;
     }
+    portEXIT_CRITICAL(&s_lock);
+    if (created) return job;
+    free_job(job);
+    return NULL;
+}
+
+bool rpc_worker_defer(const uint8_t *input, size_t length,
+                      const rpc_worker_origin_t *origin)
+{
+    s_over_guest_capacity = length >= RPC_WORKER_GUEST_INPUT_CAPACITY;
+    rpc_queue_t queue;
+    return origin->generation && admit(input, length, origin, NULL, NULL, NULL, &queue);
+}
+
+bool rpc_worker_call(const uint8_t *input, size_t length,
+                     rpc_worker_check_t still_allowed, void *still_allowed_ctx,
+                     rpc_worker_reply_t *reply)
+{
+    StaticSemaphore_t storage;
+    SemaphoreHandle_t done = xSemaphoreCreateBinaryStatic(&storage);
+    rpc_queue_t queue;
+    rpc_job_t *job = admit(input, length, NULL, done, still_allowed,
+                           still_allowed_ctx, &queue);
+    if (!job) return false;
+    /* A job that is admitted runs to its end; the methods bound their own
+     * waits. */
+    while (xSemaphoreTake(done, portMAX_DELAY) != pdTRUE) {
+    }
+    portENTER_CRITICAL(&s_lock);
+    unlink_locked(queue, job);
+    portEXIT_CRITICAL(&s_lock);
+    *reply = job->reply;
+    job->reply.large = NULL;
+    job->reply.publish_deregistration = false;
+    job->reply.will_reboot = false;
+    free_job(job);
+    /* A finished job of the session may have waited behind this one. */
+    rpc_worker_notify_done();
     return true;
+}
+
+void rpc_worker_call_finish(rpc_worker_reply_t *reply)
+{
+    rpc_worker_release_reply(reply);
+    if (reply->will_reboot) jetkvm_factory_reset_dispatch_complete();
+    if (reply->publish_deregistration) jetkvm_device_state_cloud_finish_deregistration();
+    reply->will_reboot = false;
+    reply->publish_deregistration = false;
 }
 
 bool rpc_worker_take_reply(rpc_worker_reply_t *reply)
@@ -476,7 +547,7 @@ bool rpc_worker_take_reply(rpc_worker_reply_t *reply)
         rpc_job_t *job = NULL;
         portENTER_CRITICAL(&s_lock);
         for (size_t queue = 0; queue < QUEUE_COUNT && !job; ++queue) {
-            if (s_queues[queue] && s_queues[queue]->done) {
+            if (s_queues[queue] && s_queues[queue]->done && !s_queues[queue]->waiter) {
                 job = s_queues[queue];
                 s_queues[queue] = job->next;
             }
@@ -503,6 +574,7 @@ void rpc_worker_cancel_replies(void)
             rpc_job_t *finished = NULL;
             portENTER_CRITICAL(&s_lock);
             for (rpc_job_t *job = s_queues[queue]; job; job = job->next) {
+                if (job->waiter) continue;
                 job->cancelled = true;
                 if (job->done && !finished) finished = job;
             }
