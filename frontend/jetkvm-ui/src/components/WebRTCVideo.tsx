@@ -104,6 +104,7 @@ export default function WebRTCVideo({
   const audioEnabled = useHostMediaStore(s => s.speakerSound === true);
   const [isPointerLockActive, setIsPointerLockActive] = useState(false);
   const [isKeyboardLockActive, setIsKeyboardLockActive] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const keyboardLockedRef = useRef(false);
   const fullscreenPendingRef = useRef(false);
   const pointerLockAnnouncedRef = useRef(false);
@@ -418,20 +419,17 @@ export default function WebRTCVideo({
     [enterFullscreen, mouseMode],
   );
 
-  const lockInput = useCallback(async () => {
-    if (isFullscreenEnabled && !document.fullscreenElement) {
-      await enterFullscreen(true);
-      return;
-    }
-    if (document.fullscreenElement && !keyboardLockedRef.current) await requestKeyboardLock();
+  const lockPointerInFullscreen = useCallback(async () => {
+    if (!keyboardLockedRef.current) await requestKeyboardLock();
     await requestPointerLock();
-  }, [enterFullscreen, isFullscreenEnabled, requestKeyboardLock, requestPointerLock]);
+  }, [requestKeyboardLock, requestPointerLock]);
 
   // setup to release the keyboard lock anytime the fullscreen ends
   useEffect(() => {
     if (!videoElm.current) return;
 
     const handleFullscreenChange = () => {
+      setIsFullscreen(document.fullscreenElement !== null);
       if (!document.fullscreenElement) {
         releaseKeyboardLock();
       }
@@ -1022,6 +1020,7 @@ export default function WebRTCVideo({
 
   const showPointerLockBanner =
     isPointerLockPossible &&
+    isFullscreen &&
     !isPointerLockActive &&
     isPlaying &&
     videoWidth > 0 &&
@@ -1166,8 +1165,7 @@ export default function WebRTCVideo({
                               />
                               <PointerLockBanner
                                 show={showPointerLockBanner}
-                                fullscreen={isFullscreenEnabled}
-                                onLock={lockInput}
+                                onLock={lockPointerInFullscreen}
                               />
                             </VideoBanners>
                           </div>
