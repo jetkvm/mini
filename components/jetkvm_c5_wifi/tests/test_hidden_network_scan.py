@@ -162,9 +162,9 @@ static void c5_conn_clear(uint32_t bits) {(void)bits;}
 static void c5_conn_disconnect(void) {s_station_connected = false;}
 static void vTaskDelay(uint32_t ticks) {(void)ticks;}
 static c5_join_result_t c5_join(const wifi_saved_network_t *network, uint8_t channel,
-                                wifi_join_failure_t *failure)
+                                uint8_t other_band_channel, wifi_join_failure_t *failure)
 {
-    (void)network;(void)channel;(void)failure;
+    (void)network;(void)channel;(void)other_band_channel;(void)failure;
     drop_link = false;
     s_station_connected = true;
     return C5_JOIN_OK;
