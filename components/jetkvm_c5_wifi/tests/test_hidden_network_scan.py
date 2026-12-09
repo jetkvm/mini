@@ -128,7 +128,15 @@ static bool c5_auth_failed_recently(const uint8_t *ssid, size_t length)
     return failed_recently != NULL && strlen(failed_recently) == length &&
            memcmp(failed_recently, ssid, length) == 0;
 }
-static esp_err_t c5_save_networks_locked(const wifi_network_list_t *list) {(void)list;++saves;return ESP_OK;}
+/* What a restart would load: the list as last written. */
+static wifi_network_list_t stored;
+static esp_err_t save_result;
+static esp_err_t c5_save_networks_locked(const wifi_network_list_t *list)
+{
+    ++saves;
+    if (save_result == ESP_OK) stored = *list;
+    return save_result;
+}
 
 typedef enum { C5_CONN_SCAN, C5_CONN_CONNECTED, C5_CONN_OFFLINE } c5_conn_state_t;
 typedef enum { C5_JOIN_OK, C5_JOIN_AUTH, C5_JOIN_NOT_FOUND, C5_JOIN_FAILED } c5_join_result_t;
@@ -192,6 +200,8 @@ static void reset(void)
     memset(s_current_ssid, 0, sizeof(s_current_ssid));
     fail_named_scan = ESP_OK;
     fail_scan = false;
+    save_result = ESP_OK;
+    wifi_network_list_init(&stored);
     stop_for_phone_expected = true;
     failed_recently = NULL;
     drop_link = false;
@@ -326,6 +336,22 @@ int main(void)
     assert(!hidden("Attic") && s_conn_hidden_checks == 3 && last_wait_ms == C5_OFFLINE_RESCAN_MS);
     assert(c5_conn_connected(&(wifi_saved_network_t){0}) == C5_CONN_CONNECTED);
     assert(hidden("Attic") && s_conn_hidden_checks == 0 && last_wait_ms == UINT32_MAX);
+
+    /* A mark whose write failed is written by the next scan, so a restart
+     * after that loads the network as hidden. */
+    reset();
+    save("Attic", false);
+    s_station_connected = true;
+    strcpy(s_current_ssid, "Attic");
+    joined_ap = 2;
+    save_result = ESP_FAIL;
+    (void)scan(street, 2, out, &snapshot);
+    assert(hidden("Attic") && saves == 1 && stored.count == 0);
+    save_result = ESP_OK;
+    (void)scan(street, 2, out, &snapshot);
+    assert(saves == 1 && stored.items[wifi_network_list_find(&stored, S("Attic"))].hidden);
+    (void)scan(street, 2, out, &snapshot);
+    assert(saves == 0);
 
     /* A scan the web UI asks for does not spend a check, and the next check
      * waits for the 30-second timeout instead of following at once. */

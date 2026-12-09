@@ -2016,13 +2016,17 @@ static esp_err_t c5_scan_start_and_wait(const wifi_scan_config_t *config, bool s
 static void c5_note_scan(wifi_network_list_t *snapshot, const wifi_network_seen_t *seen,
                          size_t count, const char *joined_ssid, const uint8_t *joined_bssid)
 {
+    /* A mark whose write failed is written again with the next scan. */
+    static bool unsaved;
     esp_err_t error = ESP_OK;
     bool joined_seen = false;
     xSemaphoreTake(s_networks_lock, portMAX_DELAY);
     if (wifi_network_list_note_scan(&s_networks, seen, count, (const uint8_t *)joined_ssid,
                                     joined_ssid != NULL ? strlen(joined_ssid) : 0U,
-                                    joined_bssid, &joined_seen)) {
+                                    joined_bssid, &joined_seen) ||
+        unsaved) {
         error = c5_save_networks_locked(&s_networks);
+        unsaved = error != ESP_OK;
     }
     if (joined_seen) s_conn_hidden_checks = 0U;
     s_conn_hidden_missed = joined_ssid != NULL && !joined_seen;
