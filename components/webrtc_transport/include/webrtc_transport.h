@@ -819,16 +819,34 @@ typedef struct {
     uint16_t detected_height;
     uint16_t detected_fps;
     uint64_t detect_age_ms;
+    /* Full setups of the chip that worked since boot, the one at boot
+     * included, and the resets of the chip while it had a fault: a failed
+     * register access or a lost setup (hdmi_bridge_fault.h). */
+    uint32_t bridge_setups;
+    uint32_t bridge_fault_resets;
+    /* False until the first fault; the fields below are unset then. The last
+     * fault: the step that found it, as the capture task logs it, its error
+     * as esp_err_to_name() gives it, and the uptime at it. */
+    bool bridge_fault_seen;
+    const char *bridge_fault_reason;
+    const char *bridge_fault_error;
+    uint64_t bridge_fault_uptime_ms;
+    uint64_t bridge_fault_age_ms;
 } webrtc_transport_hdmi_receiver_t;
 
 /**
  * Report the HDMI receiver's state in /webrtc/stats (also ?bitrate=1) as
- * "hdmiReceiver", null without a source. main registers the source before
+ * "hdmiReceiver", null without a source, and its bridge part in the video
+ * debugging information and /diagnostics. main registers the source before
  * webrtc_transport_start() starts the HTTP server. The source is called from
- * the HTTP server task.
+ * the HTTP server task and the RPC worker.
  */
 void webrtc_transport_set_hdmi_receiver_source(
     void (*source)(webrtc_transport_hdmi_receiver_t *receiver));
+
+/* Fills receiver from the source; false without one. */
+bool webrtc_transport_get_hdmi_receiver(
+    webrtc_transport_hdmi_receiver_t *receiver);
 
 struct cJSON;
 /**

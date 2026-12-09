@@ -799,6 +799,29 @@ bool rpc_set_video_stream_paused_adapter(bool paused, void *ctx)
     return webrtc_transport_set_video_paused(paused) == ESP_OK;
 }
 
+static int hdmi_bridge_log_status(
+    char *output, size_t output_capacity,
+    const webrtc_transport_hdmi_receiver_t *receiver)
+{
+    if (!receiver->bridge_fault_seen) {
+        return snprintf(output, output_capacity,
+                        "\nhdmi-bridge: setups=%" PRIu32
+                        " fault-resets=%" PRIu32
+                        "\nhdmi-bridge-last-fault: none",
+                        receiver->bridge_setups,
+                        receiver->bridge_fault_resets);
+    }
+    return snprintf(output, output_capacity,
+                    "\nhdmi-bridge: setups=%" PRIu32 " fault-resets=%" PRIu32
+                    "\nhdmi-bridge-last-fault: uptime-s=%" PRIu64
+                    " age-s=%" PRIu64 " error=%s reason=\"%s\"",
+                    receiver->bridge_setups, receiver->bridge_fault_resets,
+                    receiver->bridge_fault_uptime_ms / 1000U,
+                    receiver->bridge_fault_age_ms / 1000U,
+                    receiver->bridge_fault_error,
+                    receiver->bridge_fault_reason);
+}
+
 bool rpc_get_video_log_status_adapter(
     char *output, size_t output_capacity, void *arg)
 {
@@ -806,7 +829,9 @@ bool rpc_get_video_log_status_adapter(
         return false;
     }
     webrtc_transport_stats_t stats = { 0 };
-    if (webrtc_transport_get_stats_detailed(&stats) != ESP_OK) {
+    webrtc_transport_hdmi_receiver_t receiver = { 0 };
+    if (webrtc_transport_get_stats_detailed(&stats) != ESP_OK ||
+        !webrtc_transport_get_hdmi_receiver(&receiver)) {
         return false;
     }
     jetkvm_memory_policy_snapshot_t memory = { 0 };
@@ -868,7 +893,13 @@ bool rpc_get_video_log_status_adapter(
         memory.video_rebuild_active ? "true" : "false",
         memory.video_rebuild_begin_denials, memory.video_rebuild_failures,
         memory.json_allocation_failures);
-    return written >= 0 && (size_t)written < output_capacity;
+    if (written < 0 || (size_t)written >= output_capacity) {
+        return false;
+    }
+    const size_t left = output_capacity - (size_t)written;
+    const int bridge_written =
+        hdmi_bridge_log_status(output + written, left, &receiver);
+    return bridge_written >= 0 && (size_t)bridge_written < left;
 }
 
 jetkvm_video_codec_change_result_t

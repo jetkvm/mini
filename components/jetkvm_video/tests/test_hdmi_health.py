@@ -46,6 +46,9 @@ assert not re.search(r"ESP_ERROR_CHECK\((tc_|hdmi_bridge_reset)", video)
 production = "\n".join([
     re.search(r"^static const uint32_t TC358743_REFCLK_HZ = .*$", video,
               re.M).group(0),
+    video[video.index("static portMUX_TYPE s_hdmi_receiver_mux"):
+          video.index("static void video_update_hdmi_connection(")],
+    function(video, "static void video_count_bridge_setup("),
     function(video, "static esp_err_t hdmi_bridge_reset("),
     function(video, "static void hdmi_bridge_fault("),
     function(video, "static void hdmi_stream_stop("),
@@ -80,8 +83,10 @@ static int give_up_logs;
 #define ESP_LOGE(tag, fmt, ...) ((void)(tag), LOG_LINE(fmt, ##__VA_ARGS__))
 #define ESP_ERROR_CHECK(expr) \
     do { esp_err_t e_ = (expr); assert(e_ == ESP_OK); (void)e_; } while (0)
-#define ESP_RETURN_ON_ERROR(expr, tag, ...) \
-    do { esp_err_t e_ = (expr); if (e_ != ESP_OK) return e_; } while (0)
+typedef int portMUX_TYPE;
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define portENTER_CRITICAL(mux) ((void)(mux))
+#define portEXIT_CRITICAL(mux) ((void)(mux))
 typedef struct { int unused; } jetkvm_hdmi_bridge_t;
 typedef struct { uint16_t width, height, fps; } tc358743_timings_t;
 typedef int jetkvm_video_edid_preset_t;

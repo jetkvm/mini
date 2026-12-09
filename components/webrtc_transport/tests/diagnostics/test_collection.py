@@ -13,8 +13,12 @@ video_fields = sorted(set(re.findall(r'video->(\w+)', collect)))
 usb_fields = sorted(set(re.findall(r'usb\.(\w+)', collect)))
 network_fields = sorted(set(re.findall(r'network\.(\w+)', collect)))
 network_bools = {'up', 'online', 'dhcp'}
+header = (root / 'components/webrtc_transport/include/webrtc_transport.h').read_text()
+receiver_type = re.search(r'typedef struct \{(?:(?!typedef struct).)*?\} webrtc_transport_hdmi_receiver_t;',
+                          header, re.S)[0]
 prefix = r'''
 #include <assert.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -38,9 +42,12 @@ static void release(void *p) { if (p) { assert(live); --live; free(p); } }
 prefix += 'typedef struct { double ' + ','.join(video_fields) + '; } webrtc_transport_stats_t;\n'
 prefix += 'typedef struct { double ' + ','.join(usb_fields) + '; } jetkvm_usb_service_snapshot_t;\n'
 prefix += 'typedef struct {' + ''.join(('int '+f+';' if f in network_bools else 'char '+f+'[64];') for f in network_fields) + '} jetkvm_network_state_t;\n'
+prefix += receiver_type + '\n'
 prefix += r'''
 typedef struct { char project_name[32], version[32], idf_ver[32], date[32], time[32]; unsigned char app_elf_sha256[32]; } esp_app_desc_t;
 static int webrtc_transport_get_stats_detailed(webrtc_transport_stats_t *s) { memset(s, 0, sizeof(*s)); return provider_error == 1; }
+static webrtc_transport_hdmi_receiver_t hdmi_receiver = {.bridge_setups = 1};
+static bool webrtc_transport_get_hdmi_receiver(webrtc_transport_hdmi_receiver_t *r) { *r = hdmi_receiver; return provider_error != 4; }
 static int jetkvm_usb_service_get_snapshot(jetkvm_usb_service_snapshot_t *s) { memset(s, 0, sizeof(*s)); return provider_error == 2; }
 static int jetkvm_device_state_get_id(char *s, size_t n) { snprintf(s, n, "test-device"); return provider_error == 3; }
 static void jetkvm_network_snapshot(jetkvm_network_state_t *s) { memset(s, 0, sizeof(*s)); }
@@ -55,15 +62,27 @@ int main(void) {
     cJSON_Hooks hooks = {allocate, release}; cJSON_InitHooks(&hooks);
     cJSON *result = collect(); assert(result);
     assert(cJSON_GetObjectItemCaseSensitive(result, "firmware"));
-    unsigned count = allocations; cJSON_Delete(result); assert(!live);
+    char *json = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(result, "hdmiBridge"));
+    assert(strcmp(json, "{\"setups\":1,\"faultResets\":0,\"lastFault\":null}") == 0);
+    cJSON_free(json); cJSON_Delete(result);
+    hdmi_receiver = (webrtc_transport_hdmi_receiver_t) {
+        .bridge_setups = 3, .bridge_fault_resets = 6, .bridge_fault_seen = true,
+        .bridge_fault_reason = "no answer", .bridge_fault_error = "ESP_ERR_TIMEOUT",
+        .bridge_fault_uptime_ms = 202999, .bridge_fault_age_ms = 28000};
+    allocations = 0; result = collect(); assert(result);
+    unsigned count = allocations;
+    json = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(result, "hdmiBridge"));
+    assert(strcmp(json, "{\"setups\":3,\"faultResets\":6,\"lastFault\":"
+                        "{\"reason\":\"no answer\",\"error\":\"ESP_ERR_TIMEOUT\",\"uptimeSeconds\":202}}") == 0);
+    cJSON_free(json); cJSON_Delete(result); assert(!live);
     for (failure = 1; failure <= count; ++failure) {
         allocations = 0; result = collect(); assert(!result); assert(!live);
     }
     failure = 0;
-    for (provider_error = 1; provider_error <= 3; ++provider_error) {
+    for (provider_error = 1; provider_error <= 4; ++provider_error) {
         result = collect(); assert(!result); assert(!live);
     }
-    puts("Collection provider failures and every allocation failure: PASS");
+    puts("Collection hdmiBridge, provider failures and every allocation failure: PASS");
 }
 '''
 with tempfile.TemporaryDirectory() as directory:
