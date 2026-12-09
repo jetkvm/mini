@@ -95,8 +95,10 @@ FROM espressif/idf:v6.0.2 AS host-tests-run
 SHELL ["/bin/bash", "-c"]
 ENV IDF_COMPONENT_CACHE_PATH=/component-cache
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends libssl-dev zlib1g-dev iproute2 nodejs jq xorriso genisoimage && \
+    apt-get install -y --no-install-recommends libssl-dev zlib1g-dev iproute2 jq xorriso genisoimage && \
     rm -rf /var/lib/apt/lists/*
+# Ubuntu 24.04 packages Node.js 18; the version here is the one of the ui stage.
+COPY --from=node:22.21.1-bookworm-slim /usr/local/bin/node /usr/local/bin/node
 RUN . "$IDF_PATH/export.sh" > /dev/null && python3 -m pip install --quiet pillow pyserial jinja2
 WORKDIR /src
 COPY . .
