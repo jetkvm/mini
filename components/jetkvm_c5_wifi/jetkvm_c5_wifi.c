@@ -210,6 +210,10 @@ static char s_current_ssid[WIFI_NETWORK_SSID_MAX + 1U];
 static SemaphoreHandle_t s_networks_lock;
 static wifi_network_list_t s_networks;
 static EXT_RAM_BSS_ATTR jetkvm_wifi_scan_t s_scan_cache;
+/* A hash of each name the last completed scan listed; the cache keeps only
+ * the strongest SSIDs. */
+static EXT_RAM_BSS_ATTR uint32_t s_scan_named[C5_SCAN_RECORDS_MAX];
+static uint16_t s_scan_named_count;
 static wifi_saved_network_t s_connect_request;
 
 /* The connection task owns every connect, scan and radio restart. Other
@@ -955,6 +959,15 @@ static esp_err_t c5_save_networks_locked(const wifi_network_list_t *list)
     return error;
 }
 
+/* FNV-1a. A collision only leaves a joined network unmarked, and the check
+ * scans after the join then mark it. */
+static uint32_t c5_ssid_hash(const uint8_t *ssid, size_t length)
+{
+    uint32_t hash = 2166136261U;
+    for (size_t i = 0; i < length; ++i) hash = (hash ^ ssid[i]) * 16777619U;
+    return hash;
+}
+
 /* Add or update a network in the saved list and NVS. `joined` says that the
  * station has joined it with this password; without it, a new password is
  * saved as not joined (wifi_saved_network_t.joined). A full list drops its
@@ -979,15 +992,14 @@ static wifi_network_list_result_t c5_store_network(
     if (result == WIFI_NETWORK_LIST_OK) {
         if (joined) {
             (void)wifi_network_list_set_joined(&list, ssid, ssid_len, password, password_len);
-            /* The join asked for the name. If the last scan did not show
+            /* The join asked for the name. If the last scan did not list
              * it, the AP may hide it: mark it now, so that a link lost
              * before the check scans after the join still leaves a way
              * back. The next scan that shows the name clears the mark. */
+            const uint32_t hash = c5_ssid_hash(ssid, ssid_len);
             bool named = false;
-            for (uint8_t i = 0; !named && i < s_scan_cache.count; ++i) {
-                const char *name = s_scan_cache.entries[i].ssid;
-                named = strnlen(name, sizeof(s_scan_cache.entries[i].ssid)) == ssid_len &&
-                        memcmp(name, ssid, ssid_len) == 0;
+            for (uint16_t i = 0; !named && i < s_scan_named_count; ++i) {
+                named = s_scan_named[i] == hash;
             }
             if (!named) list.items[wifi_network_list_find(&list, ssid, ssid_len)].hidden = 1U;
         }
@@ -2228,6 +2240,11 @@ static size_t c5_scan(wifi_network_list_t *snapshot, wifi_network_candidate_t *c
     xSemaphoreTake(s_networks_lock, portMAX_DELAY);
     if (cache && error == ESP_OK) {
         s_scan_cache = *cache;
+        s_scan_named_count = 0;
+        for (uint16_t i = 0; i < count; ++i) {
+            size_t length = strnlen((const char *)seen[i].ssid, WIFI_NETWORK_SSID_MAX);
+            if (length > 0U) s_scan_named[s_scan_named_count++] = c5_ssid_hash(seen[i].ssid, length);
+        }
     }
     s_scan_cache.scanning = false;
     xSemaphoreGive(s_networks_lock);

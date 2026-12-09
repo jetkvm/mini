@@ -40,7 +40,7 @@ typedef int esp_err_t;
 #define ESP_LOGW log_off
 #define C5_SCAN_RECORDS_MAX 128U
 #define C5_HIDDEN_RECORDS_MAX 4U
-#define JETKVM_WIFI_MAX_SCAN_RESULTS 32U
+#define JETKVM_WIFI_MAX_SCAN_RESULTS 2U
 typedef enum {
     WIFI_AUTH_OPEN, WIFI_AUTH_WEP, WIFI_AUTH_WPA_PSK, WIFI_AUTH_WPA2_PSK, WIFI_AUTH_WPA_WPA2_PSK,
     WIFI_AUTH_ENTERPRISE, WIFI_AUTH_WPA3_PSK, WIFI_AUTH_WPA2_WPA3_PSK, WIFI_AUTH_OWE,
@@ -54,6 +54,8 @@ static int s_settings_lock;
 static void *s_networks_lock;
 static wifi_network_list_t s_networks;
 static jetkvm_wifi_scan_t s_scan_cache;
+static uint32_t s_scan_named[C5_SCAN_RECORDS_MAX];
+static uint16_t s_scan_named_count;
 static bool s_scan_active, s_scan_failed, s_station_connected;
 static char s_current_ssid[33];
 static uint8_t s_conn_hidden_checks;
@@ -415,6 +417,20 @@ int main(void)
     n = scan(street, 2, out, &snapshot);
     assert(strcmp(asked, "* Attic ") == 0 && n == 2);
 
+    /* The scan cache keeps only the strongest SSIDs; a joined network that
+     * the last scan listed below them is not marked. */
+    reset();
+    save("Away", false);
+    const ap_t crowd[] = {
+        {"Loud", false, -30, 1},
+        {"Neighbour", false, -40, 6},
+        {"Faint", false, -85, 11},
+    };
+    (void)scan(crowd, 3, out, &snapshot);
+    assert(c5_store_network(S("Faint"), S("password1"), true, false, &error) == WIFI_NETWORK_LIST_OK &&
+           error == ESP_OK);
+    assert(!stored.items[wifi_network_list_find(&stored, S("Faint"))].hidden);
+
     puts("C5 hidden networks: asked by name only when marked and offline, marked when joined "
          "and its AP sends no name, cleared when shown: PASS");
     return 0;
@@ -426,6 +442,7 @@ with tempfile.TemporaryDirectory() as directory:
     (path / 'test.c').write_text(
         stub +
         function('static wifi_network_security_t c5_security(wifi_auth_mode_t authmode)') +
+        function('static uint32_t c5_ssid_hash(') +
         function('static wifi_network_list_result_t c5_store_network(') +
         function('static void c5_note_scan(') +
         function('static size_t c5_ask_hidden(') +
