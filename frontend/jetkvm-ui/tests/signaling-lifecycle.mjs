@@ -217,7 +217,8 @@ try {
       false,
     );
   });
-  const failure = page => page.getByText("Connection Issue Detected").isVisible();
+  const failedCard = '[data-testid="connection-card"][data-status="failed"]';
+  const failure = page => page.locator(failedCard).isVisible();
   await test("an offer without an answer is made again on a new signaling socket", async ({
     page,
     sockets,
@@ -233,28 +234,32 @@ try {
     assert.equal(await page.evaluate(() => window.probe.peers[0].connectionState), "closed");
     assert.equal(await failure(page), false, "the page shows a failure while it retries");
   });
-  await test("a failed peer is made again on a new signaling socket without the failure overlay", async ({
+  await test("a failed peer is made again on a new signaling socket without the failure card", async ({
     page,
     sockets,
     messages,
   }) => {
     await waitFor(() => messages.some(m => m.socket === 0 && m.type === "offer"), "offer missing");
-    await page.evaluate(() => {
-      // Records the overlay even if it is in the page for one render only.
+    await page.evaluate(failedCard => {
+      // Records the card even if it is in the page for one render only.
       window.probe.failureShown = false;
       new MutationObserver(records => {
         for (const record of records) {
-          for (const node of record.addedNodes) {
-            if (node.textContent?.includes("Connection Issue Detected")) {
+          for (const node of [record.target, ...record.addedNodes]) {
+            if (node.matches?.(failedCard) || node.querySelector?.(failedCard)) {
               window.probe.failureShown = true;
             }
           }
         }
-      }).observe(document.body, { childList: true, subtree: true });
+      }).observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributeFilter: ["data-status"],
+      });
       const peer = window.probe.peers[0];
       Object.defineProperty(peer, "connectionState", { get: () => "failed" });
       peer.onconnectionstatechange();
-    });
+    }, failedCard);
     await waitFor(() => sockets.length === 2, "no retry after a failed peer");
     await page.waitForFunction(() => window.probe.peers.length === 2);
     await waitFor(
@@ -264,7 +269,7 @@ try {
     assert.equal(
       await page.evaluate(() => window.probe.failureShown),
       false,
-      "the page showed the failure overlay while it retried",
+      "the page showed the failure card while it retried",
     );
   });
   const rejectedAnswers = async ({ page, sockets, messages }) => {
