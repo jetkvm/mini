@@ -421,6 +421,11 @@ function OsServicesSettingsPage() {
                   m.os_services_terminal_description(),
                 ],
                 ["files_enabled", m.os_services_files_title(), m.os_services_files_description()],
+                [
+                  "accessibility_enabled",
+                  m.os_services_accessibility_title(),
+                  m.os_services_accessibility_description(),
+                ],
               ] as const
             ).map(([field, title, description]) => (
               <SettingsItem key={field} title={title} description={description} loading={loading}>
@@ -455,23 +460,6 @@ function OsServicesSettingsPage() {
                   update({
                     ...settings,
                     clipboard_enabled: event.target.checked,
-                  })
-                }
-              />
-            </SettingsItem>
-
-            <SettingsItem
-              title={m.os_services_accessibility_title()}
-              description={m.os_services_accessibility_description()}
-              loading={loading}
-            >
-              <Checkbox
-                checked={settings.accessibility_enabled}
-                disabled={loading}
-                onChange={event =>
-                  update({
-                    ...settings,
-                    accessibility_enabled: event.target.checked,
                   })
                 }
               />
