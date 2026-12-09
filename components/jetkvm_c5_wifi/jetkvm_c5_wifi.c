@@ -2100,8 +2100,12 @@ static size_t c5_scan(wifi_network_list_t *snapshot, wifi_network_candidate_t *c
         if (snapshot->items[i].hidden) hidden += C5_HIDDEN_RECORDS_MAX;
     }
 
+    /* Online, the scan also lists hidden APs (with an empty name), so the AP
+     * of a hidden network that has no neighbours still counts as seen. */
+    const wifi_scan_config_t with_hidden = {.show_hidden = true};
     __atomic_store_n(&s_scan_active, true, __ATOMIC_RELEASE);
-    esp_err_t error = cache ? c5_scan_start_and_wait(NULL, stop_for_phone) : ESP_ERR_NO_MEM;
+    esp_err_t error = cache ? c5_scan_start_and_wait(online ? &with_hidden : NULL, stop_for_phone)
+                            : ESP_ERR_NO_MEM;
     if (error == ESP_OK) {
         error = esp_wifi_scan_get_ap_num(&count);
     }

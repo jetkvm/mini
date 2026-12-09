@@ -83,9 +83,11 @@ static esp_err_t c5_scan_start_and_wait(const wifi_scan_config_t *config, bool s
     strcat(asked, " ");
     if (drop_link) s_station_connected = false;
     if (name != NULL && fail_named_scan != ESP_OK) return fail_named_scan;
+    const bool show_hidden = config != NULL && config->show_hidden;
     result_count = 0;
     for (size_t i = 0; i < air_count; ++i) {
         if (name != NULL && strcmp(air[i].ssid, name) != 0) continue;
+        if (name == NULL && air[i].hidden && !show_hidden) continue;
         wifi_ap_record_t *r = &results[result_count++];
         memset(r, 0, sizeof(*r));
         if (name != NULL || !air[i].hidden) memcpy(r->ssid, air[i].ssid, strlen(air[i].ssid));
@@ -184,6 +186,16 @@ int main(void)
     assert(strcmp(asked, "* ") == 0 && hidden("Attic") && snapshot.items[0].hidden && saves == 1);
     (void)scan(street, 2, out, &snapshot);
     assert(saves == 0);
+
+    /* Joined to a hidden AP that has no neighbours: the scan lists that AP
+     * without a name, which is enough to mark the network. */
+    reset();
+    save("Attic", false);
+    s_station_connected = true;
+    strcpy(s_current_ssid, "Attic");
+    const ap_t alone[] = {{"Attic", true, -55, 44}};
+    (void)scan(alone, 1, out, &snapshot);
+    assert(hidden("Attic") && saves == 1);
 
     /* A link that drops during the scan shows nothing about its network. */
     reset();
