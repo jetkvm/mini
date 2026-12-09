@@ -122,7 +122,8 @@ size_t wifi_network_list_candidates(const wifi_network_list_t *list,
  * Record what a scan that asked for no name shows about hidden networks. A
  * saved network that an AP of the scan names is not `hidden`. The network
  * the station is joined to (`joined_ssid`; NULL when it is not) is `hidden`
- * when no AP of the scan names it. Returns true when that changed the list.
+ * when the scan saw APs and none of them names it. Returns true when that
+ * changed the list.
  */
 bool wifi_network_list_note_scan(wifi_network_list_t *list,
                                  const wifi_network_seen_t *seen, size_t seen_count,

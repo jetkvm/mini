@@ -72,6 +72,7 @@ static uint16_t result_count;
 static char asked[256];
 static int saves;
 static esp_err_t fail_named_scan;
+static bool drop_link;
 static const char *failed_recently;
 
 static esp_err_t c5_scan_start_and_wait(const wifi_scan_config_t *config, bool stop_for_phone)
@@ -80,6 +81,7 @@ static esp_err_t c5_scan_start_and_wait(const wifi_scan_config_t *config, bool s
     const char *name = config != NULL && config->ssid != NULL ? (const char *)config->ssid : NULL;
     strcat(asked, name != NULL ? name : "*");
     strcat(asked, " ");
+    if (drop_link) s_station_connected = false;
     if (name != NULL && fail_named_scan != ESP_OK) return fail_named_scan;
     result_count = 0;
     for (size_t i = 0; i < air_count; ++i) {
@@ -141,6 +143,7 @@ static void reset(void)
     memset(s_current_ssid, 0, sizeof(s_current_ssid));
     fail_named_scan = ESP_OK;
     failed_recently = NULL;
+    drop_link = false;
 }
 
 int main(void)
@@ -181,6 +184,15 @@ int main(void)
     assert(strcmp(asked, "* ") == 0 && hidden("Attic") && snapshot.items[0].hidden && saves == 1);
     (void)scan(street, 2, out, &snapshot);
     assert(saves == 0);
+
+    /* A link that drops during the scan shows nothing about its network. */
+    reset();
+    save("Attic", false);
+    s_station_connected = true;
+    strcpy(s_current_ssid, "Attic");
+    drop_link = true;
+    (void)scan(street, 2, out, &snapshot);
+    assert(!hidden("Attic") && saves == 0);
 
     /* Another network out of range while the device is online is not
      * marked: it is not the one the device is joined to. */

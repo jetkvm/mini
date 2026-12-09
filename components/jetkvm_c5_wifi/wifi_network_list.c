@@ -194,8 +194,10 @@ bool wifi_network_list_note_scan(wifi_network_list_t *list,
             list, seen[i].ssid, bounded_length(seen[i].ssid, WIFI_NETWORK_SSID_MAX));
         if (index >= 0) named[index] = true;
     }
-    int joined = joined_ssid != NULL ? wifi_network_list_find(list, joined_ssid, joined_ssid_len)
-                                     : -1;
+    /* A scan that saw no AP at all shows nothing about the joined network. */
+    int joined = joined_ssid != NULL && seen_count > 0U
+                     ? wifi_network_list_find(list, joined_ssid, joined_ssid_len)
+                     : -1;
     bool changed = false;
     for (uint8_t i = 0; i < list->count; ++i) {
         uint8_t hidden = named[i] ? 0U : i == joined ? 1U : list->items[i].hidden;

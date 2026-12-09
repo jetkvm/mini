@@ -2174,7 +2174,13 @@ static size_t c5_scan(wifi_network_list_t *snapshot, wifi_network_candidate_t *c
     }
     size_t answered = 0;
     if (error == ESP_OK) {
-        c5_note_scan(snapshot, seen, count, online ? current : NULL);
+        /* Only a link that lasted the whole scan shows that its network's
+         * name was missing from the air. */
+        portENTER_CRITICAL(&s_settings_lock);
+        const bool stayed = online && __atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE) &&
+                            strcmp(current, s_current_ssid) == 0;
+        portEXIT_CRITICAL(&s_settings_lock);
+        c5_note_scan(snapshot, seen, count, stayed ? current : NULL);
         if (hidden > 0U) answered = c5_ask_hidden(snapshot, seen + count, hidden, stop_for_phone);
     }
     if (seen) {
@@ -2480,18 +2486,20 @@ static c5_conn_state_t c5_conn_scan_and_join(wifi_saved_network_t *current)
 
 static c5_conn_state_t c5_conn_connected(wifi_saved_network_t *current)
 {
-    const bool check_hidden = s_conn_hidden_unknown;
-    s_conn_hidden_unknown = false;
-    if (check_hidden && __atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE)) {
+    if (s_conn_hidden_unknown && __atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE)) {
         wifi_network_list_t snapshot;
         wifi_network_candidate_t candidates[WIFI_NETWORK_LIST_MAX];
         (void)c5_scan(&snapshot, candidates, NULL, NULL, false);
         memset(&snapshot, 0, sizeof(snapshot));
+        /* A failed scan, or a link that dropped during it, recorded nothing;
+         * the check runs again after the rescan interval. */
+        s_conn_hidden_unknown =
+            s_scan_failed || !__atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE);
     }
     if (__atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE)) {
         uint32_t bits = c5_conn_wait(C5_NOTIFY_DISCONNECTED | C5_NOTIFY_RESCAN |
                                      C5_NOTIFY_SCAN_REQUEST | C5_NOTIFY_COMMANDS,
-                                     UINT32_MAX);
+                                     s_conn_hidden_unknown ? C5_OFFLINE_RESCAN_MS : UINT32_MAX);
         if ((bits & C5_NOTIFY_COMMANDS) != 0U) {
             return C5_CONN_CONNECTED;
         }

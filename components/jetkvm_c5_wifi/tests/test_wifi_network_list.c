@@ -95,6 +95,10 @@ static void test_hidden(void)
     assert(!wifi_network_list_note_scan(&list, scan, 2, NULL, 0));
     assert(!is_hidden(&list, "Home") && !is_hidden(&list, "Attic") && !is_hidden(&list, "Away"));
 
+    /* A scan that saw no AP at all, joined to Attic, marks nothing. */
+    assert(!wifi_network_list_note_scan(&list, NULL, 0, S("Attic")));
+    assert(!is_hidden(&list, "Attic"));
+
     /* Joined to Attic, a scan without an AP that names it marks it hidden.
      * Away is out of range: not marked. The same scan again changes nothing. */
     assert(wifi_network_list_note_scan(&list, scan, 2, S("Attic")));
