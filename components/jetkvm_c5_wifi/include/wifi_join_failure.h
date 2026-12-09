@@ -77,6 +77,16 @@ wifi_join_failure_t wifi_join_failure_from_reason(uint16_t reason);
 wifi_join_failure_t wifi_join_failure_after_retry(uint16_t first_reason, uint16_t second_reason,
                                                   bool password_unproven);
 
+/* The channel for the second attempt of a join whose first attempt, on
+ * `channel`, ended with a rejected handshake. `other_band_channel` is where
+ * the last scan saw the network's strongest AP on the other band (0 if
+ * none). Returns `other_band_channel` when it is a 5 GHz channel (above 14),
+ * else `channel`. UniFi band steering (no2ghz_oui) refuses a dual-band
+ * station on 2.4 GHz with reason 202, while the 5 GHz AP of the same SSID
+ * admits the same password. It refuses only on 2.4 GHz; a handshake rejected
+ * on 5 GHz can pass on the next attempt, so that one stays on its AP. */
+uint8_t wifi_join_retry_channel(uint8_t channel, uint8_t other_band_channel);
+
 /* The failure of a join that ended without a disconnect: no address when the
  * AP admitted the station, else a time-out. */
 wifi_join_failure_t wifi_join_failure_timeout(bool associated);

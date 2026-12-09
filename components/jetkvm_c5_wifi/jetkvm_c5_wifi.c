@@ -1894,15 +1894,12 @@ static c5_join_result_t c5_join(const wifi_saved_network_t *network, uint8_t cha
                 why.kind = WIFI_JOIN_CANCELLED;
                 break;
             }
-            if (other_band_channel > 14U) {
-                /* UniFi band steering (no2ghz_oui) refuses a dual-band
-                 * station on 2.4 GHz with reason 202, while the 5 GHz AP of
-                 * the same SSID admits the same password. Band steering
-                 * refuses only on 2.4 GHz; a handshake rejected on 5 GHz can
-                 * pass on the next attempt, so it is tried on the same AP. */
+            uint8_t retry_channel =
+                wifi_join_retry_channel(config.sta.channel, other_band_channel);
+            if (retry_channel != config.sta.channel) {
                 ESP_LOGI(TAG, "Wi-Fi handshake rejected on channel %u; trying channel %u",
-                         (unsigned)config.sta.channel, (unsigned)other_band_channel);
-                config.sta.channel = other_band_channel;
+                         (unsigned)config.sta.channel, (unsigned)retry_channel);
+                config.sta.channel = retry_channel;
             }
             continue;
         }
