@@ -20,7 +20,13 @@ const FULL: Devices = {
 
 test.use({
   channel: "chromium",
-  launchOptions: { args: [`--unsafely-treat-insecure-origin-as-secure=${origin}`] },
+  launchOptions: {
+    args: [
+      `--unsafely-treat-insecure-origin-as-secure=${origin}`,
+      "--use-fake-ui-for-media-stream",
+      "--use-fake-device-for-media-stream",
+    ],
+  },
 });
 
 test.describe.configure({ mode: "serial" });
@@ -101,6 +107,41 @@ for (const mouse of ["absolute_mouse", "relative_mouse"]) {
     });
   });
 }
+
+test("a microphone share stops when the USB microphone turns off", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.addInitScript(() => {
+    const tracks: MediaStreamTrack[] = [];
+    Object.assign(window, { __captured: tracks });
+    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      const media = await capture(constraints);
+      tracks.push(...media.getTracks());
+      return media;
+    };
+  });
+  const captured = () =>
+    page.evaluate(() =>
+      (window as unknown as { __captured: MediaStreamTrack[] }).__captured.map(t => t.readyState),
+    );
+  const set = { ...FULL, camera: false };
+  await withDevices(page, set, async () => {
+    await open(page, "/");
+    await page.getByTestId("action-bar-host-media").click();
+    await page.getByTestId("host-media-microphone-share").click();
+    await expect(page.getByTestId("host-media-microphone-stop")).toBeVisible({ timeout: 30_000 });
+    expect(await captured()).toEqual(["live"]);
+
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("link", { name: "Hardware" }).click();
+    await page.getByTestId("usb-device-microphone").uncheck();
+    await page.getByTestId("usb-device-update").click();
+    await expect
+      .poll(() => devices(page), { timeout: 30_000 })
+      .toEqual({ ...set, microphone: false });
+    await expect.poll(captured).toEqual(["ended"]);
+  });
+});
 
 test("the speaker popover turns USB audio on", async ({ page }) => {
   test.setTimeout(120_000);
