@@ -81,6 +81,12 @@ static bool is_hidden(const wifi_network_list_t *list, const char *ssid)
     return list->items[wifi_network_list_find(list, S(ssid))].hidden;
 }
 
+static wifi_network_seen_t from_ap(wifi_network_seen_t record, uint8_t ap)
+{
+    record.bssid[5] = ap;
+    return record;
+}
+
 static void test_hidden(void)
 {
     wifi_network_list_t list;
@@ -88,25 +94,33 @@ static void test_hidden(void)
     assert(wifi_network_list_upsert(&list, S("Home"), S("")) == WIFI_NETWORK_LIST_OK);
     assert(wifi_network_list_upsert(&list, S("Attic"), S("")) == WIFI_NETWORK_LIST_OK);
     assert(wifi_network_list_upsert(&list, S("Away"), S("")) == WIFI_NETWORK_LIST_OK);
-    const wifi_network_seen_t scan[] = {seen("Home", -50, 6), seen("", -55, 44)};
+    const uint8_t home_ap[6] = {0, 0, 0, 0, 0, 1};
+    const uint8_t attic_ap[6] = {0, 0, 0, 0, 0, 2};
+    const uint8_t missed_ap[6] = {0, 0, 0, 0, 0, 3};
+    const wifi_network_seen_t scan[] = {from_ap(seen("Home", -50, 6), 1),
+                                        from_ap(seen("", -55, 44), 2)};
+    bool listed = false;
 
     /* Offline, a saved network that the scan does not show is out of range
      * or hidden; nothing tells which, so it is not marked. */
-    assert(!wifi_network_list_note_scan(&list, scan, 2, NULL, 0));
+    assert(!wifi_network_list_note_scan(&list, scan, 2, NULL, 0, NULL, NULL));
     assert(!is_hidden(&list, "Home") && !is_hidden(&list, "Attic") && !is_hidden(&list, "Away"));
 
-    /* A scan that saw no AP at all, joined to Attic, marks nothing. */
-    assert(!wifi_network_list_note_scan(&list, NULL, 0, S("Attic")));
-    assert(!is_hidden(&list, "Attic"));
+    /* Joined to Home through an AP the scan missed, next to a nameless AP:
+     * the scan shows nothing about Home. */
+    assert(!wifi_network_list_note_scan(&list, scan, 2, S("Home"), missed_ap, &listed));
+    assert(!listed && !is_hidden(&list, "Home"));
 
-    /* Joined to Attic, a scan without an AP that names it marks it hidden.
+    /* Joined to Attic, the scan lists Attic's AP without a name: hidden.
      * Away is out of range: not marked. The same scan again changes nothing. */
-    assert(wifi_network_list_note_scan(&list, scan, 2, S("Attic")));
+    assert(wifi_network_list_note_scan(&list, scan, 2, S("Attic"), attic_ap, &listed));
+    assert(listed);
     assert(is_hidden(&list, "Attic") && !is_hidden(&list, "Away") && !is_hidden(&list, "Home"));
-    assert(!wifi_network_list_note_scan(&list, scan, 2, S("Attic")));
+    assert(!wifi_network_list_note_scan(&list, scan, 2, S("Attic"), attic_ap, NULL));
     /* A scan joined to a visible network leaves the mark alone. */
-    assert(!wifi_network_list_note_scan(&list, scan, 2, S("Home")));
-    assert(is_hidden(&list, "Attic"));
+    listed = false;
+    assert(!wifi_network_list_note_scan(&list, scan, 2, S("Home"), home_ap, &listed));
+    assert(listed && is_hidden(&list, "Attic") && !is_hidden(&list, "Home"));
 
     /* The mark stays with the network: a new password, and the removal of
      * an entry before it, keep it. A network saved again after its removal
@@ -119,12 +133,12 @@ static void test_hidden(void)
     assert(!is_hidden(&list, "Attic"));
 
     /* An AP that names the network, with any security, clears the mark. */
-    assert(wifi_network_list_note_scan(&list, scan, 2, S("Attic")));
-    wifi_network_seen_t named = seen("Attic", -70, 1);
+    assert(wifi_network_list_note_scan(&list, scan, 2, S("Attic"), attic_ap, NULL));
+    wifi_network_seen_t named = from_ap(seen("Attic", -70, 1), 2);
     named.security = WIFI_NETWORK_SECURITY_PSK;
-    assert(wifi_network_list_note_scan(&list, &named, 1, NULL, 0));
+    assert(wifi_network_list_note_scan(&list, &named, 1, NULL, 0, NULL, NULL));
     assert(!is_hidden(&list, "Attic"));
-    assert(!wifi_network_list_note_scan(&list, &named, 1, S("Attic")));
+    assert(!wifi_network_list_note_scan(&list, &named, 1, S("Attic"), attic_ap, NULL));
 }
 
 static void test_limits(void)

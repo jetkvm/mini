@@ -30,6 +30,7 @@ stub = r'''
 #include "wifi_network_list.h"
 typedef int esp_err_t;
 #define ESP_OK 0
+#define ESP_FAIL (-1)
 #define ESP_ERR_NO_MEM 0x101
 #define ESP_ERR_NOT_FINISHED 0x10c
 #define portMAX_DELAY 0
@@ -44,7 +45,7 @@ typedef enum {
     WIFI_AUTH_OPEN, WIFI_AUTH_WEP, WIFI_AUTH_WPA_PSK, WIFI_AUTH_WPA2_PSK, WIFI_AUTH_WPA_WPA2_PSK,
     WIFI_AUTH_ENTERPRISE, WIFI_AUTH_WPA3_PSK, WIFI_AUTH_WPA2_WPA3_PSK, WIFI_AUTH_OWE,
 } wifi_auth_mode_t;
-typedef struct { uint8_t ssid[33]; uint8_t primary; int8_t rssi; wifi_auth_mode_t authmode; } wifi_ap_record_t;
+typedef struct { uint8_t bssid[6]; uint8_t ssid[33]; uint8_t primary; int8_t rssi; wifi_auth_mode_t authmode; } wifi_ap_record_t;
 typedef struct { uint8_t *ssid; uint8_t *bssid; uint8_t channel; bool show_hidden; } wifi_scan_config_t;
 typedef struct { char ssid[33]; int8_t rssi; uint8_t channel; bool secure, saved; } jetkvm_wifi_scan_entry_t;
 typedef struct { bool scanning; uint8_t count; jetkvm_wifi_scan_entry_t entries[JETKVM_WIFI_MAX_SCAN_RESULTS]; } jetkvm_wifi_scan_t;
@@ -55,6 +56,7 @@ static wifi_network_list_t s_networks;
 static jetkvm_wifi_scan_t s_scan_cache;
 static bool s_scan_active, s_scan_failed, s_station_connected;
 static char s_current_ssid[33];
+static uint8_t s_conn_hidden_checks;
 static int xSemaphoreTake(void *l, int t) {(void)l;(void)t;return 1;}
 static void xSemaphoreGive(void *l) {(void)l;}
 static const char *esp_err_to_name(esp_err_t e) {(void)e;return "error";}
@@ -74,6 +76,9 @@ static int saves;
 static esp_err_t fail_named_scan;
 static bool drop_link;
 static const char *failed_recently;
+/* The AP the station is joined to: the last BSSID byte, which is the AP's
+ * place in `air` plus one. */
+static uint8_t joined_ap;
 
 static esp_err_t c5_scan_start_and_wait(const wifi_scan_config_t *config, bool stop_for_phone)
 {
@@ -90,6 +95,7 @@ static esp_err_t c5_scan_start_and_wait(const wifi_scan_config_t *config, bool s
         if (name == NULL && air[i].hidden && !show_hidden) continue;
         wifi_ap_record_t *r = &results[result_count++];
         memset(r, 0, sizeof(*r));
+        r->bssid[5] = (uint8_t)(i + 1U);
         if (name != NULL || !air[i].hidden) memcpy(r->ssid, air[i].ssid, strlen(air[i].ssid));
         r->primary = air[i].channel;
         r->rssi = air[i].rssi;
@@ -106,6 +112,13 @@ static esp_err_t esp_wifi_scan_get_ap_records(uint16_t *n, wifi_ap_record_t *out
     return ESP_OK;
 }
 static esp_err_t esp_wifi_clear_ap_list(void) {result_count = 0;return ESP_OK;}
+static esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *ap)
+{
+    if (!s_station_connected) return ESP_FAIL;
+    memset(ap, 0, sizeof(*ap));
+    ap->bssid[5] = joined_ap;
+    return ESP_OK;
+}
 static bool c5_auth_failed_recently(const uint8_t *ssid, size_t length)
 {
     return failed_recently != NULL && strlen(failed_recently) == length &&
@@ -146,6 +159,8 @@ static void reset(void)
     fail_named_scan = ESP_OK;
     failed_recently = NULL;
     drop_link = false;
+    joined_ap = 0;
+    s_conn_hidden_checks = 0;
 }
 
 int main(void)
@@ -178,30 +193,36 @@ int main(void)
     n = scan(street, 2, out, &snapshot);
     assert(strcmp(asked, "* ") == 0 && n == 0);
 
-    /* Joined to it, a scan that shows no AP with its name marks it hidden,
-     * once, and asks for no name while the device is online. */
+    /* Joined to it, the scan lists its AP without a name: the network is
+     * marked hidden, once, the check after the join ends, and no name is
+     * asked for while the device is online. */
     s_station_connected = true;
     strcpy(s_current_ssid, "Attic");
+    joined_ap = 2;
+    s_conn_hidden_checks = 3;
     n = scan(street, 2, out, &snapshot);
     assert(strcmp(asked, "* ") == 0 && hidden("Attic") && snapshot.items[0].hidden && saves == 1);
+    assert(s_conn_hidden_checks == 0);
     (void)scan(street, 2, out, &snapshot);
     assert(saves == 0);
 
-    /* Joined to a hidden AP that has no neighbours: the scan lists that AP
-     * without a name, which is enough to mark the network. */
+    /* Joined to a network whose AP the scan missed, next to a nameless AP:
+     * nothing is recorded, and the check after the join stays open. */
     reset();
-    save("Attic", false);
+    save("Home", false);
     s_station_connected = true;
-    strcpy(s_current_ssid, "Attic");
-    const ap_t alone[] = {{"Attic", true, -55, 44}};
-    (void)scan(alone, 1, out, &snapshot);
-    assert(hidden("Attic") && saves == 1);
+    strcpy(s_current_ssid, "Home");
+    joined_ap = 9;
+    s_conn_hidden_checks = 3;
+    (void)scan(street, 2, out, &snapshot);
+    assert(!hidden("Home") && saves == 0 && s_conn_hidden_checks == 3);
 
     /* A link that drops during the scan shows nothing about its network. */
     reset();
     save("Attic", false);
     s_station_connected = true;
     strcpy(s_current_ssid, "Attic");
+    joined_ap = 2;
     drop_link = true;
     (void)scan(street, 2, out, &snapshot);
     assert(!hidden("Attic") && saves == 0);
@@ -213,6 +234,7 @@ int main(void)
     save("Home", false);
     s_station_connected = true;
     strcpy(s_current_ssid, "Home");
+    joined_ap = 1;
     const ap_t home[] = {{"Home", false, -50, 6}};
     (void)scan(home, 1, out, &snapshot);
     assert(!hidden("Away") && !hidden("Home") && saves == 0);
@@ -245,7 +267,7 @@ int main(void)
     assert(strcmp(asked, "* Attic ") == 0 && n == 0);
 
     puts("C5 hidden networks: asked by name only when marked and offline, marked when joined "
-         "and not shown, cleared when shown: PASS");
+         "and its AP sends no name, cleared when shown: PASS");
     return 0;
 }
 '''

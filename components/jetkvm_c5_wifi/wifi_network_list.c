@@ -186,21 +186,28 @@ size_t wifi_network_list_candidates(const wifi_network_list_t *list,
 
 bool wifi_network_list_note_scan(wifi_network_list_t *list,
                                  const wifi_network_seen_t *seen, size_t seen_count,
-                                 const uint8_t *joined_ssid, size_t joined_ssid_len)
+                                 const uint8_t *joined_ssid, size_t joined_ssid_len,
+                                 const uint8_t joined_bssid[6], bool *joined_seen)
 {
-    bool named[WIFI_NETWORK_LIST_MAX] = {false};
-    for (size_t i = 0; i < seen_count; ++i) {
-        int index = wifi_network_list_find(
-            list, seen[i].ssid, bounded_length(seen[i].ssid, WIFI_NETWORK_SSID_MAX));
-        if (index >= 0) named[index] = true;
-    }
-    /* A scan that saw no AP at all shows nothing about the joined network. */
-    int joined = joined_ssid != NULL && seen_count > 0U
+    int joined = joined_ssid != NULL && joined_bssid != NULL
                      ? wifi_network_list_find(list, joined_ssid, joined_ssid_len)
                      : -1;
+    bool named[WIFI_NETWORK_LIST_MAX] = {false};
+    bool found = false;
+    bool nameless = false;
+    for (size_t i = 0; i < seen_count; ++i) {
+        size_t ssid_len = bounded_length(seen[i].ssid, WIFI_NETWORK_SSID_MAX);
+        int index = wifi_network_list_find(list, seen[i].ssid, ssid_len);
+        if (index >= 0) named[index] = true;
+        if (joined >= 0 && memcmp(seen[i].bssid, joined_bssid, sizeof(seen[i].bssid)) == 0) {
+            found = true;
+            nameless |= ssid_len == 0U;
+        }
+    }
+    if (joined_seen != NULL) *joined_seen = found;
     bool changed = false;
     for (uint8_t i = 0; i < list->count; ++i) {
-        uint8_t hidden = named[i] ? 0U : i == joined ? 1U : list->items[i].hidden;
+        uint8_t hidden = named[i] ? 0U : i == joined && nameless ? 1U : list->items[i].hidden;
         changed |= hidden != list->items[i].hidden;
         list->items[i].hidden = hidden;
     }

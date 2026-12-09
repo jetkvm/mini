@@ -54,6 +54,7 @@ typedef enum {
 /** One access point from a scan. `ssid` is NUL-padded as in wifi_ap_record_t. */
 typedef struct {
     uint8_t ssid[WIFI_NETWORK_SSID_MAX + 1U];
+    uint8_t bssid[6];
     int8_t rssi;
     uint8_t channel;
     wifi_network_security_t security;
@@ -121,13 +122,15 @@ size_t wifi_network_list_candidates(const wifi_network_list_t *list,
 /**
  * Record what a scan that asked for no name shows about hidden networks. A
  * saved network that an AP of the scan names is not `hidden`. The network
- * the station is joined to (`joined_ssid`; NULL when it is not) is `hidden`
- * when the scan saw APs and none of them names it. Returns true when that
- * changed the list.
+ * the station is joined to (`joined_ssid`, through the AP `joined_bssid`;
+ * NULL when it is not) is `hidden` when the scan lists that AP without a
+ * name and no AP names the network. `joined_seen` (may be NULL) tells if
+ * the scan listed that AP. Returns true when the list changed.
  */
 bool wifi_network_list_note_scan(wifi_network_list_t *list,
                                  const wifi_network_seen_t *seen, size_t seen_count,
-                                 const uint8_t *joined_ssid, size_t joined_ssid_len);
+                                 const uint8_t *joined_ssid, size_t joined_ssid_len,
+                                 const uint8_t joined_bssid[6], bool *joined_seen);
 
 /** Load a stored blob. Returns false (and an empty list) for a bad blob. */
 bool wifi_network_list_decode(wifi_network_list_t *list, const void *blob,
