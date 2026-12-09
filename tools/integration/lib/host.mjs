@@ -10,6 +10,7 @@ import { benchFile, readBench } from '../../combined_load/runner/build.mjs';
 import { blockChecksums } from '../../combined_load/runner/content.mjs';
 import { hostFor, quote, READER_REPORT } from '../../combined_load/runner/hosts.mjs';
 import { SSH_OPTIONS } from '../../combined_load/runner/switches.mjs';
+import { expectedInputTypes, jetkvmInputTypes } from './input_devices.mjs';
 import { until } from './mini.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -37,7 +38,8 @@ async function startAgent(remoteHost, healthy) {
 /**
  * The remote agent on the bench's host, (re)deployed if needed. Skips `t` and
  * returns null on a non-Linux host. Returns { get, post, clear, inputDevices,
- * answers, exec }.
+ * answers, exec }. inputDevices(functions, seconds) waits until the host lists
+ * exactly the input devices of the Mini's HID functions `functions`.
  */
 export async function hostAgent(t) {
   const remoteHost = readBench(benchFile(root, process.env.INTEGRATION_BENCH)).JETKVM_REMOTE_HOST;
@@ -73,9 +75,9 @@ export async function hostAgent(t) {
     }
   };
   await startAgent(remoteHost, answers);
-  const inputDevices = (types, seconds) => until(
-    async () => (await get('/input/devices')).filter(device => device.is_jetkvm).map(device => device.type).sort(),
-    found => JSON.stringify(found) === JSON.stringify([...types].sort()), seconds);
+  const inputDevices = (functions, seconds) => until(
+    async () => jetkvmInputTypes(await get('/input/devices')),
+    found => JSON.stringify(found) === JSON.stringify(expectedInputTypes(functions)), seconds);
   return { get, post, clear, inputDevices, answers, exec };
 }
 
