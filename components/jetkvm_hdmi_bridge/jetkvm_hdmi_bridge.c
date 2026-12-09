@@ -639,6 +639,15 @@ uint32_t tc358743_fifo_level(uint32_t width, uint64_t pixel_clock_hz, uint64_t c
     return level > TC358743_FIFO_LEVEL_MAX ? TC358743_FIFO_LEVEL_MAX : level;
 }
 
+static esp_err_t tc_write_fifo_level(jetkvm_hdmi_bridge_t *ctx, uint32_t level)
+{
+    const esp_err_t ret = tc_write_reg(ctx, FIFOCTL, 2, level);
+    if (ret == ESP_OK) {
+        ctx->fifo_level = level;
+    }
+    return ret;
+}
+
 esp_err_t tc_set_fifo_level(jetkvm_hdmi_bridge_t *ctx, const tc358743_timings_t *timings,
                             uint32_t lane_bps)
 {
@@ -648,7 +657,7 @@ esp_err_t tc_set_fifo_level(jetkvm_hdmi_bridge_t *ctx, const tc358743_timings_t 
                                                (uint64_t)lane_bps * TC358743_LANES);
     ESP_LOGI(ctx->log_tag, "FIFO level %" PRIu32 " for %ux%u at %" PRIu32 " kHz", level,
              timings->width, timings->height, (uint32_t)(pixel_clock_hz / 1000U));
-    return tc_write_reg(ctx, FIFOCTL, 2, level);
+    return tc_write_fifo_level(ctx, level);
 }
 
 esp_err_t tc_enable_stream(jetkvm_hdmi_bridge_t *ctx, bool enable)
@@ -864,7 +873,7 @@ esp_err_t tc_initial_setup(jetkvm_hdmi_bridge_t *ctx, uint32_t refclk_hz,
                         ctx->log_tag, "sysctl rst bits failed");
     ESP_RETURN_ON_ERROR(tc_reset_block(ctx, MASK_CTXRST | MASK_HDMIRST), ctx->log_tag, "block reset failed");
     ESP_RETURN_ON_ERROR(tc_sleep_mode(ctx, false), ctx->log_tag, "sleep clear failed");
-    ESP_RETURN_ON_ERROR(tc_write_reg(ctx, FIFOCTL, 2, TC358743_FIFO_LEVEL), ctx->log_tag, "fifoctl failed");
+    ESP_RETURN_ON_ERROR(tc_write_fifo_level(ctx, TC358743_FIFO_LEVEL), ctx->log_tag, "fifoctl failed");
     ESP_RETURN_ON_ERROR(tc_set_ref_clk(ctx, refclk_hz), ctx->log_tag, "set_ref_clk failed");
     ESP_RETURN_ON_ERROR(tc_update_bits(ctx, DDC_CTL, ~MASK_DDC5V_MODE, TC358743_DDC5V_DELAY_100MS), ctx->log_tag, "ddc ctl failed");
     ESP_RETURN_ON_ERROR(tc_update_bits(ctx, EDID_MODE, ~MASK_EDID_MODE, MASK_EDID_MODE_E_DDC), ctx->log_tag, "edid mode failed");
@@ -894,7 +903,7 @@ esp_err_t tc_setup_lost(jetkvm_hdmi_bridge_t *ctx, bool *lost)
     uint32_t fifoctl = 0;
     esp_err_t ret = tc_read_reg(ctx, FIFOCTL, 2, &fifoctl);
     if (ret == ESP_OK) {
-        *lost = fifoctl != TC358743_FIFO_LEVEL;
+        *lost = fifoctl != ctx->fifo_level;
     }
     return ret;
 }
