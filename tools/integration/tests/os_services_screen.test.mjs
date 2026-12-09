@@ -78,11 +78,14 @@ describe('screenshots while OS Services sends the video', () => {
 
   // The sender's answer depends on its computer, for example on the
   // Accessibility permission on macOS: the test takes a list or a refusal.
-  test('with Screen elements for agents on, the MCP screenshot and zoom end with the elements as text', { timeout: 300_000 }, async () => {
+  test('with Screen elements for agents on, the MCP screenshot and zoom end with the elements as text', { timeout: 300_000 }, async t => {
     await mini.rpc('setOsServicesSettings', { settings: { video_enabled: true, resolution: '1920x1080', accessibility_enabled: false } });
-    await until(() => videoState(mini), now => now.source === 'guest' && now.ready, 60);
+    const state = await until(() => videoState(mini), now => now.source === 'guest' && now.ready, 60);
     const view = await api.token('view');
     const off = await view.tool('screenshot');
+    if (off.isError && NO_SNAPSHOTS.test(off.content?.[0]?.text ?? '')) {
+      return t.skip(`OS Services ${state.osServices.sender?.version} on ${host.login} makes no screenshots`);
+    }
     assert.equal(off.isError, undefined, off.content?.[0]?.text);
     assert.deepEqual(off.content.map(item => item.type), ['text', 'image'], 'no elements while the setting is off');
 
