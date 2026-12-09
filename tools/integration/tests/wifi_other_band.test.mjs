@@ -17,13 +17,13 @@ const CHANNEL = 1;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // The Mini leaves its network for a restart or a removed network: the page's
-// session ends.
+// session ends. The channel comes about 2 s after the connection.
 async function backOnline(mini, seconds, ssid = null) {
   await sleep(5000);
   return until(async () => {
     await mini.open();
     return mini.rpc('getWifiSettings');
-  }, settings => !settings.applying && settings.connected && (ssid === null || settings.ssid === ssid), seconds);
+  }, settings => !settings.applying && settings.connected && settings.channel > 0 && (ssid === null || settings.ssid === ssid), seconds);
 }
 
 // The scan lists each network once, with its strongest access point.
