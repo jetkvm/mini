@@ -45,6 +45,8 @@
 /* The web UI list keeps the strongest 32 SSIDs; saved networks are
  * matched against up to 128 scanned APs. */
 #define C5_SCAN_RECORDS_MAX 128U
+/* APs read from the answer to one hidden network's name. */
+#define C5_HIDDEN_RECORDS_MAX 4U
 #define C5_START_TASK_STACK_BYTES (12U * 1024U)
 #define C5_SCAN_RETRY_COUNT 5U
 #define C5_SCAN_RETRY_DELAY_MS 200U
@@ -1720,6 +1722,10 @@ typedef enum {
 
 /* Notification bits received but not yet handled; connection task only. */
 static uint32_t s_conn_pending;
+/* The station joined a network by its name alone (BLE setup, connect-now),
+ * so no scan has shown whether its APs send the name; c5_conn_connected
+ * scans once to record it. Connection task only. */
+static bool s_conn_hidden_unknown;
 
 static void c5_conn_collect(TickType_t ticks)
 {
@@ -1996,8 +2002,78 @@ static esp_err_t c5_scan_start_and_wait(const wifi_scan_config_t *config, bool s
     return error;
 }
 
+/* Record in the saved list what a scan that asked for no name shows about
+ * hidden networks (wifi_network_list_note_scan), and refresh `snapshot`. */
+static void c5_note_scan(wifi_network_list_t *snapshot, const wifi_network_seen_t *seen,
+                         size_t count, const char *joined_ssid)
+{
+    esp_err_t error = ESP_OK;
+    xSemaphoreTake(s_networks_lock, portMAX_DELAY);
+    if (wifi_network_list_note_scan(&s_networks, seen, count, (const uint8_t *)joined_ssid,
+                                    joined_ssid != NULL ? strlen(joined_ssid) : 0U)) {
+        error = c5_save_networks_locked(&s_networks);
+    }
+    *snapshot = s_networks;
+    xSemaphoreGive(s_networks_lock);
+    if (error != ESP_OK) {
+        ESP_LOGW(TAG, "Hidden Wi-Fi network not recorded: %s", esp_err_to_name(error));
+    }
+}
+
+/* Ask for each hidden saved network by name: a scan with the SSID set sends
+ * it in the probe requests, and a hidden AP answers only those. Networks
+ * that are not hidden are never asked for, so their names stay off the air.
+ * Writes the APs that answered to `seen`; returns their number. */
+static size_t c5_ask_hidden(const wifi_network_list_t *snapshot, wifi_network_seen_t *seen,
+                            size_t capacity, bool stop_for_phone)
+{
+    size_t found = 0;
+    wifi_ap_record_t *records = calloc(C5_HIDDEN_RECORDS_MAX, sizeof(*records));
+    for (uint8_t i = 0; records != NULL && i < snapshot->count; ++i) {
+        const wifi_saved_network_t *network = &snapshot->items[i];
+        if (!network->hidden || c5_auth_failed_recently(network->ssid, network->ssid_len)) {
+            continue;
+        }
+        uint8_t ssid[WIFI_NETWORK_SSID_MAX + 1U] = {0};
+        memcpy(ssid, network->ssid, network->ssid_len);
+        wifi_scan_config_t config = {.ssid = ssid, .show_hidden = true};
+        uint16_t count = 0;
+        esp_err_t error = c5_scan_start_and_wait(&config, stop_for_phone);
+        if (error == ESP_OK) error = esp_wifi_scan_get_ap_num(&count);
+        if (error == ESP_OK && count > 0U) {
+            if (count > C5_HIDDEN_RECORDS_MAX) count = C5_HIDDEN_RECORDS_MAX;
+            error = esp_wifi_scan_get_ap_records(&count, records);
+        }
+        if (error != ESP_OK || count == 0U) {
+            (void)esp_wifi_clear_ap_list();
+            count = 0;
+        }
+        size_t answered = 0;
+        for (uint16_t r = 0; r < count && found < capacity; ++r) {
+            if (strnlen((const char *)records[r].ssid, WIFI_NETWORK_SSID_MAX) !=
+                    network->ssid_len ||
+                memcmp(records[r].ssid, network->ssid, network->ssid_len) != 0) {
+                continue;
+            }
+            seen[found] = (wifi_network_seen_t){.rssi = records[r].rssi,
+                                                .channel = records[r].primary,
+                                                .security = c5_security(records[r].authmode)};
+            memcpy(seen[found].ssid, network->ssid, network->ssid_len);
+            ++found;
+            ++answered;
+        }
+        ESP_LOGI(TAG, "Wi-Fi %.*s: hidden, asked by name: %u AP(s) answered",
+                 network->ssid_len, (const char *)network->ssid, (unsigned)answered);
+        /* The scan failed, or a phone connected for setup and needs the radio. */
+        if (error != ESP_OK) break;
+    }
+    free(records);
+    return found;
+}
+
 /* Scan once, refresh the cache the web UI reads and return the saved
- * networks in range, strongest first. `snapshot` receives the list the
+ * networks in range, strongest first. Offline, a hidden saved network is in
+ * range when it answers c5_ask_hidden. `snapshot` receives the list the
  * candidate indexes refer to. */
 static size_t c5_scan(wifi_network_list_t *snapshot, wifi_network_candidate_t *candidates,
                       const wifi_saved_network_t *target, bool *target_seen,
@@ -2009,11 +2085,20 @@ static size_t c5_scan(wifi_network_list_t *snapshot, wifi_network_candidate_t *c
     jetkvm_wifi_scan_t *cache = calloc(1, sizeof(*cache));
     size_t candidate_count = 0;
     uint16_t count = 0;
+    size_t hidden = 0;
+    char current[sizeof(s_current_ssid)];
+    const bool online = __atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE);
+    portENTER_CRITICAL(&s_settings_lock);
+    memcpy(current, s_current_ssid, sizeof(current));
+    portEXIT_CRITICAL(&s_settings_lock);
 
     xSemaphoreTake(s_networks_lock, portMAX_DELAY);
     *snapshot = s_networks;
     s_scan_cache.scanning = true;
     xSemaphoreGive(s_networks_lock);
+    for (uint8_t i = 0; !online && i < snapshot->count; ++i) {
+        if (snapshot->items[i].hidden) hidden += C5_HIDDEN_RECORDS_MAX;
+    }
 
     __atomic_store_n(&s_scan_active, true, __ATOMIC_RELEASE);
     esp_err_t error = cache ? c5_scan_start_and_wait(NULL, stop_for_phone) : ESP_ERR_NO_MEM;
@@ -2023,8 +2108,8 @@ static size_t c5_scan(wifi_network_list_t *snapshot, wifi_network_candidate_t *c
     if (error == ESP_OK) {
         count = count < C5_SCAN_RECORDS_MAX ? count : C5_SCAN_RECORDS_MAX;
         records = count ? calloc(count, sizeof(*records)) : NULL;
-        seen = count ? calloc(count, sizeof(*seen)) : NULL;
-        if (count && (!records || !seen)) error = ESP_ERR_NO_MEM;
+        seen = (count + hidden) > 0U ? calloc(count + hidden, sizeof(*seen)) : NULL;
+        if ((count && !records) || ((count + hidden) > 0U && !seen)) error = ESP_ERR_NO_MEM;
     }
     if (error == ESP_OK && count) {
         error = esp_wifi_scan_get_ap_records(&count, records);
@@ -2087,9 +2172,14 @@ static size_t c5_scan(wifi_network_list_t *snapshot, wifi_network_candidate_t *c
         cache->entries[insert] = entry;
         ++cache->count;
     }
+    size_t answered = 0;
+    if (error == ESP_OK) {
+        c5_note_scan(snapshot, seen, count, online ? current : NULL);
+        if (hidden > 0U) answered = c5_ask_hidden(snapshot, seen + count, hidden, stop_for_phone);
+    }
     if (seen) {
-        candidate_count = wifi_network_list_candidates(snapshot, seen, count, candidates,
-                                                       WIFI_NETWORK_LIST_MAX);
+        candidate_count = wifi_network_list_candidates(snapshot, seen, count + answered,
+                                                       candidates, WIFI_NETWORK_LIST_MAX);
     }
     ESP_LOGI(TAG, "Wi-Fi scan: %u APs, %u saved network(s) to try", count,
              (unsigned)candidate_count);
@@ -2390,6 +2480,14 @@ static c5_conn_state_t c5_conn_scan_and_join(wifi_saved_network_t *current)
 
 static c5_conn_state_t c5_conn_connected(wifi_saved_network_t *current)
 {
+    const bool check_hidden = s_conn_hidden_unknown;
+    s_conn_hidden_unknown = false;
+    if (check_hidden && __atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE)) {
+        wifi_network_list_t snapshot;
+        wifi_network_candidate_t candidates[WIFI_NETWORK_LIST_MAX];
+        (void)c5_scan(&snapshot, candidates, NULL, NULL, false);
+        memset(&snapshot, 0, sizeof(snapshot));
+    }
     if (__atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE)) {
         uint32_t bits = c5_conn_wait(C5_NOTIFY_DISCONNECTED | C5_NOTIFY_RESCAN |
                                      C5_NOTIFY_SCAN_REQUEST | C5_NOTIFY_COMMANDS,
@@ -2617,7 +2715,10 @@ static c5_conn_state_t c5_conn_offline(wifi_saved_network_t *current)
         /* A phone set up a network; the provisioning manager joined it. */
         if (__atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE)) {
             if (menu) c5_menu_setup_end(true);
-            if (c5_find_saved(ssid, current)) return C5_CONN_CONNECTED;
+            if (c5_find_saved(ssid, current)) {
+                s_conn_hidden_unknown = true;
+                return C5_CONN_CONNECTED;
+            }
             return C5_CONN_SCAN;
         }
         /* Menu setup starts the service again instead of joining a saved
@@ -2747,6 +2848,7 @@ static c5_conn_state_t c5_conn_connect_now(wifi_saved_network_t *current)
             error = "Connected, but the network could not be saved";
         }
         *current = request;
+        s_conn_hidden_unknown = !switching;
     } else {
         (void)wifi_join_failure_text(failure, failure_text, sizeof(failure_text));
         error = failure_text;

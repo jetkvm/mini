@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Run the production Wi-Fi scan against scripted access points: which names
+the device asks for over the air, which saved networks it then joins, and
+when it records a network as hidden."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+component = Path(__file__).resolve().parents[1]
+source = (component / 'jetkvm_c5_wifi.c').read_text()
+
+
+def function(signature):
+    start = source.index(signature)
+    end = source.index('{', start) + 1
+    depth = 1
+    while depth:
+        depth += (source[end] == '{') - (source[end] == '}')
+        end += 1
+    return source[start:end] + '\n'
+
+
+stub = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "wifi_network_list.h"
+typedef int esp_err_t;
+#define ESP_OK 0
+#define ESP_ERR_NO_MEM 0x101
+#define ESP_ERR_NOT_FINISHED 0x10c
+#define portMAX_DELAY 0
+#define portENTER_CRITICAL(x) ((void)(x))
+#define portEXIT_CRITICAL(x) ((void)(x))
+#define ESP_LOGI log_off
+#define ESP_LOGW log_off
+#define C5_SCAN_RECORDS_MAX 128U
+#define C5_HIDDEN_RECORDS_MAX 4U
+#define JETKVM_WIFI_MAX_SCAN_RESULTS 32U
+typedef enum {
+    WIFI_AUTH_OPEN, WIFI_AUTH_WEP, WIFI_AUTH_WPA_PSK, WIFI_AUTH_WPA2_PSK, WIFI_AUTH_WPA_WPA2_PSK,
+    WIFI_AUTH_ENTERPRISE, WIFI_AUTH_WPA3_PSK, WIFI_AUTH_WPA2_WPA3_PSK, WIFI_AUTH_OWE,
+} wifi_auth_mode_t;
+typedef struct { uint8_t ssid[33]; uint8_t primary; int8_t rssi; wifi_auth_mode_t authmode; } wifi_ap_record_t;
+typedef struct { uint8_t *ssid; uint8_t *bssid; uint8_t channel; bool show_hidden; } wifi_scan_config_t;
+typedef struct { char ssid[33]; int8_t rssi; uint8_t channel; bool secure, saved; } jetkvm_wifi_scan_entry_t;
+typedef struct { bool scanning; uint8_t count; jetkvm_wifi_scan_entry_t entries[JETKVM_WIFI_MAX_SCAN_RESULTS]; } jetkvm_wifi_scan_t;
+static const char *TAG = "test";
+static int s_settings_lock;
+static void *s_networks_lock;
+static wifi_network_list_t s_networks;
+static jetkvm_wifi_scan_t s_scan_cache;
+static bool s_scan_active, s_scan_failed, s_station_connected;
+static char s_current_ssid[33];
+static int xSemaphoreTake(void *l, int t) {(void)l;(void)t;return 1;}
+static void xSemaphoreGive(void *l) {(void)l;}
+static const char *esp_err_to_name(esp_err_t e) {(void)e;return "error";}
+static void log_off(const char *tag, const char *format, ...) {(void)tag;(void)format;}
+
+/* The air: each AP sends its name in beacons unless it is hidden; a hidden
+ * AP answers only a probe request that carries its name. */
+typedef struct { const char *ssid; bool hidden; int8_t rssi; uint8_t channel; } ap_t;
+static const ap_t *air;
+static size_t air_count;
+static wifi_ap_record_t results[8];
+static uint16_t result_count;
+/* Every scan the radio made: "*" for one that asked for no name, else the
+ * name it sent. */
+static char asked[256];
+static int saves;
+static esp_err_t fail_named_scan;
+static const char *failed_recently;
+
+static esp_err_t c5_scan_start_and_wait(const wifi_scan_config_t *config, bool stop_for_phone)
+{
+    assert(stop_for_phone);
+    const char *name = config != NULL && config->ssid != NULL ? (const char *)config->ssid : NULL;
+    strcat(asked, name != NULL ? name : "*");
+    strcat(asked, " ");
+    if (name != NULL && fail_named_scan != ESP_OK) return fail_named_scan;
+    result_count = 0;
+    for (size_t i = 0; i < air_count; ++i) {
+        if (name != NULL && strcmp(air[i].ssid, name) != 0) continue;
+        wifi_ap_record_t *r = &results[result_count++];
+        memset(r, 0, sizeof(*r));
+        if (name != NULL || !air[i].hidden) memcpy(r->ssid, air[i].ssid, strlen(air[i].ssid));
+        r->primary = air[i].channel;
+        r->rssi = air[i].rssi;
+        r->authmode = WIFI_AUTH_WPA2_PSK;
+    }
+    return ESP_OK;
+}
+static esp_err_t esp_wifi_scan_get_ap_num(uint16_t *n) {*n = result_count;return ESP_OK;}
+static esp_err_t esp_wifi_scan_get_ap_records(uint16_t *n, wifi_ap_record_t *out)
+{
+    if (*n > result_count) *n = result_count;
+    memcpy(out, results, *n * sizeof(*out));
+    result_count = 0;
+    return ESP_OK;
+}
+static esp_err_t esp_wifi_clear_ap_list(void) {result_count = 0;return ESP_OK;}
+static bool c5_auth_failed_recently(const uint8_t *ssid, size_t length)
+{
+    return failed_recently != NULL && strlen(failed_recently) == length &&
+           memcmp(failed_recently, ssid, length) == 0;
+}
+static esp_err_t c5_save_networks_locked(const wifi_network_list_t *list) {(void)list;++saves;return ESP_OK;}
+'''
+
+test = r'''
+#define S(text) (const uint8_t *)(text), strlen(text)
+
+static void save(const char *ssid, bool hidden)
+{
+    assert(wifi_network_list_upsert(&s_networks, S(ssid), S("password1")) == WIFI_NETWORK_LIST_OK);
+    s_networks.items[wifi_network_list_find(&s_networks, S(ssid))].hidden = hidden;
+}
+
+static bool hidden(const char *ssid)
+{
+    return s_networks.items[wifi_network_list_find(&s_networks, S(ssid))].hidden;
+}
+
+static size_t scan(const ap_t *aps, size_t count, wifi_network_candidate_t *out,
+                   wifi_network_list_t *snapshot)
+{
+    air = aps;
+    air_count = count;
+    asked[0] = '\0';
+    saves = 0;
+    return c5_scan(snapshot, out, NULL, NULL, true);
+}
+
+static void reset(void)
+{
+    wifi_network_list_init(&s_networks);
+    s_station_connected = false;
+    memset(s_current_ssid, 0, sizeof(s_current_ssid));
+    fail_named_scan = ESP_OK;
+    failed_recently = NULL;
+}
+
+int main(void)
+{
+    const ap_t street[] = {
+        {"Neighbour", false, -40, 1},
+        {"Attic", true, -55, 44},
+    };
+    wifi_network_candidate_t out[WIFI_NETWORK_LIST_MAX];
+    wifi_network_list_t snapshot;
+
+    /* Offline, the hidden saved network is asked for by name and joined on
+     * the channel where it answered. The saved network that is not hidden
+     * and not in range is never named over the air. */
+    reset();
+    save("Away", false);
+    save("Attic", true);
+    size_t n = scan(street, 2, out, &snapshot);
+    assert(strcmp(asked, "* Attic ") == 0);
+    assert(n == 1 && snapshot.items[out[0].index].ssid_len == 5 &&
+           memcmp(snapshot.items[out[0].index].ssid, "Attic", 5) == 0);
+    assert(out[0].channel == 44 && out[0].rssi == -55);
+    /* Not seen by name, and offline: nothing changes, nothing is written. */
+    assert(hidden("Attic") && !hidden("Away") && saves == 0);
+
+    /* A saved network that is not marked hidden is not asked for, so a
+     * hidden AP of that name stays out of reach. */
+    reset();
+    save("Attic", false);
+    n = scan(street, 2, out, &snapshot);
+    assert(strcmp(asked, "* ") == 0 && n == 0);
+
+    /* Joined to it, a scan that shows no AP with its name marks it hidden,
+     * once, and asks for no name while the device is online. */
+    s_station_connected = true;
+    strcpy(s_current_ssid, "Attic");
+    n = scan(street, 2, out, &snapshot);
+    assert(strcmp(asked, "* ") == 0 && hidden("Attic") && snapshot.items[0].hidden && saves == 1);
+    (void)scan(street, 2, out, &snapshot);
+    assert(saves == 0);
+
+    /* Another network out of range while the device is online is not
+     * marked: it is not the one the device is joined to. */
+    reset();
+    save("Away", false);
+    save("Home", false);
+    s_station_connected = true;
+    strcpy(s_current_ssid, "Home");
+    const ap_t home[] = {{"Home", false, -50, 6}};
+    (void)scan(home, 1, out, &snapshot);
+    assert(!hidden("Away") && !hidden("Home") && saves == 0);
+
+    /* An AP that sends the name again (the owner turned hiding off) clears
+     * the mark, and the network joins from the scan without a question. */
+    reset();
+    save("Attic", true);
+    const ap_t shown[] = {{"Attic", false, -50, 36}};
+    n = scan(shown, 1, out, &snapshot);
+    assert(strcmp(asked, "* ") == 0 && !hidden("Attic") && saves == 1);
+    assert(n == 1 && out[0].channel == 36);
+
+    /* A hidden network whose password failed in the last minutes is not
+     * asked for; the other one is. */
+    reset();
+    save("Attic", true);
+    save("Cellar", true);
+    failed_recently = "Attic";
+    (void)scan(street, 2, out, &snapshot);
+    assert(strcmp(asked, "* Cellar ") == 0);
+
+    /* A phone that connects for setup stops the question; the questions for
+     * the other hidden networks wait for the next scan. */
+    reset();
+    save("Attic", true);
+    save("Cellar", true);
+    fail_named_scan = ESP_ERR_NOT_FINISHED;
+    n = scan(street, 2, out, &snapshot);
+    assert(strcmp(asked, "* Attic ") == 0 && n == 0);
+
+    puts("C5 hidden networks: asked by name only when marked and offline, marked when joined "
+         "and not shown, cleared when shown: PASS");
+    return 0;
+}
+'''
+
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory)
+    (path / 'test.c').write_text(
+        stub +
+        function('static wifi_network_security_t c5_security(wifi_auth_mode_t authmode)') +
+        function('static void c5_note_scan(') +
+        function('static size_t c5_ask_hidden(') +
+        function('static size_t c5_scan(') + test)
+    subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+                    '-D_DEFAULT_SOURCE', f'-I{component / "include"}', str(path / 'test.c'),
+                    str(component / 'wifi_network_list.c'), '-o', str(path / 'test')], check=True)
+    subprocess.run([str(path / 'test')], check=True)

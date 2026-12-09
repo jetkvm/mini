@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -73,6 +74,53 @@ static void test_joined(void)
     assert(wifi_network_list_remove(&list, S("Office")) == WIFI_NETWORK_LIST_OK);
     assert(wifi_network_list_upsert(&list, S("Office"), S("password3")) == WIFI_NETWORK_LIST_OK);
     assert(wifi_network_list_password_unproven(&list, S("Office"), S("password3")));
+}
+
+static bool is_hidden(const wifi_network_list_t *list, const char *ssid)
+{
+    return list->items[wifi_network_list_find(list, S(ssid))].hidden;
+}
+
+static void test_hidden(void)
+{
+    wifi_network_list_t list;
+    wifi_network_list_init(&list);
+    assert(wifi_network_list_upsert(&list, S("Home"), S("")) == WIFI_NETWORK_LIST_OK);
+    assert(wifi_network_list_upsert(&list, S("Attic"), S("")) == WIFI_NETWORK_LIST_OK);
+    assert(wifi_network_list_upsert(&list, S("Away"), S("")) == WIFI_NETWORK_LIST_OK);
+    const wifi_network_seen_t scan[] = {seen("Home", -50, 6), seen("", -55, 44)};
+
+    /* Offline, a saved network that the scan does not show is out of range
+     * or hidden; nothing tells which, so it is not marked. */
+    assert(!wifi_network_list_note_scan(&list, scan, 2, NULL, 0));
+    assert(!is_hidden(&list, "Home") && !is_hidden(&list, "Attic") && !is_hidden(&list, "Away"));
+
+    /* Joined to Attic, a scan without an AP that names it marks it hidden.
+     * Away is out of range: not marked. The same scan again changes nothing. */
+    assert(wifi_network_list_note_scan(&list, scan, 2, S("Attic")));
+    assert(is_hidden(&list, "Attic") && !is_hidden(&list, "Away") && !is_hidden(&list, "Home"));
+    assert(!wifi_network_list_note_scan(&list, scan, 2, S("Attic")));
+    /* A scan joined to a visible network leaves the mark alone. */
+    assert(!wifi_network_list_note_scan(&list, scan, 2, S("Home")));
+    assert(is_hidden(&list, "Attic"));
+
+    /* The mark stays with the network: a new password, and the removal of
+     * an entry before it, keep it. A network saved again after its removal
+     * starts without it. */
+    assert(wifi_network_list_upsert(&list, S("Attic"), S("password1")) == WIFI_NETWORK_LIST_OK);
+    assert(wifi_network_list_remove(&list, S("Home")) == WIFI_NETWORK_LIST_OK);
+    assert(is_hidden(&list, "Attic"));
+    assert(wifi_network_list_forget(&list, S("Attic")) == WIFI_NETWORK_LIST_OK);
+    assert(wifi_network_list_upsert(&list, S("Attic"), S("")) == WIFI_NETWORK_LIST_OK);
+    assert(!is_hidden(&list, "Attic"));
+
+    /* An AP that names the network, with any security, clears the mark. */
+    assert(wifi_network_list_note_scan(&list, scan, 2, S("Attic")));
+    wifi_network_seen_t named = seen("Attic", -70, 1);
+    named.security = WIFI_NETWORK_SECURITY_PSK;
+    assert(wifi_network_list_note_scan(&list, &named, 1, NULL, 0));
+    assert(!is_hidden(&list, "Attic"));
+    assert(!wifi_network_list_note_scan(&list, &named, 1, S("Attic")));
 }
 
 static void test_limits(void)
@@ -208,6 +256,17 @@ static void test_decode(void)
     assert(wifi_network_list_password_unproven(&loaded, S("Home"), S("password1")));
     assert(!wifi_network_list_password_unproven(&loaded, S("Office"), S("password2")));
     assert(!wifi_network_list_set_joined(&loaded, S("Office"), S("password2")));
+    /* A hidden mark survives the load, for its network only. */
+    joined.items[1].hidden = 1;
+    assert(wifi_network_list_decode(&loaded, &joined, sizeof(joined)));
+    assert(!loaded.items[0].hidden && loaded.items[1].hidden);
+    /* Firmware before the `hidden` flag wrote 1 in the byte of a joined
+     * network: joined, and not hidden. */
+    wifi_network_list_t old = list;
+    ((uint8_t *)&old.items[0])[offsetof(wifi_saved_network_t, password_len) + 1U] = 1U;
+    assert(wifi_network_list_decode(&loaded, &old, sizeof(old)));
+    assert(!wifi_network_list_password_unproven(&loaded, S("Home"), S("password1")));
+    assert(!loaded.items[0].hidden);
 
     assert(!wifi_network_list_decode(&loaded, &list, sizeof(list) - 1));
     assert(loaded.count == 0);
@@ -249,6 +308,7 @@ int main(void)
 {
     test_upsert_replaces_password_without_duplicate();
     test_joined();
+    test_hidden();
     test_limits();
     test_passwords();
     test_remove();
