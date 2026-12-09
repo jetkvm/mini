@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#define HSKEY "hskey-auth-QGGeq-XgCZuy-APCKnL_RM-vwu4zt4SqkQy3McJNXxuc9pM88tkTogsgDC7jR9iQyyXdhi_P0aXHD"
+
 static jetkvm_tailscale_config_t saved = {
     .enabled = true, .control_url = JETKVM_TAILSCALE_DEFAULT_CONTROL_URL,
     .auth_key = "tskey-auth-secret-never-return",
@@ -88,14 +90,20 @@ int main(void)
         assert(jetkvm_tailscale_normalize_url(invalid[i], output, sizeof(output), host, sizeof(host), &tls, &port));
     assert(jetkvm_tailscale_normalize_url("https://example.com", output, 8, host, sizeof(host), &tls, &port));
 
-    jetkvm_tailscale_config_t legacy = {.control_url = "https://headscale.example:8080",
-        .auth_key = "0123456789abcdef0123456789abcdef0123456789abcdef"};
-    assert(!jetkvm_tailscale_validate_config(&legacy));
-    strcpy(legacy.control_url, JETKVM_TAILSCALE_DEFAULT_CONTROL_URL);
-    assert(jetkvm_tailscale_validate_config(&legacy));
-    strcpy(legacy.control_url, "https://headscale.example:8080");
-    legacy.auth_key[0] = 'z';
-    assert(jetkvm_tailscale_validate_config(&legacy));
+    const char *custom = "https://headscale.example:8080", *tailscale = JETKVM_TAILSCALE_DEFAULT_CONTROL_URL;
+    const struct { const char *url, *key; bool accepted; } keys[] = {
+        {custom, HSKEY, true}, {tailscale, HSKEY, false}, {"", HSKEY, false},
+        {custom, "0123456789abcdef0123456789abcdef0123456789abcdef", true},
+        {tailscale, "0123456789abcdef0123456789abcdef0123456789abcdef", false},
+        {tailscale, "tskey-auth-k1-secret", true}, {tailscale, "tskey-api-k1-secret", false},
+        {custom, "hskey-auth-QGGeq-XgCZuy-APCKnL.RM", false}, {tailscale, "tskey-auth-k1 secret", false},
+    };
+    for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        jetkvm_tailscale_config_t config = {0};
+        snprintf(config.control_url, sizeof(config.control_url), "%s", keys[i].url);
+        snprintf(config.auth_key, sizeof(config.auth_key), "%s", keys[i].key);
+        assert(!jetkvm_tailscale_validate_config(&config) == keys[i].accepted);
+    }
 
     jetkvm_control_context_t context = {.tailscale = {
         .get_config = get_config, .set_config = set_config, .get_status = get_status,
@@ -132,6 +140,11 @@ int main(void)
     cJSON_Delete(reply);
     reply = rpc(&context, "setTailscaleConfig", "{\"enabled\":false,\"authKey\":\"\"}");
     assert(mutations == 2 && !saved.auth_key[0]);
+    cJSON_Delete(reply);
+    snprintf(saved.control_url, sizeof(saved.control_url), "https://headscale.example:8080");
+    reply = rpc(&context, "setTailscaleConfig", "{\"enabled\":true,\"authKey\":\"" HSKEY "\"}");
+    assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(reply, "result")));
+    assert(mutations == 3 && saved.enabled && !strcmp(saved.auth_key, HSKEY));
     cJSON_Delete(reply);
     /* Log out takes no parameters, and a firmware without the hook does not
      * offer it; an erase that fails is an error, not a success. */
