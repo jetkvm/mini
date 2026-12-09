@@ -238,6 +238,7 @@ static const char *settled_screenshot(jetkvm_video_screenshot_t *screenshot)
      * the screen unchanged also gives the JPEG. */
     jetkvm_video_screenshot_request_t probe = {
         .fingerprint_only = true,
+        .settle_ms = (uint16_t)(MCP_SETTLE_TIMEOUT_US / 1000),
     };
     const int64_t deadline = esp_timer_get_time() + MCP_SETTLE_TIMEOUT_US;
     for (;;) {
@@ -937,9 +938,15 @@ static bool tool_zoom(tool_run_t *run)
         .crop_width = (uint16_t)source.width,
         .crop_height = (uint16_t)source.height,
     };
-    const char *reason = api_screenshot(&region, &run->result->screenshot);
+    jetkvm_video_screenshot_t *shot = &run->result->screenshot;
+    const char *reason = api_screenshot(&region, shot);
     if (reason) {
         return fail(run, "%s", reason);
+    }
+    if (shot->source_width != screen.source_width ||
+        shot->source_height != screen.source_height) {
+        jetkvm_video_screenshot_free(shot);
+        return fail(run, "the screen changed its size. Take a new screenshot");
     }
     activity(run, "Took a screenshot");
     return done(run, "The region %d,%d %dx%d in more detail. Do not take "

@@ -113,6 +113,40 @@ extern "C" {
 #define OSVC_VIDEO_PRESSURE_SENT_PERCENT 85U
 /* Why video faulted or a switch was refused, for the browser. */
 #define OSVC_VIDEO_ERROR_CAPACITY 96U
+/* The KVM gives up on a video.snapshot this long after its settle_ms. */
+#define OSVC_SNAPSHOT_TIMEOUT_MS 5000
+
+/* A video.snapshot: an area of the frame (four zeros: the whole frame), the
+ * largest image (0: no limit) and how long the sender may wait for a still
+ * picture. */
+typedef struct {
+    uint16_t x;
+    uint16_t y;
+    uint16_t width;
+    uint16_t height;
+    uint16_t max_width;
+    uint16_t max_height;
+    uint16_t settle_ms;
+} osvc_snapshot_params_t;
+
+/* The answer to a video.snapshot. Without answered the KVM stopped waiting
+ * and status is Failed. The JPEG went to snapshot_data(), length bytes. */
+typedef struct {
+    osvc_snapshot_status_t status;
+    bool answered;
+    /* The picture did not change during the last 100 ms of the wait. */
+    bool still;
+    uint16_t frame_width;
+    uint16_t frame_height;
+    /* The area of the frame that the image shows. */
+    uint16_t x;
+    uint16_t y;
+    uint16_t width;
+    uint16_t height;
+    uint16_t image_width;
+    uint16_t image_height;
+    size_t length;
+} osvc_snapshot_image_t;
 
 /* The KVM settings the session acts on. */
 typedef struct {
@@ -301,6 +335,15 @@ typedef struct {
      * stay static. */
     void (*video_network)(void *ctx, uint32_t ceiling_kbps,
                           osvc_video_network_t *network);
+
+    /* Video snapshots; both or neither. snapshot_data() takes the next bytes
+     * of the JPEG of an OK answer, in order; false when the platform cannot
+     * keep them, which fails the snapshot. snapshot_done() follows each
+     * request that went out, unless it was cancelled. */
+    bool (*snapshot_data)(void *ctx, uint32_t request_id, const uint8_t *data,
+                          size_t length);
+    void (*snapshot_done)(void *ctx, uint32_t request_id,
+                          const osvc_snapshot_image_t *image);
 } osvc_platform_t;
 
 typedef enum {
@@ -635,6 +678,18 @@ typedef struct osvc_session {
     uint64_t video_pts_us;
     osvc_video_counters_t video_counters;
 
+    /* The open video.snapshot: request_id 0 when none. */
+    struct {
+        uint32_t request_id;
+        int64_t deadline_ms;
+        osvc_snapshot_params_t params;
+        /* The first video.image's head without the more bit. */
+        bool head_valid;
+        uint8_t head[OSVC_VIDEO_IMAGE_HEADER_LEN];
+        size_t length;
+    } snapshot;
+    uint32_t next_snapshot_id;
+
     osvc_counters_t counters;
     char last_end_reason[96];
 } osvc_session_t;
@@ -730,6 +785,25 @@ void osvc_session_set_fingerprint(osvc_session_t *session, const char *text);
 uint32_t osvc_session_clipboard_request(osvc_session_t *session,
                                         const uint8_t *text, size_t length,
                                         osvc_clipboard_status_t *status);
+
+/*
+ * Video snapshots: a still image of service video from the sender. Available
+ * while a sender that answers video.snapshot sends video and the platform
+ * takes the images.
+ */
+bool osvc_session_snapshot_available(const osvc_session_t *session);
+
+/* Sends video.snapshot. Returns the request ID, or 0 with *status saying why
+ * no request went out: Unavailable without a sender that answers, Busy while
+ * a snapshot is open, Failed for an area of width or height 0 that is not
+ * four zeros, or a failed write. */
+uint32_t osvc_session_snapshot_request(osvc_session_t *session,
+                                       const osvc_snapshot_params_t *params,
+                                       osvc_snapshot_status_t *status);
+
+/* The platform stops waiting for request_id: no snapshot_done() follows,
+ * and a late answer is ignored. */
+void osvc_session_snapshot_cancel(osvc_session_t *session, uint32_t request_id);
 
 bool osvc_session_open(const osvc_session_t *session);
 /* Clipboard gestures reach the target: a sender with clipboard access is

@@ -146,6 +146,39 @@ static void video_network(void *ctx, uint32_t ceiling_kbps,
     }
 }
 
+static bool snapshot_data(void *ctx, uint32_t request_id, const uint8_t *data,
+                          size_t length)
+{
+    (void)ctx;
+    fake_video_t *v = &g_fake_video;
+    assert(request_id != 0U && length != 0U);
+    v->snapshot_data_calls++;
+    if (v->refuse_snapshot_data) {
+        return false;
+    }
+    if (v->snapshot_data_id != request_id) {
+        v->snapshot_data_id = request_id;
+        v->snapshot_length = 0U;
+    }
+    if (v->snapshot_length < FAKE_SNAPSHOT_BYTES) {
+        const size_t room = FAKE_SNAPSHOT_BYTES - v->snapshot_length;
+        memcpy(v->snapshot_bytes + v->snapshot_length, data,
+               length < room ? length : room);
+    }
+    v->snapshot_length += length;
+    return true;
+}
+
+static void snapshot_done(void *ctx, uint32_t request_id,
+                          const osvc_snapshot_image_t *image)
+{
+    (void)ctx;
+    fake_video_t *v = &g_fake_video;
+    assert(request_id != 0U && v->snapshot_done_count < FAKE_VIDEO_EVENTS);
+    v->snapshot_done_ids[v->snapshot_done_count] = request_id;
+    v->snapshot_done[v->snapshot_done_count++] = *image;
+}
+
 void fake_video_attach(osvc_platform_t *platform)
 {
     memset(&g_fake_video, 0, sizeof(g_fake_video));
@@ -165,4 +198,6 @@ void fake_video_attach(osvc_platform_t *platform)
     platform->keyframe_wanted = keyframe_wanted;
     platform->keyframe_done = keyframe_done;
     platform->video_network = video_network;
+    platform->snapshot_data = snapshot_data;
+    platform->snapshot_done = snapshot_done;
 }

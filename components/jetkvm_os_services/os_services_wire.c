@@ -74,6 +74,69 @@ bool osvc_file_name_valid(const uint8_t *name, size_t length)
     return true;
 }
 
+void osvc_snapshot_image_size(uint32_t width, uint32_t height,
+                              uint32_t max_width, uint32_t max_height,
+                              uint32_t *image_width, uint32_t *image_height)
+{
+    const uint32_t w = max_width != 0U && max_width < width ? max_width : width;
+    const uint32_t h =
+        max_height != 0U && max_height < height ? max_height : height;
+    if (w * height <= h * width) {
+        const uint32_t scaled = height * w / width;
+        *image_width = w;
+        *image_height = scaled != 0U ? scaled : 1U;
+    } else {
+        const uint32_t scaled = width * h / height;
+        *image_width = scaled != 0U ? scaled : 1U;
+        *image_height = h;
+    }
+}
+
+bool osvc_jpeg_size(const uint8_t *jpeg, size_t length, uint32_t *width,
+                    uint32_t *height)
+{
+    if (length < 2U || jpeg[0] != 0xffU || jpeg[1] != 0xd8U) {
+        return false;
+    }
+    size_t at = 2U;
+    for (;;) {
+        if (at >= length || jpeg[at] != 0xffU) {
+            return false;
+        }
+        /* Fill bytes may precede a marker. */
+        while (at < length && jpeg[at] == 0xffU) {
+            ++at;
+        }
+        if (at >= length) {
+            return false;
+        }
+        const uint8_t marker = jpeg[at++];
+        if (marker == 0xd9U || marker == 0xdaU || marker == 0x00U) {
+            return false;
+        }
+        if (marker == 0x01U || (marker >= 0xd0U && marker <= 0xd7U)) {
+            continue;
+        }
+        if (length - at < 2U) {
+            return false;
+        }
+        const size_t segment = ((size_t)jpeg[at] << 8) | jpeg[at + 1U];
+        if (segment < 2U || length - at < segment) {
+            return false;
+        }
+        if (marker >= 0xc0U && marker <= 0xcfU && marker != 0xc4U &&
+            marker != 0xc8U && marker != 0xccU) {
+            if (segment < 7U) {
+                return false;
+            }
+            *height = ((uint32_t)jpeg[at + 3U] << 8) | jpeg[at + 4U];
+            *width = ((uint32_t)jpeg[at + 5U] << 8) | jpeg[at + 6U];
+            return *width != 0U && *height != 0U;
+        }
+        at += segment;
+    }
+}
+
 void osvc_format_fingerprint(const uint8_t digest[OSVC_FINGERPRINT_LEN],
                              char out[OSVC_FINGERPRINT_TEXT_CAPACITY])
 {

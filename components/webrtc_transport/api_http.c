@@ -396,10 +396,25 @@ const char *api_screenshot(const jetkvm_video_screenshot_request_t *request,
     case JETKVM_VIDEO_SCREENSHOT_NO_SIGNAL:
         return "the connected computer sends no picture";
     case JETKVM_VIDEO_SCREENSHOT_GUEST_VIDEO:
-        return "a screenshot is not available while OS Services sends the "
-               "video. A person can turn off Video in the OS Services "
-               "settings of the web UI. An Admin token can call "
-               "setOsServicesSettings with settings {\"video_enabled\": false}";
+        return "this release of OS Services cannot send screenshots, and it "
+               "sends the video. Install OS Services 0.4.7 or later. Or a "
+               "person can turn off Video in the OS Services settings of the "
+               "web UI. An Admin token can call setOsServicesSettings with "
+               "settings {\"video_enabled\": false}";
+    case JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING:
+        return "the video is switching between OS Services and the HDMI "
+               "capture. Try again in a few seconds";
+    case JETKVM_VIDEO_SCREENSHOT_GUEST_NOT_SENT:
+        return "the screenshot request could not be sent to OS Services";
+    case JETKVM_VIDEO_SCREENSHOT_GUEST_NO_ANSWER:
+        return "OS Services did not send the screenshot";
+    case JETKVM_VIDEO_SCREENSHOT_GUEST_FAILED:
+        return "OS Services could not make the screenshot";
+    case JETKVM_VIDEO_SCREENSHOT_GUEST_TOO_LARGE:
+        return "the screenshot of OS Services is too large for the JetKVM";
+    case JETKVM_VIDEO_SCREENSHOT_GUEST_WRONG_IMAGE:
+        return "OS Services sent a screenshot that is not the image it "
+               "describes";
     case JETKVM_VIDEO_SCREENSHOT_SUSPENDED:
         return "a screenshot is not available while the JetKVM installs an "
                "update. Try again when that is done";

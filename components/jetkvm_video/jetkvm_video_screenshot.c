@@ -36,6 +36,11 @@
 #define SCREENSHOT_JPEG_HEADER_BYTES (4U * 1024U)
 #define SCREENSHOT_JPEG_TIMEOUT_MS 500
 
+_Static_assert(JETKVM_VIDEO_SCREENSHOT_MAX_WIDTH == VIDEO_SCREENSHOT_MAX_WIDTH &&
+                   JETKVM_VIDEO_SCREENSHOT_MAX_HEIGHT ==
+                       VIDEO_SCREENSHOT_MAX_HEIGHT,
+               "the largest screenshot of both sources");
+
 static const char *TAG = "screenshot";
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -51,6 +56,7 @@ static TickType_t s_last_frame_tick;
 
 static uint32_t s_init_state;
 static uint32_t s_pauses;
+static jetkvm_video_guest_screenshot_t s_guest_screenshot;
 static StaticSemaphore_t s_call_mutex_storage;
 static StaticSemaphore_t s_frame_signal_storage;
 static SemaphoreHandle_t s_call_mutex;
@@ -219,7 +225,7 @@ static jetkvm_video_screenshot_result_t screenshot_wait_frame(
             return JETKVM_VIDEO_SCREENSHOT_OK;
         }
         if (jetkvm_video_guest_owns_display()) {
-            result = JETKVM_VIDEO_SCREENSHOT_GUEST_VIDEO;
+            result = JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING;
             break;
         }
         if (jetkvm_video_capture_suspended()) {
@@ -522,11 +528,19 @@ static jetkvm_video_screenshot_result_t screenshot_take(
     const jetkvm_video_screenshot_request_t *request,
     jetkvm_video_screenshot_t *screenshot)
 {
-    if (jetkvm_video_guest_owns_display()) {
-        return JETKVM_VIDEO_SCREENSHOT_GUEST_VIDEO;
-    }
     if (jetkvm_video_capture_suspended()) {
         return JETKVM_VIDEO_SCREENSHOT_SUSPENDED;
+    }
+    if (jetkvm_video_guest_owns_display()) {
+        const jetkvm_video_guest_screenshot_t provider =
+            __atomic_load_n(&s_guest_screenshot, __ATOMIC_ACQUIRE);
+        if (provider == NULL) {
+            return JETKVM_VIDEO_SCREENSHOT_GUEST_VIDEO;
+        }
+        if (jetkvm_video_screenshot_paused()) {
+            return JETKVM_VIDEO_SCREENSHOT_SESSION_START;
+        }
+        return provider(request, screenshot);
     }
     if (!jetkvm_video_is_hdmi_connected()) {
         return JETKVM_VIDEO_SCREENSHOT_NO_SIGNAL;
@@ -571,6 +585,16 @@ bool jetkvm_video_screenshot_pause(uint32_t timeout_ms)
 void jetkvm_video_screenshot_resume(void)
 {
     __atomic_fetch_sub(&s_pauses, 1U, __ATOMIC_ACQ_REL);
+}
+
+bool jetkvm_video_screenshot_paused(void)
+{
+    return __atomic_load_n(&s_pauses, __ATOMIC_ACQUIRE) != 0U;
+}
+
+void jetkvm_video_set_guest_screenshot(jetkvm_video_guest_screenshot_t provider)
+{
+    __atomic_store_n(&s_guest_screenshot, provider, __ATOMIC_RELEASE);
 }
 
 void jetkvm_video_screenshot_free(jetkvm_video_screenshot_t *screenshot)

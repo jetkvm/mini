@@ -84,8 +84,21 @@ typedef enum {
     JETKVM_VIDEO_SCREENSHOT_OK = 0,
     /* No picture from the connected computer within the wait. */
     JETKVM_VIDEO_SCREENSHOT_NO_SIGNAL,
-    /* OS Services sends the video (jetkvm_video_guest_owns_display()). */
+    /* OS Services sends the video (jetkvm_video_guest_owns_display()), and
+     * its sender makes no screenshots. */
     JETKVM_VIDEO_SCREENSHOT_GUEST_VIDEO,
+    /* The video switches between OS Services and the HDMI capture. */
+    JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING,
+    /* The request did not reach OS Services. */
+    JETKVM_VIDEO_SCREENSHOT_GUEST_NOT_SENT,
+    JETKVM_VIDEO_SCREENSHOT_GUEST_NO_ANSWER,
+    /* OS Services answered that it could not make the screenshot. */
+    JETKVM_VIDEO_SCREENSHOT_GUEST_FAILED,
+    /* The JPEG of OS Services is larger than
+     * JETKVM_VIDEO_GUEST_SCREENSHOT_MAX_BYTES. */
+    JETKVM_VIDEO_SCREENSHOT_GUEST_TOO_LARGE,
+    /* The JPEG of OS Services does not have the size of its answer. */
+    JETKVM_VIDEO_SCREENSHOT_GUEST_WRONG_IMAGE,
     /* Capture is suspended (jetkvm_video_capture_suspended()). */
     JETKVM_VIDEO_SCREENSHOT_SUSPENDED,
     JETKVM_VIDEO_SCREENSHOT_INVALID_REGION,
@@ -115,9 +128,17 @@ typedef struct {
      * last second (video sleep, hidden host display, a new mode), the wait
      * is at least JETKVM_VIDEO_SCREENSHOT_COLD_START_MS. */
     uint32_t timeout_ms;
+    /* While OS Services sends the video: how long OS Services may wait for
+     * a still picture. */
+    uint16_t settle_ms;
 } jetkvm_video_screenshot_request_t;
 
 #define JETKVM_VIDEO_SCREENSHOT_COLD_START_MS 8000U
+/* The largest screenshot. */
+#define JETKVM_VIDEO_SCREENSHOT_MAX_WIDTH 1280U
+#define JETKVM_VIDEO_SCREENSHOT_MAX_HEIGHT 720U
+/* The largest JPEG that a screenshot of OS Services can have. */
+#define JETKVM_VIDEO_GUEST_SCREENSHOT_MAX_BYTES (1024U * 1024U)
 
 typedef struct {
     /* The HDMI frame. */
@@ -143,6 +164,8 @@ typedef struct {
      * jetkvm_video_screenshot_free(). */
     uint8_t *jpeg;
     size_t jpeg_size;
+    /* OS Services made the screenshot from its video. */
+    bool guest;
 } jetkvm_video_screenshot_t;
 
 /* Scales the next captured frame with the PPA and encodes it with the
@@ -165,6 +188,23 @@ void jetkvm_video_screenshot_free(jetkvm_video_screenshot_t *screenshot);
  * has reserved its memory. */
 bool jetkvm_video_screenshot_pause(uint32_t timeout_ms);
 void jetkvm_video_screenshot_resume(void);
+/* A pause() is in effect. */
+bool jetkvm_video_screenshot_paused(void);
+
+/*
+ * While OS Services sends the video, jetkvm_video_screenshot() asks this
+ * provider, with the call's lock held. The provider fills the sizes in
+ * pixels of the stream (shown is the whole stream), sets guest and returns
+ * the JPEG in PSRAM. With sizes_only it asks OS Services nothing. With
+ * fingerprint_only it returns the JPEG of a picture that OS Services found
+ * still within settle_ms, and no fingerprint. It returns
+ * JETKVM_VIDEO_SCREENSHOT_SESSION_START soon after
+ * jetkvm_video_screenshot_paused() turns true.
+ */
+typedef jetkvm_video_screenshot_result_t (*jetkvm_video_guest_screenshot_t)(
+    const jetkvm_video_screenshot_request_t *request,
+    jetkvm_video_screenshot_t *screenshot);
+void jetkvm_video_set_guest_screenshot(jetkvm_video_guest_screenshot_t provider);
 
 #ifdef __cplusplus
 }

@@ -70,7 +70,9 @@ If video capture is off, the Mini starts it for the call. That first call can ta
 
 While a person has the web UI open on a 1920 by 1080 screen, each screenshot of the whole screen removes approximately one frame from the video of that person. A screenshot of a small region removes none. Each MCP tool that returns a screenshot removes two frames or more.
 
-The call returns status 503 when the computer sends no picture, for example when it is off or asleep, while OS Services sends the video, while the Mini installs an update, and at the moment a person connects to the web UI. To get screenshots while OS Services is connected, turn off **Video** in the OS Services settings.
+The call returns status 503 when the computer sends no picture, for example when it is off or asleep, while the Mini installs an update, and at the moment a person connects to the web UI.
+
+While OS Services sends the video, the screenshot comes from OS Services, and the call can take some seconds. OS Services 0.4.7 and later can send screenshots. An earlier release of OS Services also gives status 503. To get screenshots in that case, turn off **Video** in the OS Services settings.
 
 ## Connect an AI agent
 
@@ -178,9 +180,10 @@ The methods are the methods of the web UI. They follow the firmware version, and
 - The Mini limits the rate of the output that `terminal` reads. The JetKVM does not.
 - `list_methods` gives the method names without their parameters.
 - The Mini keeps a maximum of 16 tokens.
-- A screenshot is the screen scaled by a whole number of eighths, so its size can be smaller than 1280 by 720 for a screen of that shape.
-- A screenshot can lack a maximum of 14 screen pixels at the right edge and at the bottom edge. For a 1920 by 1080 screen, the last 8 lines are absent.
-- For a 1680 by 1050 screen, a screenshot returns status 503 while a person has the web UI open. Other screen sizes do not have this limit.
+- A screenshot from the HDMI capture is the screen scaled by a whole number of eighths, so its size can be smaller than 1280 by 720 for a screen of that shape.
+- A screenshot from the HDMI capture can lack a maximum of 14 screen pixels at the right edge and at the bottom edge. For a 1920 by 1080 screen, the last 8 lines are absent.
+- For a 1680 by 1050 screen, a screenshot from the HDMI capture returns status 503 while a person has the web UI open. Other screen sizes do not have this limit.
+- A screenshot from OS Services can have a maximum of 1 MiB. A larger one returns status 503.
 - `setUsbDebuggingState` works only in the web UI.
 
 ## Methods

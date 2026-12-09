@@ -96,6 +96,8 @@ enum {
     OSVC_VIDEO_STATUS = 4,
     OSVC_VIDEO_FRAME = 5,
     OSVC_VIDEO_REQUEST_KEYFRAME = 6,
+    OSVC_VIDEO_SNAPSHOT = 7,
+    OSVC_VIDEO_IMAGE = 8,
 };
 
 #define OSVC_VIDEO_CODEC_FLAG_H264 (1U << 0)
@@ -103,6 +105,29 @@ enum {
 /* The sender sets the mode of the KVM display. A sender sets it only for a
  * KVM whose session.config has "display_mode_by_sender". */
 #define OSVC_VIDEO_FLAG_SETS_DISPLAY_MODE (1U << 2)
+/* The sender answers video.snapshot. A sender sets it only for a KVM whose
+ * session.config has "video_snapshot". */
+#define OSVC_VIDEO_FLAG_SNAPSHOT (1U << 3)
+/* video.snapshot: request_id u32, then x, y, width, height, max_width,
+ * max_height, settle_ms and a reserved zero, u16 each. */
+#define OSVC_VIDEO_SNAPSHOT_LEN 20U
+/* video.image before its data: request_id u32, status u8, flags u8, a
+ * reserved u16, then frame_width, frame_height, x, y, width, height,
+ * image_width and image_height, u16 each. */
+#define OSVC_VIDEO_IMAGE_HEADER_LEN 24U
+#define OSVC_VIDEO_IMAGE_MAX_DATA \
+    (OSVC_MAX_CONTROL_PAYLOAD - OSVC_VIDEO_IMAGE_HEADER_LEN)
+#define OSVC_VIDEO_IMAGE_MORE (1U << 0)
+#define OSVC_VIDEO_IMAGE_STILL (1U << 1)
+/* The largest JPEG of one video.image answer. */
+#define OSVC_VIDEO_IMAGE_MAX_BYTES (4U * 1024U * 1024U)
+
+typedef enum {
+    OSVC_SNAPSHOT_OK = 0,
+    OSVC_SNAPSHOT_UNAVAILABLE = 1,
+    OSVC_SNAPSHOT_BUSY = 2,
+    OSVC_SNAPSHOT_FAILED = 3,
+} osvc_snapshot_status_t;
 #define OSVC_VIDEO_CAPABILITIES_LEN 16U
 #define OSVC_VIDEO_CONFIG_LEN 20U
 #define OSVC_VIDEO_STATUS_MIN_LEN 32U
@@ -303,6 +328,20 @@ bool osvc_utf8_valid(const uint8_t *text, size_t length);
  * (U+0000 to U+001F and U+007F to U+009F).
  */
 bool osvc_file_name_valid(const uint8_t *name, size_t length);
+
+/*
+ * The size of the image that a sender makes of a width x height area for the
+ * limits max_width and max_height (0: no limit): the area, or smaller with
+ * its proportions, each side at least 1. width and height are 1 to 65535.
+ */
+void osvc_snapshot_image_size(uint32_t width, uint32_t height,
+                              uint32_t max_width, uint32_t max_height,
+                              uint32_t *image_width, uint32_t *image_height);
+
+/* The width and height in the frame header (SOF0 to SOF15, without DHT, JPG
+ * and DAC) of a JPEG; false when no such header comes before the scan. */
+bool osvc_jpeg_size(const uint8_t *jpeg, size_t length, uint32_t *width,
+                    uint32_t *height);
 
 /* Formats the first 8 bytes of SHA-256(public key) as "AA:BB:...". */
 void osvc_format_fingerprint(const uint8_t digest[OSVC_FINGERPRINT_LEN],

@@ -803,7 +803,8 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(config, {"terminal_enabled": True, "files_enabled": False,
                                   "capture_display": "HDMI-A-1",
                                   "display_mode_by_sender": True,
-                                  "clipboard_primary": True})
+                                  "clipboard_primary": True,
+                                  "video_snapshot": True})
         self.assertIn((CLIPBOARD, 7, b"\x00"), got)
 
     def test_registrations_answered_as_specified(self):
@@ -1291,6 +1292,13 @@ class KeyframeDone(ctypes.Structure):
     _fields_ = [("generation", ctypes.c_uint32), ("delivered", ctypes.c_bool)]
 
 
+class SnapshotImage(ctypes.Structure):
+    """osvc_snapshot_image_t"""
+    _fields_ = [("status", ctypes.c_int), ("answered", ctypes.c_bool), ("still", ctypes.c_bool)] + [
+        (name, ctypes.c_uint16) for name in ("frame_width", "frame_height", "x", "y", "width", "height",
+                                             "image_width", "image_height")] + [("length", ctypes.c_size_t)]
+
+
 class FakeVideo(ctypes.Structure):
     """tests/fake_video.h"""
     _fields_ = [
@@ -1309,7 +1317,12 @@ class FakeVideo(ctypes.Structure):
         ("keyframe_done", KeyframeDone * 64), ("keyframe_done_count", ctypes.c_size_t),
         ("manual", ctypes.c_bool), ("stale", ctypes.c_bool), ("estimate_kbps", ctypes.c_uint32),
         ("sent_kbps", ctypes.c_uint32), ("interval_ms", ctypes.c_int64),
-        ("ceiling_kbps", ctypes.c_uint32), ("us_offset", ctypes.c_int64), ("now_ms", ctypes.c_void_p),
+        ("ceiling_kbps", ctypes.c_uint32), ("refuse_snapshot_data", ctypes.c_bool),
+        ("snapshot_data_id", ctypes.c_uint32), ("snapshot_bytes", ctypes.c_uint8 * (256 * 1024)),
+        ("snapshot_length", ctypes.c_size_t), ("snapshot_data_calls", ctypes.c_uint),
+        ("snapshot_done_ids", ctypes.c_uint32 * 64), ("snapshot_done", SnapshotImage * 64),
+        ("snapshot_done_count", ctypes.c_size_t),
+        ("us_offset", ctypes.c_int64), ("now_ms", ctypes.c_void_p),
         ("clock_ctx", ctypes.c_void_p)]
 
 

@@ -44,6 +44,10 @@ static inline void *heap_caps_malloc(size_t size, uint32_t caps)
 {
     return malloc(size);
 }
+static inline void *heap_caps_realloc(void *memory, size_t size, uint32_t caps)
+{
+    return realloc(memory, size);
+}
 static inline void heap_caps_free(void *memory)
 {
     free(memory);
@@ -102,6 +106,10 @@ BaseType_t xTaskCreatePinnedToCoreWithCaps(TaskFunction_t entry,
                                            UBaseType_t caps);
 void xTaskNotifyGive(TaskHandle_t task);
 uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t wait);
+static inline TickType_t xTaskGetTickCount(void)
+{
+    return 0U;
+}
 
 /* One thread: every lock is free and nothing waits. */
 typedef void *SemaphoreHandle_t;

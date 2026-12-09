@@ -181,6 +181,10 @@ static void check_config(const fake_message_t *config, bool terminal,
      * takes the flag. */
     assert(cJSON_IsTrue(
         cJSON_GetObjectItemCaseSensitive(json, "clipboard_primary")));
+    /* A sender sets the snapshot flag only for a KVM that says it takes
+     * the flag. */
+    assert(cJSON_IsTrue(
+        cJSON_GetObjectItemCaseSensitive(json, "video_snapshot")));
     cJSON_Delete(json);
 }
 
@@ -4168,6 +4172,434 @@ static void test_video_rate_restarts(void)
     expect_video_config(true, 1920U, 1080U, 1000U, 1U);
 }
 
+/*
+ * Video snapshots: video.snapshot and video.image with the layouts of the
+ * OS Services protocol.
+ */
+
+/* video.image: request_id, status, flags, reserved, then frame_width,
+ * frame_height, x, y, width, height, image_width, image_height and the
+ * data. */
+static size_t encode_image(uint8_t *out, uint32_t id, uint8_t status,
+                           uint8_t flags, const uint16_t fields[8],
+                           const uint8_t *data, size_t length)
+{
+    osvc_put_envelope(out, OSVC_SERVICE_VIDEO, OSVC_VIDEO_IMAGE,
+                      (uint32_t)(24U + length));
+    uint8_t *p = out + OSVC_ENVELOPE_LEN;
+    osvc_put_u32(p, id);
+    p[4] = status;
+    p[5] = flags;
+    p[6] = 0U;
+    p[7] = 0U;
+    for (size_t i = 0U; i < 8U; ++i) {
+        osvc_put_u16(p + 8U + 2U * i, fields[i]);
+    }
+    if (length > 0U) {
+        memcpy(p + 24U, data, length);
+    }
+    return OSVC_ENVELOPE_LEN + 24U + length;
+}
+
+static void send_image(uint32_t id, uint8_t status, uint8_t flags,
+                       const uint16_t fields[8], const uint8_t *data,
+                       size_t length)
+{
+    static uint8_t message[OSVC_ENVELOPE_LEN + OSVC_MAX_CONTROL_PAYLOAD];
+    feed(message, encode_image(message, id, status, flags, fields, data,
+                               length));
+}
+
+static const uint16_t NO_FIELDS[8] = {0};
+static const uint16_t FULL_HD[8] = {1920U, 1080U, 0U, 0U,
+                                    1920U, 1080U, 1280U, 720U};
+
+/* video_show() with a sender that answers snapshots. */
+static void snapshot_show(void)
+{
+    s_video_flags = OSVC_VIDEO_CODEC_FLAG_H264 | OSVC_VIDEO_FLAG_SNAPSHOT;
+    video_show();
+    s_video_flags = OSVC_VIDEO_CODEC_FLAG_H264;
+    assert(osvc_session_snapshot_available(&s_session));
+}
+
+/* Requests a snapshot, and reads its video.snapshot field by field. */
+static uint32_t request_snapshot(osvc_snapshot_params_t params)
+{
+    osvc_snapshot_status_t status = OSVC_SNAPSHOT_FAILED;
+    const uint32_t id =
+        osvc_session_snapshot_request(&s_session, &params, &status);
+    assert(id != 0U && status == OSVC_SNAPSHOT_OK);
+    const fake_message_t message =
+        expect_message(OSVC_SERVICE_VIDEO, OSVC_VIDEO_SNAPSHOT);
+    const uint8_t *p = message.payload;
+    assert(message.length == 20U && osvc_get_u32(p) == id);
+    assert(osvc_get_u16(p + 4) == params.x && osvc_get_u16(p + 6) == params.y &&
+           osvc_get_u16(p + 8) == params.width &&
+           osvc_get_u16(p + 10) == params.height &&
+           osvc_get_u16(p + 12) == params.max_width &&
+           osvc_get_u16(p + 14) == params.max_height &&
+           osvc_get_u16(p + 16) == params.settle_ms &&
+           osvc_get_u16(p + 18) == 0U);
+    return id;
+}
+
+static void expect_snapshot_refused(osvc_snapshot_params_t params,
+                                    osvc_snapshot_status_t expected)
+{
+    osvc_snapshot_status_t status = OSVC_SNAPSHOT_OK;
+    assert(osvc_session_snapshot_request(&s_session, &params, &status) == 0U);
+    assert(status == expected);
+    expect_no_message();
+}
+
+static void expect_snapshot_failed(size_t index, uint32_t id)
+{
+    assert(g_fake_video.snapshot_done_count == index + 1U);
+    assert(g_fake_video.snapshot_done_ids[index] == id);
+    const osvc_snapshot_image_t *image = &g_fake_video.snapshot_done[index];
+    assert(!image->answered && image->status == OSVC_SNAPSHOT_FAILED);
+}
+
+static void test_snapshot_size_and_jpeg_header(void)
+{
+    static const uint32_t cases[][6] = {
+        /* width, height, max_width, max_height, image size */
+        {1920U, 1080U, 1280U, 720U, 1280U, 720U},
+        {2560U, 1440U, 1280U, 720U, 1280U, 720U},
+        {1680U, 1050U, 1280U, 720U, 1152U, 720U},
+        {800U, 600U, 1280U, 720U, 800U, 600U},
+        {100U, 4000U, 1280U, 720U, 18U, 720U},
+        {4000U, 1U, 1280U, 720U, 1280U, 1U},
+        {640U, 360U, 0U, 0U, 640U, 360U},
+        {65535U, 65535U, 0U, 0U, 65535U, 65535U},
+        {65535U, 65534U, 1U, 0U, 1U, 1U},
+    };
+    for (size_t i = 0U; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        uint32_t width = 0U;
+        uint32_t height = 0U;
+        osvc_snapshot_image_size(cases[i][0], cases[i][1], cases[i][2],
+                                 cases[i][3], &width, &height);
+        assert(width == cases[i][4] && height == cases[i][5]);
+    }
+
+    /* SOI, APP0, DQT, DHT, SOF0 of 1280x720, SOS. */
+    static const uint8_t baseline[] = {
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x06, 'J',  'F',  'I',  'F',
+        0xff, 0xdb, 0x00, 0x03, 0x00, 0xff, 0xc4, 0x00, 0x04, 0x00,
+        0x01, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x02, 0xd0, 0x05, 0x00,
+        0x01, 0x01, 0x11, 0x00, 0xff, 0xda, 0x00, 0x02,
+    };
+    uint32_t width = 0U;
+    uint32_t height = 0U;
+    assert(osvc_jpeg_size(baseline, sizeof(baseline), &width, &height));
+    assert(width == 1280U && height == 720U);
+    /* A progressive frame header after fill bytes. */
+    uint8_t jpeg[sizeof(baseline) + 2U];
+    memcpy(jpeg, baseline, 21U);
+    jpeg[21] = 0xffU;
+    jpeg[22] = 0xffU;
+    memcpy(jpeg + 23, baseline + 21, sizeof(baseline) - 21U);
+    jpeg[24] = 0xc2U;
+    width = 0U;
+    height = 0U;
+    assert(osvc_jpeg_size(jpeg, sizeof(jpeg), &width, &height));
+    assert(width == 1280U && height == 720U);
+    /* The scan before a frame header, a frame header cut short, no SOI and
+     * a width of 0. */
+    memcpy(jpeg, baseline, sizeof(baseline));
+    jpeg[22] = 0xdaU;
+    assert(!osvc_jpeg_size(jpeg, sizeof(baseline), &width, &height));
+    assert(!osvc_jpeg_size(baseline, 30U, &width, &height));
+    assert(!osvc_jpeg_size(baseline + 2, sizeof(baseline) - 2U, &width,
+                           &height));
+    memcpy(jpeg, baseline, sizeof(baseline));
+    jpeg[28] = 0x00U;
+    jpeg[29] = 0x00U;
+    assert(!osvc_jpeg_size(jpeg, sizeof(baseline), &width, &height));
+}
+
+static void test_snapshot_request_and_answer(void)
+{
+    const osvc_snapshot_params_t params = {
+        .x = 10U, .y = 20U, .width = 640U, .height = 360U,
+        .max_width = 1280U, .max_height = 720U, .settle_ms = 1200U,
+    };
+    const osvc_settings_t settings = default_settings();
+    video_open(&settings);
+    expect_snapshot_refused(params, OSVC_SNAPSHOT_UNAVAILABLE);
+    /* Without bit 3 the sender does not answer snapshots. */
+    video_show();
+    assert(!osvc_session_snapshot_available(&s_session));
+    expect_snapshot_refused(params, OSVC_SNAPSHOT_UNAVAILABLE);
+
+    snapshot_show();
+    const uint32_t id = request_snapshot(params);
+    /* One snapshot at a time. */
+    expect_snapshot_refused(params, OSVC_SNAPSHOT_BUSY);
+
+    /* The answer in three messages, the first two with the most data a
+     * message carries, across USB reads. */
+    static uint8_t image[2U * OSVC_VIDEO_IMAGE_MAX_DATA + 100U];
+    for (size_t i = 0U; i < sizeof(image); ++i) {
+        image[i] = (uint8_t)(i * 7U);
+    }
+    const uint16_t area[8] = {1920U, 1080U, 10U, 20U, 640U, 360U, 640U, 360U};
+    static uint8_t stream[3U * (OSVC_ENVELOPE_LEN + OSVC_MAX_CONTROL_PAYLOAD)];
+    size_t n = encode_image(stream, id, OSVC_SNAPSHOT_OK, 3U, area, image,
+                            65512U);
+    n += encode_image(stream + n, id, OSVC_SNAPSHOT_OK, 3U, area,
+                      image + 65512U, 65512U);
+    n += encode_image(stream + n, id, OSVC_SNAPSHOT_OK, 2U, area,
+                      image + 2U * 65512U, 100U);
+    feed_chunked(stream, n, 4096U);
+    assert(s_session.counters.service_faults == 0U);
+    assert(g_fake_video.snapshot_done_count == 1U &&
+           g_fake_video.snapshot_done_ids[0] == id);
+    const osvc_snapshot_image_t *got = &g_fake_video.snapshot_done[0];
+    assert(got->answered && got->status == OSVC_SNAPSHOT_OK && got->still);
+    assert(got->frame_width == 1920U && got->frame_height == 1080U);
+    assert(got->x == 10U && got->y == 20U && got->width == 640U &&
+           got->height == 360U);
+    assert(got->image_width == 640U && got->image_height == 360U);
+    assert(got->length == sizeof(image));
+    assert(g_fake_video.snapshot_data_calls == 3U &&
+           g_fake_video.snapshot_length == sizeof(image) &&
+           memcmp(g_fake_video.snapshot_bytes, image, sizeof(image)) == 0);
+    /* A repeated answer is ignored. */
+    send_image(id, OSVC_SNAPSHOT_OK, 0U, area, image, 1U);
+    assert(g_fake_video.snapshot_done_count == 1U &&
+           s_session.counters.service_faults == 0U);
+
+    /* The whole frame; each status reaches the platform, and the next
+     * request has a new ID. */
+    const uint32_t next = request_snapshot((osvc_snapshot_params_t){0});
+    assert(next != id);
+    send_image(next, OSVC_SNAPSHOT_UNAVAILABLE, 0U, NO_FIELDS, NULL, 0U);
+    assert(g_fake_video.snapshot_done_count == 2U &&
+           g_fake_video.snapshot_done_ids[1] == next &&
+           g_fake_video.snapshot_done[1].answered &&
+           g_fake_video.snapshot_done[1].status == OSVC_SNAPSHOT_UNAVAILABLE);
+    expect_snapshot_refused((osvc_snapshot_params_t){.width = 10U},
+                            OSVC_SNAPSHOT_FAILED);
+    expect_snapshot_refused((osvc_snapshot_params_t){.x = 1U},
+                            OSVC_SNAPSHOT_FAILED);
+
+    /* The platform refuses the bytes: the snapshot fails, video stays. */
+    const uint32_t refused = request_snapshot(
+        (osvc_snapshot_params_t){.max_width = 1280U, .max_height = 720U});
+    g_fake_video.refuse_snapshot_data = true;
+    send_image(refused, OSVC_SNAPSHOT_OK, 1U, FULL_HD, image, 100U);
+    expect_snapshot_failed(2U, refused);
+    g_fake_video.refuse_snapshot_data = false;
+    send_image(refused, OSVC_SNAPSHOT_OK, 0U, FULL_HD, image, 100U);
+    assert(g_fake_video.snapshot_done_count == 3U &&
+           s_session.counters.service_faults == 0U &&
+           osvc_session_snapshot_available(&s_session));
+    expect_no_message();
+}
+
+/* An answer of exactly 4 MiB is taken; one byte more fails the snapshot
+ * without a fault. */
+static void test_snapshot_image_limit(void)
+{
+    static uint8_t data[OSVC_VIDEO_IMAGE_MAX_DATA];
+    memset(data, 0x5a, sizeof(data));
+    const size_t whole = OSVC_VIDEO_IMAGE_MAX_BYTES / sizeof(data);
+    const size_t rest = OSVC_VIDEO_IMAGE_MAX_BYTES - whole * sizeof(data);
+    for (size_t extra = 0U; extra <= 1U; ++extra) {
+        snapshot_show();
+        const uint32_t id = request_snapshot(
+            (osvc_snapshot_params_t){.max_width = 1280U, .max_height = 720U});
+        for (size_t i = 0U; i < whole; ++i) {
+            send_image(id, OSVC_SNAPSHOT_OK, 1U, FULL_HD, data, sizeof(data));
+        }
+        assert(g_fake_video.snapshot_done_count == 0U);
+        send_image(id, OSVC_SNAPSHOT_OK, 0U, FULL_HD, data, rest + extra);
+        if (extra == 0U) {
+            const osvc_snapshot_image_t *image = &g_fake_video.snapshot_done[0];
+            assert(g_fake_video.snapshot_done_count == 1U && image->answered &&
+                   image->status == OSVC_SNAPSHOT_OK &&
+                   image->length == OSVC_VIDEO_IMAGE_MAX_BYTES);
+        } else {
+            expect_snapshot_failed(0U, id);
+            assert(g_fake_video.snapshot_length == whole * sizeof(data));
+        }
+        assert(s_session.counters.service_faults == 0U &&
+               osvc_session_snapshot_available(&s_session));
+    }
+}
+
+/* The KVM stops waiting 5 seconds after settle_ms and ignores a late
+ * answer; a cancelled snapshot ends without a call. */
+static void test_snapshot_timeout_and_cancel(void)
+{
+    snapshot_show();
+    const uint32_t id =
+        request_snapshot((osvc_snapshot_params_t){.settle_ms = 1200U});
+    s_fake.now += 1200 + OSVC_SNAPSHOT_TIMEOUT_MS - 1;
+    osvc_session_tick(&s_session);
+    assert(g_fake_video.snapshot_done_count == 0U);
+    s_fake.now++;
+    osvc_session_tick(&s_session);
+    expect_snapshot_failed(0U, id);
+    send_image(id, OSVC_SNAPSHOT_BUSY, 0U, NO_FIELDS, NULL, 0U);
+    assert(g_fake_video.snapshot_done_count == 1U &&
+           s_session.counters.service_faults == 0U);
+
+    /* The late answer to a cancelled snapshot does not end the next. */
+    const uint32_t cancelled = request_snapshot((osvc_snapshot_params_t){0});
+    osvc_session_snapshot_cancel(&s_session, cancelled + 1U);
+    expect_snapshot_refused((osvc_snapshot_params_t){0}, OSVC_SNAPSHOT_BUSY);
+    osvc_session_snapshot_cancel(&s_session, cancelled);
+    const uint32_t next = request_snapshot((osvc_snapshot_params_t){0});
+    assert(next != cancelled);
+    send_image(cancelled, OSVC_SNAPSHOT_BUSY, 0U, NO_FIELDS, NULL, 0U);
+    assert(g_fake_video.snapshot_done_count == 1U &&
+           s_session.counters.service_faults == 0U);
+    send_image(next, OSVC_SNAPSHOT_BUSY, 0U, NO_FIELDS, NULL, 0U);
+    assert(g_fake_video.snapshot_done_count == 2U &&
+           g_fake_video.snapshot_done_ids[1] == next &&
+           g_fake_video.snapshot_done[1].status == OSVC_SNAPSHOT_BUSY);
+}
+
+/* An open snapshot fails with its session, its service, its flag and its
+ * stream. The answer that the sender made before is ignored without a
+ * fault. */
+static void test_snapshot_ends_with_what_it_asked_about(void)
+{
+    for (unsigned c = 0U; c < 6U; ++c) {
+        snapshot_show();
+        const uint32_t id = request_snapshot((osvc_snapshot_params_t){0});
+        switch (c) {
+        case 0U:
+            osvc_session_end(&s_session, "test");
+            break;
+        case 1U: {
+            uint8_t status[OSVC_VIDEO_STATUS_MIN_LEN - 1U] = {0};
+            send_message(OSVC_SERVICE_VIDEO, OSVC_VIDEO_STATUS, status,
+                         sizeof(status));
+            break;
+        }
+        case 2U:
+            video_register(3840U, 2160U, 60U);
+            break;
+        case 3U: {
+            osvc_settings_t settings = settings_1080p();
+            settings.video_enabled = false;
+            osvc_session_apply_settings(&s_session, &settings);
+            break;
+        }
+        case 4U:
+            /* A stream of the same size at another rate keeps it. */
+            video_status(true, true, 1920U, 1080U, 60U, 0U);
+            assert(g_fake_video.snapshot_done_count == 0U);
+            video_status(true, true, 1280U, 720U, 30U, 0U);
+            break;
+        default:
+            video_status(false, false, 0U, 0U, 0U, 0U);
+            break;
+        }
+        expect_snapshot_failed(0U, id);
+        if (c == 0U) {
+            continue;
+        }
+        const unsigned faults = s_session.counters.service_faults;
+        send_image(id, OSVC_SNAPSHOT_OK, 0U, FULL_HD, (const uint8_t *)"x",
+                   1U);
+        assert(g_fake_video.snapshot_done_count == 1U &&
+               s_session.counters.service_faults == faults);
+    }
+}
+
+/* Each invalid video.image faults video, which fails the open snapshot;
+ * the session stays. */
+static void test_snapshot_invalid_images(void)
+{
+    static const struct {
+        uint8_t status;
+        uint8_t flags;
+        uint16_t fields[8];
+        size_t data;
+        const char *reason;
+    } cases[] = {
+        {4U, 0U, {0}, 0U, "invalid video.image"},
+        {0U, 4U, {1920U, 1080U, 0U, 0U, 1920U, 1080U, 1280U, 720U}, 1U,
+         "invalid video.image"},
+        {1U, 0U, {0}, 1U,
+         "a video.image with a status other than OK and an image"},
+        {2U, 1U, {0}, 0U,
+         "a video.image with a status other than OK and an image"},
+        {3U, 0U, {1920U, 1080U, 0U, 0U, 1920U, 1080U, 1280U, 720U}, 0U,
+         "a video.image with a status other than OK and an image"},
+        {0U, 0U, {1920U, 1080U, 1900U, 0U, 100U, 100U, 100U, 100U}, 1U,
+         "a video.image with an invalid size"},
+        {0U, 0U, {1920U, 1080U, 0U, 0U, 100U, 0U, 100U, 0U}, 1U,
+         "a video.image with an invalid size"},
+        {0U, 0U, {1920U, 1080U, 0U, 0U, 640U, 360U, 641U, 360U}, 1U,
+         "a video.image with an invalid size"},
+        {0U, 0U, {1920U, 1080U, 0U, 0U, 640U, 360U, 640U, 360U}, 1U,
+         "a video.image of another area"},
+        {0U, 0U, {1920U, 1080U, 0U, 0U, 1920U, 1080U, 1278U, 719U}, 1U,
+         "a video.image of another size"},
+        {0U, 0U, {1920U, 1080U, 0U, 0U, 1920U, 1080U, 1280U, 720U}, 0U,
+         "a video.image without an image"},
+    };
+    const uint8_t data[2] = {1U, 2U};
+    for (size_t i = 0U; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        snapshot_show();
+        const uint32_t id = request_snapshot(
+            (osvc_snapshot_params_t){.max_width = 1280U, .max_height = 720U});
+        send_image(id, cases[i].status, cases[i].flags, cases[i].fields, data,
+                   cases[i].data);
+        assert(s_session.counters.service_faults == 1U &&
+               !osvc_session_snapshot_available(&s_session));
+        expect_snapshot_failed(0U, id);
+        expect_video_fault(cases[i].reason);
+    }
+
+    /* A message cut short, a reserved byte, messages of one answer that
+     * differ in a size or in the still bit, and a video.snapshot from the
+     * sender. */
+    for (unsigned c = 0U; c < 5U; ++c) {
+        snapshot_show();
+        const uint32_t id = request_snapshot(
+            (osvc_snapshot_params_t){.max_width = 1280U, .max_height = 720U});
+        uint8_t payload[24] = {0};
+        osvc_put_u32(payload, id);
+        uint16_t other[8];
+        memcpy(other, FULL_HD, sizeof(other));
+        other[7] = 700U;
+        const char *reason = "invalid video.image";
+        switch (c) {
+        case 0U:
+            send_message(OSVC_SERVICE_VIDEO, OSVC_VIDEO_IMAGE, payload, 23U);
+            break;
+        case 1U:
+            payload[7] = 1U;
+            send_message(OSVC_SERVICE_VIDEO, OSVC_VIDEO_IMAGE, payload, 24U);
+            break;
+        case 2U:
+            send_image(id, OSVC_SNAPSHOT_OK, 1U, FULL_HD, data, 1U);
+            send_image(id, OSVC_SNAPSHOT_OK, 0U, other, data + 1, 1U);
+            reason = "the video.image messages of one answer differ";
+            break;
+        case 3U:
+            send_image(id, OSVC_SNAPSHOT_OK, 3U, FULL_HD, data, 1U);
+            send_image(id, OSVC_SNAPSHOT_OK, 0U, FULL_HD, data + 1, 1U);
+            reason = "the video.image messages of one answer differ";
+            break;
+        default:
+            send_message(OSVC_SERVICE_VIDEO, OSVC_VIDEO_SNAPSHOT, payload, 20U);
+            reason = "a KVM-to-sender video message from the sender";
+            break;
+        }
+        assert(s_session.counters.service_faults == 1U);
+        expect_snapshot_failed(0U, id);
+        expect_video_fault(reason);
+    }
+}
+
 int main(void)
 {
     test_wire_helpers();
@@ -4244,6 +4676,12 @@ int main(void)
     test_video_rate_halves_the_frame_rate();
     test_video_rate_manual_and_fixed();
     test_video_rate_restarts();
+    test_snapshot_size_and_jpeg_header();
+    test_snapshot_request_and_answer();
+    test_snapshot_image_limit();
+    test_snapshot_timeout_and_cancel();
+    test_snapshot_ends_with_what_it_asked_about();
+    test_snapshot_invalid_images();
     printf("os_services session tests passed\n");
     return 0;
 }
