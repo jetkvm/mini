@@ -109,14 +109,21 @@ bool webrtc_rpc_event_render(
                 snapshot->video.width, snapshot->video.height,
                 snapshot->video.fps);
         } else {
+            const bool out_of_range =
+                !snapshot->video.switching && snapshot->video.out_of_range;
+            const char *error =
+                snapshot->video.switching ? "" :
+                out_of_range ? "\"error\":\"out_of_range\"," :
+                "\"error\":\"no_signal\",";
             written = snprintf(
                 output, output_capacity,
                 "{\"jsonrpc\":\"2.0\",\"method\":\"videoInputState\","
                 "\"params\":{\"ready\":false,\"streaming\":%u,"
-                "%s%s\"width\":0,\"height\":0,\"fps\":0}}",
-                (unsigned)snapshot->video.streaming,
-                snapshot->video.switching ? "" : "\"error\":\"no_signal\",",
-                upload_pauses);
+                "%s%s\"width\":%u,\"height\":%u,\"fps\":%u}}",
+                (unsigned)snapshot->video.streaming, error, upload_pauses,
+                out_of_range ? snapshot->video.width : 0U,
+                out_of_range ? snapshot->video.height : 0U,
+                out_of_range ? snapshot->video.fps : 0U);
         }
         break;
     }

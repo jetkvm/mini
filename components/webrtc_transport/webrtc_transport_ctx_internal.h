@@ -144,6 +144,10 @@ typedef struct {
     /* OS Services moves the display between sources; no_signal is not
      * reported meanwhile. */
     bool video_switching;
+    /* webrtc_transport_set_refused_mode(); 0 without such a mode. */
+    uint16_t refused_width;
+    uint16_t refused_height;
+    uint16_t refused_fps;
     bool session_active;
     bool rebuild_requested;
     /* Bumped by every mode publish or clear. The peer outlives it; an access

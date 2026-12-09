@@ -300,6 +300,7 @@ export function useDiagnosisEngine({
   const peerConnectionState = useRTCStore(state => state.peerConnectionState);
   const rpcOpen = useRTCStore(state => state.rpcDataChannel?.readyState === "open");
   const hdmiState = useVideoStore(state => state.hdmiState);
+  const outOfRangeMode = useVideoStore(state => state.outOfRangeMode);
   const usbState = useHidStore(state => state.usbState);
   const overrides = useDiagnosisStore(state => state.overrides);
   const playError = useDiagnosisStore(state => state.playError);
@@ -342,6 +343,7 @@ export function useDiagnosisEngine({
       iceWasConnected,
       peerConnected,
       hdmiState,
+      outOfRangeMode,
       usbState,
       edidIsDefault,
       ...video,
@@ -359,6 +361,7 @@ export function useDiagnosisEngine({
       iceWasConnected,
       peerConnected,
       hdmiState,
+      outOfRangeMode,
       usbState,
       edidIsDefault,
       video,

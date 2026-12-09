@@ -255,6 +255,10 @@ typedef struct {
     bool mode_valid;
     /** Set by webrtc_transport_set_video_switching(). */
     bool video_switching;
+    /** Set by webrtc_transport_set_refused_mode(); 0 without such a mode. */
+    uint16_t refused_width;
+    uint16_t refused_height;
+    uint16_t refused_fps;
     bool browser_session_active;
     bool peer_connected;
     /** The webrtc_video_pause_source_t bits that hold video off. */
@@ -475,9 +479,16 @@ esp_err_t webrtc_transport_cloud_session_close(
 
 /**
  * Set the only active capture mode.  A changed mode rebuilds the WebRTC peer
- * and therefore creates a new H.264 track/SDP generation.
+ * and therefore creates a new H.264 track/SDP generation. A mode outside the
+ * stream's range returns ESP_ERR_NOT_SUPPORTED and becomes the refused mode.
  */
 esp_err_t webrtc_transport_set_mode(uint16_t width, uint16_t height, uint16_t fps);
+
+/** The HDMI source sends this mode and the stream cannot carry it: without a
+ * valid mode the video state reports out_of_range with it. A valid mode
+ * clears it, and so do zeros. */
+void webrtc_transport_set_refused_mode(uint16_t width, uint16_t height,
+                                       uint16_t fps);
 
 /** Clear the active mode and close the current peer connection. */
 void webrtc_transport_clear_mode(void);

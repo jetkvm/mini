@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """OS Services guest streams: bounds, a new video epoch per stream, the sync
 IDR it asks for, the bitrate feedback a restart keeps, and the recovery a
-lost frame starts, also while a sync IDR is pending (production code)."""
+lost frame starts, also while a sync IDR is pending; the refused mode of the
+hardware path (production code)."""
 from pathlib import Path
 import re
 import subprocess
@@ -29,6 +30,7 @@ functions = '\n'.join(function(s) for s in (
     'static void next_video_epoch_locked(',
     'static void reset_bitrate_feedback_locked(',
     'static esp_err_t apply_mode(',
+    'void webrtc_transport_set_refused_mode(',
     'esp_err_t webrtc_transport_set_mode(',
     'esp_err_t webrtc_transport_set_guest_mode(',
     'void webrtc_transport_note_video_gap(',
@@ -56,6 +58,7 @@ typedef struct {
     bool started, mode_valid, guest_mode, waiting_for_sync, peer_connected;
     void *peer;
     uint16_t width, height, fps;
+    uint16_t refused_width, refused_height, refused_fps;
     uint32_t video_epoch, active_peer_generation, last_sent_au_generation;
     uint64_t next_au_order, last_sent_au_order;
     uint32_t sync_idr_pending_generation, sync_idr_inflight_generation,
@@ -107,9 +110,23 @@ int main(void)
     s_ctx.video_epoch = 0;
     s_ctx.sync_idr_pending_generation = 0;
     notified = 0;
+    events = 0;
     assert(webrtc_transport_set_mode(2560, 1440, 30) == ESP_ERR_NOT_SUPPORTED);
     assert(s_ctx.video_epoch == 0 && !s_ctx.mode_valid);
+    /* The refused mode is reported to the browser, once. */
+    assert(s_ctx.refused_width == 2560 && s_ctx.refused_height == 1440 &&
+           s_ctx.refused_fps == 30);
+    assert(events == 1 && notified == 1);
+    assert(webrtc_transport_set_mode(2560, 1440, 30) == ESP_ERR_NOT_SUPPORTED);
+    assert(events == 1 && notified == 1);
+    assert(webrtc_transport_set_mode(1280, 1024, 60) == ESP_ERR_NOT_SUPPORTED);
+    assert(s_ctx.refused_width == 1280 && s_ctx.refused_height == 1024 &&
+           s_ctx.refused_fps == 60 && events == 2);
+    /* Service video replaces it. */
+    notified = 0;
     assert(webrtc_transport_set_guest_mode(2560, 1440, 60) == ESP_OK);
+    assert(s_ctx.refused_width == 0 && s_ctx.refused_height == 0 &&
+           s_ctx.refused_fps == 0);
     assert(s_ctx.mode_valid && s_ctx.width == 2560 && s_ctx.fps == 60);
     assert(s_ctx.video_epoch == 1 && s_ctx.sync_idr_pending_generation == 9);
     /* Each stream is a new epoch, in the same mode too: what is queued from
@@ -138,6 +155,21 @@ int main(void)
     assert(webrtc_transport_set_mode(1920, 1080, 30) == ESP_OK && s_ctx.video_epoch == 5);
     assert(webrtc_transport_set_guest_mode(1920, 1080, 30) == ESP_OK && s_ctx.guest_mode);
     assert(webrtc_transport_set_mode(1920, 1080, 30) == ESP_OK && !s_ctx.guest_mode);
+    /* The capture's mode replaces a refused mode, and the capture task
+     * forgets it when the signal goes. */
+    s_ctx.mode_valid = false;
+    assert(webrtc_transport_set_mode(1920, 1080, 60) == ESP_ERR_NOT_SUPPORTED);
+    assert(s_ctx.refused_width == 1920 && s_ctx.refused_fps == 60);
+    assert(webrtc_transport_set_mode(1280, 720, 60) == ESP_OK && s_ctx.mode_valid);
+    assert(s_ctx.refused_width == 0 && s_ctx.refused_fps == 0);
+    s_ctx.mode_valid = false;
+    webrtc_transport_set_refused_mode(3840, 2160, 30);
+    assert(s_ctx.refused_width == 3840 && s_ctx.refused_height == 2160);
+    events = 0;
+    webrtc_transport_set_refused_mode(0, 0, 0);
+    assert(s_ctx.refused_width == 0 && s_ctx.refused_height == 0 &&
+           s_ctx.refused_fps == 0 && events == 1);
+    assert(webrtc_transport_set_mode(1920, 1080, 30) == ESP_OK);
     /* A lost frame: the viewer waits for a sync IDR, asked for once. */
     s_ctx.waiting_for_sync = false;
     s_ctx.sync_idr_pending_generation = 0;

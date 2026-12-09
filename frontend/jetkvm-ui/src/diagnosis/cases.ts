@@ -18,6 +18,7 @@ export const healthy: Facts = {
   iceWasConnected: true,
   peerConnected: true,
   hdmiState: "ready",
+  outOfRangeMode: null,
   usbState: "configured",
   edidIsDefault: true,
   receivingBytes: true,
@@ -102,7 +103,10 @@ export const cases: { name: string; facts: Partial<Facts> }[] = [
     name: "6.4 No signal, USB active, custom EDID",
     facts: { hdmiState: "no_signal", edidIsDefault: false },
   },
-  { name: "6.5 Out of range", facts: { hdmiState: "out_of_range" } },
+  {
+    name: "6.5 Out of range",
+    facts: { hdmiState: "out_of_range", outOfRangeMode: { width: 1280, height: 1024, fps: 60 } },
+  },
   { name: "6.6 Unstable signal", facts: { hdmiState: "no_lock" } },
   {
     name: "7. KVM sends no video",

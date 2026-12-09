@@ -136,6 +136,15 @@ static void test_render(void)
         "{\"jsonrpc\":\"2.0\",\"method\":\"videoInputState\","
         "\"params\":{\"ready\":false,\"streaming\":0,"
         "\"width\":0,\"height\":0,\"fps\":0}}");
+    snapshot.video = (webrtc_rpc_video_state_t) {
+        .out_of_range = true, .width = 1280, .height = 1024, .fps = 60,
+    };
+    expect_render(
+        WEBRTC_RPC_EVENT_VIDEO_INPUT, &snapshot,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"videoInputState\","
+        "\"params\":{\"ready\":false,\"streaming\":0,"
+        "\"error\":\"out_of_range\",\"width\":1280,\"height\":1024,"
+        "\"fps\":60}}");
 }
 
 static void test_hidrpc_render(void)

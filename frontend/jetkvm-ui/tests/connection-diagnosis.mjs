@@ -9,7 +9,7 @@ const source = readFileSync(
   "utf8",
 ).replace(
   'import { m } from "@localizations/messages.js";',
-  "const m = new Proxy({}, { get: (_, key) => () => key });",
+  "const m = new Proxy({}, { get: (_, key) => params => (params ? [key, params] : key) });",
 );
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },
@@ -36,6 +36,7 @@ const healthy = {
   iceWasConnected: true,
   peerConnected: true,
   hdmiState: "ready",
+  outOfRangeMode: null,
   usbState: "configured",
   edidIsDefault: true,
   receivingBytes: true,
@@ -79,5 +80,13 @@ const noSignal = { hdmiState: "no_signal", msWaiting: WAIT_LIMIT_MS };
 assert.equal(run({ ...noSignal, edidIsDefault: false }).steps[0].action, "restoreEdid");
 assert.ok(!run(noSignal).steps.some(step => step.action === "restoreEdid"));
 assert.equal(run({ ...noSignal, usbState: "suspended" }).steps[0].action, "wake");
+
+const outOfRange = { hdmiState: "out_of_range", msWaiting: WAIT_LIMIT_MS };
+assert.deepEqual(
+  run({ ...outOfRange, outOfRangeMode: { width: 1280, height: 1024, fps: 60 } }).summary,
+  ["diagnosis_out_of_range_summary_mode", { width: 1280, height: 1024, fps: 60 }],
+  "the card names the mode that the computer sends",
+);
+assert.equal(run(outOfRange).summary, "diagnosis_out_of_range_summary");
 
 console.log("connection diagnosis: ok");
