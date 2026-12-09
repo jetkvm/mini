@@ -2498,7 +2498,7 @@ static void test_keyboard_layout_rpc(void)
     cJSON *list = layout_rpc_result(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLayouts\",\"id\":1}");
-    assert(cJSON_GetArraySize(list) == 21);
+    assert(cJSON_GetArraySize(list) == 22);
     const char *previous = "";
     bool saw_german = false;
     const cJSON *entry;

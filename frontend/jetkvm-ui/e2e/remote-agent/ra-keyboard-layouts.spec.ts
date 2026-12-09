@@ -97,7 +97,7 @@ test("the device lists every built-in layout and refuses an unknown one", async 
   expect(layouts.map(l => l.id)).toEqual(
     expect.arrayContaining(["de-DE", "en-UK", "en-US", "fr-FR", "ja-JP", "nl-BE"]),
   );
-  expect(layouts).toHaveLength(21);
+  expect(layouts).toHaveLength(22);
   await expect(callJsonRpc(page, "setKeyboardLayout", { layout: "xx-XX" })).rejects.toThrow();
 });
 
