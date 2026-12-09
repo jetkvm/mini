@@ -5,11 +5,8 @@ import { connect, until } from '../lib/mini.mjs';
 
 const PROBES = 5;
 
-// argv: interface, host MAC, host link-local, Mini MAC, Mini link-local.
-// Sends ICMPv6 echo requests to the Mini's link-local address, first in
-// frames to the Mini's MAC address, then in frames to 33:33:00:00:00:01, and
-// prints the replies of each as "<unicast> <all-nodes>". A multicast echo
-// request gets no answer from lwIP, so the IPv6 destination stays unicast.
+// lwIP does not answer an echo request to a multicast address, so the IPv6
+// destination is the Mini's link-local address in every frame.
 const PROBE = String.raw`
 import os, select, socket, struct, sys, time
 iface, host_mac, host_ip, mini_mac, mini_ip, count = sys.argv[1:7]
@@ -51,7 +48,6 @@ print(*answers)
 // solicitations by unicast.
 test('the Mini answers an IPv6 packet in a frame to the all-nodes group', { timeout: 120_000 }, async t => {
   const mini = await connect();
-  // close() stores the network settings as found.
   t.after(() => mini.close());
   if (!(await mini.rpc('getDeviceCapabilities')).includes('ipv6')) return t.skip('the Mini has no IPv6 setting');
   const { interface_name: link, ipv4_address: own } = await mini.rpc('getNetworkState');
