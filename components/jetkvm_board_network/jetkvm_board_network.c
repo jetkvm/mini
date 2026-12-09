@@ -665,6 +665,15 @@ void jetkvm_board_network_ethernet_start(void)
 
     ESP_ERROR_CHECK(esp_netif_attach(eth_netif, esp_eth_new_netif_glue(eth_handle)));
 
+    /* The EMAC passes only the multicast addresses in its 8-entry perfect
+     * filter, which esp_netif fills from lwIP's MLD groups. lwIP never joins
+     * ff02::1 (mld6.c expects the netif to receive it), and routers send their
+     * advertisements there. Only the driver install's EMAC reset clears the
+     * entry. */
+    static const uint8_t ipv6_all_nodes_mac[6] = {0x33, 0x33, 0x00, 0x00, 0x00, 0x01};
+    ESP_ERROR_CHECK(esp_eth_ioctl(
+        eth_handle, ETH_CMD_ADD_MAC_FILTER, (void *)ipv6_all_nodes_mac));
+
     ESP_ERROR_CHECK(esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, &eth_event_handler, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, &eth_event_handler, NULL));
 
