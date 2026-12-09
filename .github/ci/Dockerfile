@@ -43,10 +43,13 @@ RUN sed -i 's#http://\(archive\|security\)\.ubuntu\.com#http://azure.archive.ubu
         libbsd-dev libffi-dev libncurses-dev libusb-1.0-0-dev make \
         ninja-build python3 python3-venv unzip wget xz-utils zip \
         build-essential \
-        libssl-dev zlib1g-dev iproute2 nodejs jq xorriso genisoimage \
+        libssl-dev zlib1g-dev iproute2 jq xorriso genisoimage \
     && rm -rf /var/lib/apt/lists/* \
     && update-alternatives --install /usr/bin/python python /usr/bin/python3 10 \
     && git config --system --add safe.directory '*'
+# Ubuntu 24.04 packages Node.js 18; the version here is the one in
+# frontend/jetkvm-ui/.nvmrc.
+COPY --from=node:22.21.1-bookworm-slim /usr/local/bin/node /usr/local/bin/node
 COPY --from=idf /opt/esp /opt/esp
 ENV IDF_PATH=/opt/esp/idf IDF_TOOLS_PATH=/opt/esp IDF_GITHUB_ASSETS= \
     IDF_PYTHON_CHECK_CONSTRAINTS=no IDF_CCACHE_ENABLE=1

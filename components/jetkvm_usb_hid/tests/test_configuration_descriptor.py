@@ -130,6 +130,7 @@ def check(name, data, high_speed):
     camera_endpoint = None
     camera_input_header = None
     functions = []
+    hid_endpoints = []
     current = None
     for descriptor in descriptors(data):
         kind = descriptor[1]
@@ -138,6 +139,8 @@ def check(name, data, high_speed):
         elif kind == 0x04:
             current = descriptor
             number, alternate, klass = descriptor[2], descriptor[3], descriptor[5]
+            if klass == 0x03:
+                hid_endpoints.append((number, descriptor[4], []))
             if alternate == 0:
                 interfaces.append(number)
                 if functions and klass == functions[-1][2] and \
@@ -148,12 +151,17 @@ def check(name, data, high_speed):
             size = descriptor[4] | descriptor[5] << 8
             assert size <= (1024 if high_speed else 1023), (name, address, size)
             endpoints.append((address, current[5], current[6]))
+            if current[5] == 0x03:
+                hid_endpoints[-1][2].append(address)
             if current[5] == 0x0E and current[6] == 2:
                 camera_endpoint = address
         elif kind == 0x24 and current[5] == 0x0E and current[6] == 2 and \
                 descriptor[2] == 0x01:
             camera_input_header = descriptor[6]
     assert interfaces == list(range(data[4])), (name, interfaces, data[4])
+    for number, count, addresses in hid_endpoints:
+        assert len(addresses) == count, (name, number, count, addresses)
+        assert addresses[0] & 0x80, (name, number, addresses)
     for first, count, klass, members in functions:
         assert members == list(range(first, first + count)), (name, first, count, members)
     in_class_functions = sum(len(members) for _, _, _, members in functions)

@@ -6,6 +6,10 @@ tools/edid/generate_presets.py at the capture candidate's CSI rate, that the
 level lies between what the transmitter needs so as not to run the FIFO empty
 and the length of the line, that the modes the fixed level was chosen for keep
 it, and that the capture path writes the level for the detected timings.
+
+Then runs the real tc_set_fifo_level() and tc_setup_lost() against a FIFOCTL
+register: the level of a mode must not read as a lost setup, and a bridge
+that went back to its reset value must.
 """
 
 from pathlib import Path
@@ -90,3 +94,116 @@ with tempfile.TemporaryDirectory(prefix="tc358743-fifo-") as directory:
                     str(source_path), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
 print("TC358743 FIFO level: between need and line length for every EDID mode: OK")
+
+header = (ROOT / "components/jetkvm_hdmi_bridge/include/jetkvm_hdmi_bridge.h").read_text()
+timings_type = re.search(r"typedef struct \{[^}]*\} tc358743_timings_t;\n", header)
+assert timings_type
+setup = extract_function(bridge, "esp_err_t tc_initial_setup(")
+assert "tc_write_fifo_level(ctx, TC358743_FIFO_LEVEL)" in setup
+assert "FIFOCTL" not in setup
+
+# name, active width and height, total width and height, frames a second.
+SETUP_CHECK_MODES = [
+    ("640x480p60", 640, 480, 800, 525, 60), ("800x600p60", 800, 600, 1056, 628, 60),
+    ("1280x720p60", 1280, 720, 1650, 750, 60), ("1920x1080p30", 1920, 1080, 2200, 1125, 30),
+]
+setup_check_cases = "\n".join(
+    f'    mode("{name}", (tc358743_timings_t) {{.width = {w}, .height = {h}, '
+    f'.frame_width = {tw}, .frame_height = {th}, .fps = {fps}}});'
+    for name, w, h, tw, th, fps in SETUP_CHECK_MODES)
+
+SETUP_CHECK = f"""
+#include <assert.h>
+#include <inttypes.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+typedef int esp_err_t;
+#define ESP_OK 0
+#define ESP_FAIL -1
+#define ESP_LOGI(tag, ...) ((void)(tag))
+#define FIFOCTL 0x0006
+#define FIFOCTL_AFTER_RESET 0x0010
+#define TC358743_LANES 2
+{define("TC358743_FIFO_LEVEL")}{define("TC358743_FIFO_LEVEL_MAX")}{define("TC358743_FIFO_MARGIN")}
+{timings_type.group(0)}
+typedef struct {{
+    uint32_t fifo_level;
+    const char *log_tag;
+}} jetkvm_hdmi_bridge_t;
+
+static uint32_t fifoctl = FIFOCTL_AFTER_RESET;
+static bool write_fails;
+
+static esp_err_t tc_write_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg, int size, uint32_t value)
+{{
+    (void)ctx;
+    assert(reg == FIFOCTL && size == 2);
+    if (write_fails) {{
+        return ESP_FAIL;
+    }}
+    fifoctl = value;
+    return ESP_OK;
+}}
+
+static esp_err_t tc_read_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg, int size, uint32_t *value)
+{{
+    (void)ctx;
+    assert(reg == FIFOCTL && size == 2);
+    *value = fifoctl;
+    return ESP_OK;
+}}
+
+{extract_function(bridge, "uint32_t tc358743_fifo_level(")}
+{extract_function(bridge, "static esp_err_t tc_write_fifo_level(")}
+{extract_function(bridge, "esp_err_t tc_set_fifo_level(")}
+{extract_function(bridge, "esp_err_t tc_setup_lost(")}
+
+static jetkvm_hdmi_bridge_t bridge = {{.log_tag = "test"}};
+
+static bool lost(void)
+{{
+    bool result = false;
+    assert(tc_setup_lost(&bridge, &result) == ESP_OK);
+    return result;
+}}
+
+static void mode(const char *name, tc358743_timings_t timings)
+{{
+    assert(tc_write_fifo_level(&bridge, TC358743_FIFO_LEVEL) == ESP_OK);
+    assert(tc_set_fifo_level(&bridge, &timings, 594000000U) == ESP_OK);
+    if (lost()) {{
+        printf("%s: FIFOCTL %u reads as a lost setup\\n", name, (unsigned)fifoctl);
+        assert(false);
+    }}
+    fifoctl = FIFOCTL_AFTER_RESET;
+    if (!lost()) {{
+        printf("%s: a bridge at its reset value does not read as lost\\n", name);
+        assert(false);
+    }}
+}}
+
+int main(void)
+{{
+    assert(tc_write_fifo_level(&bridge, TC358743_FIFO_LEVEL) == ESP_OK);
+    assert(!lost());
+{setup_check_cases}
+
+    /* A level write that fails leaves the old level in the register. */
+    assert(tc_write_fifo_level(&bridge, TC358743_FIFO_LEVEL) == ESP_OK);
+    write_fails = true;
+    assert(tc_set_fifo_level(&bridge, &(tc358743_timings_t) {{.width = 640, .height = 480,
+        .frame_width = 800, .frame_height = 525, .fps = 60}}, 594000000U) == ESP_FAIL);
+    assert(!lost());
+    return 0;
+}}
+"""
+
+with tempfile.TemporaryDirectory(prefix="tc358743-setup-check-") as directory:
+    source_path = Path(directory) / "test.c"
+    binary = Path(directory) / "test"
+    source_path.write_text(SETUP_CHECK)
+    subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-O2",
+                    str(source_path), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+print("TC358743 setup check: a mode's FIFO level is not a lost setup, a reset value is: OK")

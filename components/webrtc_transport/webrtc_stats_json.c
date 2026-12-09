@@ -215,6 +215,16 @@ void webrtc_transport_set_hdmi_receiver_source(
     s_hdmi_receiver = source;
 }
 
+bool webrtc_transport_get_hdmi_receiver(
+    webrtc_transport_hdmi_receiver_t *receiver)
+{
+    if (s_hdmi_receiver == NULL) {
+        return false;
+    }
+    s_hdmi_receiver(receiver);
+    return true;
+}
+
 /* "hdmiReceiver": a part that the capture task has not read yet has null as
  * its age and as the values that would come from it. */
 static void add_hdmi_receiver(cJSON *root)

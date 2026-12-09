@@ -96,12 +96,16 @@ typedef struct {
  *                     capture orchestrator when it programs the PLL.
  *  - active_candidate:owned by main's candidate state machine; tc_enable_stream
  *                     and tc_set_csi read it for lane/mute/clock policy.
+ *  - fifo_level:      the FIFOCTL value the driver wrote last, at the setup
+ *                     or for the mode being captured; tc_setup_lost()
+ *                     compares the register with it.
  *  - log_tag:         ESP_LOG tag for every driver log line ("hdmi_csi"). */
 typedef struct {
     i2c_master_bus_handle_t i2c_bus;
     isp_proc_handle_t isp;
     uint32_t refclk_hz;
     const tc358743_capture_candidate_t *active_candidate;
+    uint32_t fifo_level;
     const char *log_tag;
 } jetkvm_hdmi_bridge_t;
 
@@ -159,9 +163,9 @@ esp_err_t tc_program_edid_bytes(jetkvm_hdmi_bridge_t *ctx,
 esp_err_t tc_get_sys_status(jetkvm_hdmi_bridge_t *ctx, uint8_t *sys_status);
 /* Whether the bridge has been through a reset since tc_initial_setup(): it
  * then answers with its reset values, with HPD low and no EDID, and needs
- * the setup again. Read from FIFOCTL, which only the setup writes and which
- * sleep keeps. On an I2C error, lost is left unchanged. Capture-owner task
- * only. */
+ * the setup again. Read from FIFOCTL, which sleep keeps: the setup writes
+ * it, and tc_set_fifo_level() writes it again for a mode with a short line.
+ * On an I2C error, lost is left unchanged. Capture-owner task only. */
 esp_err_t tc_setup_lost(jetkvm_hdmi_bridge_t *ctx, bool *lost);
 esp_err_t tc_get_detected_timings(jetkvm_hdmi_bridge_t *ctx,
                                   tc358743_timings_t *timings);

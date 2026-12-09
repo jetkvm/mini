@@ -210,7 +210,8 @@ static struct {
 } s_video_pool;
 
 /* What the capture task read from the receiver last, for "hdmiReceiver" in
- * /webrtc/stats. Under s_hdmi_receiver_mux. */
+ * /webrtc/stats, and its bridge setups and faults. Under
+ * s_hdmi_receiver_mux. */
 static portMUX_TYPE s_hdmi_receiver_mux = portMUX_INITIALIZER_UNLOCKED;
 static struct {
     bool status_read;
@@ -220,6 +221,11 @@ static struct {
     esp_err_t detect_result;
     tc358743_timings_t detected;
     int64_t detect_us;
+    uint32_t bridge_setups;
+    uint32_t bridge_fault_resets;
+    const char *bridge_fault_reason;
+    esp_err_t bridge_fault_error;
+    int64_t bridge_fault_us;
 } s_hdmi_receiver;
 
 static void video_update_hdmi_connection(jetkvm_hdmi_bridge_t *bridge,
@@ -280,6 +286,13 @@ void jetkvm_video_get_hdmi_receiver_stats(
         .detected_height = last.detected.height,
         .detected_fps = last.detected.fps,
         .detect_age_ms = (uint64_t)(now_us - last.detect_us) / 1000,
+        .bridge_setups = last.bridge_setups,
+        .bridge_fault_resets = last.bridge_fault_resets,
+        .bridge_fault_seen = last.bridge_fault_reason != NULL,
+        .bridge_fault_reason = last.bridge_fault_reason,
+        .bridge_fault_error = esp_err_to_name(last.bridge_fault_error),
+        .bridge_fault_uptime_ms = (uint64_t)last.bridge_fault_us / 1000,
+        .bridge_fault_age_ms = (uint64_t)(now_us - last.bridge_fault_us) / 1000,
     };
 }
 
@@ -3233,6 +3246,14 @@ static esp_err_t csi_destroy(app_ctx_t *ctx)
     return first_error != ESP_OK ? first_error : transport_ret;
 }
 
+static void video_count_bridge_setup(bool after_fault, esp_err_t result)
+{
+    portENTER_CRITICAL(&s_hdmi_receiver_mux);
+    s_hdmi_receiver.bridge_setups += result == ESP_OK;
+    s_hdmi_receiver.bridge_fault_resets += after_fault;
+    portEXIT_CRITICAL(&s_hdmi_receiver_mux);
+}
+
 /* The receiver reports a mode and video does not come (hdmi_health.h): the
  * bridge starts over as at boot, from its reset pin to the applied EDID
  * preset, whose write holds HPD low for TC_HPD_LOW_MIN_MS. The caller has
@@ -3240,11 +3261,16 @@ static esp_err_t csi_destroy(app_ctx_t *ctx)
 static esp_err_t hdmi_bridge_reset(app_ctx_t *ctx)
 {
     tc_hw_reset(&ctx->bridge);
-    ESP_RETURN_ON_ERROR(tc_probe_chip(&ctx->bridge), TAG,
-                        "bridge probe after reset");
-    return tc_initial_setup(
-        &ctx->bridge, TC358743_REFCLK_HZ,
-        p4_edid_descriptor(p4_edid_control_applied_preset()));
+    esp_err_t ret = tc_probe_chip(&ctx->bridge);
+    if (ret == ESP_OK) {
+        ret = tc_initial_setup(
+            &ctx->bridge, TC358743_REFCLK_HZ,
+            p4_edid_descriptor(p4_edid_control_applied_preset()));
+    } else {
+        ESP_LOGE(TAG, "bridge probe after reset: %s", esp_err_to_name(ret));
+    }
+    video_count_bridge_setup(ctx->bridge_fault.faulted, ret);
+    return ret;
 }
 
 /* OS Services guest display (jetkvm_video_present_guest). Any task queues
@@ -3607,6 +3633,7 @@ static esp_err_t p4_video_sleep_sync(app_ctx_t *ctx,
     if (pause_ret != ESP_OK) {
         goto pause_failed;
     }
+    webrtc_transport_set_refused_mode(0, 0, 0);
     __atomic_store_n(&s_video_sleep_active, true, __ATOMIC_RELEASE);
     ESP_LOGI(TAG,
              "HDMI video sleep entered duration=%" PRId32
@@ -4989,12 +5016,19 @@ out:
 }
 
 /* A register access of the bridge failed, or the bridge lost its setup. The
- * capture loop then tears capture down and sets the bridge up again. */
+ * capture loop then tears capture down and sets the bridge up again. what
+ * must be a string literal: the report keeps the pointer. */
 static void hdmi_bridge_fault(app_ctx_t *ctx, const char *what, esp_err_t error)
 {
-    if (hdmi_bridge_fault_raise(&ctx->bridge_fault, esp_timer_get_time())) {
+    const int64_t now_us = esp_timer_get_time();
+    if (hdmi_bridge_fault_raise(&ctx->bridge_fault, now_us)) {
         ESP_LOGE(TAG, "HDMI bridge fault %" PRIu32 ": %s: %s",
                  ctx->bridge_fault.faults, what, esp_err_to_name(error));
+        portENTER_CRITICAL(&s_hdmi_receiver_mux);
+        s_hdmi_receiver.bridge_fault_reason = what;
+        s_hdmi_receiver.bridge_fault_error = error;
+        s_hdmi_receiver.bridge_fault_us = now_us;
+        portEXIT_CRITICAL(&s_hdmi_receiver_mux);
     }
 }
 
@@ -5166,6 +5200,7 @@ static void hdmi_capture_task(void *arg)
         setup_ret = tc_initial_setup(&ctx.bridge, TC358743_REFCLK_HZ,
                                      initial_edid);
     }
+    video_count_bridge_setup(false, setup_ret);
     if (setup_ret == ESP_OK) {
         ctx.bridge_fault.up_since_us = esp_timer_get_time();
         ESP_LOGI(TAG, "init:done");
@@ -5305,6 +5340,7 @@ static void hdmi_capture_task(void *arg)
             host_display_advertised = true;
         }
         if (!host_display_advertised) {
+            webrtc_transport_set_refused_mode(0, 0, 0);
             /* HPD rises again when the policy shows the display, or at the
              * end of a recovery pulse, which keeps its count. */
             if (!hpd_retry_pulse_low) {
@@ -5495,6 +5531,7 @@ static void hdmi_capture_task(void *arg)
             !__atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE);
         if (ret != ESP_OK) {
             ESP_LOGW(TAG, "waiting for HDMI signal: %s", esp_err_to_name(ret));
+            webrtc_transport_set_refused_mode(0, 0, 0);
             /* A signal whose timings stay out of range is a bad state of
              * the bridge as well; without a signal the HPD retry acts. */
             if (ret != ESP_ERR_INVALID_RESPONSE || !expect_video) {
@@ -5571,6 +5608,8 @@ static void hdmi_capture_task(void *arg)
                      detected.width, detected.height, detected.fps, detected.frame_width, detected.frame_height);
             hdmi_stream_stop(&ctx);
             ESP_ERROR_CHECK(csi_destroy(&ctx));
+            webrtc_transport_set_refused_mode(detected.width, detected.height,
+                                              detected.fps);
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
         }

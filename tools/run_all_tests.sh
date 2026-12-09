@@ -50,6 +50,7 @@ if [ "$group" != firmware ]; then
     add "tools/combined_load unit tests" "node --test tools/combined_load/runner/combined_load.test.mjs"
     add_python_tests tools
     add "tools/integration stand-in TURN server" "node --test tools/integration/lib/turn.test.mjs"
+    add "tools/integration input device types" "node --test tools/integration/lib/input_devices.test.mjs"
 fi
 if [ "$group" != tools ]; then
     add_python_tests firmware
