@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 import { hostAgent } from '../lib/host.mjs';
+import { hidFunctions } from '../lib/input_devices.mjs';
 import { keyboard } from '../lib/keys.mjs';
 import { connect, until } from '../lib/mini.mjs';
 import { hostTestUsb } from '../lib/usb.mjs';
@@ -68,7 +69,7 @@ test('the host gets each press and release when the right button is pressed whil
   if (!host) return;
   const mini = await connect();
   t.after(() => mini.close());
-  await host.inputDevices(INPUT_DEVICES, 30);
+  await host.inputDevices(hidFunctions(await mini.rpc('getUsbDevices')), 30);
   // The watch judges a video that runs.
   await until(mini.frames, count => count > 0, 30);
   const startedAt = Date.now();
@@ -129,15 +130,15 @@ test('the wheel works with the relative mouse, and the absolute mouse is back af
     try {
       // Once more when the test did not get as far as its own change back.
       if (original !== null && !isDeepStrictEqual(await mini.rpc('getUsbDevices'), original)) {
-        await setDevices(original, INPUT_DEVICES, 45);
+        await setDevices(original, hidFunctions(original), 45);
       }
     } finally {
       await mini.close();
     }
   });
   await hdmiCapture(mini);
-  await host.inputDevices(INPUT_DEVICES, 30);
   const found = await mini.rpc('getUsbDevices');
+  await host.inputDevices(hidFunctions(found), 30);
   // The watch judges a video that runs.
   await until(mini.frames, count => count > 0, 30);
   const startedAt = Date.now();
@@ -171,7 +172,7 @@ test('the wheel works with the relative mouse, and the absolute mouse is back af
     assert.ok(horizontal.length > 0, 'the host gets the horizontal wheel');
     assert.notEqual(horizontal[0].value, 0);
   } finally {
-    await setDevices(found, INPUT_DEVICES, 45);
+    await setDevices(found, hidFunctions(found), 45);
   }
   const freeze = video();
   t.diagnostic(`longest time without a video frame ${freeze.ms} ms`);
