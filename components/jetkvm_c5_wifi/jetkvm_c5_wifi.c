@@ -1727,9 +1727,14 @@ typedef enum {
 static uint32_t s_conn_pending;
 /* The station joined a network by its name alone (BLE setup, connect-now),
  * so no scan has shown whether its AP sends the name; c5_conn_connected
- * scans until this many scans that the link lasted through have missed
- * the joined AP. Connection task only. */
+ * scans, C5_OFFLINE_RESCAN_MS apart, until this many scans that the link
+ * lasted through have missed the joined AP. Connection task only. */
 static uint8_t s_conn_hidden_checks;
+/* The next check scan may run now; connection task only. */
+static bool s_conn_hidden_check_due;
+/* The last scan ran with the link up to its end and did not list the
+ * joined AP; connection task only. */
+static bool s_conn_hidden_missed;
 
 static void c5_conn_collect(TickType_t ticks)
 {
@@ -2019,11 +2024,8 @@ static void c5_note_scan(wifi_network_list_t *snapshot, const wifi_network_seen_
                                     joined_bssid, &joined_seen)) {
         error = c5_save_networks_locked(&s_networks);
     }
-    if (joined_seen) {
-        s_conn_hidden_checks = 0U;
-    } else if (joined_ssid != NULL && s_conn_hidden_checks > 0U) {
-        --s_conn_hidden_checks;
-    }
+    if (joined_seen) s_conn_hidden_checks = 0U;
+    s_conn_hidden_missed = joined_ssid != NULL && !joined_seen;
     *snapshot = s_networks;
     xSemaphoreGive(s_networks_lock);
     if (error != ESP_OK) {
@@ -2504,16 +2506,21 @@ static c5_conn_state_t c5_conn_scan_and_join(wifi_saved_network_t *current)
 
 static c5_conn_state_t c5_conn_connected(wifi_saved_network_t *current)
 {
-    if (s_conn_hidden_checks > 0U && __atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE)) {
+    if (s_conn_hidden_checks > 0U && s_conn_hidden_check_due &&
+        __atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE)) {
+        s_conn_hidden_check_due = false;
+        s_conn_hidden_missed = false;
         wifi_network_list_t snapshot;
         wifi_network_candidate_t candidates[WIFI_NETWORK_LIST_MAX];
         (void)c5_scan(&snapshot, candidates, NULL, NULL, false);
         memset(&snapshot, 0, sizeof(snapshot));
+        if (s_conn_hidden_missed && s_conn_hidden_checks > 0U) --s_conn_hidden_checks;
     }
     if (__atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE)) {
         uint32_t bits = c5_conn_wait(C5_NOTIFY_DISCONNECTED | C5_NOTIFY_RESCAN |
                                      C5_NOTIFY_SCAN_REQUEST | C5_NOTIFY_COMMANDS,
                                      s_conn_hidden_checks > 0U ? C5_OFFLINE_RESCAN_MS : UINT32_MAX);
+        if (bits == 0U) s_conn_hidden_check_due = true;
         if ((bits & C5_NOTIFY_COMMANDS) != 0U) {
             return C5_CONN_CONNECTED;
         }
@@ -2739,6 +2746,7 @@ static c5_conn_state_t c5_conn_offline(wifi_saved_network_t *current)
             if (menu) c5_menu_setup_end(true);
             if (c5_find_saved(ssid, current)) {
                 s_conn_hidden_checks = C5_HIDDEN_CHECKS;
+                s_conn_hidden_check_due = true;
                 return C5_CONN_CONNECTED;
             }
             return C5_CONN_SCAN;
@@ -2871,6 +2879,7 @@ static c5_conn_state_t c5_conn_connect_now(wifi_saved_network_t *current)
         }
         *current = request;
         s_conn_hidden_checks = switching ? 0U : C5_HIDDEN_CHECKS;
+        s_conn_hidden_check_due = true;
     } else {
         (void)wifi_join_failure_text(failure, failure_text, sizeof(failure_text));
         error = failure_text;

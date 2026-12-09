@@ -57,6 +57,7 @@ static jetkvm_wifi_scan_t s_scan_cache;
 static bool s_scan_active, s_scan_failed, s_station_connected;
 static char s_current_ssid[33];
 static uint8_t s_conn_hidden_checks;
+static bool s_conn_hidden_check_due, s_conn_hidden_missed;
 static int xSemaphoreTake(void *l, int t) {(void)l;(void)t;return 1;}
 static void xSemaphoreGive(void *l) {(void)l;}
 static const char *esp_err_to_name(esp_err_t e) {(void)e;return "error";}
@@ -139,11 +140,13 @@ typedef int wifi_join_failure_t;
 #define C5_NOTIFY_COMMANDS (1U << 7)
 #define pdMS_TO_TICKS(ms) (ms)
 static uint32_t last_wait_ms;
+static uint32_t wait_bits;
 static uint32_t c5_conn_wait(uint32_t wake, uint32_t timeout_ms)
 {
-    (void)wake;
     last_wait_ms = timeout_ms;
-    return 0;
+    uint32_t bits = wait_bits & wake;
+    wait_bits = 0;
+    return bits;
 }
 static void c5_conn_clear(uint32_t bits) {(void)bits;}
 static void c5_conn_disconnect(void) {s_station_connected = false;}
@@ -194,6 +197,8 @@ static void reset(void)
     drop_link = false;
     joined_ap = 0;
     s_conn_hidden_checks = 0;
+    s_conn_hidden_check_due = true;
+    wait_bits = 0;
 }
 
 int main(void)
@@ -240,7 +245,7 @@ int main(void)
     assert(saves == 0);
 
     /* Joined to a network whose AP the scan missed, next to a nameless AP:
-     * nothing is recorded, and the check after the join spends one try. */
+     * nothing is recorded, and the check after the join stays open. */
     reset();
     save("Home", false);
     s_station_connected = true;
@@ -248,7 +253,7 @@ int main(void)
     joined_ap = 9;
     s_conn_hidden_checks = 3;
     (void)scan(street, 2, out, &snapshot);
-    assert(!hidden("Home") && saves == 0 && s_conn_hidden_checks == 2);
+    assert(!hidden("Home") && saves == 0 && s_conn_hidden_checks == 3);
 
     /* A link that drops during the scan shows nothing about its network. */
     reset();
@@ -321,6 +326,27 @@ int main(void)
     assert(!hidden("Attic") && s_conn_hidden_checks == 3 && last_wait_ms == C5_OFFLINE_RESCAN_MS);
     assert(c5_conn_connected(&(wifi_saved_network_t){0}) == C5_CONN_CONNECTED);
     assert(hidden("Attic") && s_conn_hidden_checks == 0 && last_wait_ms == UINT32_MAX);
+
+    /* A scan the web UI asks for does not spend a check, and the next check
+     * waits for the 30-second timeout instead of following at once. */
+    reset();
+    save("Home", false);
+    s_station_connected = true;
+    strcpy(s_current_ssid, "Home");
+    joined_ap = 9;
+    s_conn_hidden_checks = 3;
+    air = street;
+    air_count = 2;
+    stop_for_phone_expected = false;
+    asked[0] = '\0';
+    wait_bits = C5_NOTIFY_SCAN_REQUEST;
+    assert(c5_conn_connected(&(wifi_saved_network_t){0}) == C5_CONN_CONNECTED);
+    assert(strcmp(asked, "* * ") == 0 && s_conn_hidden_checks == 2);
+    assert(c5_conn_connected(&(wifi_saved_network_t){0}) == C5_CONN_CONNECTED);
+    assert(strcmp(asked, "* * ") == 0 && s_conn_hidden_checks == 2 &&
+           last_wait_ms == C5_OFFLINE_RESCAN_MS);
+    assert(c5_conn_connected(&(wifi_saved_network_t){0}) == C5_CONN_CONNECTED);
+    assert(strcmp(asked, "* * * ") == 0 && s_conn_hidden_checks == 1);
 
     /* Three scans that the link lasted through and that missed the joined
      * AP end the check; no further scan is made. */
