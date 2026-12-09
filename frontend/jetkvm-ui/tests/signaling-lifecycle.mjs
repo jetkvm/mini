@@ -1,14 +1,17 @@
 // Offline browser regression: serves a built UI and intercepts signaling locally.
 // No request or peer connection is made to a physical device.
-// Run from ui/ after npm run build:device: node tests/signaling-lifecycle.mjs [build dir]
+// Run from frontend/jetkvm-ui after npm run build:device -- --outDir dist-p4:
+// node tests/signaling-lifecycle.mjs [build dir]
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 import { chromium } from "@playwright/test";
 
-const dist = resolve(process.argv[2] || "../static");
-const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
+const dist = resolve(process.argv[2] || "dist-p4");
+await access(resolve(dist, "index.html")).catch(() => {
+  throw new Error(`no built UI in ${dist}: run npm run build:device -- --outDir dist-p4 first`);
+});
 const mime = {
   ".js": "text/javascript",
   ".css": "text/css",
@@ -43,10 +46,7 @@ const server = createServer(async (req, res) => {
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const browser = await chromium.launch({
-  headless: true,
-  ...(executablePath ? { executablePath } : {}),
-});
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
 const failures = [];
 
 async function waitFor(predicate, message, timeout = 10000) {
@@ -71,6 +71,7 @@ async function fixture({
   deviceVersions = ["1.0.0"],
 } = {}) {
   const context = await browser.newContext();
+  context.setDefaultTimeout(10000);
   const sockets = [];
   const messages = [];
   await context.addInitScript(
