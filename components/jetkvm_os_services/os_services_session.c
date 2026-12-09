@@ -1741,14 +1741,20 @@ static const char *image_head_error(const uint8_t *p, size_t length)
 }
 
 /* Why the head of an OK video.image does not answer the request, or NULL:
- * the area is the one asked for (the whole frame for four zeros), and the
- * image has the size that the limits give. */
-static const char *image_answer_error(const osvc_snapshot_params_t *params,
+ * the frame has the size of the last enabled video.status, the area is the
+ * one asked for (the whole frame for four zeros), and the image has the
+ * size that the limits give. */
+static const char *image_answer_error(const osvc_session_t *s,
                                       const uint8_t *head)
 {
     if (head[4] != OSVC_SNAPSHOT_OK) {
         return NULL;
     }
+    if (osvc_get_u16(head + 8) != s->video_width ||
+        osvc_get_u16(head + 10) != s->video_height) {
+        return "a video.image of another frame";
+    }
+    const osvc_snapshot_params_t *params = &s->snapshot.params;
     uint16_t x = params->x;
     uint16_t y = params->y;
     uint16_t width = params->width;
@@ -1794,7 +1800,7 @@ static void handle_video_image(osvc_session_t *s, const uint8_t *payload,
     memcpy(head, payload, sizeof(head));
     head[5] &= (uint8_t)~OSVC_VIDEO_IMAGE_MORE;
     if (!s->snapshot.head_valid) {
-        reason = image_answer_error(&s->snapshot.params, head);
+        reason = image_answer_error(s, head);
         if (reason != NULL) {
             fault_service(s, OSVC_SERVICE_VIDEO, reason);
             return;

@@ -4547,6 +4547,10 @@ static void test_snapshot_invalid_images(void)
          "a video.image of another area"},
         {0U, 0U, {1920U, 1080U, 0U, 0U, 1920U, 1080U, 1278U, 719U}, 1U,
          "a video.image of another size"},
+        {0U, 0U, {1280U, 720U, 0U, 0U, 1280U, 720U, 1280U, 720U}, 1U,
+         "a video.image of another frame"},
+        {0U, 0U, {1920U, 1200U, 0U, 0U, 1920U, 1200U, 1152U, 720U}, 1U,
+         "a video.image of another frame"},
         {0U, 0U, {1920U, 1080U, 0U, 0U, 1920U, 1080U, 1280U, 720U}, 0U,
          "a video.image without an image"},
     };
