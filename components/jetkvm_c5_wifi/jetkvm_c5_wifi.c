@@ -2673,7 +2673,8 @@ static c5_conn_state_t c5_conn_offline(wifi_saved_network_t *current)
         candidates[kept++] = candidates[i];
     }
     count = kept;
-    if (count == 0U) {
+    /* A phone that connected after the scan ended keeps its setup session. */
+    if (count == 0U || __atomic_load_n(&s_ble_central_connected, __ATOMIC_ACQUIRE)) {
         memset(&snapshot, 0, sizeof(snapshot));
         return C5_CONN_OFFLINE;
     }
