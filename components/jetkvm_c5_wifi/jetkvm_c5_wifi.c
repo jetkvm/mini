@@ -1727,7 +1727,8 @@ typedef enum {
 static uint32_t s_conn_pending;
 /* The station joined a network by its name alone (BLE setup, connect-now),
  * so no scan has shown whether its AP sends the name; c5_conn_connected
- * scans up to this many more times to record it. Connection task only. */
+ * scans until this many scans that the link lasted through have missed
+ * the joined AP. Connection task only. */
 static uint8_t s_conn_hidden_checks;
 
 static void c5_conn_collect(TickType_t ticks)
@@ -2018,7 +2019,11 @@ static void c5_note_scan(wifi_network_list_t *snapshot, const wifi_network_seen_
                                     joined_bssid, &joined_seen)) {
         error = c5_save_networks_locked(&s_networks);
     }
-    if (joined_seen) s_conn_hidden_checks = 0U;
+    if (joined_seen) {
+        s_conn_hidden_checks = 0U;
+    } else if (joined_ssid != NULL && s_conn_hidden_checks > 0U) {
+        --s_conn_hidden_checks;
+    }
     *snapshot = s_networks;
     xSemaphoreGive(s_networks_lock);
     if (error != ESP_OK) {
@@ -2500,7 +2505,6 @@ static c5_conn_state_t c5_conn_scan_and_join(wifi_saved_network_t *current)
 static c5_conn_state_t c5_conn_connected(wifi_saved_network_t *current)
 {
     if (s_conn_hidden_checks > 0U && __atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE)) {
-        --s_conn_hidden_checks;
         wifi_network_list_t snapshot;
         wifi_network_candidate_t candidates[WIFI_NETWORK_LIST_MAX];
         (void)c5_scan(&snapshot, candidates, NULL, NULL, false);
