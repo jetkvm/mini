@@ -390,6 +390,8 @@ interface HostMediaState {
   setAudioSender: (sender: RTCRtpSender | null) => void;
   speakerSound: boolean | null;
   setSpeakerSound: (enabled: boolean | null) => void;
+  shareDevices: boolean;
+  setShareDevices: (on: boolean) => void;
 
   camera: CameraSender | null;
   cameraDeviceId: string | null;
@@ -433,6 +435,8 @@ export const useHostMediaStore = create<HostMediaState>((set, get) => ({
   setAudioSender: sender => set({ audioSender: sender }),
   speakerSound: null,
   setSpeakerSound: enabled => set({ speakerSound: enabled }),
+  shareDevices: false,
+  setShareDevices: on => set({ shareDevices: on }),
 
   camera: null,
   cameraDeviceId: null,

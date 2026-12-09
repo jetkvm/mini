@@ -50,8 +50,36 @@ async function withDevices(page: Page, set: Devices, run: () => Promise<void>) {
   }
 }
 
+test("the popover has a microphone and a camera row only while their USB devices are on", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const set = { ...FULL, mass_storage: false, camera: false, microphone: false };
+  await withDevices(page, set, async () => {
+    await open(page, "/");
+    const button = page.getByTestId("action-bar-host-media");
+    await expect(button).toHaveText("Audio");
+    await button.click();
+    await expect(page.getByTestId("host-media-speaker")).toBeVisible();
+    await expect(page.getByTestId("host-media-microphone")).toHaveCount(0);
+    await expect(page.getByTestId("host-media-camera")).toHaveCount(0);
+
+    await open(page, "/settings/hardware");
+    await page.getByTestId("usb-device-camera").check();
+    await page.getByTestId("usb-device-update").click();
+    await expect.poll(() => devices(page), { timeout: 30_000 }).toEqual({ ...set, camera: true });
+    await expect(button).toHaveText("Audio & Camera");
+
+    await open(page, "/");
+    await expect(button).toHaveText("Audio & Camera");
+    await button.click();
+    await expect(page.getByTestId("host-media-camera-share")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("host-media-microphone")).toHaveCount(0);
+  });
+});
+
 for (const mouse of ["absolute_mouse", "relative_mouse"]) {
-  test(`the popover turns the USB camera on at once in the largest set with the ${mouse}`, async ({
+  test(`the USB settings turn the camera on in the largest set with the ${mouse}`, async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -63,26 +91,16 @@ for (const mouse of ["absolute_mouse", "relative_mouse"]) {
       camera: false,
     };
     await withDevices(page, set, async () => {
+      await open(page, "/settings/hardware");
+      await page.getByTestId("usb-device-camera").check();
+      await page.getByTestId("usb-device-update").click();
+      await expect.poll(() => devices(page), { timeout: 30_000 }).toEqual({ ...set, camera: true });
       await open(page, "/");
       await page.getByTestId("action-bar-host-media").click();
-      await page.getByTestId("host-media-camera-turn-on").click();
       await expect(page.getByTestId("host-media-camera-share")).toBeVisible({ timeout: 30_000 });
-      expect(await devices(page)).toEqual({ ...set, camera: true });
     });
   });
 }
-
-test("the popover turns the USB microphone on", async ({ page }) => {
-  test.setTimeout(120_000);
-  const set = { ...FULL, microphone: false };
-  await withDevices(page, set, async () => {
-    await open(page, "/");
-    await page.getByTestId("action-bar-host-media").click();
-    await page.getByTestId("host-media-microphone-turn-on").click();
-    await expect(page.getByTestId("host-media-microphone-share")).toBeVisible({ timeout: 30_000 });
-    expect(await devices(page)).toEqual({ ...set, microphone: true });
-  });
-});
 
 test("the speaker popover turns USB audio on", async ({ page }) => {
   test.setTimeout(120_000);
