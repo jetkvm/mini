@@ -13,7 +13,9 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lwip/netif.h"
 #include "lwip/sockets.h"
+#include "lwip/tcpip.h"
 #include "cJSON.h"
 #include "http_candidate_policy.h"
 #include "jetkvm_cloud_signal.h"
@@ -53,6 +55,8 @@ typedef struct {
     uint32_t generation;
     int64_t last_receive_us;
     webrtc_http_candidate_policy_t candidates;
+    bool has_external;
+    webrtc_http_ipv4_t external;
 } websocket_client_t;
 
 /* Client state and all socket writes belong exclusively to the HTTPD task.
@@ -186,6 +190,18 @@ static esp_err_t send_event(websocket_client_t *client, const webrtc_signal_even
         payload = rewritten;
         payload_size = strlen(rewritten);
     }
+    char *external = NULL;
+    if (event->type == WEBRTC_SIGNAL_SDP && client->has_external) {
+        /* The answer encoder takes no larger SDP. Without room the answer
+         * goes out without the extra candidates. */
+        external = jetkvm_memory_policy_control_alloc(JETKVM_CLOUD_SIGNAL_MAX_SDP_SIZE + 1U);
+        if (external && webrtc_http_candidate_add_external_sdp(
+                payload, payload_size, &client->external, external,
+                JETKVM_CLOUD_SIGNAL_MAX_SDP_SIZE + 1U) == WEBRTC_HTTP_CANDIDATE_OK) {
+            payload = external;
+            payload_size = strlen(external);
+        }
+    }
     size_t size = 0;
     jetkvm_cloud_signal_status_t status;
     if (event->type == WEBRTC_SIGNAL_SDP) {
@@ -209,6 +225,7 @@ static esp_err_t send_event(websocket_client_t *client, const webrtc_signal_even
         send_text(client, wire, size) : ESP_FAIL;
     jetkvm_memory_policy_control_free(wire);
     jetkvm_memory_policy_control_free(rewritten);
+    jetkvm_memory_policy_control_free(external);
     return err;
 }
 
@@ -313,6 +330,41 @@ static bool socket_ipv4(int fd, bool peer, webrtc_http_ipv4_t *result)
         }
     }
     return false;
+}
+
+#define OWN_ADDRESSES_MAX 8U
+typedef struct {
+    webrtc_http_ipv4_t address[OWN_ADDRESSES_MAX];
+    size_t count;
+    bool overflow;
+} own_addresses_t;
+
+/* Runs on the TCP/IP task. lwIP's list has the Tailscale tunnel, which has
+ * no esp_netif. */
+static void collect_own_addresses(void *context)
+{
+    own_addresses_t *own = context;
+    struct netif *netif;
+    NETIF_FOREACH(netif) {
+        const ip4_addr_t *address = netif_ip4_addr(netif);
+        if (ip4_addr_isany(address)) continue;
+        if (own->count == OWN_ADDRESSES_MAX) {
+            own->overflow = true;
+            return;
+        }
+        uint32_t ip = ntohl(ip4_addr_get_u32(address));
+        for (unsigned i = 0; i < 4; ++i) own->address[own->count].octet[i] = ip >> (24 - 8 * i);
+        ++own->count;
+    }
+}
+
+static bool external_address(httpd_req_t *req, webrtc_http_ipv4_t *external)
+{
+    char host[sizeof("255.255.255.255:65535")];
+    own_addresses_t own = {0};
+    return httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) == ESP_OK &&
+           tcpip_callback_wait(collect_own_addresses, &own) == ERR_OK && !own.overflow &&
+           webrtc_http_external_ipv4_from_host(host, own.address, own.count, external);
 }
 
 /* Log only the candidate's eight base fields, never SDP credentials or
@@ -435,6 +487,13 @@ static esp_err_t websocket_open(httpd_req_t *req)
     websocket_client_t *client = calloc(1, sizeof(*client));
     if (!client) return ESP_ERR_NO_MEM;
     client->owner = owner;
+    client->has_external = external_address(req, &client->external);
+    if (client->has_external) {
+        const uint8_t *a = client->external.octet;
+        ESP_LOGI(TAG, "signaling socket: Host %u.%u.%u.%u is no address of this device; "
+                 "the answer also offers it as a server-reflexive candidate",
+                 a[0], a[1], a[2], a[3]);
+    }
     client->access_epoch = jetkvm_access_request_epoch(req);
     if (!jetkvm_access_lock_epoch(client->access_epoch)) { free(client); return ESP_FAIL; }
     client->fd = httpd_req_to_sockfd(req);
