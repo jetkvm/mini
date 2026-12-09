@@ -5027,7 +5027,7 @@ test('the Linux watch reports each move of a mouse that sends 250 at once, with 
     assert.equal(spawnSync('mkfifo', [path.join(directory, name)]).status, 0);
     devices[name] = fs.openSync(path.join(directory, name), 'r+');
   }
-  const watch = spawn('sh', ['-c', hostFor('Linux').watchKeys], { env: { PATH: `${directory}:/usr/bin:/bin`, HOME: directory } });
+  const watch = spawn('sh', ['-c', hostFor('Linux').watchKeys], { env: { PATH: `${directory}:/usr/bin:/bin`, HOME: directory }, detached: true });
   try {
     let text = '';
     watch.stdout.setEncoding('utf8');
@@ -5049,8 +5049,9 @@ test('the Linux watch reports each move of a mouse that sends 250 at once, with 
     assert.deepEqual(lines.filter(([what]) => what.startsWith('p')).map(([what, hostMs]) => [what, hostMs]), [['p4', null], ['p39', null]]);
     assert.equal(lines.find(([what]) => what === '.')[1], null);
   } finally {
-    watch.stdout.destroy();
-    watch.kill();
+    // The watcher is a child of the shell. One that outlives it opens a FIFO again when the
+    // test closes its end, waits there for a writer without end, and keeps this process's pipes open.
+    process.kill(-watch.pid, 'SIGKILL');
     Object.values(devices).forEach(device => fs.closeSync(device));
     fs.rmSync(directory, { recursive: true, force: true });
   }
