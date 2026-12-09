@@ -4230,6 +4230,17 @@ int main(void)
     /* runKeyboardMacro (Go rpcRunKeyboardMacro): an ID first, then a name
      * without regard to case; the second macro's ID is the first one's
      * name. */
+    observed_hid_profiles.macros = (jetkvm_control_keyboard_macro_list_t){
+        .count = 1U,
+        .macros = {{
+            .id = "login",
+            .name = "Log In",
+            .step_count = 1U,
+            .steps = {{.key_count = 7U,
+                       .key_ids = {33U, 34U, 35U, 36U, 37U, 38U, 39U},
+                       .delay_ms = 50U}},
+        }},
+    };
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardMacros\",\"params\":{\"params\":{\"macros\":["
@@ -4278,6 +4289,47 @@ int main(void)
         "{\"jsonrpc\":\"2.0\",\"method\":\"runKeyboardMacro\",\"params\":{\"macro\":\"login\"},\"id\":615}",
         "{\"jsonrpc\":\"2.0\",\"id\":615,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"keyboard unavailable\"}}");
     assert(observed_hid_profiles.run_macro_calls == 3U);
+
+    const jetkvm_control_keyboard_macro_step_t seven_keys = {
+        .key_count = 7U,
+        .key_ids = {82U, 83U, 84U, 85U, 86U, 87U, 88U},
+        .delay_ms = 50U,
+    };
+    const jetkvm_control_keyboard_macro_step_t key_z = {
+        .key_count = 1U, .key_ids = {107U}, .delay_ms = 50U};
+    observed_hid_profiles.macros = (jetkvm_control_keyboard_macro_list_t){
+        .count = 2U,
+        .macros = {
+            {.id = "a", .name = "a", .step_count = 2U,
+             .steps = {seven_keys, key_z}},
+            {.id = "b", .name = "b", .step_count = 2U,
+             .steps = {seven_keys, key_z}},
+        },
+    };
+#define SIX "{\"keys\":[\"KeyA\",\"KeyB\",\"KeyC\",\"KeyD\",\"KeyE\",\"KeyF\"],\"modifiers\":[],\"delay\":50}"
+#define SEVEN "{\"keys\":[\"KeyA\",\"KeyB\",\"KeyC\",\"KeyD\",\"KeyE\",\"KeyF\",\"KeyG\"],\"modifiers\":[],\"delay\":50}"
+#define ONE "{\"keys\":[\"KeyZ\"],\"modifiers\":[],\"delay\":50}"
+#define SAVE(a_steps, b_steps, id) \
+    "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardMacros\",\"params\":{\"params\":{\"macros\":[" \
+    "{\"id\":\"a\",\"name\":\"a\",\"steps\":[" a_steps "]}," \
+    "{\"id\":\"b\",\"name\":\"b\",\"steps\":[" b_steps "]}]}},\"id\":" id "}"
+    expect_rpc_context(
+        &context, SAVE(SIX "," ONE, ONE "," SEVEN, "620"),
+        "{\"jsonrpc\":\"2.0\",\"id\":620,\"result\":null}");
+    assert(observed_hid_profiles.set_macros_calls == 3U);
+    assert(observed_hid_profiles.macros.macros[0].steps[0].key_count == 6U);
+    assert(observed_hid_profiles.macros.macros[1].steps[1].key_count == 7U);
+    expect_rpc_context(
+        &context, SAVE(SEVEN "," ONE, ONE "," SEVEN, "621"),
+        "{\"jsonrpc\":\"2.0\",\"id\":621,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"invalid macro at index 0: invalid step 1: too many keys in step (max 6)\"}}");
+    expect_rpc_context(
+        &context, SAVE(SIX "," ONE, ONE "," SEVEN "," SEVEN, "622"),
+        "{\"jsonrpc\":\"2.0\",\"id\":622,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"invalid macro at index 1: invalid step 3: too many keys in step (max 6)\"}}");
+    assert(observed_hid_profiles.set_macros_calls == 3U);
+#undef SAVE
+#undef ONE
+#undef SEVEN
+#undef SIX
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"getJigglerState\",\"id\":605}",
