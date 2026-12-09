@@ -121,8 +121,13 @@ static inline SemaphoreHandle_t fake_semaphore(void)
 #define xSemaphoreCreateMutex fake_semaphore
 #define xSemaphoreCreateRecursiveMutex fake_semaphore
 #define xSemaphoreCreateBinary fake_semaphore
+/* A test can answer a wait with a timeout itself. */
+static BaseType_t (*fake_timed_take)(SemaphoreHandle_t s, TickType_t wait);
 static inline BaseType_t xSemaphoreTake(SemaphoreHandle_t s, TickType_t wait)
 {
+    if (fake_timed_take != NULL && wait != 0U && wait != portMAX_DELAY) {
+        return fake_timed_take(s, wait);
+    }
     return pdTRUE;
 }
 static inline BaseType_t xSemaphoreGive(SemaphoreHandle_t s)

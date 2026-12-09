@@ -624,6 +624,39 @@ static void test_screen_elements(void)
     call->active = false;
 }
 
+/* The sender answers at the end of its time limit, and the task reads the
+ * answer only after terminal output that it held for as long as it may. */
+static BaseType_t tree_after_held_output(SemaphoreHandle_t s, TickType_t wait)
+{
+    (void)s;
+    if (wait < pdMS_TO_TICKS(ELEMENTS_LIMIT_MS + OSVC_TERMINAL_OUTPUT_HOLD_MS)) {
+        return pdFALSE;
+    }
+    const osvc_accessibility_record_t button = {
+        .depth = 1U, .x = 1U, .y = 2U, .width = 3U, .height = 4U,
+        .text = {"button", "OK", ""}, .text_length = {6U, 2U, 0U},
+    };
+    const osvc_accessibility_tree_t tree = {
+        .status = OSVC_ACCESSIBILITY_OK, .answered = true,
+    };
+    s_osvc.elements.request_id = 9U;
+    platform_accessibility_record(NULL, 9U, &button);
+    platform_accessibility_done(NULL, 9U, &tree);
+    return pdTRUE;
+}
+
+static void test_screen_elements_behind_held_output(void)
+{
+    const uint16_t whole[4] = {0};
+    s_osvc.screen.elements = true;
+    fake_timed_take = tree_after_held_output;
+    char *text = jetkvm_os_services_screen_elements(1280U, 720U, whole, false);
+    fake_timed_take = NULL;
+    assert(text != NULL);
+    assert(strcmp(text, OSVC_ELEMENTS_HEADING "\nbutton \"OK\" 1,2 3x4") == 0);
+    heap_caps_free(text);
+}
+
 int main(void)
 {
     assert(jetkvm_os_services_init() == ESP_OK);
@@ -637,6 +670,7 @@ int main(void)
     test_sender_fits_the_event();
     test_guest_screenshot();
     test_screen_elements();
+    test_screen_elements_behind_held_output();
     printf("os_services task tests passed\n");
     return 0;
 }

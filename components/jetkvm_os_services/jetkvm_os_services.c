@@ -96,9 +96,11 @@ _Static_assert(WRITE_TIMEOUT_MS + OSVC_TERMINAL_OUTPUT_HOLD_MS < CLIPBOARD_WAIT_
 #define SNAPSHOT_SLACK_MS 2500U
 #define SNAPSHOT_WAIT_SLICE_MS 100U
 /* The sender reads the screen elements for this long at most, and a
- * result waits a little longer for them. */
+ * result waits a little longer for them, also for an answer behind held
+ * terminal output. */
 #define ELEMENTS_LIMIT_MS 1200U
-#define ELEMENTS_WAIT_MS (ELEMENTS_LIMIT_MS + 300U)
+#define ELEMENTS_WAIT_MS \
+    (ELEMENTS_LIMIT_MS + OSVC_TERMINAL_OUTPUT_HOLD_MS + 300U)
 /* The most elements that a result lists, and the PSRAM for their text:
  * about 120 bytes for each line of a typical tree. A longer list ends with
  * the line that OS Services left out more elements. */
