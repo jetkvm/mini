@@ -5051,7 +5051,11 @@ test('the Linux watch reports each move of a mouse that sends 250 at once, with 
   } finally {
     // The watcher is a child of the shell. One that outlives it opens a FIFO again when the
     // test closes its end, waits there for a writer without end, and keeps this process's pipes open.
-    process.kill(-watch.pid, 'SIGKILL');
+    try {
+      process.kill(-watch.pid, 'SIGKILL');
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error;
+    }
     Object.values(devices).forEach(device => fs.closeSync(device));
     fs.rmSync(directory, { recursive: true, force: true });
   }
