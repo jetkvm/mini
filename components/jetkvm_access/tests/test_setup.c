@@ -74,7 +74,6 @@ static void xSemaphoreGiveRecursive(void *p) { (void)p; }
 static void xSemaphoreGive(void *p) { (void)p; }
 static void xSemaphoreTake(void *p, unsigned timeout) { (void)p; (void)timeout; }
 static void vSemaphoreDelete(void *p) { (void)p; }
-/* Each login gets a token of its own, so an ended token never equals a new one. */
 static uint8_t random_fill = 0x39;
 static void esp_fill_random(void *p, size_t n) { memset(p, random_fill++, n); }
 static void (*during_derive)(void);
@@ -547,11 +546,9 @@ static void expired_login_keeps_its_reason(void) {
         assert(strcmp(jar, ended) && page_load() == 200 && signaling_reconnect() == ESP_OK);
         assert(device_get(ended) == 401 && strstr(response, "session_expired"));
     }
-    /* The next expiry takes the place of the earlier one. */
     tick += 5 * MINUTE_TICKS;
     assert(page_load_says_expired());
     assert(device_get(ended) == 401 && !strstr(response, "session_expired"));
-    /* A new login, a password change and a logout keep the reason. */
     strcpy(ended, jar);
     log_in();
     assert(request("/auth/password-local", HTTP_PUT,
