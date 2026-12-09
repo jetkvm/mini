@@ -1,4 +1,4 @@
-import type { HdmiStates, USBStates } from "@hooks/stores";
+import type { HdmiMode, HdmiStates, USBStates } from "@hooks/stores";
 import { m } from "@localizations/messages.js";
 
 export type Browser = "chrome" | "edge" | "firefox" | "safari" | "other";
@@ -23,6 +23,7 @@ export interface Facts {
   peerConnected: boolean;
 
   hdmiState: HdmiStates;
+  outOfRangeMode: HdmiMode | null;
   usbState: USBStates;
   edidIsDefault: boolean | null;
 
@@ -368,7 +369,9 @@ function hdmiNotReady(facts: Facts): Diagnosis {
       return failed(
         6,
         m.diagnosis_out_of_range_title(),
-        m.diagnosis_out_of_range_summary(),
+        facts.outOfRangeMode
+          ? m.diagnosis_out_of_range_summary_mode(facts.outOfRangeMode)
+          : m.diagnosis_out_of_range_summary(),
         "certain",
         withEdid(facts, [lowerResolution(), edidSweep()]),
       );

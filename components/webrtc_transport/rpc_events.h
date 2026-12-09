@@ -51,6 +51,9 @@ typedef struct {
     bool ready;
     /* Not ready while the source changes: no error. */
     bool switching;
+    /* Not ready: width, height and fps are the source's mode, which the
+     * stream cannot carry. */
+    bool out_of_range;
     webrtc_rpc_video_streaming_t streaming;
     /* An upload to the TF card holds video off (uploadPausesVideo). */
     bool upload_pauses;

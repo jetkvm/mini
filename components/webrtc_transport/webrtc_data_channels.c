@@ -160,6 +160,12 @@ static void queue_rpc_events_locked(transport_ctx_t *ctx, uint32_t mask)
 }
 
 /* The peer outlives mode changes; tell its page when video stops or starts. */
+static bool refused_mode_reported_locked(const transport_ctx_t *ctx)
+{
+    return !ctx->mode_valid && !ctx->video_switching &&
+           ctx->refused_width != 0;
+}
+
 void queue_video_input_event_locked(transport_ctx_t *ctx)
 {
     queue_rpc_events_locked(ctx,
@@ -831,11 +837,16 @@ static void rpc_context_build(transport_ctx_t *ctx,
     context->video.upload_pauses_video =
         (ctx->video_pause_sources &
          WEBRTC_VIDEO_PAUSE_STORAGE_UPLOAD) != 0;
+    const bool out_of_range = refused_mode_reported_locked(ctx);
     context->video.error =
-        ctx->mode_valid || ctx->video_switching ? "" : "no_signal";
-    context->video.width = ctx->mode_valid ? ctx->width : 0;
-    context->video.height = ctx->mode_valid ? ctx->height : 0;
-    context->video.fps = ctx->mode_valid ? ctx->fps : 0;
+        ctx->mode_valid || ctx->video_switching ? "" :
+        out_of_range ? "out_of_range" : "no_signal";
+    context->video.width = ctx->mode_valid ? ctx->width :
+                           out_of_range ? ctx->refused_width : 0;
+    context->video.height = ctx->mode_valid ? ctx->height :
+                            out_of_range ? ctx->refused_height : 0;
+    context->video.fps = ctx->mode_valid ? ctx->fps :
+                         out_of_range ? ctx->refused_fps : 0;
     portEXIT_CRITICAL(&ctx->lock);
 }
 
@@ -899,9 +910,13 @@ void send_one_pending_rpc_event(transport_ctx_t *ctx, int64_t now_us)
             snapshot.video.upload_pauses =
                 (ctx->video_pause_sources &
                  WEBRTC_VIDEO_PAUSE_STORAGE_UPLOAD) != 0;
-            snapshot.video.width = ctx->mode_valid ? ctx->width : 0;
-            snapshot.video.height = ctx->mode_valid ? ctx->height : 0;
-            snapshot.video.fps = ctx->mode_valid ? ctx->fps : 0;
+            snapshot.video.out_of_range = refused_mode_reported_locked(ctx);
+            snapshot.video.width = ctx->mode_valid ? ctx->width :
+                snapshot.video.out_of_range ? ctx->refused_width : 0;
+            snapshot.video.height = ctx->mode_valid ? ctx->height :
+                snapshot.video.out_of_range ? ctx->refused_height : 0;
+            snapshot.video.fps = ctx->mode_valid ? ctx->fps :
+                snapshot.video.out_of_range ? ctx->refused_fps : 0;
             snapshot.hid = ctx->rpc_event_last_hid;
             break;
         }

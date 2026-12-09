@@ -313,6 +313,12 @@ export interface HdmiState {
   error?: HdmiErrorStates;
 }
 
+export interface HdmiMode {
+  width: number;
+  height: number;
+  fps: number;
+}
+
 export type VideoSource = "physical" | "guest" | "switching_to_physical" | "switching_to_guest";
 
 // Clipboard access advertised by a connected OS Services sender.
@@ -354,7 +360,7 @@ const noOsServices: OsServicesStatus = {
 
 // The getVideoState reply and every videoInputState event. The OS Services
 // fields come only from a device with the os_services capability.
-export interface RpcVideoState extends HdmiState {
+export interface RpcVideoState extends HdmiState, Partial<HdmiMode> {
   source?: VideoSource;
   osServices?: OsServicesStatus;
   guestClipboard?: GuestClipboardState;
@@ -415,6 +421,8 @@ export interface VideoState {
   setClientSize: (width: number, height: number) => void;
   setSize: (width: number, height: number) => void;
   hdmiState: HdmiStates;
+  // The mode that the computer sends while hdmiState is out_of_range.
+  outOfRangeMode: HdmiMode | null;
   videoSource: VideoSource;
   // Decided by the KVM and shown as-is in the info bar.
   osServices: OsServicesStatus;
@@ -456,6 +464,7 @@ export const useVideoStore = create<VideoState>(set => ({
   setSize: (width: number, height: number) => set({ width, height }),
 
   hdmiState: "connecting",
+  outOfRangeMode: null,
   videoSource: "physical",
   osServices: noOsServices,
   guestClipboard: null,
@@ -468,6 +477,10 @@ export const useVideoStore = create<VideoState>(set => ({
   applyVideoState: (state: RpcVideoState) =>
     set(store => ({
       hdmiState: state.ready ? "ready" : (state.error ?? "connecting"),
+      outOfRangeMode:
+        !state.ready && state.error === "out_of_range" && state.width && state.height && state.fps
+          ? { width: state.width, height: state.height, fps: state.fps }
+          : null,
       videoSource: state.source ?? store.videoSource,
       // A device without the field (no OS Services) has no OS Services,
       // and the store must not keep the previous device's.

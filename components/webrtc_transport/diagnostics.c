@@ -65,6 +65,8 @@ static cJSON *collect(void)
     OBJ(stream);
     BOOL(stream, "ready", video->mode_valid); BOOL(stream, "connected", video->peer_connected);
     NUM(stream, "width", video->width); NUM(stream, "height", video->height); NUM(stream, "fps", video->fps);
+    NUM(stream, "refusedWidth", video->refused_width); NUM(stream, "refusedHeight", video->refused_height);
+    NUM(stream, "refusedFps", video->refused_fps);
     NUM(stream, "framesSent", video->access_units_sent); NUM(stream, "framesReplaced", video->access_units_replaced);
     NUM(stream, "sendErrors", video->access_units_send_errors);
     NUM(stream, "rtpPackets", video->rtp_packets_sent);

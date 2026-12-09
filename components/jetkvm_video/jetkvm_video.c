@@ -3633,6 +3633,7 @@ static esp_err_t p4_video_sleep_sync(app_ctx_t *ctx,
     if (pause_ret != ESP_OK) {
         goto pause_failed;
     }
+    webrtc_transport_set_refused_mode(0, 0, 0);
     __atomic_store_n(&s_video_sleep_active, true, __ATOMIC_RELEASE);
     ESP_LOGI(TAG,
              "HDMI video sleep entered duration=%" PRId32
@@ -5339,6 +5340,7 @@ static void hdmi_capture_task(void *arg)
             host_display_advertised = true;
         }
         if (!host_display_advertised) {
+            webrtc_transport_set_refused_mode(0, 0, 0);
             /* HPD rises again when the policy shows the display, or at the
              * end of a recovery pulse, which keeps its count. */
             if (!hpd_retry_pulse_low) {
@@ -5529,6 +5531,7 @@ static void hdmi_capture_task(void *arg)
             !__atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE);
         if (ret != ESP_OK) {
             ESP_LOGW(TAG, "waiting for HDMI signal: %s", esp_err_to_name(ret));
+            webrtc_transport_set_refused_mode(0, 0, 0);
             /* A signal whose timings stay out of range is a bad state of
              * the bridge as well; without a signal the HPD retry acts. */
             if (ret != ESP_ERR_INVALID_RESPONSE || !expect_video) {
@@ -5605,6 +5608,8 @@ static void hdmi_capture_task(void *arg)
                      detected.width, detected.height, detected.fps, detected.frame_width, detected.frame_height);
             hdmi_stream_stop(&ctx);
             ESP_ERROR_CHECK(csi_destroy(&ctx));
+            webrtc_transport_set_refused_mode(detected.width, detected.height,
+                                              detected.fps);
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
         }

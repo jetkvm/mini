@@ -137,7 +137,9 @@ static const ha_entity_t s_general_discovery[] = {
      NULL, "mdi:video-input-hdmi", NULL, -1},
     {"sensor", "video_resolution", "Video Resolution", "video/state",
      "{{ (value_json.width ~ 'x' ~ value_json.height) if value_json.ready "
-     "else 'No signal' }}", NULL, NULL, NULL,
+     "else (value_json.width ~ 'x' ~ value_json.height ~ ' not supported') "
+     "if value_json.error == 'out_of_range' else 'No signal' }}", NULL, NULL,
+     NULL,
      "mdi:monitor", "diagnostic", 0},
     {"sensor", "video_fps", "Video FPS", "video/state",
      "{{ (value_json.fps | round(1)) if value_json.ready else None }}", NULL,
@@ -371,11 +373,20 @@ static size_t video_state_payload(const webrtc_transport_stats_t *stats,
     if (!ready && stats != NULL && stats->video_switching) {
         return 0U;
     }
+    const bool out_of_range = !ready && stats != NULL &&
+                              stats->refused_width != 0;
     int length = ready ?
         snprintf(payload, capacity,
                  "{\"ready\":true,\"width\":%u,\"height\":%u,\"fps\":%.1f}",
                  (unsigned)stats->width, (unsigned)stats->height,
                  (double)stats->fps) :
+        out_of_range ?
+        snprintf(payload, capacity,
+                 "{\"ready\":false,\"error\":\"out_of_range\",\"width\":%u,"
+                 "\"height\":%u,\"fps\":%.1f}",
+                 (unsigned)stats->refused_width,
+                 (unsigned)stats->refused_height,
+                 (double)stats->refused_fps) :
         snprintf(payload, capacity,
                  "{\"ready\":false,\"error\":\"no_signal\",\"width\":0,"
                  "\"height\":0,\"fps\":0}");
