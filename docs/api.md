@@ -107,7 +107,7 @@ The role of the token sets the tools that the agent gets.
 | `call_method` | Admin | Call a method of `/api/rpc`. |
 
 - All coordinates are pixels in the image from `screenshot`.
-- `click`, `move_mouse`, `drag`, and `scroll` need the absolute mouse. With the relative mode in **Settings > Mouse**, they return an error.
+- `click`, `move_mouse`, `drag`, and `scroll` need the absolute mouse. When it is off in **Settings > Hardware**, they return an error.
 - Each tool that changes the screen returns a new screenshot. The Mini waits until the screen stops changing, for a maximum of 1.2 seconds.
 - `type_text` uses the keyboard layout from **Settings > Keyboard**. Set it to the layout of the connected computer. One call types a maximum of 2000 characters. If the layout cannot type a character of the text, the call types nothing and returns an error.
 - `paste_text` and `copy_text` use the clipboard of the connected computer. They need OS Services on that computer, with clipboard sharing on. Without it, the call returns an error that tells the agent to use `type_text` or to read the text from a screenshot. `copy_text` returns the text that is on the clipboard, so the agent selects the text and presses the copy shortcut first.

@@ -31,14 +31,11 @@ assert "append_hid_function_descriptor" in descriptor_builder
 
 function_builder = body("append_hid_function_descriptor")
 assert "TUD_HID_INOUT_DESCRIPTOR" not in function_builder
-assert function_builder.count("TUD_HID_DESCRIPTOR") == 4
+assert function_builder.count("TUD_HID_DESCRIPTOR") == 3
 assert "descriptor[7] = HID_ITF_PROTOCOL_MOUSE" in function_builder
 assert "subclass 0" in function_builder
-assert "HID_FUNCTION_WAKE" in function_builder
-assert "s_wake_report_descriptor" in function_builder
-assert "ENDPOINT_WAKE" in function_builder
 
-assert "CONFIG_TINYUSB_HID_COUNT != 4" in SOURCE
+assert "CONFIG_TINYUSB_HID_COUNT != 3" in SOURCE
 assert "CONFIG_TINYUSB_CDC_ENABLED" in SOURCE
 assert "CONFIG_USJ_ENABLE_USB_SERIAL_JTAG" in SOURCE
 assert "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED" in SOURCE

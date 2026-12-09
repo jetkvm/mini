@@ -51,14 +51,8 @@ assert "jetkvm_usb_hid_configuration_snapshot_t" in HEADER
 assert "jetkvm_usb_hid_get_configuration_snapshot" in HEADER
 assert "independent USB Serial/JTAG debug port" in HEADER
 
-product_id_formula = re.search(
-    r"#define JETKVM_USB_HID_DEFAULT_PRODUCT_ID(.*?)(?:\n\n|\n/\*)",
-    SOURCE,
-    re.S,
-)
-assert product_id_formula, "missing esp_tinyusb-compatible PID formula"
-for usb_class in ("CDC", "MSC", "HID", "MIDI", "AUDIO", "VENDOR"):
-    assert f"CFG_TUD_{usb_class}" in product_id_formula.group(1)
+assert "#define JETKVM_USB_HID_DEFAULT_PRODUCT_ID 0x4012U\n" in SOURCE, \
+    "the compiled default product ID changed"
 
 getter = body(SOURCE, "jetkvm_usb_hid_get_configuration_snapshot")
 for required in (
@@ -106,7 +100,7 @@ default_config = body(SOURCE, "compiled_default_descriptor_configuration")
 for enabled in (
     ".keyboard = true",
     ".absolute_mouse = true",
-    ".relative_mouse = false",
+    ".relative_mouse = true",
     ".mass_storage = true",
 ):
     assert enabled in default_config

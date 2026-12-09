@@ -7,7 +7,7 @@ import { hdmiCapture } from '../lib/video.mjs';
 // The USB usage of the space key, and its Linux key code on the host.
 const HID_SPACE = 0x2c;
 const KEY_SPACE = 57;
-const INPUT_DEVICES = ['keyboard', 'absolute_mouse'];
+const INPUT_DEVICES = ['keyboard', 'absolute_mouse', 'relative_mouse'];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // Presses space on the Mini until the host reports the key; [] when it

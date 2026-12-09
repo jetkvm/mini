@@ -9,7 +9,7 @@ import { hostTestUsb } from '../lib/usb.mjs';
 // reports. Each suspend sets a 90 s RTC alarm as a safety net; the remote
 // agent not answering means asleep.
 
-const INPUT_DEVICES = ['keyboard', 'absolute_mouse'];
+const INPUT_DEVICES = ['keyboard', 'absolute_mouse', 'relative_mouse'];
 // The host's alarm, in seconds after the suspend.
 const WAKE_AFTER_SECONDS = 90;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -224,10 +224,10 @@ test('mouse and keyboard reports do not wake a host that sleeps, and the call wa
   const startedAt = Date.now();
   if (!(await suspendHost(t, shared))) return;
 
-  // A move and a click of the absolute mouse, and the space key.
-  await mini.rpc('absMouseReport', { x: 16384, y: 16384, buttons: 0 });
-  await mini.rpc('absMouseReport', { x: 16384, y: 16384, buttons: 1 });
-  await mini.rpc('absMouseReport', { x: 16384, y: 16384, buttons: 0 });
+  // A move and a click of the relative mouse, and the space key.
+  await mini.rpc('relMouseReport', { dx: 8, dy: 0, buttons: 0 });
+  await mini.rpc('relMouseReport', { dx: 0, dy: 0, buttons: 1 });
+  await mini.rpc('relMouseReport', { dx: 0, dy: 0, buttons: 0 });
   await mini.rpc('keyboardReport', { keys: [0x2c, 0, 0, 0, 0, 0], modifier: 0 });
   await mini.rpc('keyboardReport', { keys: [0, 0, 0, 0, 0, 0], modifier: 0 });
   await sleep(5000);

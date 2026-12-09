@@ -8,7 +8,7 @@ import { connect, until } from '../lib/mini.mjs';
 import { hostTestUsb } from '../lib/usb.mjs';
 import { MAX_FREEZE_MS, hdmiCapture, watchVideo } from '../lib/video.mjs';
 
-const INPUT_DEVICES = ['keyboard', 'absolute_mouse'];
+const INPUT_DEVICES = ['keyboard', 'absolute_mouse', 'relative_mouse'];
 // The USB usage of the A key, and the Linux codes of that key and of the
 // left mouse button on the host.
 const HID_A = 0x04;

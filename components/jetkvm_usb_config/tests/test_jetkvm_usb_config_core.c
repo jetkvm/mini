@@ -19,7 +19,7 @@ static void test_defaults_match_safe_p4_contract(void)
     assert(strcmp(config.configuration, "Config 1: HID") == 0);
     assert(config.keyboard);
     assert(config.absolute_mouse);
-    assert(!config.relative_mouse);
+    assert(config.relative_mouse);
     assert(config.mass_storage);
     assert(!config.serial_console);
     assert(config.audio);
@@ -219,46 +219,17 @@ static void test_microphone_or_camera_alone_is_a_device_set(void)
     assert(jetkvm_usb_config_validate(&config));
 }
 
-static void test_one_mouse_at_a_time(void)
+static void test_both_mice_with_every_function(void)
 {
     jetkvm_usb_config_t config;
     jetkvm_usb_config_defaults(&config);
-    jetkvm_usb_config_t before = config;
     assert(jetkvm_usb_config_set_devices(
-               &config, true, true, true, true, false, true, false, false) ==
-           ESP_ERR_INVALID_ARG);
-    assert(memcmp(&config, &before, sizeof(config)) == 0);
-
-    assert(jetkvm_usb_config_set_devices(
-               &config, true, false, true, true, false, true, true, true) ==
+               &config, true, true, true, true, false, true, true, true) ==
            ESP_OK);
-    assert(!config.absolute_mouse && config.relative_mouse);
-    assert(config.keyboard && config.mass_storage && config.microphone &&
+    assert(config.keyboard && config.absolute_mouse && config.relative_mouse &&
+           config.mass_storage && config.audio && config.microphone &&
            config.camera);
     assert(jetkvm_usb_config_validate(&config));
-
-    config.absolute_mouse = true;
-    assert(!jetkvm_usb_config_validate(&config));
-}
-
-static void test_both_mice_migrate_to_the_absolute_mouse(void)
-{
-    jetkvm_usb_config_t config;
-    jetkvm_usb_config_defaults(&config);
-    config.relative_mouse = true;
-    config.camera = true;
-    assert(jetkvm_usb_config_migrate_one_mouse(&config));
-    assert(config.absolute_mouse && !config.relative_mouse);
-    assert(config.keyboard && config.mass_storage && config.camera);
-    assert(jetkvm_usb_config_validate(&config));
-    assert(!jetkvm_usb_config_migrate_one_mouse(&config));
-
-    config.absolute_mouse = false;
-    config.relative_mouse = true;
-    jetkvm_usb_config_t before = config;
-    assert(!jetkvm_usb_config_migrate_one_mouse(&config));
-    assert(memcmp(&config, &before, sizeof(config)) == 0);
-    assert(!jetkvm_usb_config_migrate_one_mouse(NULL));
 }
 
 static void test_generation_serial_arithmetic(void)
@@ -336,8 +307,7 @@ int main(void)
     test_device_capability_validation_is_fail_closed();
     test_complete_config_validation();
     test_microphone_or_camera_alone_is_a_device_set();
-    test_one_mouse_at_a_time();
-    test_both_mice_migrate_to_the_absolute_mouse();
+    test_both_mice_with_every_function();
     test_generation_serial_arithmetic();
     test_legacy_default_identity_migrates();
     test_custom_identity_is_not_migrated();

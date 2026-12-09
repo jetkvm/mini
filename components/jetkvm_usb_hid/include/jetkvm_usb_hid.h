@@ -178,10 +178,9 @@ typedef struct {
  * Descriptor bytes, mappings and strings are built in the inactive one of two
  * static banks, so TinyUSB never retains a pointer to caller-owned or rewritten
  * storage. The configurable keyboard, absolute mouse and relative mouse are
- * emitted in that stable scan order, followed by JetKVM's always-present wake
- * HID function. Enabled interface/instance numbers are dense and deterministic;
- * disabling all three input functions leaves only the wake interface. A
- * configuration with both mice returns ESP_ERR_NOT_SUPPORTED.
+ * emitted in that stable scan order. Enabled interface/instance numbers are
+ * dense and deterministic. Every combination of functions fits the IN
+ * endpoints of the controller.
  */
 esp_err_t jetkvm_usb_hid_set_descriptor_configuration(
     const jetkvm_usb_hid_descriptor_configuration_t *configuration);
@@ -252,7 +251,10 @@ esp_err_t jetkvm_usb_hid_keyboard_report(
  */
 esp_err_t jetkvm_usb_hid_keypress(uint8_t usage, bool pressed);
 
-/* Coordinates are clamped to the JetKVM-compatible range 0..32767. */
+/*
+ * Coordinates are clamped to the JetKVM-compatible range 0..32767. Releases
+ * first the buttons that the relative mouse has down.
+ */
 esp_err_t jetkvm_usb_hid_absolute_mouse_report(
     int32_t x,
     int32_t y,
@@ -264,26 +266,25 @@ esp_err_t jetkvm_usb_hid_absolute_wheel_report(
     int8_t wheel_x);
 
 /*
- * The wheel of the mouse that is on: report ID 2 of the absolute mouse, or the
- * relative mouse report with the held buttons. Without a mouse, wheel input is
- * a successful no-op.
+ * Report ID 2 of the absolute mouse when it is on, otherwise the relative
+ * mouse report with the held buttons. Without a mouse, wheel input is a
+ * successful no-op.
  */
 esp_err_t jetkvm_usb_hid_wheel_report(int8_t wheel_y, int8_t wheel_x);
 
 /*
- * Moves the mouse that is on a little and keeps its buttons: the relative
- * mouse by dx and dy, the absolute mouse by 32 times dx and dy from its last
- * position. Without a mouse, returns ESP_ERR_NOT_SUPPORTED.
+ * Moves a mouse a little and keeps the buttons that its last input asked for:
+ * the relative mouse by dx and dy when it is on, otherwise the absolute mouse
+ * by 32 times dx and dy from its last position. Without a mouse, returns
+ * ESP_ERR_NOT_SUPPORTED.
  */
 esp_err_t jetkvm_usb_hid_mouse_move(int8_t dx, int8_t dy);
 
 /*
  * Relative mouse reports carry eight buttons, X/Y, vertical wheel and
- * horizontal AC Pan. Deltas are never repeated by this component.
- *
- * While the absolute mouse is on, the movement and the first five buttons go
- * out as the relative pointer report of the absolute mouse, and the wheel
- * values are not sent.
+ * horizontal AC Pan. Deltas are never repeated by this component. Releases
+ * first the buttons that the absolute mouse has down. While the relative
+ * mouse is off, the report is dropped and the call returns ESP_OK.
  */
 esp_err_t jetkvm_usb_hid_relative_mouse_report(
     int8_t dx,
@@ -296,7 +297,9 @@ esp_err_t jetkvm_usb_hid_relative_mouse_report(
  * Sends zero keyboard and mouse-button state without moving the absolute
  * pointer. Each interface has a bounded 20 ms submission deadline. On error,
  * state which was not submitted remains latched so the caller can retry the
- * release instead of silently losing a key-up or button-up transition.
+ * release instead of silently losing a key-up or button-up transition. A
+ * mouse sends a release only when TinyUSB took a press from it; the buttons
+ * that its last input asked for are cleared in any case.
  */
 esp_err_t jetkvm_usb_hid_release_all(void);
 

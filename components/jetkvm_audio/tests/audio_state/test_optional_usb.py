@@ -65,7 +65,7 @@ suffix = r"""
     last_optional_error = optional_error;
     return error;
 }
-/* Three HID interfaces (keyboard, mouse, wake) and their descriptors. */
+/* Three HID interfaces (keyboard, two mice) and their descriptors. */
 static hid_descriptor_bank_t full_bank(void) {
     hid_descriptor_bank_t bank = {
         .audio = true, .microphone = true, .camera = true,

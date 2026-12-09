@@ -4,6 +4,7 @@ import { hostAgent } from '../lib/host.mjs';
 import { connect, until } from '../lib/mini.mjs';
 import { hostTestUsb } from '../lib/usb.mjs';
 
+const INPUT_DEVICES = ['keyboard', 'absolute_mouse', 'relative_mouse'];
 const MODES = [
   { width: 1280, height: 720 },
   { width: 640, height: 480 },
@@ -26,20 +27,20 @@ async function setup(t) {
   return { host, mini };
 }
 
-// Keyboard, one mouse, mass storage, microphone and camera, with wake and
-// OS Services: the USB controller's seven IN endpoints. A Linux host.
-test('the host gets every USB device of the largest set, with either mouse', { timeout: 240_000 }, async t => {
+// Keyboard, both mice, mass storage, microphone and camera, with OS Services:
+// the USB controller's seven IN endpoints. A Linux host.
+test('the host gets every USB device of the largest set', { timeout: 180_000 }, async t => {
   const bench = await setup(t);
   if (!bench) return;
   const { host, mini } = bench;
-  const all = { ...(await mini.rpc('getUsbDevices')), keyboard: true, mass_storage: true, microphone: true, camera: true };
+  const all = { ...(await mini.rpc('getUsbDevices')), keyboard: true, absolute_mouse: true, relative_mouse: true,
+    mass_storage: true, microphone: true, camera: true };
 
-  for (const mouse of ['absolute_mouse', 'relative_mouse']) {
-    await mini.rpc('setUsbDevices', { devices: { ...all, absolute_mouse: false, relative_mouse: false, [mouse]: true } });
-    await host.inputDevices(['keyboard', mouse], 30);
-    await until(() => mini.rpc('getCameraState'), state => state.active, 30);
-    await until(() => mini.rpc('getMicrophoneState'), state => state.active, 30);
-  }
+  await mini.rpc('setUsbDevices', { devices: all });
+  assert.deepEqual(await mini.rpc('getUsbDevices'), all);
+  await host.inputDevices(INPUT_DEVICES, 30);
+  await until(() => mini.rpc('getCameraState'), state => state.active, 30);
+  await until(() => mini.rpc('getMicrophoneState'), state => state.active, 30);
 });
 
 // A Linux host. No browser shares a camera, so the Mini sends its black
@@ -50,7 +51,7 @@ test('the host gets a picture from the Mini\'s camera in every mode, also while 
   const { host, mini } = bench;
   await mini.rpc('setUsbDevices', { devices: { ...(await mini.rpc('getUsbDevices')), camera: true } });
   await until(() => mini.rpc('getCameraState'), state => state.active, 30);
-  await host.inputDevices(['keyboard', 'absolute_mouse'], 30);
+  await host.inputDevices(INPUT_DEVICES, 30);
 
   for (const mode of MODES) {
     // A program that lists the camera's formats (PipeWire does) asks the
@@ -70,7 +71,7 @@ test('the host gets a picture from the Mini\'s camera in every mode, also while 
     assert.ok(Math.max(captured.mean.r, captured.mean.g, captured.mean.b) < 16, `the picture is black: ${detail}`);
   }
   await until(() => mini.rpc('getCameraState'), state => !state.streaming, 1);
-  await host.inputDevices(['keyboard', 'absolute_mouse'], 10);
+  await host.inputDevices(INPUT_DEVICES, 10);
 });
 
 // A Linux host. No browser shares a microphone, so the host records silence.
@@ -80,7 +81,7 @@ test('the host records from the Mini\'s microphone', { timeout: 180_000 }, async
   const { host, mini } = bench;
   await mini.rpc('setUsbDevices', { devices: { ...(await mini.rpc('getUsbDevices')), microphone: true } });
   await until(() => mini.rpc('getMicrophoneState'), state => state.active, 30);
-  await host.inputDevices(['keyboard', 'absolute_mouse'], 30);
+  await host.inputDevices(INPUT_DEVICES, 30);
 
   const recording = host.post('/microphone/record', { seconds: 3 });
   await until(() => mini.rpc('getMicrophoneState'), state => state.hostListening, 10);

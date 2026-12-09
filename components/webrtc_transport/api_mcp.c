@@ -319,8 +319,8 @@ static bool pointer(tool_run_t *run, int x, int y)
     cJSON_Delete(devices);
     if (!absolute) {
         return fail(run, "the pointer needs the absolute mouse, and it is "
-                         "off. A person can choose the absolute mode in the "
-                         "Mouse settings of the JetKVM");
+                         "off. A person can turn it on in the USB device "
+                         "settings of the JetKVM");
     }
     return abs_mouse(run, x, y, 0);
 }

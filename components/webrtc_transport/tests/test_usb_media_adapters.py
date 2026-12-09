@@ -62,29 +62,32 @@ void jetkvm_microphone_get_stats(jetkvm_microphone_stats_t *stats)
 """
 
 MAIN = r"""
-static void test_one_mouse(void)
+static void test_both_mice(void)
 {
     jetkvm_usb_config_defaults(&s_configuration);
-    jetkvm_usb_devices_t devices = {
-        .keyboard = true, .absolute_mouse = true, .relative_mouse = true,
-        .mass_storage = true, .audio = true,
-    };
-    assert(rpc_set_usb_devices_adapter(&devices, NULL) ==
-           JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE);
+    s_configuration.relative_mouse = false;
     assert(rpc_set_usb_device_state_adapter(
                JETKVM_USB_DEVICE_RELATIVE_MOUSE, true, NULL) ==
-           JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE);
-    assert(s_applied_count == 0U);
-
-    devices.absolute_mouse = false;
-    devices.microphone = true;
-    devices.camera = true;
-    assert(rpc_set_usb_devices_adapter(&devices, NULL) ==
            JETKVM_USB_CONFIGURATION_CHANGE_COMPLETED);
     assert(s_applied_count == 1U);
-    assert(s_applied.relative_mouse && !s_applied.absolute_mouse);
+    assert(s_applied.absolute_mouse && s_applied.relative_mouse);
+
+    jetkvm_usb_devices_t devices = {
+        .keyboard = true, .absolute_mouse = true, .relative_mouse = true,
+        .mass_storage = true, .audio = true, .microphone = true,
+        .camera = true,
+    };
+    assert(rpc_set_usb_devices_adapter(&devices, NULL) ==
+           JETKVM_USB_CONFIGURATION_CHANGE_COMPLETED);
+    assert(s_applied_count == 2U);
+    assert(s_applied.absolute_mouse && s_applied.relative_mouse);
     assert(s_applied.keyboard && s_applied.mass_storage && s_applied.audio &&
            s_applied.microphone && s_applied.camera);
+
+    devices.serial_console = true;
+    assert(rpc_set_usb_devices_adapter(&devices, NULL) ==
+           JETKVM_USB_CONFIGURATION_CHANGE_UNSUPPORTED);
+    assert(s_applied_count == 2U);
 }
 
 static void test_microphone_state(void)
@@ -99,7 +102,7 @@ static void test_microphone_state(void)
 
 int main(void)
 {
-    test_one_mouse();
+    test_both_mice();
     test_microphone_state();
     puts("USB device and microphone state adapters: PASS");
     return 0;

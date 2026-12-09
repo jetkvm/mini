@@ -711,9 +711,6 @@ jetkvm_usb_configuration_change_result_t rpc_set_usb_devices_adapter(
     if (error == ESP_ERR_NOT_SUPPORTED) {
         return JETKVM_USB_CONFIGURATION_CHANGE_UNSUPPORTED;
     }
-    if (error == ESP_ERR_INVALID_ARG) {
-        return JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE;
-    }
     if (error != ESP_OK) {
         return JETKVM_USB_CONFIGURATION_CHANGE_INVALID;
     }
@@ -764,9 +761,6 @@ rpc_set_usb_device_state_adapter(jetkvm_usb_device_t device, bool enabled,
         configuration.audio, configuration.microphone, configuration.camera);
     if (error == ESP_ERR_NOT_SUPPORTED) {
         return JETKVM_USB_CONFIGURATION_CHANGE_UNSUPPORTED;
-    }
-    if (error == ESP_ERR_INVALID_ARG) {
-        return JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE;
     }
     if (error != ESP_OK) {
         return JETKVM_USB_CONFIGURATION_CHANGE_INVALID;

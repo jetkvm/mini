@@ -1,9 +1,7 @@
-// Linux (hid-generic, HID_QUIRK_INPUT_PER_APP) makes one input device for each
-// application collection of a HID interface. The absolute mouse's interface
-// also has a relative pointer collection (report ID 3).
+// Linux makes one input device for each HID function of the Mini.
 const INPUT_TYPES = {
   keyboard: ['keyboard'],
-  absolute_mouse: ['absolute_mouse', 'relative_mouse'],
+  absolute_mouse: ['absolute_mouse'],
   relative_mouse: ['relative_mouse'],
 };
 
