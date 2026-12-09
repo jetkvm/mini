@@ -397,6 +397,8 @@ _Static_assert(CONFIG_DESCRIPTOR_MAX_LENGTH <= UINT16_MAX,
                "configuration descriptor length must fit USB wTotalLength");
 _Static_assert(DESCRIPTOR_BANK_COUNT == 2,
                "descriptor lifetime scheme requires exactly two banks");
+_Static_assert(offsetof(tusb_desc_interface_t, bNumEndpoints) == 4,
+               "USB interface endpoint count byte offset changed");
 _Static_assert(offsetof(tusb_desc_interface_t, bInterfaceSubClass) == 6,
                "USB interface subclass byte offset changed");
 _Static_assert(offsetof(tusb_desc_interface_t, bInterfaceProtocol) == 7,
@@ -964,12 +966,21 @@ static size_t append_hid_function_descriptor(
 {
     switch (function) {
     case HID_FUNCTION_KEYBOARD: {
-        const uint8_t descriptor[] = {
-            TUD_HID_INOUT_DESCRIPTOR(
+        /* Some UEFI keyboard drivers poll the interface's first interrupt
+         * endpoint without checking its direction. TinyUSB's in/out macro
+         * lists OUT first, so list IN first, as keyboards and Linux f_hid
+         * do. */
+        uint8_t descriptor[] = {
+            TUD_HID_DESCRIPTOR(
                 interface_number, STRING_KEYBOARD, HID_ITF_PROTOCOL_KEYBOARD,
-                sizeof(s_keyboard_report_descriptor), ENDPOINT_KEYBOARD,
+                sizeof(s_keyboard_report_descriptor),
                 (0x80U | ENDPOINT_KEYBOARD), HID_ENDPOINT_SIZE, interval),
+            7, TUSB_DESC_ENDPOINT, ENDPOINT_KEYBOARD, TUSB_XFER_INTERRUPT,
+            U16_TO_U8S_LE(HID_ENDPOINT_SIZE), interval,
         };
+        _Static_assert(sizeof(descriptor) == TUD_HID_INOUT_DESC_LEN,
+                       "keyboard descriptor must match its reserved length");
+        descriptor[4] = 2;
         memcpy(destination, descriptor, sizeof(descriptor));
         return sizeof(descriptor);
     }

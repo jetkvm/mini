@@ -53,6 +53,7 @@ TickType_t xTaskGetTickCount(void) { return ticks; }
 typedef struct {
     bool mode_valid, video_switching;
     uint16_t width, height, fps;
+    uint16_t refused_width, refused_height, refused_fps;
 } webrtc_transport_stats_t;
 typedef struct { uint64_t bytes_used, bytes_free; } jetkvm_virtual_media_space_t;
 static struct {
@@ -126,7 +127,8 @@ int main(int argc, char **argv)
     }
     /* video <step>...: each step is
      * <ms>,<valid 0|1>,<switching 0|1>,<width>,<height>,<fps>,<call>: the
-     * time since the first step, the transport's state, and the call, which
+     * time since the first step, the transport's state (without a valid
+     * mode, the size and rate are the refused mode), and the call, which
      * is "all" (connect and every 15 s), "change" (every second),
      * "unreachable" (a change publish that the client refuses) or
      * "connect" (the client connected to a broker). The tick count starts
@@ -141,9 +143,16 @@ int main(int argc, char **argv)
         ticks = UINT32_MAX - 150U + pdMS_TO_TICKS(ms);
         transport = (webrtc_transport_stats_t){
             .mode_valid = valid != 0U, .video_switching = switching != 0U,
-            .width = (uint16_t)width, .height = (uint16_t)height,
-            .fps = (uint16_t)fps,
         };
+        if (valid) {
+            transport.width = (uint16_t)width;
+            transport.height = (uint16_t)height;
+            transport.fps = (uint16_t)fps;
+        } else {
+            transport.refused_width = (uint16_t)width;
+            transport.refused_height = (uint16_t)height;
+            transport.refused_fps = (uint16_t)fps;
+        }
         printf("step\n");
         if (strcmp(call, "connect") == 0) {
             s_mqtt.video_payload[0] = '\0';
@@ -160,6 +169,8 @@ int main(int argc, char **argv)
 READY_1080 = '{"ready":true,"width":1920,"height":1080,"fps":60.0}'
 READY_720 = '{"ready":true,"width":1280,"height":720,"fps":30.0}'
 NO_SIGNAL = '{"ready":false,"error":"no_signal","width":0,"height":0,"fps":0}'
+OUT_OF_RANGE = ('{"ready":false,"error":"out_of_range","width":1280,'
+                '"height":1024,"fps":60.0}')
 
 
 class MqttValueTests(unittest.TestCase):
@@ -209,9 +220,11 @@ class MqttValueTests(unittest.TestCase):
     def video_publishes(self, *steps):
         """The video/state payload of each step, or None for no publish. A
         step is (seconds, video, call); the video is "1080", "720", "none"
-        (no mode) or "switching" (no mode, during a change of the source)."""
+        (no mode), "switching" (no mode, during a change of the source) or
+        "1280x1024@60 refused" (a mode that the stream cannot carry)."""
         video = {"1080": "1,0,1920,1080,60", "720": "1,0,1280,720,30",
-                 "none": "0,0,0,0,0", "switching": "0,1,0,0,0"}
+                 "none": "0,0,0,0,0", "switching": "0,1,0,0,0",
+                 "1280x1024@60 refused": "0,0,1280,1024,60"}
         output = self.run_binary("video", *(
             f"{round(seconds * 1000)},{video[state]},{call}"
             for seconds, state, call in steps))
@@ -253,6 +266,17 @@ class MqttValueTests(unittest.TestCase):
                          "No signal")
         # Home Assistant sets a numeric MQTT sensor to unknown for "None".
         self.assertEqual(self.render("video_fps", NO_SIGNAL), "None")
+
+    def test_refused_mode_shows_the_mode_as_not_supported(self):
+        delay = self.no_signal_delay_ms / 1000
+        self.assertEqual(
+            self.video_publishes((0, "1280x1024@60 refused", "all"),
+                                 (delay, "1280x1024@60 refused", "all")),
+            [None, OUT_OF_RANGE])
+        self.assertEqual(self.render("video_signal", OUT_OF_RANGE), "OFF")
+        self.assertEqual(self.render("video_resolution", OUT_OF_RANGE),
+                         "1280x1024 not supported")
+        self.assertEqual(self.render("video_fps", OUT_OF_RANGE), "None")
 
     def test_lost_signal_is_published_after_the_delay(self):
         delay = self.no_signal_delay_ms / 1000

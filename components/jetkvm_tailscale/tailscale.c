@@ -169,13 +169,13 @@ static bool get_config(jetkvm_tailscale_config_t *config, void *ctx)
 static const char *set_config(const jetkvm_tailscale_config_t *config, void *ctx)
 {
     (void)ctx;
-    const char *error = jetkvm_tailscale_validate_config(config);
-    if (error) return error;
+    if (!config || !memchr(config->control_url, 0, sizeof(config->control_url)))
+        return "Invalid Tailscale settings";
     jetkvm_tailscale_config_t next = *config;
     char host[64];
     bool tls;
     uint16_t port;
-    error = jetkvm_tailscale_normalize_url(config->control_url, next.control_url,
+    const char *error = jetkvm_tailscale_normalize_url(config->control_url, next.control_url,
         sizeof(next.control_url), host, sizeof(host), &tls, &port);
     if (error) return error;
     if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return "Tailscale settings busy";
@@ -183,6 +183,11 @@ static const char *set_config(const jetkvm_tailscale_config_t *config, void *ctx
     bool new_server = strcmp(next.control_url, s_config.control_url) != 0;
     if (new_server && !strcmp(next.auth_key, s_config.auth_key))
         memset(next.auth_key, 0, sizeof(next.auth_key));
+    error = jetkvm_tailscale_validate_config(&next);
+    if (error) {
+        xSemaphoreGive(s_mutex);
+        return error;
+    }
     /* A node that needs a login (an expired node key, a refused key) enrolls
      * again with the key it is given, also the stored one. */
     bool enroll_again = next.enabled && next.auth_key[0] &&

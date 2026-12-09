@@ -198,6 +198,21 @@ int main(void)
     assert(!tailscale.set_config(&with_key, NULL));
     assert(!memcmp(&nvs.config, &with_key, sizeof(with_key)));
     expect_reported(&with_key);
+    jetkvm_tailscale_config_t headscale = with_key;
+    snprintf(headscale.auth_key, sizeof(headscale.auth_key),
+             "hskey-auth-QGGeq-XgCZuy-APCKnL_RM-vwu4zt4SqkQy3McJNXxuc9pM88tkTogsgDC7jR9iQyyXdhi_P0aXHD");
+    assert(!tailscale.set_config(&headscale, NULL));
+    nvs.has_digest = true;
+    jetkvm_tailscale_config_t back = headscale;
+    snprintf(back.control_url, sizeof(back.control_url), JETKVM_TAILSCALE_DEFAULT_CONTROL_URL);
+    assert(!tailscale.set_config(&back, NULL));
+    memset(back.auth_key, 0, sizeof(back.auth_key));
+    assert(!memcmp(&nvs.config, &back, sizeof(back)) && !nvs.has_digest);
+    expect_reported(&back);
+    snprintf(headscale.control_url, sizeof(headscale.control_url), JETKVM_TAILSCALE_DEFAULT_CONTROL_URL);
+    assert(tailscale.set_config(&headscale, NULL));
+    assert(!memcmp(&nvs.config, &back, sizeof(back)));
+    expect_reported(&back);
     puts("tailscale settings host test passed");
     return 0;
 }

@@ -3269,6 +3269,9 @@ static esp_err_t webrtc_transport_stop_internal(bool startup_failure)
     ctx->stop_requested = false;
     ctx->reboot_task_stop_requested = false;
     ctx->mode_valid = false;
+    ctx->refused_width = 0;
+    ctx->refused_height = 0;
+    ctx->refused_fps = 0;
     ctx->session_role = WEBRTC_TRANSPORT_SESSION_LOCAL_CONTROLLING;
     ctx->stats.mode_valid = false;
     ctx->stats.peer_state = WEBRTC_TRANSPORT_PEER_STOPPED;
@@ -3327,6 +3330,9 @@ static esp_err_t apply_mode(uint16_t width, uint16_t height, uint16_t fps,
     }
     /* Only service video starts a new stream with each call. */
     ctx->guest_mode = new_stream;
+    ctx->refused_width = 0;
+    ctx->refused_height = 0;
+    ctx->refused_fps = 0;
     mode_identity_changed = ctx->stats.stage_age.epoch == 0 ||
                             ctx->width != width || ctx->height != height ||
                             ctx->fps != fps;
@@ -3364,8 +3370,31 @@ static esp_err_t apply_mode(uint16_t width, uint16_t height, uint16_t fps,
 
 esp_err_t webrtc_transport_set_mode(uint16_t width, uint16_t height, uint16_t fps)
 {
-    return supported_mode(width, height, fps) ?
-               apply_mode(width, height, fps, false) : ESP_ERR_NOT_SUPPORTED;
+    if (supported_mode(width, height, fps)) {
+        return apply_mode(width, height, fps, false);
+    }
+    webrtc_transport_set_refused_mode(width, height, fps);
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+void webrtc_transport_set_refused_mode(uint16_t width, uint16_t height,
+                                       uint16_t fps)
+{
+    transport_ctx_t *ctx = &s_ctx;
+    portENTER_CRITICAL(&ctx->lock);
+    const bool changed = ctx->refused_width != width ||
+                         ctx->refused_height != height ||
+                         ctx->refused_fps != fps;
+    if (changed) {
+        ctx->refused_width = width;
+        ctx->refused_height = height;
+        ctx->refused_fps = fps;
+        queue_video_input_event_locked(ctx);
+    }
+    portEXIT_CRITICAL(&ctx->lock);
+    if (changed) {
+        notify_peer_task(ctx);
+    }
 }
 
 esp_err_t webrtc_transport_set_guest_mode(uint16_t width, uint16_t height,
@@ -3393,9 +3422,17 @@ void webrtc_transport_note_video_gap(void)
 
 void webrtc_transport_set_video_switching(bool switching)
 {
-    portENTER_CRITICAL(&s_ctx.lock);
-    s_ctx.video_switching = switching;
-    portEXIT_CRITICAL(&s_ctx.lock);
+    transport_ctx_t *ctx = &s_ctx;
+    portENTER_CRITICAL(&ctx->lock);
+    const bool ended = ctx->video_switching && !switching;
+    ctx->video_switching = switching;
+    if (ended) {
+        queue_video_input_event_locked(ctx);
+    }
+    portEXIT_CRITICAL(&ctx->lock);
+    if (ended) {
+        notify_peer_task(ctx);
+    }
 }
 
 void webrtc_transport_clear_mode(void)
@@ -3718,6 +3755,9 @@ static esp_err_t transport_get_stats(webrtc_transport_stats_t *stats,
     *stats = ctx->stats;
     stats->video_pause_sources = ctx->video_pause_sources;
     stats->video_switching = ctx->video_switching;
+    stats->refused_width = ctx->refused_width;
+    stats->refused_height = ctx->refused_height;
+    stats->refused_fps = ctx->refused_fps;
     stats->signaling_resident_bytes =
         (uint32_t)ctx->signaling_budget.used;
     stats->signaling_resident_high_watermark =

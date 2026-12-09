@@ -255,6 +255,10 @@ typedef struct {
     bool mode_valid;
     /** Set by webrtc_transport_set_video_switching(). */
     bool video_switching;
+    /** Set by webrtc_transport_set_refused_mode(); 0 without such a mode. */
+    uint16_t refused_width;
+    uint16_t refused_height;
+    uint16_t refused_fps;
     bool browser_session_active;
     bool peer_connected;
     /** The webrtc_video_pause_source_t bits that hold video off. */
@@ -475,9 +479,16 @@ esp_err_t webrtc_transport_cloud_session_close(
 
 /**
  * Set the only active capture mode.  A changed mode rebuilds the WebRTC peer
- * and therefore creates a new H.264 track/SDP generation.
+ * and therefore creates a new H.264 track/SDP generation. A mode outside the
+ * stream's range returns ESP_ERR_NOT_SUPPORTED and becomes the refused mode.
  */
 esp_err_t webrtc_transport_set_mode(uint16_t width, uint16_t height, uint16_t fps);
+
+/** The HDMI source sends this mode and the stream cannot carry it: without a
+ * valid mode the video state reports out_of_range with it. A valid mode
+ * clears it, and so do zeros. */
+void webrtc_transport_set_refused_mode(uint16_t width, uint16_t height,
+                                       uint16_t fps);
 
 /** Clear the active mode and close the current peer connection. */
 void webrtc_transport_clear_mode(void);
@@ -819,16 +830,34 @@ typedef struct {
     uint16_t detected_height;
     uint16_t detected_fps;
     uint64_t detect_age_ms;
+    /* Full setups of the chip that worked since boot, the one at boot
+     * included, and the resets of the chip while it had a fault: a failed
+     * register access or a lost setup (hdmi_bridge_fault.h). */
+    uint32_t bridge_setups;
+    uint32_t bridge_fault_resets;
+    /* False until the first fault; the fields below are unset then. The last
+     * fault: the step that found it, as the capture task logs it, its error
+     * as esp_err_to_name() gives it, and the uptime at it. */
+    bool bridge_fault_seen;
+    const char *bridge_fault_reason;
+    const char *bridge_fault_error;
+    uint64_t bridge_fault_uptime_ms;
+    uint64_t bridge_fault_age_ms;
 } webrtc_transport_hdmi_receiver_t;
 
 /**
  * Report the HDMI receiver's state in /webrtc/stats (also ?bitrate=1) as
- * "hdmiReceiver", null without a source. main registers the source before
+ * "hdmiReceiver", null without a source, and its bridge part in the video
+ * debugging information and /diagnostics. main registers the source before
  * webrtc_transport_start() starts the HTTP server. The source is called from
- * the HTTP server task.
+ * the HTTP server task and the RPC worker.
  */
 void webrtc_transport_set_hdmi_receiver_source(
     void (*source)(webrtc_transport_hdmi_receiver_t *receiver));
+
+/* Fills receiver from the source; false without one. */
+bool webrtc_transport_get_hdmi_receiver(
+    webrtc_transport_hdmi_receiver_t *receiver);
 
 struct cJSON;
 /**

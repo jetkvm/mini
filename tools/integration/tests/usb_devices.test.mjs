@@ -67,7 +67,7 @@ test('the host sees the Mini\'s USB devices and its USB identity after each chan
   assert.ok(usb, 'the host has the Mini as a USB device');
   assert.match(usb.name, /JetKVM/);
   assert.equal(usb.id, ID_DEFAULT);
-  // Exactly the two input devices, as the wait before found them.
+  // Exactly the input devices, as the wait before found them.
   await host.inputDevices(INPUT_DEVICES, 1);
 
   const devices = await mini.rpc('getUsbDevices');

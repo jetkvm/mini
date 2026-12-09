@@ -63,13 +63,9 @@ const char *jetkvm_tailscale_validate_config(const jetkvm_tailscale_config_t *co
         sizeof(normalized), host, sizeof(host), &tls, &port);
     if (error) return error;
     if (config->auth_key[0]) {
-        /* Headscale 0.26 preauth keys are 24 random bytes encoded as hex. */
-        bool headscale_key = strcmp(normalized, JETKVM_TAILSCALE_DEFAULT_CONTROL_URL) &&
-            strlen(config->auth_key) == 48;
-        for (const char *p = config->auth_key; headscale_key && *p; ++p)
-            headscale_key = isxdigit((unsigned char)*p) != 0;
-        if (!headscale_key && strncmp(config->auth_key, "tskey-auth-", 11) != 0)
-            return "Expected a Tailscale auth key or a custom server's preauth key";
+        if (!strcmp(normalized, JETKVM_TAILSCALE_DEFAULT_CONTROL_URL) &&
+            strncmp(config->auth_key, "tskey-auth-", 11) != 0)
+            return "Expected a Tailscale auth key";
         for (const char *p = config->auth_key; *p; ++p)
             if (!isalnum((unsigned char)*p) && *p != '-' && *p != '_') return "Invalid Tailscale auth key";
     }
