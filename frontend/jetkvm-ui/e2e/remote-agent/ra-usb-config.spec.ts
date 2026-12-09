@@ -78,7 +78,7 @@ test.describe("Remote Host Agent: USB gadget", () => {
     expect(removedACM).toBe("");
 
     // Verify other USB functions still work (keyboard, mouse)
-    await agent!.waitForInputDevices(["keyboard", "absolute_mouse"], 10000);
+    await agent!.waitForInputDevices(["keyboard", "absolute_mouse", "relative_mouse"], 10000);
   });
 
   // ═══════════════════════════════════════════
@@ -237,7 +237,7 @@ test.describe("Remote Host Agent: USB gadget", () => {
     try {
       await waitForUdcState("configured", 30_000);
 
-      await agent!.waitForInputDevices(["keyboard", "absolute_mouse"], 10000);
+      await agent!.waitForInputDevices(["keyboard", "absolute_mouse", "relative_mouse"], 10000);
       await waitForWebRTCReady(sharedPage, 15_000);
 
       const deadline = Date.now() + 45_000;
