@@ -139,6 +139,7 @@ export function toPoint(previous: RawSample, current: RawSample): Point | null {
   if (
     seconds <= 0 ||
     seconds * 1000 > GAP_MS ||
+    current.hasVideo !== previous.hasVideo ||
     bytes < 0 ||
     received < 0 ||
     decoded < 0 ||

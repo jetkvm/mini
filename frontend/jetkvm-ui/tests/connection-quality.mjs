@@ -109,6 +109,22 @@ assert.equal(
   "counters that start over give no point",
 );
 
+const withoutVideo = at => {
+  const reports = stats({ at, frames: 0 });
+  reports.delete("video");
+  return readSample(reports, at);
+};
+const videoGap = points([
+  sample({ at: 0, frames: 600, lost: 500, dropped: 50 }),
+  withoutVideo(1000),
+  sample({ at: 2000, frames: 660, lost: 500, dropped: 50 }),
+]);
+assert.deepEqual(
+  ["lost", "dropped"].map(key => videoGap.reduce((total, point) => total + point[key], 0)),
+  [0, 0],
+  "a sample without a video report does not charge the totals before it to one second",
+);
+
 const hiddenTab = points([
   sample({ at: 0, frames: 0 }),
   sample({ at: 1000, frames: 60 }),
