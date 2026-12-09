@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { type MouseMode, useCapability, useMouseStore, useUiStore } from "@hooks/stores";
-import { syncMouseMode, useUsbDevices } from "@hooks/useUsbDevices";
+import { syncUsbDevices, useUsbDevices } from "@hooks/useUsbDevices";
 import { m } from "@localizations/messages.js";
 import { SettingsItem } from "@components/SettingsItem";
 import Checkbox from "@components/Checkbox";
@@ -115,7 +115,7 @@ export function UsbDeviceSetting() {
           ...(resp.result as UsbDeviceConfig),
         };
         setUsbDeviceConfig(usbConfigState);
-        syncMouseMode(usbConfigState);
+        syncUsbDevices(usbConfigState);
         setUsbSerialConsoleEnabled(usbConfigState.serial_console);
 
         // Set the appropriate preset based on current config
@@ -256,6 +256,7 @@ export function UsbDeviceSetting() {
             </div>
             <div className="space-y-4">
               <SettingsItem
+                badge={m.experimental()}
                 title={m.usb_device_enable_camera_title()}
                 description={m.usb_device_enable_camera_description()}
               >
@@ -268,6 +269,7 @@ export function UsbDeviceSetting() {
             </div>
             <div className="space-y-4">
               <SettingsItem
+                badge={m.experimental()}
                 title={m.usb_device_enable_microphone_title()}
                 description={m.usb_device_enable_microphone_description()}
               >
