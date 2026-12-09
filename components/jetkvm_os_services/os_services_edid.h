@@ -16,7 +16,7 @@ typedef enum {
 } osvc_guest_resolution_t;
 
 /* Builds the guest display EDID (base block plus CTA-861 extension) for one
- * preferred mode. The vendor ID is 0x28B4, which the sender uses to find the
+ * preferred mode. The vendor ID is 0x5262 ("TSB"), which the sender uses to find the
  * KVM display; `serial` decides whether the guest OS knows the display
  * again (the same serial) or takes it for a new monitor (a new serial). Pure: no allocation or logging.
  * Returns false for an unknown resolution. */

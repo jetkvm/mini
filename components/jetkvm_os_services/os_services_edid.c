@@ -46,9 +46,10 @@
 #define BASE_DESCRIPTORS 54U
 #define BASE_EXTENSIONS 126U
 
-/* "JET" in the packed three-letter PNP ID: the sender looks for the KVM's
- * display by these bytes on every OS. */
-#define VENDOR_ID 0x28B4U
+/* "TSB" in the packed three-letter PNP ID, as in the EDID presets
+ * (tools/edid/generate_presets.py): the sender looks for the KVM's display
+ * by these bytes on every OS. */
+#define VENDOR_ID 0x5262U
 /* Manufactured in week 36 of 2026 (the year counts from 1990). */
 #define MANUFACTURE_WEEK 36U
 #define MANUFACTURE_YEAR (2026U - 1990U)

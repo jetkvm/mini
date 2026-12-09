@@ -111,13 +111,13 @@ static void test_checksums_vendor_and_header(void)
             /* EDID 1.3, digital input. */
             assert(edid[18] == 1U && edid[19] == 3U && (edid[20] & 0x80U));
 
-            /* Vendor 0x28B4, big-endian, is "JET" in 5-bit letters. */
-            assert(edid[8] == 0x28U && edid[9] == 0xB4U);
+            /* Vendor 0x5262, big-endian, is "TSB" in 5-bit letters. */
+            assert(edid[8] == 0x52U && edid[9] == 0x62U);
             const uint16_t id = (uint16_t)((edid[8] << 8) | edid[9]);
             const char vendor[4] = {(char)('A' - 1 + ((id >> 10) & 0x1F)),
                                     (char)('A' - 1 + ((id >> 5) & 0x1F)),
                                     (char)('A' - 1 + (id & 0x1F)), '\0'};
-            assert(strcmp(vendor, "JET") == 0);
+            assert(strcmp(vendor, "TSB") == 0);
         }
     }
 }

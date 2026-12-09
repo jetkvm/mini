@@ -12,12 +12,12 @@ class PresetTests(unittest.TestCase):
         for name, body in arrays:
             data = bytes(int(x, 16) for x in re.findall(r'0x([0-9a-f]{2})', body))
             self.assertEqual(len(data), 256)
-            # Manufacturer ID: three 5-bit letters, big-endian. "JET" is the
-            # JetKVM ID by which OS Services finds the KVM's display.
+            # Manufacturer ID: three 5-bit letters, big-endian. "TSB" is the
+            # ID by which OS Services finds the KVM's display.
             pnp = int.from_bytes(data[8:10], 'big')
             self.assertFalse(pnp & 0x8000)
             letters = ''.join(chr(64 + (pnp >> shift & 31)) for shift in (10, 5, 0))
-            self.assertEqual(letters, 'DEL' if name == 'dell_d2721h' else 'JET')
+            self.assertEqual(letters, 'DEL' if name == 'dell_d2721h' else 'TSB')
             # Monitor name: the 0xfc display descriptor, ended by 0x0a.
             names = [data[i+5:i+18].split(b'\n')[0].decode()
                      for i in range(54, 126, 18) if data[i:i+5] == bytes([0, 0, 0, 0xfc, 0])]

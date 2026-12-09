@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Generate the Mini's EDID presets. Each lists every mode the Mini captures.
 
-"JetKVM Default" carries upstream JetKVM's manufacturer ID "JET" and monitor
-name "JetKVM v1": OS Services finds the KVM's display by that ID. "DELL D2721H" carries
+"JetKVM Default" carries the manufacturer ID "TSB" and monitor name
+"JetKVM v1": OS Services finds the KVM's display by that ID. "TSB" is Toshiba,
+maker of the Mini's TC358743 HDMI bridge; it replaces "JET", which is
+registered to another company. "DELL D2721H" carries
 the identity of upstream JetKVM's DELL D2721H preset (vendor, product, serial,
 date, size and name) for hosts that expect a known monitor; its modes are the
 Mini's, because the monitor's own 1920x1080p60 cannot be captured.
@@ -57,7 +59,7 @@ def descriptor(tag, text):
 # identity: vendor/product/serial/week/year, size in cm, name and serial text,
 # image size in mm for the detailed timings (it has to round to the cm size).
 IDENTITIES = {
-    'default': ('28b40100010000001c24', '341d', 'JetKVM v1\n', 'P4TC358743\n', (509, 286)),
+    'default': ('52620100010000001c24', '341d', 'JetKVM v1\n', 'P4TC358743\n', (509, 286)),
     'dell_d2721h': ('10ac132045393639201e', '3c22',
                     'DELL D2721H\n', '3S5GQ23\n', (597, 336)),
 }
