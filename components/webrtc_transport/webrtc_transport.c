@@ -3422,9 +3422,17 @@ void webrtc_transport_note_video_gap(void)
 
 void webrtc_transport_set_video_switching(bool switching)
 {
-    portENTER_CRITICAL(&s_ctx.lock);
-    s_ctx.video_switching = switching;
-    portEXIT_CRITICAL(&s_ctx.lock);
+    transport_ctx_t *ctx = &s_ctx;
+    portENTER_CRITICAL(&ctx->lock);
+    const bool ended = ctx->video_switching && !switching;
+    ctx->video_switching = switching;
+    if (ended) {
+        queue_video_input_event_locked(ctx);
+    }
+    portEXIT_CRITICAL(&ctx->lock);
+    if (ended) {
+        notify_peer_task(ctx);
+    }
 }
 
 void webrtc_transport_clear_mode(void)

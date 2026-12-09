@@ -3607,6 +3607,7 @@ static esp_err_t p4_video_sleep_sync(app_ctx_t *ctx,
     if (pause_ret != ESP_OK) {
         goto pause_failed;
     }
+    webrtc_transport_set_refused_mode(0, 0, 0);
     __atomic_store_n(&s_video_sleep_active, true, __ATOMIC_RELEASE);
     ESP_LOGI(TAG,
              "HDMI video sleep entered duration=%" PRId32

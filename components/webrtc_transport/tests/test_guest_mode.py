@@ -31,6 +31,7 @@ functions = '\n'.join(function(s) for s in (
     'static void reset_bitrate_feedback_locked(',
     'static esp_err_t apply_mode(',
     'void webrtc_transport_set_refused_mode(',
+    'void webrtc_transport_set_video_switching(',
     'esp_err_t webrtc_transport_set_mode(',
     'esp_err_t webrtc_transport_set_guest_mode(',
     'void webrtc_transport_note_video_gap(',
@@ -55,7 +56,8 @@ typedef int esp_err_t;
 typedef struct {
     int lock;
     au_slot_t slots[2];
-    bool started, mode_valid, guest_mode, waiting_for_sync, peer_connected;
+    bool started, mode_valid, guest_mode, waiting_for_sync, peer_connected,
+         video_switching;
     void *peer;
     uint16_t width, height, fps;
     uint16_t refused_width, refused_height, refused_fps;
@@ -169,6 +171,18 @@ int main(void)
     webrtc_transport_set_refused_mode(0, 0, 0);
     assert(s_ctx.refused_width == 0 && s_ctx.refused_height == 0 &&
            s_ctx.refused_fps == 0 && events == 1);
+    events = 0;
+    notified = 0;
+    webrtc_transport_set_video_switching(true);
+    webrtc_transport_set_refused_mode(1280, 1024, 60);
+    assert(events == 1);
+    webrtc_transport_set_video_switching(true);
+    assert(events == 1);
+    webrtc_transport_set_video_switching(false);
+    assert(events == 2 && notified == 2);
+    webrtc_transport_set_video_switching(false);
+    assert(events == 2);
+    webrtc_transport_set_refused_mode(0, 0, 0);
     assert(webrtc_transport_set_mode(1920, 1080, 30) == ESP_OK);
     /* A lost frame: the viewer waits for a sync IDR, asked for once. */
     s_ctx.waiting_for_sync = false;
