@@ -278,13 +278,13 @@ static bool keyboard_macro_step_keys_equal(
 
 /* A keyboard report holds JETKVM_HIDRPC_KEY_COUNT keys. A step with more
  * passes only with the keys of a step that `stored` holds, and each stored
- * step can match one step. Returns the index of the first step that does not
- * pass, or -1. */
+ * step can match one step of the whole save: `used` marks the stored steps
+ * that matched before, also in other macros with the same id. Returns the
+ * index of the first step that does not pass, or -1. */
 static int keyboard_macro_refused_step(
     const jetkvm_control_keyboard_macro_t *macro,
-    const jetkvm_control_keyboard_macro_t *stored)
+    const jetkvm_control_keyboard_macro_t *stored, bool used[])
 {
-    bool used[JETKVM_CONTROL_KEYBOARD_MACRO_MAX_STEPS] = {false};
     for (size_t i = 0U; i < macro->step_count; ++i) {
         const jetkvm_control_keyboard_macro_step_t *step = &macro->steps[i];
         if (step->key_count <= JETKVM_HIDRPC_KEY_COUNT) {
@@ -385,9 +385,11 @@ bool rpc_set_keyboard_macros(
         list->count++;
     }
     jetkvm_control_keyboard_macro_list_t *stored = NULL;
+    bool used[JETKVM_CONTROL_KEYBOARD_MACRO_MAX_COUNT]
+             [JETKVM_CONTROL_KEYBOARD_MACRO_MAX_STEPS] = {{false}};
     for (size_t i = 0U; i < list->count; ++i) {
         const jetkvm_control_keyboard_macro_t *macro = &list->macros[i];
-        if (keyboard_macro_refused_step(macro, NULL) < 0) {
+        if (keyboard_macro_refused_step(macro, NULL, NULL) < 0) {
             continue;
         }
         if (id_given[i] && stored == NULL) {
@@ -406,9 +408,10 @@ bool rpc_set_keyboard_macros(
                                            "Keyboard macros unavailable");
             }
         }
+        const jetkvm_control_keyboard_macro_t *old =
+            id_given[i] ? stored_keyboard_macro(stored, macro->id) : NULL;
         int refused = keyboard_macro_refused_step(
-            macro, id_given[i] ? stored_keyboard_macro(stored, macro->id) :
-                                 NULL);
+            macro, old, old != NULL ? used[old - stored->macros] : NULL);
         if (refused >= 0) {
             (void)snprintf(dispatch->error_storage,
                            sizeof(dispatch->error_storage),

@@ -4325,6 +4325,13 @@ int main(void)
     expect_rpc_context(
         &context, SAVE(SIX "," ONE, ONE "," SEVEN "," SEVEN, "622"),
         "{\"jsonrpc\":\"2.0\",\"id\":622,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"invalid macro at index 1: invalid step 3: too many keys in step (max 6)\"}}");
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardMacros\",\"params\":{\"params\":{\"macros\":["
+        "{\"id\":\"a\",\"name\":\"a\",\"steps\":[" SIX "," ONE "]},"
+        "{\"id\":\"b\",\"name\":\"b\",\"steps\":[" ONE "," SEVEN "]},"
+        "{\"id\":\"b\",\"name\":\"c\",\"steps\":[" SEVEN "]}]}},\"id\":623}",
+        "{\"jsonrpc\":\"2.0\",\"id\":623,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"invalid macro at index 2: invalid step 1: too many keys in step (max 6)\"}}");
     assert(observed_hid_profiles.set_macros_calls == 3U);
 #undef SAVE
 #undef ONE
