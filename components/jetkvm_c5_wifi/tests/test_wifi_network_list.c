@@ -198,8 +198,6 @@ static void test_candidates_other_band(void)
     assert(wifi_network_list_upsert(&list, S("Shed"), S("password3")) == WIFI_NETWORK_LIST_OK);
     wifi_network_candidate_t out[WIFI_NETWORK_LIST_MAX];
 
-    /* Home: 2.4 GHz strongest, three 5 GHz APs. Office: 5 GHz strongest.
-     * Shed: 2.4 GHz only. */
     wifi_network_seen_t scan[] = {
         seen("Home", -75, 36), seen("Home", -50, 6), seen("Home", -65, 149),
         seen("Home", -70, 44), seen("Office", -72, 1), seen("Office", -58, 100),
@@ -217,8 +215,6 @@ static void test_candidates_other_band(void)
     assert(out[2].index == 2 && out[2].rssi == -62 && out[2].channel == 11 &&
            out[2].other_band_channel == 0);
 
-    /* A stronger 5 GHz AP with the name but other security is no other
-     * band; a weaker one that matches is. */
     wifi_network_seen_t mixed[] = {
         seen("Home", -50, 6), seen("Home", -55, 36), seen("Home", -60, 40),
         seen("Home", -45, 48),
@@ -231,7 +227,6 @@ static void test_candidates_other_band(void)
     assert(n == 1 && out[0].index == 0 && out[0].rssi == -50 && out[0].channel == 6 &&
            out[0].other_band_channel == 40);
 
-    /* No 5 GHz AP matches: no other band. */
     n = wifi_network_list_candidates(&list, mixed, 2, out, 8);
     assert(n == 1 && out[0].channel == 6 && out[0].other_band_channel == 0);
 }

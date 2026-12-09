@@ -29,9 +29,10 @@ async function backOnline(mini, seconds, ssid = null) {
 // The scan lists each network once, with its strongest access point.
 async function scan(mini) {
   await mini.rpc('scanWifiNetworks', { refresh: true });
-  const { networks } = await until(() => mini.rpc('scanWifiNetworks', {}), now => !now.scanning, 60);
-  return ssid => networks.find(network => network.ssid === ssid) ?? null;
+  return (await until(() => mini.rpc('scanWifiNetworks', {}), now => !now.scanning, 60)).networks;
 }
+
+const named = (networks, ssid) => networks.find(network => network.ssid === ssid) ?? null;
 
 // A dual-band network whose 2.4 GHz access point refuses the Mini (as UniFi
 // band steering does with reason 202) and whose 5 GHz access point admits it.
@@ -81,19 +82,22 @@ test('the Mini joins a network on 5 GHz at start-up when the network\'s stronger
 
   // The scan shows the network's 5 GHz access point only while it is the
   // strongest: before the host sends the network.
-  const alone = (await scan(mini))(second);
+  const alone = named(await scan(mini), second);
   assert.ok(alone?.channel > 14, `the Mini sees ${second} on 5 GHz: ${JSON.stringify(alone)}`);
 
   home = before.ssid;
   accessPoint = await host.start({ ssid: second, channel: CHANNEL, seconds: 600 });
-  let seen = null;
-  const near = await until(async () => (seen = await scan(mini))(second), entry => entry?.channel === CHANNEL, 90).catch(error => {
+  let seen = [];
+  const near = await until(async () => named(seen = await scan(mini), second), entry => entry?.channel === CHANNEL, 90).catch(error => {
     throw new Error(`the Mini does not see the host's access point of ${second} on channel ${CHANNEL} as the strongest: ${error.message}`);
   });
-  const homeSeen = seen(home);
-  t.diagnostic(`scan: ${second} on 5 GHz ${JSON.stringify(alone)}, from the host ${JSON.stringify(near)}; ${home} ${JSON.stringify(homeSeen)}`);
+  t.diagnostic(`scan: ${second} on 5 GHz ${JSON.stringify(alone)}, from the host ${JSON.stringify(near)}; ${home} ${JSON.stringify(named(seen, home))}`);
   // The Mini tries the saved networks of a scan strongest first.
-  assert.ok(homeSeen === null || near.rssi > homeSeen.rssi, `the Mini tries ${second} before ${home} at start-up`);
+  const rival = seen.find(network => network.saved && network.ssid !== second && network.rssi >= near.rssi);
+  if (rival) {
+    t.skip(`the Mini would try the saved network ${rival.ssid} (${rival.rssi} dBm) before ${second} (${near.rssi} dBm) at start-up`);
+    return;
+  }
 
   stored = true;
   const reply = await mini.rpc('saveWifiNetwork', { ssid: second, password, connect: false });

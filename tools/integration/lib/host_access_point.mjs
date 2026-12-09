@@ -5,11 +5,6 @@ import { quote } from '../../combined_load/runner/hosts.mjs';
 import { connectHost } from './host.mjs';
 import { until } from './mini.mjs';
 
-/**
- * The host's Wi-Fi card. Skips `t` and returns null when the host is not
- * Linux or has no card that NetworkManager can run as an access point.
- * Returns { device, secret(name), start({ ssid, channel, seconds }) }.
- */
 export async function hostAccessPoint(t, mini) {
   const host = await connectHost(mini);
   if (host.system !== 'linux') {
@@ -26,24 +21,29 @@ export async function hostAccessPoint(t, mini) {
     return null;
   }
   const [device, , state] = card;
+  // The access point takes the card off its network, and the test controls the host over SSH.
+  const route = await host.exec('if [ -n "$SSH_CONNECTION" ]; then ip -o route get "${SSH_CONNECTION%% *}" || true; fi');
+  const control = /\bdev (\S+)/.exec(route)?.[1];
+  if (!control) {
+    t.skip(`cannot tell through which interface ${host.login} reaches this computer, so ${device} may carry the SSH link`);
+    return null;
+  }
+  if (control === device) {
+    t.skip(`${host.login} reaches this computer through its Wi-Fi card ${device}, which the access point would take off its network`);
+    return null;
+  }
   if ((await host.exec(`nmcli -t -g WIFI-PROPERTIES.AP device show ${device}`)).trim() !== 'yes') {
     t.skip(`the Wi-Fi card ${device} of ${host.login} cannot be an access point`);
     return null;
   }
 
-  // A value of ~/.config/jetkvm-e2e.env on the host, '' when it is not set.
   const secret = async name => {
     if (!/^[A-Z0-9_]+$/.test(name)) throw new Error(`not a variable name: ${name}`);
     return host.exec(`f=~/.config/jetkvm-e2e.env; if [ -r "$f" ]; then . "$f"; fi; printf %s "\${${name}-}"`);
   };
 
-  /**
-   * Sends `ssid` on a 2.4 GHz `channel` with WPA2 and a random password, so
-   * that every station with the network's real password is refused. The
-   * card leaves its own network for it. A timer on the host deletes the
-   * access point after `seconds`, also when the test process dies.
-   * Returns { stop(), mismatches() }.
-   */
+  // The card leaves its own network. A timer on the host deletes the access
+  // point after `seconds`, also when the test process dies.
   const start = async ({ ssid, channel, seconds }) => {
     const name = `jetkvm-test-ap-${randomBytes(4).toString('hex')}`;
     const password = randomBytes(12).toString('hex');
@@ -51,8 +51,7 @@ export async function hostAccessPoint(t, mini) {
     await host.exec(`sudo -n systemd-run --quiet --collect --unit=${name} --on-active=${seconds} ` +
       `--timer-property=AccuracySec=1s "$(command -v nmcli)" connection delete id ${name}`);
     const connected = async () => (await host.exec(`nmcli -t -g GENERAL.STATE device show ${device}`)).startsWith('100');
-    // NetworkManager puts the card back on its own network once the access
-    // point's profile is gone.
+    // NetworkManager puts the card back on its network once the profile is gone.
     const stop = async () => {
       await host.exec(`sudo -n systemctl stop ${name}.timer 2>/dev/null || true
 if nmcli -t -g connection.id connection show id ${name} >/dev/null 2>&1; then sudo -n nmcli connection delete id ${name}; fi`);
@@ -72,8 +71,8 @@ if nmcli -t -g connection.id connection show id ${name} >/dev/null 2>&1; then su
       await stop().catch(() => undefined);
       throw error;
     }
-    // wpa_supplicant runs the access point and logs a station that sends a
-    // handshake with another password.
+    // wpa_supplicant runs the access point and logs a station whose handshake
+    // has another password.
     const mismatches = async () => (await host.exec(`sudo -n journalctl --no-pager -o cat -u wpa_supplicant.service ` +
       `--since @${since} | grep -F AP-STA-POSSIBLE-PSK-MISMATCH || true`)).trim().split('\n').filter(Boolean);
     return { stop, mismatches };
