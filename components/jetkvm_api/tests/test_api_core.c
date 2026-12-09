@@ -300,6 +300,35 @@ static void test_screen_regions(void)
     assert(!jetkvm_api_screen_region(&screen, &view, &source));
 }
 
+/* A zoom shows at least 32 source pixels, and moves in from the edge of the
+ * screen. Its screen elements are those of the part of the screenshot that
+ * its image shows. */
+static void test_screen_view_area(void)
+{
+    const jetkvm_api_screen_t screen = {
+        .source_width = 3840, .source_height = 2160,
+        .shown_width = 3840, .shown_height = 2160,
+        .view_width = 1280, .view_height = 720,
+    };
+    static const struct {
+        jetkvm_api_region_t region;
+        jetkvm_api_region_t area;
+    } cases[] = {
+        {{ 100, 100, 400, 300 }, { 100, 100, 400, 300 }},
+        {{ 100, 100, 5, 5 }, { 100, 100, 11, 11 }},
+        {{ 1279, 719, 1, 1 }, { 1269, 709, 11, 11 }},
+    };
+    for (size_t i = 0U; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        jetkvm_api_region_t source;
+        jetkvm_api_region_t area;
+        assert(jetkvm_api_screen_region(&screen, &cases[i].region, &source));
+        jetkvm_api_screen_view_area(&screen, &source, &area);
+        assert(area.x == cases[i].area.x && area.y == cases[i].area.y &&
+               area.width == cases[i].area.width &&
+               area.height == cases[i].area.height);
+    }
+}
+
 static void test_region_text(void)
 {
     jetkvm_api_region_t region;
@@ -718,6 +747,7 @@ int main(void)
     test_person_input_hold();
     test_screen_points();
     test_screen_regions();
+    test_screen_view_area();
     test_region_text();
     test_key_combinations();
     test_action_text();

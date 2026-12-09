@@ -563,6 +563,67 @@ static void test_guest_screenshot(void)
     call->active = false;
 }
 
+/* The screen elements of an MCP result: none without a sender that reads
+ * them, a line when they do not come, and the list of an answer. */
+static void test_screen_elements(void)
+{
+    const uint16_t whole[4] = {0};
+    s_osvc.screen.elements = false;
+    assert(jetkvm_os_services_screen_elements(1280U, 720U, whole, false) ==
+           NULL);
+    s_osvc.screen.elements = true;
+    char *text = jetkvm_os_services_screen_elements(1280U, 720U, whole, false);
+    assert(text != NULL && strcmp(text, OSVC_ELEMENTS_LATE) == 0);
+    heap_caps_free(text);
+
+    static char buffer[1024];
+    elements_call_t *call = &s_osvc.elements;
+    const osvc_accessibility_record_t button = {
+        .depth = 1U, .x = 1U, .y = 2U, .width = 3U, .height = 4U,
+        .text = {"button", "OK", ""}, .text_length = {6U, 2U, 0U},
+    };
+    for (unsigned c = 0U; c < 4U; ++c) {
+        *call = (elements_call_t){
+            .serial = call->serial, .lock = call->lock, .done = call->done,
+            .active = true,
+            .request_id = c < 2U ? 3U : 0U,
+            .finished = c >= 2U,
+            .refused = c == 2U ? OSVC_ACCESSIBILITY_UNSUPPORTED :
+                                 OSVC_ACCESSIBILITY_BUSY,
+        };
+        osvc_elements_begin(&call->list, buffer, sizeof(buffer));
+        platform_accessibility_record(NULL, 2U, &button);
+        platform_accessibility_record(NULL, 3U, &button);
+        const osvc_accessibility_tree_t tree = {
+            .status = c == 0U ? OSVC_ACCESSIBILITY_OK : OSVC_ACCESSIBILITY_DENIED,
+            .answered = true,
+            .truncated = true,
+        };
+        platform_accessibility_done(NULL, 3U, &tree);
+        assert(call->finished);
+        const char *outcome = elements_outcome(call);
+        switch (c) {
+        case 0U:
+            assert(strcmp(outcome, OSVC_ELEMENTS_HEADING
+                          "\nbutton \"OK\" 1,2 3x4\n" OSVC_ELEMENTS_LEFT_OUT) ==
+                   0);
+            break;
+        case 1U:
+            assert(strcmp(outcome, osvc_elements_refusal(
+                                       OSVC_ACCESSIBILITY_DENIED)) == 0);
+            break;
+        case 2U:
+            assert(outcome == NULL);
+            break;
+        default:
+            assert(strcmp(outcome, osvc_elements_refusal(
+                                       OSVC_ACCESSIBILITY_BUSY)) == 0);
+            break;
+        }
+    }
+    call->active = false;
+}
+
 int main(void)
 {
     assert(jetkvm_os_services_init() == ESP_OK);
@@ -575,6 +636,7 @@ int main(void)
     test_slot_wait_tick_wakeups();
     test_sender_fits_the_event();
     test_guest_screenshot();
+    test_screen_elements();
     printf("os_services task tests passed\n");
     return 0;
 }

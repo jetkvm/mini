@@ -55,7 +55,8 @@ typedef enum {
     OSVC_SERVICE_TERMINAL = 3,
     OSVC_SERVICE_FILE = 4,
     OSVC_SERVICE_UPDATE = 5,
-    OSVC_SERVICE_COUNT = 6,
+    OSVC_SERVICE_ACCESSIBILITY = 6,
+    OSVC_SERVICE_COUNT = 7,
 } osvc_service_t;
 
 enum {
@@ -128,6 +129,43 @@ typedef enum {
     OSVC_SNAPSHOT_BUSY = 2,
     OSVC_SNAPSHOT_FAILED = 3,
 } osvc_snapshot_status_t;
+
+/* Accessibility service. */
+enum {
+    OSVC_ACCESSIBILITY_CAPABILITIES = 1,
+    OSVC_ACCESSIBILITY_GET = 2,
+    OSVC_ACCESSIBILITY_TREE = 3,
+};
+#define OSVC_ACCESSIBILITY_FLAG_TREE (1U << 0)
+#define OSVC_ACCESSIBILITY_KVM_DISPLAY (1U << 0)
+#define OSVC_ACCESSIBILITY_GET_LEN 22U
+#define OSVC_ACCESSIBILITY_TREE_HEADER_LEN 8U
+#define OSVC_ACCESSIBILITY_MORE (1U << 0)
+#define OSVC_ACCESSIBILITY_TRUNCATED (1U << 1)
+#define OSVC_RECORD_WINDOW 1U
+#define OSVC_RECORD_ELEMENT 2U
+#define OSVC_RECORD_FIXED_LEN 12U
+/* The largest max_elements of an accessibility.get. */
+#define OSVC_ACCESSIBILITY_ELEMENTS_MAX 4096U
+#define OSVC_ACCESSIBILITY_WINDOWS_MAX 64U
+/* Application and role have a u8 length, the other texts a u16. */
+#define OSVC_RECORD_SHORT_TEXT_MAX 64U
+#define OSVC_RECORD_TEXT_MAX 256U
+/* The flags of an element record. A window record has only FOCUSED. */
+#define OSVC_ELEMENT_FOCUSED (1U << 0)
+#define OSVC_ELEMENT_DISABLED (1U << 1)
+#define OSVC_ELEMENT_SELECTED (1U << 2)
+#define OSVC_ELEMENT_CHECKED (1U << 3)
+#define OSVC_ELEMENT_PASSWORD (1U << 4)
+
+typedef enum {
+    OSVC_ACCESSIBILITY_OK = 0,
+    OSVC_ACCESSIBILITY_UNSUPPORTED = 1,
+    OSVC_ACCESSIBILITY_BUSY = 2,
+    OSVC_ACCESSIBILITY_DENIED = 3,
+    OSVC_ACCESSIBILITY_FAILED = 4,
+} osvc_accessibility_status_t;
+
 #define OSVC_VIDEO_CAPABILITIES_LEN 16U
 #define OSVC_VIDEO_CONFIG_LEN 20U
 #define OSVC_VIDEO_STATUS_MIN_LEN 32U

@@ -23,6 +23,7 @@
 #include "fixtures/test_release_key.h"
 #include "host_hash.h"
 #include "fake_video.h"
+#include "os_services_elements.h"
 #include "os_services_session.h"
 #include "os_services_update.h"
 
@@ -185,6 +186,10 @@ static void check_config(const fake_message_t *config, bool terminal,
      * the flag. */
     assert(cJSON_IsTrue(
         cJSON_GetObjectItemCaseSensitive(json, "video_snapshot")));
+    const cJSON *a =
+        cJSON_GetObjectItemCaseSensitive(json, "accessibility_enabled");
+    assert(cJSON_IsBool(a) &&
+           cJSON_IsTrue(a) == s_session.settings.accessibility_enabled);
     cJSON_Delete(json);
 }
 
@@ -4600,6 +4605,559 @@ static void test_snapshot_invalid_images(void)
     }
 }
 
+/*
+ * Screen elements: accessibility.get and accessibility.tree with the layouts
+ * of the OS Services protocol.
+ */
+
+/* What the platform got: each record as one line, and each end. */
+static struct {
+    char records[16384];
+    size_t record_count;
+    uint32_t record_id;
+    uint32_t done_ids[8];
+    osvc_accessibility_tree_t done[8];
+    size_t done_count;
+} s_tree;
+
+static void tree_record(void *ctx, uint32_t request_id,
+                        const osvc_accessibility_record_t *r)
+{
+    (void)ctx;
+    s_tree.record_id = request_id;
+    s_tree.record_count++;
+    const size_t at = strlen(s_tree.records);
+    snprintf(s_tree.records + at, sizeof(s_tree.records) - at,
+             "%c%u %x %u,%u %ux%u [%.*s][%.*s][%.*s]\n", r->window ? 'W' : 'E',
+             r->depth, r->flags, r->x, r->y, r->width, r->height,
+             (int)r->text_length[0], r->text[0] ? r->text[0] : "",
+             (int)r->text_length[1], r->text[1] ? r->text[1] : "",
+             (int)r->text_length[2], r->text[2] ? r->text[2] : "");
+}
+
+static void tree_done(void *ctx, uint32_t request_id,
+                      const osvc_accessibility_tree_t *tree)
+{
+    (void)ctx;
+    assert(s_tree.done_count < 8U);
+    s_tree.done_ids[s_tree.done_count] = request_id;
+    s_tree.done[s_tree.done_count++] = *tree;
+}
+
+/* An open session with the platform's element hooks and the setting, and
+ * a sender that registered the accessibility service. */
+static void elements_open(bool enabled)
+{
+    memset(&s_tree, 0, sizeof(s_tree));
+    fake_platform_init(&s_fake, &s_platform);
+    s_platform.accessibility_record = tree_record;
+    s_platform.accessibility_done = tree_done;
+    osvc_settings_t settings = default_settings();
+    settings.accessibility_enabled = enabled;
+    osvc_session_init(&s_session, &s_platform, &settings, s_payload_buffer,
+                      sizeof(s_payload_buffer));
+    uint8_t token[OSVC_TOKEN_LEN];
+    open_session(token);
+    uint8_t flags[4];
+    osvc_put_u32(flags, OSVC_ACCESSIBILITY_FLAG_TREE);
+    send_message(OSVC_SERVICE_ACCESSIBILITY, OSVC_ACCESSIBILITY_CAPABILITIES,
+                 flags, sizeof(flags));
+    assert(osvc_session_accessibility_available(&s_session) == enabled);
+}
+
+/* A record: the fixed fields, then the texts (two for a window, three for
+ * an element) with their u8 or u16 lengths. */
+static size_t put_record(uint8_t *out, uint8_t kind, uint8_t depth,
+                         uint16_t flags, const uint16_t rect[4],
+                         const char *a, const char *b, const char *c)
+{
+    out[0] = kind;
+    out[1] = depth;
+    osvc_put_u16(out + 2, flags);
+    for (size_t i = 0U; i < 4U; ++i) {
+        osvc_put_u16(out + 4U + 2U * i, rect[i]);
+    }
+    size_t n = OSVC_RECORD_FIXED_LEN;
+    const char *texts[3] = {a, b, c};
+    const size_t count = kind == OSVC_RECORD_ELEMENT ? 3U : 2U;
+    for (size_t i = 0U; i < count; ++i) {
+        const size_t length = strlen(texts[i]);
+        if (i == 0U) {
+            out[n++] = (uint8_t)length;
+        } else {
+            osvc_put_u16(out + n, (uint16_t)length);
+            n += 2U;
+        }
+        memcpy(out + n, texts[i], length);
+        n += length;
+    }
+    return n;
+}
+
+static void send_tree(uint32_t id, uint8_t status, uint8_t flags,
+                      const uint8_t *records, size_t length)
+{
+    static uint8_t payload[OSVC_MAX_CONTROL_PAYLOAD];
+    osvc_put_u32(payload, id);
+    payload[4] = status;
+    payload[5] = flags;
+    payload[6] = 0U;
+    payload[7] = 0U;
+    if (length > 0U) {
+        memcpy(payload + 8, records, length);
+    }
+    send_message(OSVC_SERVICE_ACCESSIBILITY, OSVC_ACCESSIBILITY_TREE, payload,
+                 8U + length);
+}
+
+static const osvc_accessibility_params_t PICTURE = {
+    .max_elements = 200U, .time_limit_ms = 1200U,
+    .picture_width = 1280U, .picture_height = 720U,
+};
+
+static uint32_t request_tree(osvc_accessibility_params_t params)
+{
+    osvc_accessibility_status_t status = OSVC_ACCESSIBILITY_FAILED;
+    const uint32_t id =
+        osvc_session_accessibility_request(&s_session, &params, &status);
+    assert(id != 0U && status == OSVC_ACCESSIBILITY_OK);
+    const fake_message_t message =
+        expect_message(OSVC_SERVICE_ACCESSIBILITY, OSVC_ACCESSIBILITY_GET);
+    const uint8_t *p = message.payload;
+    assert(message.length == 22U && osvc_get_u32(p) == id);
+    assert(p[4] == (params.kvm_display ? 1U : 0U) && p[5] == 0U);
+    assert(osvc_get_u16(p + 6) == params.max_elements &&
+           osvc_get_u16(p + 8) == params.time_limit_ms &&
+           osvc_get_u16(p + 10) == params.picture_width &&
+           osvc_get_u16(p + 12) == params.picture_height &&
+           osvc_get_u16(p + 14) == params.x &&
+           osvc_get_u16(p + 16) == params.y &&
+           osvc_get_u16(p + 18) == params.width &&
+           osvc_get_u16(p + 20) == params.height);
+    return id;
+}
+
+static void expect_tree_refused(osvc_accessibility_params_t params,
+                                osvc_accessibility_status_t expected)
+{
+    osvc_accessibility_status_t status = OSVC_ACCESSIBILITY_OK;
+    assert(osvc_session_accessibility_request(&s_session, &params, &status) ==
+           0U);
+    assert(status == expected);
+    expect_no_message();
+}
+
+static void expect_tree_failed(size_t index, uint32_t id)
+{
+    assert(s_tree.done_count == index + 1U && s_tree.done_ids[index] == id);
+    assert(!s_tree.done[index].answered &&
+           s_tree.done[index].status == OSVC_ACCESSIBILITY_FAILED);
+}
+
+static void expect_config_accessibility(bool enabled)
+{
+    const fake_message_t config =
+        expect_message(OSVC_SERVICE_SESSION, OSVC_SESSION_CONFIG);
+    cJSON *json = cJSON_ParseWithLength((const char *)config.payload,
+                                        config.length);
+    const cJSON *a =
+        cJSON_GetObjectItemCaseSensitive(json, "accessibility_enabled");
+    assert(cJSON_IsBool(a) && cJSON_IsTrue(a) == enabled);
+    cJSON_Delete(json);
+}
+
+static const uint16_t RECT_A[4] = {0U, 0U, 640U, 360U};
+static const uint16_t RECT_B[4] = {10U, 20U, 100U, 30U};
+
+static void test_elements_request_and_tree(void)
+{
+    /* The setting is off: the session neither offers nor asks. */
+    elements_open(false);
+    expect_tree_refused(PICTURE, OSVC_ACCESSIBILITY_UNSUPPORTED);
+    osvc_settings_t settings = default_settings();
+    settings.accessibility_enabled = true;
+    osvc_session_apply_settings(&s_session, &settings);
+    expect_config_accessibility(true);
+    assert(osvc_session_accessibility_available(&s_session));
+
+    osvc_accessibility_params_t bad = PICTURE;
+    bad.max_elements = 0U;
+    expect_tree_refused(bad, OSVC_ACCESSIBILITY_FAILED);
+    bad.max_elements = OSVC_ACCESSIBILITY_ELEMENTS_MAX + 1U;
+    expect_tree_refused(bad, OSVC_ACCESSIBILITY_FAILED);
+    bad = PICTURE;
+    bad.picture_height = 0U;
+    expect_tree_refused(bad, OSVC_ACCESSIBILITY_FAILED);
+    bad = PICTURE;
+    bad.x = 5U;
+    expect_tree_refused(bad, OSVC_ACCESSIBILITY_FAILED);
+    bad = PICTURE;
+    bad.x = 1200U;
+    bad.width = 81U;
+    bad.height = 10U;
+    expect_tree_refused(bad, OSVC_ACCESSIBILITY_FAILED);
+
+    osvc_accessibility_params_t area = PICTURE;
+    area.kvm_display = true;
+    area.max_elements = OSVC_ACCESSIBILITY_ELEMENTS_MAX;
+    area.x = 1200U;
+    area.y = 700U;
+    area.width = 80U;
+    area.height = 20U;
+    const uint32_t first = request_tree(area);
+    osvc_session_accessibility_cancel(&s_session, first);
+    const uint32_t id = request_tree(PICTURE);
+    assert(id != first);
+    expect_tree_refused(PICTURE, OSVC_ACCESSIBILITY_BUSY);
+
+    /* Two windows, then a nested element tree over two messages; the
+     * texts are taken as the sender sent them. */
+    uint8_t records[1024];
+    size_t n = put_record(records, OSVC_RECORD_WINDOW, 0U, OSVC_ELEMENT_FOCUSED,
+                          RECT_A, "Finder", "Doc \xe2\x80\x94 1", "");
+    n += put_record(records + n, OSVC_RECORD_WINDOW, 0U, 0U, RECT_B, "Mail", "",
+                    "");
+    n += put_record(records + n, OSVC_RECORD_ELEMENT, 1U, OSVC_ELEMENT_FOCUSED,
+                    RECT_B, "button", "OK", "");
+    send_tree(id, OSVC_ACCESSIBILITY_OK,
+              OSVC_ACCESSIBILITY_MORE | OSVC_ACCESSIBILITY_TRUNCATED, records,
+              n);
+    assert(s_tree.done_count == 0U && s_tree.record_count == 3U);
+    n = put_record(records, OSVC_RECORD_ELEMENT, 2U, 0U, RECT_B, "text field",
+                   "Name", "Ada");
+    n += put_record(records + n, OSVC_RECORD_ELEMENT, 3U, OSVC_ELEMENT_PASSWORD,
+                    RECT_B, "secure", "PIN", "");
+    n += put_record(records + n, OSVC_RECORD_ELEMENT, 1U,
+                    OSVC_ELEMENT_DISABLED | OSVC_ELEMENT_SELECTED |
+                        OSVC_ELEMENT_CHECKED,
+                    RECT_A, "box", "", "");
+    send_tree(id, OSVC_ACCESSIBILITY_OK, OSVC_ACCESSIBILITY_TRUNCATED, records,
+              n);
+    assert(s_session.counters.service_faults == 0U);
+    assert(s_tree.record_id == id && s_tree.record_count == 6U);
+    assert(strcmp(s_tree.records,
+                  "W0 1 0,0 640x360 [Finder][Doc \xe2\x80\x94 1][]\n"
+                  "W0 0 10,20 100x30 [Mail][][]\n"
+                  "E1 1 10,20 100x30 [button][OK][]\n"
+                  "E2 0 10,20 100x30 [text field][Name][Ada]\n"
+                  "E3 10 10,20 100x30 [secure][PIN][]\n"
+                  "E1 e 0,0 640x360 [box][][]\n") == 0);
+    assert(s_tree.done_count == 1U && s_tree.done_ids[0] == id);
+    assert(s_tree.done[0].answered && s_tree.done[0].truncated &&
+           s_tree.done[0].status == OSVC_ACCESSIBILITY_OK);
+    /* A repeated answer is ignored. */
+    send_tree(id, OSVC_ACCESSIBILITY_OK, 0U, NULL, 0U);
+    assert(s_tree.done_count == 1U && s_session.counters.service_faults == 0U);
+
+    /* An answer without records, and one that refuses. */
+    const uint32_t empty = request_tree(PICTURE);
+    send_tree(empty, OSVC_ACCESSIBILITY_OK, 0U, NULL, 0U);
+    assert(s_tree.done_count == 2U && s_tree.done[1].answered &&
+           s_tree.done[1].status == OSVC_ACCESSIBILITY_OK &&
+           !s_tree.done[1].truncated);
+    const uint32_t denied = request_tree(PICTURE);
+    send_tree(denied, OSVC_ACCESSIBILITY_DENIED, 0U, NULL, 0U);
+    assert(s_tree.done_count == 3U && s_tree.done_ids[2] == denied &&
+           s_tree.done[2].answered &&
+           s_tree.done[2].status == OSVC_ACCESSIBILITY_DENIED);
+    assert(s_tree.record_count == 6U);
+
+    /* Records inside the requested area are taken; the area is in pixels
+     * of the picture. */
+    const uint32_t inside = request_tree(area);
+    const uint16_t corner[4] = {1200U, 700U, 80U, 20U};
+    n = put_record(records, OSVC_RECORD_WINDOW, 0U, 0U, corner, "a", "b", "");
+    send_tree(inside, OSVC_ACCESSIBILITY_OK, 0U, records, n);
+    assert(s_tree.done_count == 4U && s_tree.done[3].answered &&
+           s_session.counters.service_faults == 0U);
+}
+
+/* An open request fails with its session, its service, its setting and its
+ * time; a cancelled one ends without a call. A late answer is ignored. */
+static void test_elements_end(void)
+{
+    for (unsigned c = 0U; c < 6U; ++c) {
+        elements_open(true);
+        const uint32_t id = request_tree(PICTURE);
+        uint8_t flags[4] = {0};
+        osvc_settings_t settings = default_settings();
+        switch (c) {
+        case 0U:
+            s_fake.now += OSVC_ACCESSIBILITY_TIMEOUT_MS - 1;
+            osvc_session_tick(&s_session);
+            assert(s_tree.done_count == 0U);
+            s_fake.now++;
+            osvc_session_tick(&s_session);
+            assert(osvc_session_open(&s_session));
+            break;
+        case 1U:
+            osvc_session_end(&s_session, "test");
+            break;
+        case 2U:
+            send_message(OSVC_SERVICE_ACCESSIBILITY,
+                         OSVC_ACCESSIBILITY_CAPABILITIES, flags,
+                         sizeof(flags));
+            assert(!osvc_session_accessibility_available(&s_session));
+            break;
+        case 3U:
+            osvc_session_apply_settings(&s_session, &settings);
+            expect_config_accessibility(false);
+            assert(!osvc_session_accessibility_available(&s_session));
+            break;
+        case 4U:
+            osvc_session_accessibility_cancel(&s_session, id + 1U);
+            expect_tree_refused(PICTURE, OSVC_ACCESSIBILITY_BUSY);
+            osvc_session_accessibility_cancel(&s_session, id);
+            expect_tree_refused((osvc_accessibility_params_t){0},
+                                OSVC_ACCESSIBILITY_FAILED);
+            send_tree(id, OSVC_ACCESSIBILITY_OK, 0U, NULL, 0U);
+            assert(s_tree.done_count == 0U);
+            continue;
+        default:
+            /* The setting turned on again keeps it. */
+            settings.accessibility_enabled = true;
+            osvc_session_apply_settings(&s_session, &settings);
+            expect_no_message();
+            assert(s_tree.done_count == 0U);
+            continue;
+        }
+        expect_tree_failed(0U, id);
+        if (c == 1U) {
+            continue;
+        }
+        const unsigned faults = s_session.counters.service_faults;
+        send_tree(id, OSVC_ACCESSIBILITY_OK, 0U, NULL, 0U);
+        assert(s_tree.done_count == 1U &&
+               s_session.counters.service_faults == faults);
+    }
+}
+
+/* Each invalid accessibility message faults the service, which fails the
+ * open request; the session and video stay. */
+static void test_elements_invalid_trees(void)
+{
+    enum { PLAIN, HEADER_7, RESERVED, DIFFER, FROM_SENDER, CAPABILITIES };
+    static const struct {
+        int shape;
+        uint8_t status;
+        uint8_t flags;
+        /* Records: kind, depth, flags and the rectangle. */
+        uint8_t kind[3];
+        uint8_t depth[3];
+        uint16_t record_flags[3];
+        uint16_t rect[4];
+        const char *text;
+        const char *reason;
+    } cases[] = {
+        {HEADER_7, 0U, 0U, {0}, {0}, {0}, {0}, "", "invalid accessibility.tree"},
+        {PLAIN, 5U, 0U, {0}, {0}, {0}, {0}, "", "invalid accessibility.tree"},
+        {PLAIN, 0U, 4U, {0}, {0}, {0}, {0}, "", "invalid accessibility.tree"},
+        {RESERVED, 0U, 0U, {0}, {0}, {0}, {0}, "", "invalid accessibility.tree"},
+        {PLAIN, 2U, 1U, {0}, {0}, {0}, {0}, "", "invalid accessibility.tree"},
+        {PLAIN, 3U, 0U, {1U}, {0}, {0}, {0, 0, 1, 1}, "a",
+         "invalid accessibility.tree"},
+        {PLAIN, 0U, 0U, {1U}, {0}, {0}, {0, 0, 0, 1}, "a",
+         "an accessibility.tree record outside the area"},
+        {PLAIN, 0U, 0U, {1U}, {0}, {0}, {1200, 0, 81, 1}, "a",
+         "an accessibility.tree record outside the area"},
+        {PLAIN, 0U, 0U, {1U}, {1U}, {0}, {0, 0, 1, 1}, "a",
+         "an invalid window record"},
+        {PLAIN, 0U, 0U, {1U}, {0}, {2U}, {0, 0, 1, 1}, "a",
+         "an invalid window record"},
+        {PLAIN, 0U, 0U, {2U, 1U}, {1U, 0U}, {0}, {0, 0, 1, 1}, "a",
+         "an invalid window record"},
+        {PLAIN, 0U, 0U, {1U, 1U}, {0}, {1U, 1U}, {0, 0, 1, 1}, "a",
+         "an invalid window record"},
+        {PLAIN, 0U, 0U, {2U}, {0}, {0}, {0, 0, 1, 1}, "a",
+         "an invalid element record"},
+        {PLAIN, 0U, 0U, {2U}, {2U}, {0}, {0, 0, 1, 1}, "a",
+         "an invalid element record"},
+        {PLAIN, 0U, 0U, {2U}, {1U}, {32U}, {0, 0, 1, 1}, "a",
+         "an invalid element record"},
+        {PLAIN, 0U, 0U, {2U, 2U}, {1U, 2U}, {16U, 0U}, {0, 0, 1, 1}, "",
+         "an invalid element record"},
+        {PLAIN, 0U, 0U, {2U}, {1U}, {16U}, {0, 0, 1, 1}, "a",
+         "a password element with a value"},
+        {PLAIN, 0U, 0U, {3U}, {0}, {0}, {0, 0, 1, 1}, "a",
+         "an accessibility.tree record of an unknown kind"},
+        {PLAIN, 0U, 0U, {1U}, {0}, {0}, {0, 0, 1, 1}, "\xc3",
+         "an invalid text in an accessibility.tree record"},
+        {DIFFER, 0U, 0U, {0}, {0}, {0}, {0}, "",
+         "the accessibility.tree messages of one answer differ"},
+        {FROM_SENDER, 0U, 0U, {0}, {0}, {0}, {0}, "",
+         "a KVM-to-sender accessibility message from the sender"},
+        {CAPABILITIES, 0U, 0U, {0}, {0}, {0}, {0}, "", "invalid capabilities"},
+    };
+    for (size_t i = 0U; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        elements_open(true);
+        const uint32_t id = request_tree(PICTURE);
+        uint8_t records[256];
+        size_t n = 0U;
+        for (size_t r = 0U; r < 3U && cases[i].kind[r] != 0U; ++r) {
+            /* The value of an element carries the text; a window has two
+             * texts. */
+            n += put_record(records + n, cases[i].kind[r], cases[i].depth[r],
+                            cases[i].record_flags[r], cases[i].rect, "role",
+                            cases[i].kind[r] == 2U ? "" : cases[i].text,
+                            cases[i].text);
+        }
+        uint8_t payload[OSVC_ACCESSIBILITY_GET_LEN] = {0};
+        osvc_put_u32(payload, id);
+        switch (cases[i].shape) {
+        case HEADER_7:
+            send_message(OSVC_SERVICE_ACCESSIBILITY, OSVC_ACCESSIBILITY_TREE,
+                         payload, 7U);
+            break;
+        case RESERVED:
+            payload[7] = 1U;
+            send_message(OSVC_SERVICE_ACCESSIBILITY, OSVC_ACCESSIBILITY_TREE,
+                         payload, 8U);
+            break;
+        case DIFFER:
+            send_tree(id, OSVC_ACCESSIBILITY_OK, OSVC_ACCESSIBILITY_MORE, NULL,
+                      0U);
+            send_tree(id, OSVC_ACCESSIBILITY_OK, OSVC_ACCESSIBILITY_TRUNCATED,
+                      NULL, 0U);
+            break;
+        case FROM_SENDER:
+            send_message(OSVC_SERVICE_ACCESSIBILITY, OSVC_ACCESSIBILITY_GET,
+                         payload, 22U);
+            break;
+        case CAPABILITIES:
+            osvc_put_u32(payload, 2U);
+            send_message(OSVC_SERVICE_ACCESSIBILITY,
+                         OSVC_ACCESSIBILITY_CAPABILITIES, payload, 4U);
+            break;
+        default:
+            send_tree(id, cases[i].status, cases[i].flags, records, n);
+            break;
+        }
+        if (strcmp(s_session.last_fault_reason, cases[i].reason) != 0) {
+            fprintf(stderr, "case %zu: got \"%s\", want \"%s\"\n", i,
+                    s_session.last_fault_reason, cases[i].reason);
+            abort();
+        }
+        assert(s_session.counters.service_faults == 1U);
+        assert(!s_session.accessibility_registered &&
+               osvc_session_open(&s_session));
+        expect_tree_failed(0U, id);
+    }
+
+    /* A record cut short, a text past the message, a 65-byte application,
+     * the 65th window and the element past max_elements. */
+    for (unsigned c = 0U; c < 5U; ++c) {
+        elements_open(true);
+        osvc_accessibility_params_t params = PICTURE;
+        params.max_elements = 2U;
+        const uint32_t id = request_tree(params);
+        static uint8_t records[4096];
+        size_t n = put_record(records, OSVC_RECORD_WINDOW, 0U, 0U, RECT_A, "a",
+                              "b", "");
+        const char *reason = "an invalid text in an accessibility.tree record";
+        if (c == 0U) {
+            n = 11U;
+            reason = "an accessibility.tree record cut short";
+        } else if (c == 1U) {
+            n--;
+        } else if (c == 2U) {
+            char application[66];
+            memset(application, 'x', 65U);
+            application[65] = '\0';
+            n = put_record(records, OSVC_RECORD_WINDOW, 0U, 0U, RECT_A,
+                           application, "", "");
+        } else if (c == 3U) {
+            for (unsigned w = 1U; w <= OSVC_ACCESSIBILITY_WINDOWS_MAX; ++w) {
+                n += put_record(records + n, OSVC_RECORD_WINDOW, 0U, 0U, RECT_A,
+                                "a", "b", "");
+            }
+            reason = "an invalid window record";
+        } else {
+            for (unsigned e = 0U; e < 3U; ++e) {
+                n += put_record(records + n, OSVC_RECORD_ELEMENT, 1U, 0U, RECT_A,
+                                "a", "", "");
+            }
+            reason = "an invalid element record";
+        }
+        send_tree(id, OSVC_ACCESSIBILITY_OK, 0U, records, n);
+        if (strcmp(s_session.last_fault_reason, reason) != 0) {
+            fprintf(stderr, "case %u: got \"%s\", want \"%s\"\n", c,
+                    s_session.last_fault_reason, reason);
+            abort();
+        }
+        expect_tree_failed(0U, id);
+        assert(c < 3U || s_tree.record_count ==
+                             (c == 3U ? OSVC_ACCESSIBILITY_WINDOWS_MAX : 3U));
+    }
+}
+
+static void format_record(osvc_elements_t *list, bool window, uint8_t depth,
+                          uint16_t flags, const char *a, const char *b,
+                          const char *c)
+{
+    const osvc_accessibility_record_t record = {
+        .window = window, .depth = depth, .flags = flags,
+        .x = 10U, .y = 20U, .width = 300U, .height = 40U,
+        .text = {a, b, c},
+        .text_length = {strlen(a), strlen(b), strlen(c)},
+    };
+    osvc_elements_add(list, &record);
+}
+
+static void test_elements_text(void)
+{
+    static char buffer[4096];
+    osvc_elements_t list;
+    osvc_elements_begin(&list, buffer, sizeof(buffer));
+    format_record(&list, true, 0U, OSVC_ELEMENT_FOCUSED, "Finder",
+                  "Doc \xe2\x80\x94 1", "");
+    format_record(&list, true, 0U, 0U, "Mail", "", "");
+    format_record(&list, false, 1U, OSVC_ELEMENT_FOCUSED, "push button", "OK",
+                  "");
+    format_record(&list, false, 3U,
+                  OSVC_ELEMENT_DISABLED | OSVC_ELEMENT_SELECTED |
+                      OSVC_ELEMENT_CHECKED | OSVC_ELEMENT_PASSWORD,
+                  "AXSecure:Field", "", "");
+    /* Quotes, backslashes, controls, C1, a line separator, a tag, and
+     * letters and emoji that stay. */
+    format_record(&list, false, 2U, 0U, "Kn\xc3\xb6pfe",
+                  "say \"hi\" \\ \n\t\x01\x7f",
+                  "\xc2\x85\xe2\x80\xa8\xf3\xa0\x81\x81 caf\xc3\xa9 "
+                  "\xf0\x9f\x99\x82");
+    const char *text = osvc_elements_finish(&list, true);
+    static const char expected[] =
+        OSVC_ELEMENTS_HEADING "\n"
+        "window* \"Finder\" \"Doc \xe2\x80\x94 1\" 10,20 300x40\n"
+        "window \"Mail\" \"\" 10,20 300x40\n"
+        "push button \"OK\" 10,20 300x40 focused\n"
+        "    \"AXSecure:Field\" 10,20 300x40 disabled selected checked "
+        "password\n"
+        "  \"Kn\xc3\xb6pfe\" \"say \\\"hi\\\" \\\\ \\n\\t\\x01\\x7f\" = "
+        "\"\\u0085\\u2028\\U000e0041 caf\xc3\xa9 \xf0\x9f\x99\x82\" 10,20 "
+        "300x40\n" OSVC_ELEMENTS_LEFT_OUT;
+    if (strcmp(text, expected) != 0) {
+        fprintf(stderr, "elements:\n%s\n", text);
+        abort();
+    }
+
+    osvc_elements_begin(&list, buffer, sizeof(buffer));
+    assert(strcmp(osvc_elements_finish(&list, false), OSVC_ELEMENTS_NONE) ==
+           0);
+
+    /* A buffer with room for one line: the second line and every line
+     * after it are left out, also a shorter one. */
+    const size_t one_line = sizeof(OSVC_ELEMENTS_HEADING) +
+                            strlen("button \"OK\" 10,20 300x40") + 1U +
+                            sizeof(OSVC_ELEMENTS_LEFT_OUT);
+    osvc_elements_begin(&list, buffer, one_line);
+    format_record(&list, false, 1U, 0U, "button", "OK", "");
+    format_record(&list, false, 1U, 0U, "button", "Cancel", "");
+    format_record(&list, false, 1U, 0U, "a", "", "");
+    text = osvc_elements_finish(&list, false);
+    assert(strcmp(text, OSVC_ELEMENTS_HEADING "\nbutton \"OK\" 10,20 300x40\n"
+                        OSVC_ELEMENTS_LEFT_OUT) == 0);
+    assert(strlen(text) + 1U == one_line);
+}
+
 int main(void)
 {
     test_wire_helpers();
@@ -4682,6 +5240,10 @@ int main(void)
     test_snapshot_timeout_and_cancel();
     test_snapshot_ends_with_what_it_asked_about();
     test_snapshot_invalid_images();
+    test_elements_request_and_tree();
+    test_elements_end();
+    test_elements_invalid_trees();
+    test_elements_text();
     printf("os_services session tests passed\n");
     return 0;
 }

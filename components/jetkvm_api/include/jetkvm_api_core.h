@@ -191,6 +191,12 @@ typedef struct {
 /* A region of the screenshot as a region of the source picture, at least
  * JETKVM_API_REGION_MIN pixels on each side. false when it is not inside the
  * screenshot. */
+/* The part of the screenshot that a region of the source picture shows:
+ * each pixel of the screenshot that the region touches. */
+void jetkvm_api_screen_view_area(const jetkvm_api_screen_t *screen,
+                                 const jetkvm_api_region_t *source,
+                                 jetkvm_api_region_t *view);
+
 bool jetkvm_api_screen_region(const jetkvm_api_screen_t *screen,
                               const jetkvm_api_region_t *view,
                               jetkvm_api_region_t *source);

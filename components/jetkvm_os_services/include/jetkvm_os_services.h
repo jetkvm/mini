@@ -113,6 +113,20 @@ const char *jetkvm_os_services_file_drop(const cJSON *files, cJSON *result,
                                          void *ctx);
 
 /*
+ * The windows and controls on a picture of the screen of picture_width x
+ * picture_height pixels, in area (x, y, width, height; four zeros: all of
+ * it), for an MCP result. kvm_display: the picture is from the HDMI
+ * capture. Returns NULL when OS Services does not describe the screen.
+ * Else a text in PSRAM, a line that says why when the elements do not come,
+ * that the caller frees with heap_caps_free(). Waits about 1.5 seconds at
+ * most.
+ */
+char *jetkvm_os_services_screen_elements(uint16_t picture_width,
+                                         uint16_t picture_height,
+                                         const uint16_t area[4],
+                                         bool kvm_display);
+
+/*
  * The browser's "guest-terminal" and "guestfile_<drop>" data channels, for
  * the WebRTC transport, which calls these from its task. channel is the
  * transport's ID for a channel: never 0, and not reused while the channel is

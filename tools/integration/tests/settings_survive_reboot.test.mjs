@@ -252,6 +252,7 @@ test('settings survive a reboot', { timeout: 600_000 }, async t => {
       terminal_enabled: !before.terminal_enabled,
       files_enabled: !before.files_enabled,
       clipboard_enabled: false,
+      accessibility_enabled: !before.accessibility_enabled,
       resolution: before.resolution === '1920x1080' ? '1280x720' : '1920x1080',
       adaptation: before.adaptation === 'fixed:8000:30' ? 'fixed:6000:24' : 'fixed:8000:30',
     };

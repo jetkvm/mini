@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "jetkvm_hid_input.h"
@@ -17,6 +18,7 @@
 #include "jetkvm_memory_policy.h"
 #include "jetkvm_ota.h"
 #include "mbedtls/base64.h"
+#include "webrtc_api_screen.h"
 
 #define MCP_SETTLE_DELAY_MS 120U
 #define MCP_SETTLE_INTERVAL_MS 80U
@@ -38,9 +40,12 @@ static const char MCP_INSTRUCTIONS[] =
     "through its screen, keyboard and mouse. Start with the screenshot tool. "
     "All coordinates are pixels in the screenshot image. Each action returns "
     "a new screenshot. A person can watch the screen, and can take control "
-    "of the keyboard and mouse at any time. For exact text, use copy_text, "
-    "paste_text and terminal; they need OS Services on the connected "
-    "computer.";
+    "of the keyboard and mouse at any time. When OS Services reads the "
+    "screen, a result with a screenshot also lists the windows and the "
+    "controls of the focused window, one per line with x,y and "
+    "widthxheight in screenshot pixels. * marks the focused window, and "
+    "indentation shows nesting. For exact text, use copy_text, paste_text "
+    "and terminal; they need OS Services on the connected computer.";
 
 static const char *const MCP_PROTOCOL_VERSIONS[] = {
     "2025-06-18", "2025-03-26", "2024-11-05",
@@ -56,6 +61,8 @@ typedef struct {
     cJSON *long_text_json;
     const char *note;
     jetkvm_video_screenshot_t screenshot;
+    /* The screen elements after the screenshot, in PSRAM. */
+    char *elements;
 } tool_result_t;
 
 typedef struct {
@@ -65,6 +72,34 @@ typedef struct {
 } tool_run_t;
 
 typedef bool (*tool_fn)(tool_run_t *run);
+
+static webrtc_transport_screen_elements_t s_screen_elements;
+
+void webrtc_transport_set_screen_elements(
+    webrtc_transport_screen_elements_t elements)
+{
+    s_screen_elements = elements;
+}
+
+/* area is in pixels of a picture of picture_width x picture_height; four
+ * zeros: all of it. */
+static void add_elements(tool_run_t *run, int picture_width,
+                         int picture_height, const uint16_t area[4])
+{
+    const jetkvm_video_screenshot_t *shot = &run->result->screenshot;
+    if (s_screen_elements && shot->jpeg) {
+        run->result->elements =
+            s_screen_elements((uint16_t)picture_width,
+                              (uint16_t)picture_height, area, !shot->guest);
+    }
+}
+
+static void add_screen_elements(tool_run_t *run)
+{
+    static const uint16_t whole[4] = { 0 };
+    add_elements(run, run->result->screenshot.width,
+                 run->result->screenshot.height, whole);
+}
 
 static bool fail(tool_run_t *run, const char *format, ...)
 {
@@ -268,6 +303,7 @@ static bool after_action(tool_run_t *run, const char *format, ...)
     if (reason) {
         return done(run, "%s No screenshot: %s.", text, reason);
     }
+    add_screen_elements(run);
     return done(run, "%s", text);
 }
 
@@ -910,6 +946,7 @@ static bool tool_screenshot(tool_run_t *run)
         return fail(run, "%s", reason);
     }
     activity(run, "Took a screenshot");
+    add_screen_elements(run);
     const jetkvm_video_screenshot_t *shot = &run->result->screenshot;
     return done(run, "The screen is %ux%u and this image is %ux%u. Give "
                      "coordinates as pixels in this image.",
@@ -949,6 +986,15 @@ static bool tool_zoom(tool_run_t *run)
         return fail(run, "the screen changed its size. Take a new screenshot");
     }
     activity(run, "Took a screenshot");
+    /* The image shows more than the region when the region is small or at
+     * an edge, and the elements are those of the image. */
+    jetkvm_api_region_t shown;
+    jetkvm_api_screen_view_area(&screen, &source, &shown);
+    const uint16_t area[4] = {
+        (uint16_t)shown.x, (uint16_t)shown.y,
+        (uint16_t)shown.width, (uint16_t)shown.height,
+    };
+    add_elements(run, screen.view_width, screen.view_height, area);
     return done(run, "The region %d,%d %dx%d in more detail. Do not take "
                      "coordinates from this image.",
                 view.x, view.y, view.width, view.height);
@@ -1345,15 +1391,19 @@ static void send_tool_result(api_call_t *call, httpd_req_t *req,
     const char *text = result->long_text ? result->long_text : result->text;
     cJSON *first = text_content(text);
     cJSON *second = result->note ? text_content(result->note) : NULL;
+    cJSON *third = result->elements ? text_content(result->elements) : NULL;
     char *id_text = cJSON_PrintUnformatted(id);
     char *first_text = first ? cJSON_PrintUnformatted(first) : NULL;
     char *second_text = second ? cJSON_PrintUnformatted(second) : NULL;
+    char *third_text = third ? cJSON_PrintUnformatted(third) : NULL;
     char *encoded = result->screenshot.jpeg ?
         jetkvm_memory_policy_control_alloc(MCP_BASE64_INPUT_BYTES / 3U * 4U + 1U) :
         NULL;
     cJSON_Delete(first);
     cJSON_Delete(second);
+    cJSON_Delete(third);
     if (!id_text || !first_text || (result->note && !second_text) ||
+        (result->elements && !third_text) ||
         (result->screenshot.jpeg && !encoded)) {
         send_protocol_error(call, req, id, -32603, "Internal error");
     } else {
@@ -1382,6 +1432,8 @@ static void send_tool_result(api_call_t *call, httpd_req_t *req,
             }
             sent = sent && send_text(req, "\",\"mimeType\":\"image/jpeg\"}");
         }
+        sent = sent && (!third_text ||
+                        (send_text(req, ",") && send_text(req, third_text)));
         sent = sent && send_text(req, result->is_error ?
                                           "],\"isError\":true}}" : "]}}");
         if (sent) {
@@ -1394,6 +1446,7 @@ static void send_tool_result(api_call_t *call, httpd_req_t *req,
     cJSON_free(id_text);
     cJSON_free(first_text);
     cJSON_free(second_text);
+    cJSON_free(third_text);
 }
 
 static void call_tool(api_call_t *call, httpd_req_t *req, const cJSON *id,
@@ -1448,11 +1501,14 @@ static void call_tool(api_call_t *call, httpd_req_t *req, const cJSON *id,
     }
     if (result->is_error) {
         jetkvm_video_screenshot_free(&result->screenshot);
+        heap_caps_free(result->elements);
+        result->elements = NULL;
         result->long_text = NULL;
         result->note = NULL;
     }
     send_tool_result(call, req, id, result);
     jetkvm_video_screenshot_free(&result->screenshot);
+    heap_caps_free(result->elements);
     cJSON_Delete(result->long_text_json);
     cJSON_free(result->long_text_heap);
     jetkvm_memory_policy_control_free(result);

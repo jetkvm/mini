@@ -148,9 +148,56 @@ typedef struct {
     size_t length;
 } osvc_snapshot_image_t;
 
+/* The KVM gives up on an accessibility.get after this long. */
+#define OSVC_ACCESSIBILITY_TIMEOUT_MS 10000
+
+/* An accessibility.get: the picture of the display that the KVM works with,
+ * an area of it (four zeros: all of it), the most element records (1 to
+ * OSVC_ACCESSIBILITY_ELEMENTS_MAX), the longest read (0: the sender's
+ * limit), and whether the KVM shows its HDMI capture. */
+typedef struct {
+    bool kvm_display;
+    uint16_t max_elements;
+    uint16_t time_limit_ms;
+    uint16_t picture_width;
+    uint16_t picture_height;
+    uint16_t x;
+    uint16_t y;
+    uint16_t width;
+    uint16_t height;
+} osvc_accessibility_params_t;
+
+/* A window or an element of an accessibility.tree, in pixels of the
+ * picture. The texts are UTF-8 without a terminator, and point into the
+ * message: they are valid only during the call. */
+typedef struct {
+    bool window;
+    /* 0 for a window, 1 for an element directly in the window. */
+    uint8_t depth;
+    uint16_t flags;
+    uint16_t x;
+    uint16_t y;
+    uint16_t width;
+    uint16_t height;
+    /* A window: application and title. An element: role, name, value. */
+    const char *text[3];
+    size_t text_length[3];
+} osvc_accessibility_record_t;
+
+/* The end of an accessibility.get. Without answered the KVM stopped
+ * waiting and status is Failed. */
+typedef struct {
+    osvc_accessibility_status_t status;
+    bool answered;
+    /* The sender left out elements. */
+    bool truncated;
+} osvc_accessibility_tree_t;
+
 /* The KVM settings the session acts on. */
 typedef struct {
     bool clipboard_enabled;
+    /* The sender may describe the screen (accessibility service). */
+    bool accessibility_enabled;
     bool terminal_enabled;
     bool files_enabled;
     bool video_enabled;
@@ -344,6 +391,16 @@ typedef struct {
                           size_t length);
     void (*snapshot_done)(void *ctx, uint32_t request_id,
                           const osvc_snapshot_image_t *image);
+
+    /* The screen elements; both or neither. accessibility_record() takes
+     * each record that keeps the rules, in order: the windows from front to
+     * back, then the elements of the focused window, each parent before its
+     * children. accessibility_done() follows each request that went out,
+     * unless it was cancelled; records before a failure do not count. */
+    void (*accessibility_record)(void *ctx, uint32_t request_id,
+                                 const osvc_accessibility_record_t *record);
+    void (*accessibility_done)(void *ctx, uint32_t request_id,
+                               const osvc_accessibility_tree_t *tree);
 } osvc_platform_t;
 
 typedef enum {
@@ -690,6 +747,28 @@ typedef struct osvc_session {
     } snapshot;
     uint32_t next_snapshot_id;
 
+    /* Accessibility service: the sender's registration and the open
+     * accessibility.get (request_id 0 when none). */
+    bool accessibility_registered;
+    struct {
+        uint32_t request_id;
+        int64_t deadline_ms;
+        osvc_accessibility_params_t params;
+        /* A first accessibility.tree came, with this status and truncated
+         * bit. */
+        bool started;
+        osvc_accessibility_status_t status;
+        bool truncated;
+        size_t windows;
+        size_t elements;
+        bool focused;
+        /* The last element: the next one is at most one level below it,
+         * and not below a password element. */
+        uint8_t last_depth;
+        bool last_password;
+    } accessibility;
+    uint32_t next_accessibility_id;
+
     osvc_counters_t counters;
     char last_end_reason[96];
 } osvc_session_t;
@@ -804,6 +883,26 @@ uint32_t osvc_session_snapshot_request(osvc_session_t *session,
 /* The platform stops waiting for request_id: no snapshot_done() follows,
  * and a late answer is ignored. */
 void osvc_session_snapshot_cancel(osvc_session_t *session, uint32_t request_id);
+
+/*
+ * Screen elements: the windows and controls that the sender reads on the
+ * display. Available while a sender that reads them is connected, the
+ * setting is on and the platform takes the records.
+ */
+bool osvc_session_accessibility_available(const osvc_session_t *session);
+
+/* Sends accessibility.get. Returns the request ID, or 0 with *status saying
+ * why no request went out: Unsupported without a sender that reads the
+ * display, Busy while a request is open, Failed for invalid parameters or a
+ * failed write. */
+uint32_t osvc_session_accessibility_request(
+    osvc_session_t *session, const osvc_accessibility_params_t *params,
+    osvc_accessibility_status_t *status);
+
+/* The platform stops waiting for request_id: no accessibility_done()
+ * follows, and a late answer is ignored. */
+void osvc_session_accessibility_cancel(osvc_session_t *session,
+                                       uint32_t request_id);
 
 bool osvc_session_open(const osvc_session_t *session);
 /* Clipboard gestures reach the target: a sender with clipboard access is

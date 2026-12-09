@@ -34,6 +34,7 @@
 #include "nvs.h"
 #include "os_services_channels.h"
 #include "os_services_edid.h"
+#include "os_services_elements.h"
 #include "os_services_identity.h"
 #include "os_services_relay.h"
 #include "os_services_session.h"
@@ -94,6 +95,15 @@ _Static_assert(WRITE_TIMEOUT_MS + OSVC_TERMINAL_OUTPUT_HOLD_MS < CLIPBOARD_WAIT_
  * snapshot, which does not run while terminal output is held. */
 #define SNAPSHOT_SLACK_MS 2500U
 #define SNAPSHOT_WAIT_SLICE_MS 100U
+/* The sender reads the screen elements for this long at most, and a
+ * result waits a little longer for them. */
+#define ELEMENTS_LIMIT_MS 1200U
+#define ELEMENTS_WAIT_MS (ELEMENTS_LIMIT_MS + 300U)
+/* The most elements that a result lists, and the PSRAM for their text:
+ * about 120 bytes for each line of a typical tree. A longer list ends with
+ * the line that OS Services left out more elements. */
+#define ELEMENTS_MAX 200U
+#define ELEMENTS_TEXT_BYTES (48U * 1024U)
 
 #define ERROR_UNAVAILABLE "no OS Services clipboard is connected"
 #define ERROR_DISABLED \
@@ -103,6 +113,7 @@ typedef enum {
     COMMAND_CLIPBOARD = 0,
     COMMAND_FILE_DROP,
     COMMAND_SNAPSHOT,
+    COMMAND_ELEMENTS,
 } command_t;
 
 /* What the browser reads, copied from the session by the task. */
@@ -169,7 +180,25 @@ typedef struct {
     bool snapshots;
     uint16_t width;
     uint16_t height;
+    /* The sender reads the screen elements, and the setting is on. */
+    bool elements;
 } screen_t;
+
+/* One element list between its caller and the task. The caller owns the
+ * text; the task writes it only under lock while the call is active. */
+typedef struct {
+    /* One caller at a time. */
+    SemaphoreHandle_t serial;
+    SemaphoreHandle_t lock;
+    SemaphoreHandle_t done;
+    bool active;
+    bool finished;
+    osvc_accessibility_params_t params;
+    uint32_t request_id;
+    osvc_accessibility_status_t refused;
+    osvc_elements_t list;
+    osvc_accessibility_tree_t tree;
+} elements_call_t;
 
 /* One screenshot between its caller and the task. The caller owns jpeg;
  * the task writes it only under lock while the call is active. */
@@ -218,6 +247,7 @@ static struct {
     clipboard_call_t call;
     drop_call_t drop;
     snapshot_call_t snapshot;
+    elements_call_t elements;
     /* Under view_lock. */
     screen_t screen;
 
@@ -1096,6 +1126,168 @@ static jetkvm_video_screenshot_result_t guest_screenshot(
     return result;
 }
 
+/* --- Screen elements ---------------------------------------------------- */
+
+static void start_elements(void)
+{
+    elements_call_t *call = &s_osvc.elements;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    if (call->active && !call->finished && call->request_id == 0U) {
+        osvc_session_t *session = s_osvc.session;
+        /* What is open belongs to a call that stopped waiting. */
+        osvc_session_accessibility_cancel(session,
+                                          session->accessibility.request_id);
+        const uint32_t id = osvc_session_accessibility_request(
+            session, &call->params, &call->refused);
+        if (id != 0U) {
+            call->request_id = id;
+        } else {
+            call->finished = true;
+            xSemaphoreGive(call->done);
+        }
+    }
+    xSemaphoreGiveRecursive(call->lock);
+}
+
+static void platform_accessibility_record(
+    void *ctx, uint32_t request_id, const osvc_accessibility_record_t *record)
+{
+    (void)ctx;
+    elements_call_t *call = &s_osvc.elements;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    if (call->active && !call->finished && call->request_id == request_id) {
+        osvc_elements_add(&call->list, record);
+    }
+    xSemaphoreGiveRecursive(call->lock);
+}
+
+static void platform_accessibility_done(void *ctx, uint32_t request_id,
+                                        const osvc_accessibility_tree_t *tree)
+{
+    (void)ctx;
+    elements_call_t *call = &s_osvc.elements;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    if (call->active && !call->finished && call->request_id == request_id) {
+        call->tree = *tree;
+        call->finished = true;
+        xSemaphoreGive(call->done);
+    }
+    xSemaphoreGiveRecursive(call->lock);
+}
+
+/* The text of a call that has ended, or NULL when OS Services does not
+ * describe the screen. */
+static const char *elements_outcome(elements_call_t *call)
+{
+    if (!call->finished) {
+        return OSVC_ELEMENTS_LATE;
+    }
+    if (call->request_id == 0U) {
+        return call->refused == OSVC_ACCESSIBILITY_UNSUPPORTED ?
+                   NULL :
+                   osvc_elements_refusal(call->refused);
+    }
+    if (!call->tree.answered) {
+        return osvc_elements_refusal(OSVC_ACCESSIBILITY_FAILED);
+    }
+    if (call->tree.status != OSVC_ACCESSIBILITY_OK) {
+        return osvc_elements_refusal(call->tree.status);
+    }
+    return osvc_elements_finish(&call->list, call->tree.truncated);
+}
+
+static char *elements_text(const char *line)
+{
+    const size_t size = strlen(line) + 1U;
+    char *text = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (text != NULL) {
+        memcpy(text, line, size);
+    }
+    return text;
+}
+
+static char *read_elements(const osvc_accessibility_params_t *params)
+{
+    jetkvm_memory_policy_reservation_t reservation = {0};
+    if (!jetkvm_memory_policy_reserve_psram("os_services_elements",
+                                            ELEMENTS_TEXT_BYTES,
+                                            &reservation)) {
+        return NULL;
+    }
+    char *text = heap_caps_malloc(ELEMENTS_TEXT_BYTES,
+                                  MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    jetkvm_memory_policy_release(&reservation);
+    if (text == NULL) {
+        return NULL;
+    }
+
+    elements_call_t *call = &s_osvc.elements;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    call->active = true;
+    call->finished = false;
+    call->params = *params;
+    call->request_id = 0U;
+    call->refused = OSVC_ACCESSIBILITY_FAILED;
+    call->tree = (osvc_accessibility_tree_t){0};
+    osvc_elements_begin(&call->list, text, ELEMENTS_TEXT_BYTES);
+    (void)xSemaphoreTake(call->done, 0);
+    xSemaphoreGiveRecursive(call->lock);
+
+    send_command(COMMAND_ELEMENTS);
+    (void)xSemaphoreTake(call->done, pdMS_TO_TICKS(ELEMENTS_WAIT_MS));
+
+    /* After this the task no longer writes text. A request still open ends
+     * at its timeout or at the next call. */
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    call->active = false;
+    const char *outcome = elements_outcome(call);
+    xSemaphoreGiveRecursive(call->lock);
+    if (outcome == NULL) {
+        heap_caps_free(text);
+        return NULL;
+    }
+    const size_t length = strlen(outcome);
+    if (outcome != text) {
+        memcpy(text, outcome, length + 1U);
+    }
+    char *fitted = heap_caps_realloc(text, length + 1U,
+                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return fitted != NULL ? fitted : text;
+}
+
+char *jetkvm_os_services_screen_elements(uint16_t picture_width,
+                                         uint16_t picture_height,
+                                         const uint16_t area[4],
+                                         bool kvm_display)
+{
+    if (!started()) {
+        return NULL;
+    }
+    xSemaphoreTake(s_osvc.view_lock, portMAX_DELAY);
+    const bool available = s_osvc.screen.elements;
+    xSemaphoreGive(s_osvc.view_lock);
+    if (!available) {
+        return NULL;
+    }
+    if (xSemaphoreTake(s_osvc.elements.serial, 0) != pdTRUE) {
+        return elements_text(osvc_elements_refusal(OSVC_ACCESSIBILITY_BUSY));
+    }
+    const osvc_accessibility_params_t params = {
+        .kvm_display = kvm_display,
+        .max_elements = ELEMENTS_MAX,
+        .time_limit_ms = ELEMENTS_LIMIT_MS,
+        .picture_width = picture_width,
+        .picture_height = picture_height,
+        .x = area[0],
+        .y = area[1],
+        .width = area[2],
+        .height = area[3],
+    };
+    char *text = read_elements(&params);
+    xSemaphoreGive(s_osvc.elements.serial);
+    return text;
+}
+
 /* --- Channels ------------------------------------------------------------ */
 
 static void channels_lock(void *ctx)
@@ -1650,6 +1842,7 @@ static void publish_stats(void)
         .snapshots = osvc_session_snapshot_available(session),
         .width = (uint16_t)session->video_width,
         .height = (uint16_t)session->video_height,
+        .elements = osvc_session_accessibility_available(session),
     };
     xSemaphoreTake(s_osvc.view_lock, portMAX_DELAY);
     s_video.stats = session->video_counters;
@@ -1746,6 +1939,9 @@ static void handle_commands(void)
             break;
         case COMMAND_SNAPSHOT:
             start_snapshot();
+            break;
+        case COMMAND_ELEMENTS:
+            start_elements();
             break;
         }
     }
@@ -1846,6 +2042,9 @@ esp_err_t jetkvm_os_services_init(void)
     s_osvc.drop.done = xSemaphoreCreateBinary();
     s_osvc.snapshot.lock = xSemaphoreCreateRecursiveMutex();
     s_osvc.snapshot.done = xSemaphoreCreateBinary();
+    s_osvc.elements.serial = xSemaphoreCreateMutex();
+    s_osvc.elements.lock = xSemaphoreCreateRecursiveMutex();
+    s_osvc.elements.done = xSemaphoreCreateBinary();
     s_osvc.channels_lock = xSemaphoreCreateMutex();
     s_osvc.channels = heap_caps_calloc(1U, sizeof(osvc_channels_t), psram);
     s_osvc.commands = xQueueCreate(COMMAND_QUEUE_LENGTH, sizeof(command_t));
@@ -1858,6 +2057,8 @@ esp_err_t jetkvm_os_services_init(void)
         s_osvc.call.done == NULL || s_osvc.drop.serial == NULL ||
         s_osvc.drop.lock == NULL || s_osvc.drop.done == NULL ||
         s_osvc.snapshot.lock == NULL || s_osvc.snapshot.done == NULL ||
+        s_osvc.elements.serial == NULL || s_osvc.elements.lock == NULL ||
+        s_osvc.elements.done == NULL ||
         s_osvc.channels_lock == NULL || s_osvc.channels == NULL ||
         s_osvc.commands == NULL ||
         s_osvc.session == NULL || s_osvc.payload == NULL ||
@@ -1911,6 +2112,8 @@ esp_err_t jetkvm_os_services_init(void)
         .video_network = platform_video_network,
         .snapshot_data = platform_snapshot_data,
         .snapshot_done = platform_snapshot_done,
+        .accessibility_record = platform_accessibility_record,
+        .accessibility_done = platform_accessibility_done,
     };
     osvc_settings_t session_settings;
     osvc_bridge_settings_session(&s_osvc.settings, &session_settings);

@@ -459,6 +459,23 @@ function OsServicesSettingsPage() {
                 }
               />
             </SettingsItem>
+
+            <SettingsItem
+              title={m.os_services_accessibility_title()}
+              description={m.os_services_accessibility_description()}
+              loading={loading}
+            >
+              <Checkbox
+                checked={settings.accessibility_enabled}
+                disabled={loading}
+                onChange={event =>
+                  update({
+                    ...settings,
+                    accessibility_enabled: event.target.checked,
+                  })
+                }
+              />
+            </SettingsItem>
           </div>
         </>
       )}

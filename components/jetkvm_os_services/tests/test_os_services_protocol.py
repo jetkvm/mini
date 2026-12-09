@@ -804,6 +804,7 @@ class ProtocolTest(unittest.TestCase):
                                   "capture_display": "HDMI-A-1",
                                   "display_mode_by_sender": True,
                                   "clipboard_primary": True,
+                                  "accessibility_enabled": False,
                                   "video_snapshot": True})
         self.assertIn((CLIPBOARD, 7, b"\x00"), got)
 

@@ -90,6 +90,25 @@ static void fail_snapshot(osvc_session_t *s)
     }
 }
 
+static void finish_accessibility(osvc_session_t *s,
+                                 const osvc_accessibility_tree_t *tree)
+{
+    const uint32_t request_id = s->accessibility.request_id;
+    memset(&s->accessibility, 0, sizeof(s->accessibility));
+    s->platform.accessibility_done(s->platform.ctx, request_id, tree);
+}
+
+/* The KVM stops waiting for the open accessibility.get. */
+static void fail_accessibility(osvc_session_t *s)
+{
+    if (s->accessibility.request_id != 0U) {
+        const osvc_accessibility_tree_t failed = {
+            .status = OSVC_ACCESSIBILITY_FAILED,
+        };
+        finish_accessibility(s, &failed);
+    }
+}
+
 static void fail_clipboard_requests(osvc_session_t *s,
                                     osvc_clipboard_status_t status)
 {
@@ -299,6 +318,7 @@ static void clear_registrations(osvc_session_t *s)
     s->file_receive = false;
     s->update_install = false;
     s->update_package[0] = '\0';
+    s->accessibility_registered = false;
     clear_video(s);
     memset(s->service_faulted, 0, sizeof(s->service_faulted));
 }
@@ -359,6 +379,7 @@ static void end_session(osvc_session_t *s, const char *reason)
     end_update(s, OSVC_UPDATE_STATUS_FAILED, "the OS Services session ended",
                false);
     fail_snapshot(s);
+    fail_accessibility(s);
     clear_registrations(s);
     s->sender_info_valid = false;
     s->sender_version[0] = '\0';
@@ -423,6 +444,9 @@ static bool send_session_config(osvc_session_t *s)
               /* This KVM takes the primary-selection flag in
                * clipboard.capabilities (OSVC_CLIPBOARD_FLAG_PRIMARY). */
               cJSON_AddBoolToObject(config, "clipboard_primary", true) != NULL &&
+              cJSON_AddBoolToObject(config, "accessibility_enabled",
+                                    s->settings.accessibility_enabled) !=
+                  NULL &&
               /* This KVM takes the snapshot flag in video.capabilities
                * (OSVC_VIDEO_FLAG_SNAPSHOT). */
               cJSON_AddBoolToObject(config, "video_snapshot", true) != NULL;
@@ -566,6 +590,10 @@ static void fault_service(osvc_session_t *s, uint16_t service,
         s->update_install = false;
         s->update_package[0] = '\0';
         end_update(s, OSVC_UPDATE_STATUS_FAILED, reason, true);
+        break;
+    case OSVC_SERVICE_ACCESSIBILITY:
+        s->accessibility_registered = false;
+        fail_accessibility(s);
         break;
     case OSVC_SERVICE_VIDEO: {
         fail_snapshot(s);
@@ -1812,6 +1840,195 @@ static void handle_video_image(osvc_session_t *s, const uint8_t *payload,
     finish_snapshot(s, &image);
 }
 
+/* Takes a text of an accessibility.tree record: its length in size bytes
+ * (1 or 2), then at most limit bytes of UTF-8. */
+static bool take_text(const uint8_t **p, size_t *left, size_t size,
+                      size_t limit, const char **text, size_t *length)
+{
+    if (*left < size) {
+        return false;
+    }
+    const size_t n = size == 1U ? (*p)[0] : osvc_get_u16(*p);
+    *p += size;
+    *left -= size;
+    if (n > limit || n > *left || !osvc_utf8_valid(*p, n)) {
+        return false;
+    }
+    *text = (const char *)*p;
+    *length = n;
+    *p += n;
+    *left -= n;
+    return true;
+}
+
+/* Checks the records of one accessibility.tree and gives each to the
+ * platform. Returns why they break the rules, or NULL. */
+static const char *take_records(osvc_session_t *s, const uint8_t *p,
+                                size_t left)
+{
+    const osvc_accessibility_params_t *q = &s->accessibility.params;
+    const uint32_t area_x = q->x;
+    const uint32_t area_y = q->y;
+    uint32_t area_width = q->width;
+    uint32_t area_height = q->height;
+    if (area_width == 0U) {
+        area_width = q->picture_width;
+        area_height = q->picture_height;
+    }
+    while (left > 0U) {
+        if (left < OSVC_RECORD_FIXED_LEN) {
+            return "an accessibility.tree record cut short";
+        }
+        const uint8_t kind = p[0];
+        osvc_accessibility_record_t record = {
+            .window = kind == OSVC_RECORD_WINDOW,
+            .depth = p[1],
+            .flags = osvc_get_u16(p + 2),
+            .x = osvc_get_u16(p + 4),
+            .y = osvc_get_u16(p + 6),
+            .width = osvc_get_u16(p + 8),
+            .height = osvc_get_u16(p + 10),
+        };
+        p += OSVC_RECORD_FIXED_LEN;
+        left -= OSVC_RECORD_FIXED_LEN;
+        const uint32_t x = record.x;
+        const uint32_t y = record.y;
+        if (record.width == 0U || record.height == 0U || x < area_x ||
+            y < area_y || x + record.width > area_x + area_width ||
+            y + record.height > area_y + area_height) {
+            return "an accessibility.tree record outside the area";
+        }
+        bool ok = false;
+        if (kind == OSVC_RECORD_WINDOW) {
+            /* Windows come first. */
+            const bool focused = (record.flags & OSVC_ELEMENT_FOCUSED) != 0U;
+            if (record.depth != 0U ||
+                (record.flags & ~OSVC_ELEMENT_FOCUSED) != 0U ||
+                s->accessibility.elements != 0U ||
+                s->accessibility.windows >= OSVC_ACCESSIBILITY_WINDOWS_MAX ||
+                (focused && s->accessibility.focused)) {
+                return "an invalid window record";
+            }
+            s->accessibility.focused = s->accessibility.focused || focused;
+            s->accessibility.windows++;
+            ok = take_text(&p, &left, 1U, OSVC_RECORD_SHORT_TEXT_MAX,
+                           &record.text[0], &record.text_length[0]) &&
+                 take_text(&p, &left, 2U, OSVC_RECORD_TEXT_MAX,
+                           &record.text[1], &record.text_length[1]);
+        } else if (kind == OSVC_RECORD_ELEMENT) {
+            const uint32_t limit = s->accessibility.last_password ?
+                                       s->accessibility.last_depth :
+                                       s->accessibility.last_depth + 1U;
+            const uint32_t known =
+                OSVC_ELEMENT_FOCUSED | OSVC_ELEMENT_DISABLED |
+                OSVC_ELEMENT_SELECTED | OSVC_ELEMENT_CHECKED |
+                OSVC_ELEMENT_PASSWORD;
+            if (record.depth == 0U || record.depth > limit ||
+                (record.flags & ~known) != 0U ||
+                s->accessibility.elements >= q->max_elements) {
+                return "an invalid element record";
+            }
+            s->accessibility.elements++;
+            s->accessibility.last_depth = record.depth;
+            s->accessibility.last_password =
+                (record.flags & OSVC_ELEMENT_PASSWORD) != 0U;
+            ok = take_text(&p, &left, 1U, OSVC_RECORD_SHORT_TEXT_MAX,
+                           &record.text[0], &record.text_length[0]) &&
+                 take_text(&p, &left, 2U, OSVC_RECORD_TEXT_MAX,
+                           &record.text[1], &record.text_length[1]) &&
+                 take_text(&p, &left, 2U, OSVC_RECORD_TEXT_MAX,
+                           &record.text[2], &record.text_length[2]);
+            if (ok && s->accessibility.last_password &&
+                record.text_length[2] != 0U) {
+                return "a password element with a value";
+            }
+        } else {
+            return "an accessibility.tree record of an unknown kind";
+        }
+        if (!ok) {
+            return "an invalid text in an accessibility.tree record";
+        }
+        s->platform.accessibility_record(s->platform.ctx,
+                                         s->accessibility.request_id, &record);
+    }
+    return NULL;
+}
+
+static void handle_accessibility_tree(osvc_session_t *s,
+                                      const uint8_t *payload, size_t length)
+{
+    if (length < OSVC_ACCESSIBILITY_TREE_HEADER_LEN ||
+        payload[4] > OSVC_ACCESSIBILITY_FAILED ||
+        (payload[5] &
+         ~(OSVC_ACCESSIBILITY_MORE | OSVC_ACCESSIBILITY_TRUNCATED)) != 0U ||
+        (payload[6] | payload[7]) != 0U ||
+        (payload[4] != OSVC_ACCESSIBILITY_OK &&
+         (length != OSVC_ACCESSIBILITY_TREE_HEADER_LEN ||
+          (payload[5] & OSVC_ACCESSIBILITY_MORE) != 0U))) {
+        fault_service(s, OSVC_SERVICE_ACCESSIBILITY,
+                      "invalid accessibility.tree");
+        return;
+    }
+    if (s->accessibility.request_id == 0U ||
+        osvc_get_u32(payload) != s->accessibility.request_id) {
+        /* Abandoned or cancelled: a late answer is ignored. */
+        return;
+    }
+    const osvc_accessibility_status_t status =
+        (osvc_accessibility_status_t)payload[4];
+    const bool truncated = (payload[5] & OSVC_ACCESSIBILITY_TRUNCATED) != 0U;
+    if (s->accessibility.started &&
+        (status != s->accessibility.status ||
+         truncated != s->accessibility.truncated)) {
+        fault_service(s, OSVC_SERVICE_ACCESSIBILITY,
+                      "the accessibility.tree messages of one answer differ");
+        return;
+    }
+    s->accessibility.started = true;
+    s->accessibility.status = status;
+    s->accessibility.truncated = truncated;
+    const char *reason =
+        take_records(s, payload + OSVC_ACCESSIBILITY_TREE_HEADER_LEN,
+                     length - OSVC_ACCESSIBILITY_TREE_HEADER_LEN);
+    if (reason != NULL) {
+        fault_service(s, OSVC_SERVICE_ACCESSIBILITY, reason);
+        return;
+    }
+    if ((payload[5] & OSVC_ACCESSIBILITY_MORE) == 0U) {
+        const osvc_accessibility_tree_t tree = {
+            .status = status,
+            .answered = true,
+            .truncated = truncated,
+        };
+        finish_accessibility(s, &tree);
+    }
+}
+
+static void handle_accessibility(osvc_session_t *s, const uint8_t *payload,
+                                 size_t length)
+{
+    switch (s->kind) {
+    case OSVC_ACCESSIBILITY_CAPABILITIES:
+        if (parse_flag_capabilities(s, OSVC_SERVICE_ACCESSIBILITY, payload,
+                                    length, OSVC_ACCESSIBILITY_FLAG_TREE,
+                                    &s->accessibility_registered) &&
+            !s->accessibility_registered) {
+            fail_accessibility(s);
+        }
+        return;
+    case OSVC_ACCESSIBILITY_TREE:
+        handle_accessibility_tree(s, payload, length);
+        return;
+    case OSVC_ACCESSIBILITY_GET:
+        fault_service(s, OSVC_SERVICE_ACCESSIBILITY,
+                      "a KVM-to-sender accessibility message from the sender");
+        return;
+    default:
+        s->counters.messages_skipped++;
+        return;
+    }
+}
+
 static void handle_video(osvc_session_t *s, const uint8_t *payload,
                          size_t length)
 {
@@ -2391,6 +2608,9 @@ static void dispatch(osvc_session_t *s, const uint8_t *payload, size_t length)
     case OSVC_SERVICE_UPDATE:
         handle_update(s, payload, length);
         break;
+    case OSVC_SERVICE_ACCESSIBILITY:
+        handle_accessibility(s, payload, length);
+        break;
     default:
         s->counters.messages_skipped++;
         break;
@@ -2420,6 +2640,9 @@ static bool keeps_payload(uint16_t service, uint16_t kind)
         return kind >= OSVC_FILE_CAPABILITIES && kind <= OSVC_FILE_CANCEL;
     case OSVC_SERVICE_UPDATE:
         return kind >= OSVC_UPDATE_CAPABILITIES && kind <= OSVC_UPDATE_CANCEL;
+    case OSVC_SERVICE_ACCESSIBILITY:
+        return kind >= OSVC_ACCESSIBILITY_CAPABILITIES &&
+               kind <= OSVC_ACCESSIBILITY_TREE;
     default:
         return false;
     }
@@ -2801,6 +3024,10 @@ void osvc_session_tick(osvc_session_t *s)
     if (s->snapshot.request_id != 0U && now >= s->snapshot.deadline_ms) {
         fail_snapshot(s);
     }
+    if (s->accessibility.request_id != 0U &&
+        now >= s->accessibility.deadline_ms) {
+        fail_accessibility(s);
+    }
     /* An answer that never came may still have started a shell, so the
      * timeout closes it on the sender too. */
     for (size_t i = 0U; i < OSVC_TERMINAL_SESSIONS_MAX; ++i) {
@@ -2857,8 +3084,12 @@ void osvc_session_apply_settings(osvc_session_t *s,
             return;
         }
     }
+    if (!settings->accessibility_enabled) {
+        fail_accessibility(s);
+    }
     if (previous.terminal_enabled != settings->terminal_enabled ||
         previous.files_enabled != settings->files_enabled ||
+        previous.accessibility_enabled != settings->accessibility_enabled ||
         strcmp(previous.capture_display, settings->capture_display) != 0) {
         if (!send_session_config(s)) {
             return;
@@ -2999,6 +3230,72 @@ void osvc_session_snapshot_cancel(osvc_session_t *s, uint32_t request_id)
 {
     if (request_id != 0U && s->snapshot.request_id == request_id) {
         memset(&s->snapshot, 0, sizeof(s->snapshot));
+    }
+}
+
+bool osvc_session_accessibility_available(const osvc_session_t *s)
+{
+    return s->link == OSVC_LINK_OPEN && s->accessibility_registered &&
+           s->settings.accessibility_enabled &&
+           s->platform.accessibility_record != NULL &&
+           s->platform.accessibility_done != NULL;
+}
+
+uint32_t osvc_session_accessibility_request(
+    osvc_session_t *s, const osvc_accessibility_params_t *params,
+    osvc_accessibility_status_t *status)
+{
+    if (!osvc_session_accessibility_available(s)) {
+        *status = OSVC_ACCESSIBILITY_UNSUPPORTED;
+        return 0U;
+    }
+    if (s->accessibility.request_id != 0U) {
+        *status = OSVC_ACCESSIBILITY_BUSY;
+        return 0U;
+    }
+    *status = OSVC_ACCESSIBILITY_FAILED;
+    const bool whole = (params->x | params->y | params->width |
+                        params->height) == 0U;
+    if (params->max_elements == 0U ||
+        params->max_elements > OSVC_ACCESSIBILITY_ELEMENTS_MAX ||
+        params->picture_width == 0U || params->picture_height == 0U ||
+        (!whole && (params->width == 0U || params->height == 0U)) ||
+        (uint32_t)params->x + params->width > params->picture_width ||
+        (uint32_t)params->y + params->height > params->picture_height) {
+        return 0U;
+    }
+    if (++s->next_accessibility_id == 0U) {
+        s->next_accessibility_id = 1U;
+    }
+    const uint32_t id = s->next_accessibility_id;
+    uint8_t payload[OSVC_ACCESSIBILITY_GET_LEN];
+    osvc_put_u32(payload, id);
+    payload[4] = params->kvm_display ? OSVC_ACCESSIBILITY_KVM_DISPLAY : 0U;
+    payload[5] = 0U;
+    const uint16_t fields[] = {
+        params->max_elements,  params->time_limit_ms, params->picture_width,
+        params->picture_height, params->x,            params->y,
+        params->width,         params->height,
+    };
+    for (size_t i = 0U; i < sizeof(fields) / sizeof(fields[0]); ++i) {
+        osvc_put_u16(payload + 6U + 2U * i, fields[i]);
+    }
+    if (!send_message(s, OSVC_SERVICE_ACCESSIBILITY, OSVC_ACCESSIBILITY_GET,
+                      payload, sizeof(payload))) {
+        return 0U;
+    }
+    memset(&s->accessibility, 0, sizeof(s->accessibility));
+    s->accessibility.request_id = id;
+    s->accessibility.deadline_ms = now_ms(s) + OSVC_ACCESSIBILITY_TIMEOUT_MS;
+    s->accessibility.params = *params;
+    *status = OSVC_ACCESSIBILITY_OK;
+    return id;
+}
+
+void osvc_session_accessibility_cancel(osvc_session_t *s, uint32_t request_id)
+{
+    if (request_id != 0U && s->accessibility.request_id == request_id) {
+        memset(&s->accessibility, 0, sizeof(s->accessibility));
     }
 }
 
