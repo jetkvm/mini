@@ -149,6 +149,10 @@ size_t wifi_network_list_candidates(const wifi_network_list_t *list,
     bool visible[WIFI_NETWORK_LIST_MAX] = {false};
     int8_t best[WIFI_NETWORK_LIST_MAX];
     uint8_t channel[WIFI_NETWORK_LIST_MAX];
+    /* Strongest AP per band: [0] 2.4 GHz, [1] 5 GHz. */
+    bool band_visible[WIFI_NETWORK_LIST_MAX][2] = {{false}};
+    int8_t band_best[WIFI_NETWORK_LIST_MAX][2];
+    uint8_t band_channel[WIFI_NETWORK_LIST_MAX][2];
     for (size_t i = 0; i < seen_count; ++i) {
         size_t len = bounded_length(seen[i].ssid, WIFI_NETWORK_SSID_MAX);
         int index = wifi_network_list_find(list, seen[i].ssid, len);
@@ -162,11 +166,19 @@ size_t wifi_network_list_candidates(const wifi_network_list_t *list,
             channel[index] = seen[i].channel;
         }
         visible[index] = true;
+        size_t band = seen[i].channel > 14U ? 1U : 0U;
+        if (!band_visible[index][band] || seen[i].rssi > band_best[index][band]) {
+            band_best[index][band] = seen[i].rssi;
+            band_channel[index][band] = seen[i].channel;
+        }
+        band_visible[index][band] = true;
     }
 
     size_t count = 0;
     for (uint8_t i = 0; i < list->count && count < out_capacity; ++i) {
         if (!visible[i]) continue;
+        size_t other = channel[i] > 14U ? 0U : 1U;
+        uint8_t other_channel = band_visible[i][other] ? band_channel[i][other] : 0U;
         /* Insertion sort: at most eight entries. */
         size_t at = count++;
         while (at > 0U && out[at - 1U].rssi < best[i]) {
@@ -174,7 +186,8 @@ size_t wifi_network_list_candidates(const wifi_network_list_t *list,
             --at;
         }
         out[at] = (wifi_network_candidate_t){
-            .index = i, .rssi = best[i], .channel = channel[i]};
+            .index = i, .rssi = best[i], .channel = channel[i],
+            .other_band_channel = other_channel};
     }
     return count;
 }

@@ -62,6 +62,9 @@ typedef struct {
     uint8_t index;   /* into wifi_network_list_t.items */
     int8_t rssi;     /* strongest matching AP */
     uint8_t channel; /* channel of that AP */
+    /* Channel of the strongest matching AP on the other band (2.4 GHz is
+     * channel 1 to 14, 5 GHz above 14), 0 when the scan saw none there. */
+    uint8_t other_band_channel;
 } wifi_network_candidate_t;
 
 void wifi_network_list_init(wifi_network_list_t *list);
@@ -104,7 +107,8 @@ wifi_network_list_result_t wifi_network_list_forget(
 /**
  * Saved networks the scan saw, strongest first. Each appears once, with the
  * RSSI and channel of its strongest AP whose security matches the saved
- * network (a password, or open). Returns the number written to `out`.
+ * network (a password, or open), and the channel of its strongest such AP on
+ * the other band. Returns the number written to `out`.
  */
 size_t wifi_network_list_candidates(const wifi_network_list_t *list,
                                     const wifi_network_seen_t *seen,

@@ -47,6 +47,11 @@ wifi_join_failure_t wifi_join_failure_after_retry(uint16_t first_reason, uint16_
     return failure;
 }
 
+uint8_t wifi_join_retry_channel(uint8_t channel, uint8_t other_band_channel)
+{
+    return other_band_channel > 14U ? other_band_channel : channel;
+}
+
 wifi_join_failure_t wifi_join_failure_timeout(bool associated)
 {
     return (wifi_join_failure_t){

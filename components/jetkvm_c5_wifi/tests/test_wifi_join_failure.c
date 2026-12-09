@@ -123,6 +123,14 @@ static void test_timeouts(void)
     assert(strcmp(text, "No answer") == 0);
 }
 
+static void test_a_handshake_rejected_on_2_4_ghz_is_tried_again_on_5_ghz(void)
+{
+    assert(wifi_join_retry_channel(1, 116) == 116);
+    assert(wifi_join_retry_channel(116, 1) == 116);
+    assert(wifi_join_retry_channel(6, 0) == 6);
+    assert(wifi_join_retry_channel(36, 0) == 36);
+}
+
 static void test_ok_cancelled_and_capacity(void)
 {
     char text[WIFI_JOIN_FAILURE_TEXT_CAPACITY];
@@ -148,6 +156,7 @@ int main(void)
     test_refused();
     test_other_reasons_show_their_number();
     test_timeouts();
+    test_a_handshake_rejected_on_2_4_ghz_is_tried_again_on_5_ghz();
     test_ok_cancelled_and_capacity();
     printf("wifi join failure: PASS\n");
     return 0;

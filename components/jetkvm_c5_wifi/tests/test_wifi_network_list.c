@@ -189,6 +189,48 @@ static void test_candidates(void)
     assert(!wifi_network_security_matches(WIFI_NETWORK_SECURITY_OTHER, false));
 }
 
+static void test_candidates_other_band(void)
+{
+    wifi_network_list_t list;
+    wifi_network_list_init(&list);
+    assert(wifi_network_list_upsert(&list, S("Home"), S("password1")) == WIFI_NETWORK_LIST_OK);
+    assert(wifi_network_list_upsert(&list, S("Office"), S("password2")) == WIFI_NETWORK_LIST_OK);
+    assert(wifi_network_list_upsert(&list, S("Shed"), S("password3")) == WIFI_NETWORK_LIST_OK);
+    wifi_network_candidate_t out[WIFI_NETWORK_LIST_MAX];
+
+    wifi_network_seen_t scan[] = {
+        seen("Home", -75, 36), seen("Home", -50, 6), seen("Home", -65, 149),
+        seen("Home", -70, 44), seen("Office", -72, 1), seen("Office", -58, 100),
+        seen("Office", -80, 11), seen("Shed", -68, 6), seen("Shed", -62, 11),
+    };
+    for (size_t i = 0; i < sizeof(scan) / sizeof(scan[0]); ++i) {
+        scan[i].security = WIFI_NETWORK_SECURITY_PSK;
+    }
+    size_t n = wifi_network_list_candidates(&list, scan, sizeof(scan) / sizeof(scan[0]), out, 8);
+    assert(n == 3);
+    assert(out[0].index == 0 && out[0].rssi == -50 && out[0].channel == 6 &&
+           out[0].other_band_channel == 149);
+    assert(out[1].index == 1 && out[1].rssi == -58 && out[1].channel == 100 &&
+           out[1].other_band_channel == 1);
+    assert(out[2].index == 2 && out[2].rssi == -62 && out[2].channel == 11 &&
+           out[2].other_band_channel == 0);
+
+    wifi_network_seen_t mixed[] = {
+        seen("Home", -50, 6), seen("Home", -55, 36), seen("Home", -60, 40),
+        seen("Home", -45, 48),
+    };
+    mixed[0].security = WIFI_NETWORK_SECURITY_PSK;
+    mixed[1].security = WIFI_NETWORK_SECURITY_OPEN;
+    mixed[2].security = WIFI_NETWORK_SECURITY_PSK;
+    mixed[3].security = WIFI_NETWORK_SECURITY_OTHER;
+    n = wifi_network_list_candidates(&list, mixed, 4, out, 8);
+    assert(n == 1 && out[0].index == 0 && out[0].rssi == -50 && out[0].channel == 6 &&
+           out[0].other_band_channel == 40);
+
+    n = wifi_network_list_candidates(&list, mixed, 2, out, 8);
+    assert(n == 1 && out[0].channel == 6 && out[0].other_band_channel == 0);
+}
+
 static void test_decode(void)
 {
     wifi_network_list_t list;
@@ -253,6 +295,7 @@ int main(void)
     test_passwords();
     test_remove();
     test_candidates();
+    test_candidates_other_band();
     test_decode();
     test_legacy();
     puts("Wi-Fi saved network list: PASS");
