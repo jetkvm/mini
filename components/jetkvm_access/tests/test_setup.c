@@ -74,7 +74,9 @@ static void xSemaphoreGiveRecursive(void *p) { (void)p; }
 static void xSemaphoreGive(void *p) { (void)p; }
 static void xSemaphoreTake(void *p, unsigned timeout) { (void)p; (void)timeout; }
 static void vSemaphoreDelete(void *p) { (void)p; }
-static void esp_fill_random(void *p, size_t n) { memset(p, 0x39, n); }
+/* Each login gets a token of its own, so an ended token never equals a new one. */
+static uint8_t random_fill = 0x39;
+static void esp_fill_random(void *p, size_t n) { memset(p, random_fill++, n); }
 static void (*during_derive)(void);
 static bool jetkvm_password_pbkdf2(const char *password, const uint8_t *salt,
     uint32_t cost, uint8_t *hash, void (*yield)(void)) {
@@ -454,7 +456,6 @@ static void idle_timeout(void) {
     assert(!jetkvm_access_expire_idle() && revocations == revoked + 1);
     assert(device_get(cookie) == 401);
     assert(strstr(response, "\"code\":\"session_expired\""));
-    assert(strstr(response_cookie, "authToken=;") && strstr(response_cookie, "Max-Age=0"));
     assert(jetkvm_access_check_request(&socket, true) == ESP_ERR_INVALID_STATE);
     assert(strstr(response, "session_expired"));
     /* A request without the expired cookie is only unauthorized. */
@@ -494,8 +495,79 @@ static void idle_timeout(void) {
     memset(records, 0, sizeof(records)); idle_minutes_stored = false;
 }
 
+/* The HTTP cookie that a browser holds after each answer. A browser applies
+ * the Set-Cookie of a refused WebSocket upgrade but cannot read its body. */
+static char jar[192];
+static void keep_cookie(void) {
+    if (!response_cookie[0]) return;
+    if (strstr(response_cookie, "Max-Age=0;")) jar[0] = 0;
+    else snprintf(jar, sizeof(jar), "%.*s", (int)strcspn(response_cookie, ";"), response_cookie);
+}
+static int page_load(void) {
+    int status = device_get(jar[0] ? jar : NULL);
+    keep_cookie();
+    return status;
+}
+static bool page_load_says_expired(void) {
+    return page_load() == 401 && strstr(response, "\"code\":\"session_expired\"");
+}
+static esp_err_t signaling_reconnect(void) {
+    httpd_req_t socket = {.handle = (void *)1, .uri = "/webrtc/signaling/client",
+        .method = HTTP_GET, .origin = "http://mini.local", .cookie = jar[0] ? jar : NULL};
+    response[0] = response_cookie[0] = 0;
+    esp_err_t err = jetkvm_access_check_request(&socket, true);
+    keep_cookie();
+    return err;
+}
+static void log_in(void) {
+    assert(request("/auth/login-local", HTTP_POST, "{\"password\":\"12345678\"}", NULL, jar) == 200);
+    keep_cookie();
+}
+/* Upstream #1830: each request with the cookie of an ended login gets the
+ * session_expired code, whichever request comes first, until the next expiry
+ * or a restart. The ended token authorizes nothing. */
+static void expired_login_keeps_its_reason(void) {
+    static const char *const orders[] = {"S", "P", "SP", "PS", "SS"};
+    char ended[192];
+    for (size_t i = 0; i < sizeof(orders) / sizeof(orders[0]); ++i) {
+        memset(records, 0, sizeof(records)); idle_minutes_stored = false;
+        restart_with_revocation_counter();
+        assert(SETUP("{\"localAuthMode\":\"password\",\"password\":\"12345678\"}") == 201);
+        jar[0] = 0; keep_cookie();
+        assert(!jetkvm_access_set_idle_minutes(5));
+        tick += 5 * MINUTE_TICKS;
+        for (const char *first = orders[i]; *first; ++first)
+            assert(*first == 'S' ? signaling_reconnect() == ESP_ERR_INVALID_STATE : page_load() == 401);
+        assert(page_load_says_expired());
+        tick += 60 * MINUTE_TICKS;
+        assert(signaling_reconnect() == ESP_ERR_INVALID_STATE && page_load_says_expired());
+
+        strcpy(ended, jar);
+        log_in();
+        assert(strcmp(jar, ended) && page_load() == 200 && signaling_reconnect() == ESP_OK);
+        assert(device_get(ended) == 401 && strstr(response, "session_expired"));
+    }
+    /* The next expiry takes the place of the earlier one. */
+    tick += 5 * MINUTE_TICKS;
+    assert(page_load_says_expired());
+    assert(device_get(ended) == 401 && !strstr(response, "session_expired"));
+    /* A new login, a password change and a logout keep the reason. */
+    strcpy(ended, jar);
+    log_in();
+    assert(request("/auth/password-local", HTTP_PUT,
+        "{\"oldPassword\":\"12345678\",\"newPassword\":\"23456789\"}", NULL, jar) == 200);
+    keep_cookie();
+    assert(page_load() == 200);
+    assert(request("/auth/logout", HTTP_POST, "", NULL, jar) == 200);
+    keep_cookie();
+    assert(!jar[0] && page_load() == 401 && !strstr(response, "session_expired"));
+    assert(device_get(ended) == 401 && strstr(response, "session_expired"));
+    memset(records, 0, sizeof(records)); idle_minutes_stored = false;
+}
+
 int main(void) {
     idle_timeout();
+    expired_login_keeps_its_reason();
     reboot_runtime(); assert(!jetkvm_factory_reset_boot_begin(NULL)); start_access();
     assert_status(false, false, false);
     /* Before setup only the setup routes answer: every other guarded route,
