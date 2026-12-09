@@ -21,8 +21,10 @@ static cJSON *collect(void)
     webrtc_transport_stats_t *video = jetkvm_memory_policy_control_alloc(sizeof(*video));
     jetkvm_usb_service_snapshot_t usb = {0};
     jetkvm_network_state_t network = {0};
+    webrtc_transport_hdmi_receiver_t receiver = {0};
     char device_id[JETKVM_DEVICE_ID_CAPACITY] = {0};
     if (!root || !video || webrtc_transport_get_stats_detailed(video) != ESP_OK ||
+        !webrtc_transport_get_hdmi_receiver(&receiver) ||
         jetkvm_usb_service_get_snapshot(&usb) != ESP_OK ||
         jetkvm_device_state_get_id(device_id, sizeof(device_id)) != ESP_OK) goto fail;
     jetkvm_network_snapshot(&network);
@@ -66,6 +68,16 @@ static cJSON *collect(void)
     NUM(stream, "framesSent", video->access_units_sent); NUM(stream, "framesReplaced", video->access_units_replaced);
     NUM(stream, "sendErrors", video->access_units_send_errors);
     NUM(stream, "rtpPackets", video->rtp_packets_sent);
+    OBJ(hdmiBridge);
+    NUM(hdmiBridge, "setups", receiver.bridge_setups);
+    NUM(hdmiBridge, "faultResets", receiver.bridge_fault_resets);
+    if (receiver.bridge_fault_seen) {
+        cJSON *last_fault = cJSON_AddObjectToObject(hdmiBridge, "lastFault");
+        if (!last_fault) goto fail;
+        STR(last_fault, "reason", receiver.bridge_fault_reason);
+        STR(last_fault, "error", receiver.bridge_fault_error);
+        NUM(last_fault, "uptimeSeconds", receiver.bridge_fault_uptime_ms / 1000);
+    } else if (!cJSON_AddNullToObject(hdmiBridge, "lastFault")) goto fail;
     OBJ(memory);
     NUM(memory, "internalFree", heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     NUM(memory, "internalMinimum", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
