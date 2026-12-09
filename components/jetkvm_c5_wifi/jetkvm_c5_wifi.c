@@ -1807,12 +1807,14 @@ static void c5_show_failure(const uint8_t *ssid, size_t ssid_len, wifi_join_fail
 
 /* Join one network and wait for an address. `channel` is where the last
  * scan saw its strongest AP (0 if unknown); the first attempt starts there
- * instead of scanning every channel again. A failure other than a wrong
- * password or a missing AP is tried once more with a full scan. `failure`
- * (may be NULL) receives why the join failed; a failure other than a
- * cancel also goes to the display. */
+ * instead of scanning every channel again. `other_band_channel` is where it
+ * saw its strongest AP on the other band (0 if none); a rejected handshake
+ * is tried once more there. A failure other than a wrong password or a
+ * missing AP is tried once more with a full scan. `failure` (may be NULL)
+ * receives why the join failed; a failure other than a cancel also goes to
+ * the display. */
 static c5_join_result_t c5_join(const wifi_saved_network_t *network, uint8_t channel,
-                                wifi_join_failure_t *failure)
+                                uint8_t other_band_channel, wifi_join_failure_t *failure)
 {
     wifi_config_t config = {0};
     memcpy(config.sta.ssid, network->ssid, network->ssid_len);
@@ -1891,6 +1893,14 @@ static c5_join_result_t c5_join(const wifi_saved_network_t *network, uint8_t cha
             if (c5_conn_wait(C5_NOTIFY_COMMANDS, C5_AUTH_RETRY_MS) != 0U) {
                 why.kind = WIFI_JOIN_CANCELLED;
                 break;
+            }
+            if (other_band_channel != 0U) {
+                /* UniFi band steering (no2ghz_oui) refuses a dual-band
+                 * station on 2.4 GHz with reason 202, while the 5 GHz AP of
+                 * the same SSID admits the same password. */
+                ESP_LOGI(TAG, "Wi-Fi handshake rejected on channel %u; trying channel %u",
+                         (unsigned)config.sta.channel, (unsigned)other_band_channel);
+                config.sta.channel = other_band_channel;
             }
             continue;
         }
@@ -2340,7 +2350,8 @@ static c5_conn_state_t c5_conn_join_candidates(const wifi_network_list_t *snapsh
     c5_conn_state_t next = C5_CONN_OFFLINE;
     for (size_t i = 0; i < count && (s_conn_pending & C5_NOTIFY_COMMANDS) == 0U; ++i) {
         const wifi_saved_network_t *network = &snapshot->items[candidates[i].index];
-        c5_join_result_t result = c5_join(network, candidates[i].channel, NULL);
+        c5_join_result_t result = c5_join(network, candidates[i].channel,
+                                          candidates[i].other_band_channel, NULL);
         if (result == C5_JOIN_OK || result == C5_JOIN_AUTH) {
             c5_auth_failure_set(network->ssid, network->ssid_len, result == C5_JOIN_AUTH);
         }
@@ -2424,7 +2435,7 @@ static c5_conn_state_t c5_conn_connected(wifi_saved_network_t *current)
         if (c5_conn_wait(C5_NOTIFY_COMMANDS | C5_NOTIFY_RESCAN, backoff_ms[i]) != 0U) {
             return C5_CONN_SCAN;
         }
-        if (c5_join(current, 0U, NULL) == C5_JOIN_OK) {
+        if (c5_join(current, 0U, 0U, NULL) == C5_JOIN_OK) {
             return C5_CONN_CONNECTED;
         }
     }
@@ -2733,7 +2744,7 @@ static c5_conn_state_t c5_conn_connect_now(wifi_saved_network_t *current)
 
     c5_conn_disconnect();
     wifi_join_failure_t failure;
-    c5_join_result_t result = c5_join(&request, 0U, &failure);
+    c5_join_result_t result = c5_join(&request, 0U, 0U, &failure);
     char failure_text[WIFI_JOIN_FAILURE_TEXT_CAPACITY];
     const char *error = NULL;
     if (result == C5_JOIN_OK) {
