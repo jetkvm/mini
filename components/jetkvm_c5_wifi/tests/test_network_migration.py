@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the production saved-network loader and join record against an in-memory NVS."""
+"""Run the production saved-network loader, join record and hidden mark against an in-memory NVS."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,6 +20,7 @@ def function(signature):
 
 stub = r'''
 #include <assert.h>
+#include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -168,7 +169,29 @@ int main(void)
     c5_mark_joined(&home);
     assert(commits == 1);
 
-    puts("C5 saved network load, sta_cfg migration and join record: PASS");
+    /* A list from 0.5.24 has 1 in the flag byte of a joined network: it
+     * loads joined and not hidden, and nothing is written. */
+    const size_t flags = offsetof(wifi_saved_network_t, password_len) + 1U;
+    reset();
+    wifi_network_list_t old_list;
+    wifi_network_list_init(&old_list);
+    assert(wifi_network_list_upsert(&old_list, (const uint8_t *)"Attic", 5,
+                                    (const uint8_t *)"password1", 9) == WIFI_NETWORK_LIST_OK);
+    ((uint8_t *)&old_list.items[0])[flags] = 1U;
+    put("networks", &old_list, sizeof(old_list));
+    assert(c5_load_networks() == ESP_OK && commits == 0 && s_networks.count == 1);
+    assert(s_networks.items[0].joined && !s_networks.items[0].hidden);
+
+    /* A hidden mark is stored and loads again. The flag byte stays 1 for
+     * joined alone and becomes 3 with the mark: 0.5.24 reads any value
+     * other than 0 as joined after a downgrade. */
+    s_networks.items[0].hidden = 1;
+    assert(c5_save_networks_locked(&s_networks) == ESP_OK);
+    assert(store[0].data[offsetof(wifi_network_list_t, items) + flags] == 3U);
+    memset(&s_networks, 0, sizeof(s_networks));
+    assert(c5_load_networks() == ESP_OK && s_networks.items[0].joined && s_networks.items[0].hidden);
+
+    puts("C5 saved network load, sta_cfg migration, join record and hidden mark: PASS");
     return 0;
 }
 '''

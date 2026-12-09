@@ -17,10 +17,16 @@ typedef struct {
     uint8_t ssid_len;
     uint8_t password[WIFI_NETWORK_PASSWORD_MAX];
     uint8_t password_len;
-    /* 1 once the station has joined the network with this password. Firmware
-     * before this flag wrote 0 here, so its records count as not joined
-     * until their next join. */
-    uint8_t joined;
+    /* The two flags share one stored byte, `joined` in bit 0. Firmware
+     * before `joined` wrote 0 in it, so its records count as not joined
+     * until their next join. Firmware before `hidden` (0.5.24 and older)
+     * wrote 0 or 1, and reads any value other than 0 as joined. */
+    /* 1 once the station has joined the network with this password. */
+    uint8_t joined : 1;
+    /* 1 when the network's APs do not send its name (see
+     * wifi_network_list_note_scan), or after a join to it that the last
+     * scan did not name; offline, the device asks for it by name. */
+    uint8_t hidden : 1;
 } wifi_saved_network_t;
 
 typedef struct {
@@ -49,6 +55,7 @@ typedef enum {
 /** One access point from a scan. `ssid` is NUL-padded as in wifi_ap_record_t. */
 typedef struct {
     uint8_t ssid[WIFI_NETWORK_SSID_MAX + 1U];
+    uint8_t bssid[6];
     int8_t rssi;
     uint8_t channel;
     wifi_network_security_t security;
@@ -77,7 +84,8 @@ int wifi_network_list_find(const wifi_network_list_t *list,
                            const uint8_t *ssid, size_t ssid_len);
 
 /** Add a network or replace the password of the one with this SSID. The
- *  entry stays `joined` only when the password does not change. */
+ *  entry stays `joined` only when the password does not change; it stays
+ *  `hidden` also with a new password. */
 wifi_network_list_result_t wifi_network_list_upsert(
     wifi_network_list_t *list, const uint8_t *ssid, size_t ssid_len,
     const uint8_t *password, size_t password_len);
@@ -115,6 +123,19 @@ size_t wifi_network_list_candidates(const wifi_network_list_t *list,
                                     size_t seen_count,
                                     wifi_network_candidate_t *out,
                                     size_t out_capacity);
+
+/**
+ * Record what a scan that asked for no name shows about hidden networks. A
+ * saved network that an AP of the scan names is not `hidden`. The network
+ * the station is joined to (`joined_ssid`, through the AP `joined_bssid`;
+ * NULL when it is not) is `hidden` when the scan lists that AP without a
+ * name and no AP names the network. `joined_seen` (may be NULL) tells if
+ * the scan listed that AP. Returns true when the list changed.
+ */
+bool wifi_network_list_note_scan(wifi_network_list_t *list,
+                                 const wifi_network_seen_t *seen, size_t seen_count,
+                                 const uint8_t *joined_ssid, size_t joined_ssid_len,
+                                 const uint8_t joined_bssid[6], bool *joined_seen);
 
 /** Load a stored blob. Returns false (and an empty list) for a bad blob. */
 bool wifi_network_list_decode(wifi_network_list_t *list, const void *blob,
