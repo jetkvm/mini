@@ -1875,14 +1875,20 @@ static c5_join_result_t c5_join(const wifi_saved_network_t *network, uint8_t cha
             __atomic_load_n(&s_disconnect_reason, __ATOMIC_ACQUIRE));
         if (attempt == 0U) first_reason = why.reason;
         if (why.kind == WIFI_JOIN_WRONG_PASSWORD) {
-            result = C5_JOIN_AUTH;
-            if (attempt > 0U) break;
+            if (attempt > 0U) {
+                /* Only a password that has not joined before counts as
+                 * wrong. A failed join is tried again at the next scan; a
+                 * wrong password waits C5_AUTH_FAILED_SKIP_MS. */
+                why = wifi_join_failure_after_retry(first_reason, why.reason,
+                                                    c5_password_unproven(network));
+                if (why.kind == WIFI_JOIN_WRONG_PASSWORD) result = C5_JOIN_AUTH;
+                break;
+            }
             /* One rejected handshake does not prove a wrong password: an AP
              * can reject a join with reason 202 at a strong signal (-42 dBm)
              * and accept the same password on a later attempt. Try it once
              * more. */
             if (c5_conn_wait(C5_NOTIFY_COMMANDS, C5_AUTH_RETRY_MS) != 0U) {
-                result = C5_JOIN_FAILED;
                 why.kind = WIFI_JOIN_CANCELLED;
                 break;
             }
@@ -2667,7 +2673,8 @@ static c5_conn_state_t c5_conn_offline(wifi_saved_network_t *current)
         candidates[kept++] = candidates[i];
     }
     count = kept;
-    if (count == 0U) {
+    /* A phone that connected after the scan ended keeps its setup session. */
+    if (count == 0U || __atomic_load_n(&s_ble_central_connected, __ATOMIC_ACQUIRE)) {
         memset(&snapshot, 0, sizeof(snapshot));
         return C5_CONN_OFFLINE;
     }

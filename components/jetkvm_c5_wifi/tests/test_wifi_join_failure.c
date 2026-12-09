@@ -55,6 +55,22 @@ static void test_no_answer_to_a_proven_password_shows_its_number(void)
     assert(wifi_join_failure_after_retry(202, 2, false).kind == WIFI_JOIN_OTHER);
 }
 
+static void test_a_rejected_handshake_of_a_proven_password_shows_its_number(void)
+{
+    char text[WIFI_JOIN_FAILURE_TEXT_CAPACITY];
+    /* An AP that rejects the saved password on both attempts and admits it
+     * some minutes later. */
+    wifi_join_failure_t twice = wifi_join_failure_after_retry(15, 15, false);
+    assert(twice.kind == WIFI_JOIN_OTHER && twice.reason == 15);
+    (void)wifi_join_failure_text(twice, text, sizeof(text));
+    assert(strcmp(text, "Wi-Fi error 15") == 0);
+    assert(wifi_join_failure_after_retry(202, 202, false).kind == WIFI_JOIN_OTHER);
+    assert(wifi_join_failure_after_retry(2, 204, false).kind == WIFI_JOIN_OTHER);
+    /* The same reasons for a password that has not joined before. */
+    assert(wifi_join_failure_after_retry(15, 15, true).kind == WIFI_JOIN_WRONG_PASSWORD);
+    assert(wifi_join_failure_after_retry(2, 204, true).kind == WIFI_JOIN_WRONG_PASSWORD);
+}
+
 static void test_not_found(void)
 {
     const uint16_t reasons[] = {201, 210, 211, 212};
@@ -127,6 +143,7 @@ int main(void)
     test_wrong_password();
     test_no_answer_to_an_unproven_password_is_a_wrong_password();
     test_no_answer_to_a_proven_password_shows_its_number();
+    test_a_rejected_handshake_of_a_proven_password_shows_its_number();
     test_not_found();
     test_refused();
     test_other_reasons_show_their_number();
