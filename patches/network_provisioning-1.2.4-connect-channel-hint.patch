@@ -1,16 +1,15 @@
 diff --git a/managed_components/espressif__network_provisioning/src/manager.c b/managed_components/espressif__network_provisioning/src/manager.c
 --- a/managed_components/espressif__network_provisioning/src/manager.c
 +++ b/managed_components/espressif__network_provisioning/src/manager.c
-@@ -176,6 +176,8 @@
+@@ -176,6 +176,7 @@
  
      /* Total number of attempts done for connecting to Wi-Fi */
      uint32_t connection_attempts_completed;
-+    /* Station configuration of the join in progress, with its start channel. */
 +    wifi_config_t connect_cfg;
  #endif // CONFIG_NETWORK_PROV_NETWORK_TYPE_WIFI
  
  #ifdef CONFIG_NETWORK_PROV_NETWORK_TYPE_THREAD
-@@ -1334,6 +1336,95 @@
+@@ -1334,6 +1335,93 @@
      return (prov_ctx->prov_state == NETWORK_PROV_STATE_IDLE);
  }
  
@@ -42,8 +41,6 @@ diff --git a/managed_components/espressif__network_provisioning/src/manager.c b/
 +    ESP_LOGI(TAG, "Connect scan starts on channel %u", sta->channel);
 +}
 +
-+/* Channel of the strongest 5 GHz record of this SSID in the scan slots, or 0
-+ * when the last both-band scan saw none. */
 +static uint8_t scan_5g_channel(const uint8_t *ssid)
 +{
 +    const wifi_ap_record_t *best = NULL;
@@ -66,8 +63,8 @@ diff --git a/managed_components/espressif__network_provisioning/src/manager.c b/
 + * SSID is also on 5 GHz. A fast scan that starts on a 2.4 GHz channel takes
 + * the first AP that accepts and reaches every 2.4 GHz channel before 5 GHz,
 + * so after such a refusal the next attempt starts on the SSID's 5 GHz
-+ * channel. A refusal on 5 GHz keeps its channel: steering refuses only on
-+ * 2.4 GHz. */
++ * channel. An attempt that started on 5 GHz keeps its channel: steering
++ * refuses only on 2.4 GHz. */
 +static uint8_t wifi_connect_retry_channel(const wifi_sta_config_t *sta, uint8_t reason)
 +{
 +    if (sta->bssid_set || sta->channel > 14) {
@@ -106,7 +103,7 @@ diff --git a/managed_components/espressif__network_provisioning/src/manager.c b/
  static void wifi_connect_timer_cb(void *arg)
  {
      if (esp_wifi_connect() != ESP_OK) {
-@@ -1385,7 +1476,9 @@
+@@ -1385,7 +1473,9 @@
      }
      /* Configure Wi-Fi station with host credentials
       * provided during provisioning */
@@ -117,7 +114,7 @@ diff --git a/managed_components/espressif__network_provisioning/src/manager.c b/
          ESP_LOGE(TAG, "Failed to set Wi-Fi configuration");
          RELEASE_LOCK(prov_ctx_lock);
          return ESP_FAIL;
-@@ -1881,6 +1974,7 @@
+@@ -1881,6 +1971,7 @@
                   * and connection_attempts_completed are less than wifi_conn_attempts.
                   */
                  prov_ctx->wifi_state = NETWORK_PROV_WIFI_STA_CONN_ATTEMPT_FAILED;
