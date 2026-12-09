@@ -25,6 +25,8 @@ void fake_usb_set_release_all_result(esp_err_t result);
 void fake_usb_hold_keyboard_reports(bool hold);
 /* What jetkvm_usb_hid_keyboard_report() returns; ESP_OK sends the report. */
 void fake_usb_set_keyboard_report_result(esp_err_t result);
+/* What jetkvm_usb_hid_absolute_mouse_report() returns; ESP_OK sends the report. */
+void fake_usb_set_absolute_mouse_result(esp_err_t result);
 /* What jetkvm_usb_hid_bus_events_waiting() returns. */
 void fake_usb_set_bus_events_waiting(bool waiting);
 

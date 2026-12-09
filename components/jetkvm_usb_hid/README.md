@@ -26,6 +26,7 @@ Interface and TinyUSB instance numbers are assigned densely in that order, and e
 - USB strings longer than 31 printable ASCII characters are rejected, because ESP TinyUSB would silently truncate them.
 - The TinyUSB task is pinned to CPU0. The LED callback runs on it and must not block or send reports.
 - Each report has a 20 ms deadline. A failed state change is not committed, so the caller can retry without losing a key-up or button-up.
+- A host with no program that has the mouse open, such as a Linux text console, never takes a mouse report. When a mouse report has waited its deadline behind a report that is in flight for 200 ms, the next mouse reports fail at once with `ESP_ERR_NOT_FINISHED` until the host takes the report in flight. The HID worker does not retry these, so they do not hold up the key reports in its queue.
 - `jetkvm_usb_hid_release_all()` sends only for interfaces that still have something pressed. Linux may not poll an interrupt-IN endpoint without an open consumer, so a redundant all-up report could stay busy indefinitely.
 - `connected` means TinyUSB has seen a setup packet since bus reset; `mounted` means the host selected the configuration.
 - Remote wake works only if the host enabled it before suspending. Concurrent wake calls do not queue. Success means the controller accepted the signal; a later `resume_count` increment confirms the host resumed.
