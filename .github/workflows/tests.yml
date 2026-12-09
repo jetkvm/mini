@@ -152,6 +152,7 @@ jobs:
             "node --test tests/host-camera-chunks.mjs"
             "node --test tests/host-camera-plan.mjs"
             "node --test tests/host-media-capture.mjs"
+            "node --test tests/network-state-store.mjs"
           )
           logs="$(mktemp -d)"
           pids=()
