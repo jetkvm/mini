@@ -1,7 +1,16 @@
 diff --git a/managed_components/espressif__network_provisioning/src/manager.c b/managed_components/espressif__network_provisioning/src/manager.c
 --- a/managed_components/espressif__network_provisioning/src/manager.c
 +++ b/managed_components/espressif__network_provisioning/src/manager.c
-@@ -1334,6 +1334,34 @@
+@@ -176,6 +176,8 @@
+ 
+     /* Total number of attempts done for connecting to Wi-Fi */
+     uint32_t connection_attempts_completed;
++    /* Station configuration of the join in progress, with its start channel. */
++    wifi_config_t connect_cfg;
+ #endif // CONFIG_NETWORK_PROV_NETWORK_TYPE_WIFI
+ 
+ #ifdef CONFIG_NETWORK_PROV_NETWORK_TYPE_THREAD
+@@ -1334,6 +1336,95 @@
      return (prov_ctx->prov_state == NETWORK_PROV_STATE_IDLE);
  }
  
@@ -33,17 +42,86 @@ diff --git a/managed_components/espressif__network_provisioning/src/manager.c b/
 +    ESP_LOGI(TAG, "Connect scan starts on channel %u", sta->channel);
 +}
 +
++/* Channel of the strongest 5 GHz record of this SSID in the scan slots, or 0
++ * when the last both-band scan saw none. */
++static uint8_t scan_5g_channel(const uint8_t *ssid)
++{
++    const wifi_ap_record_t *best = NULL;
++    for (uint16_t slot = SCAN_SLOT_5G_FIRST; ssid[0] && slot < SCAN_SLOT_COUNT; slot++) {
++        for (uint16_t i = 0; i < prov_ctx->ap_list_len[slot]; i++) {
++            const wifi_ap_record_t *record = &prov_ctx->ap_list[slot][i];
++            if ((!best || record->rssi > best->rssi) &&
++                    strncmp((const char *)record->ssid, (const char *)ssid,
++                            sizeof(record->ssid)) == 0) {
++                best = record;
++            }
++        }
++    }
++    return best ? best->primary : 0;
++}
++
++/* The start channel of the attempt after a disconnect with `reason`. An
++ * access point with band steering (UniFi "no2ghz_oui") refuses a station
++ * that can use 5 GHz on 2.4 GHz with an authentication failure while the
++ * SSID is also on 5 GHz. A fast scan that starts on a 2.4 GHz channel takes
++ * the first AP that accepts and reaches every 2.4 GHz channel before 5 GHz,
++ * so after such a refusal the next attempt starts on the SSID's 5 GHz
++ * channel. A refusal on 5 GHz keeps its channel: steering refuses only on
++ * 2.4 GHz. */
++static uint8_t wifi_connect_retry_channel(const wifi_sta_config_t *sta, uint8_t reason)
++{
++    if (sta->bssid_set || sta->channel > 14) {
++        return sta->channel;
++    }
++    switch (reason) {
++    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
++    case WIFI_REASON_AUTH_FAIL:
++    case WIFI_REASON_HANDSHAKE_TIMEOUT:
++    case WIFI_REASON_MIC_FAILURE:
++        break;
++    default:
++        return sta->channel;
++    }
++    uint8_t ssid[sizeof(((wifi_ap_record_t *)0)->ssid)] = {0};
++    memcpy(ssid, sta->ssid, sizeof(sta->ssid));
++    uint8_t channel = scan_5g_channel(ssid);
++    return channel ? channel : sta->channel;
++}
++
++static void wifi_connect_retry_on_5g(uint8_t reason)
++{
++    wifi_sta_config_t *sta = &prov_ctx->connect_cfg.sta;
++    uint8_t channel = wifi_connect_retry_channel(sta, reason);
++    if (channel == sta->channel) {
++        return;
++    }
++    ESP_LOGI(TAG, "Join refused on channel %u; next attempt starts on channel %u",
++             sta->channel, channel);
++    sta->channel = channel;
++    if (esp_wifi_set_config(WIFI_IF_STA, &prov_ctx->connect_cfg) != ESP_OK) {
++        ESP_LOGW(TAG, "Failed to set the start channel of the next attempt");
++    }
++}
++
  static void wifi_connect_timer_cb(void *arg)
  {
      if (esp_wifi_connect() != ESP_OK) {
-@@ -1385,7 +1413,9 @@
+@@ -1385,7 +1476,9 @@
      }
      /* Configure Wi-Fi station with host credentials
       * provided during provisioning */
 -    if (esp_wifi_set_config(WIFI_IF_STA, wifi_cfg) != ESP_OK) {
-+    wifi_config_t connect_cfg = *wifi_cfg;
-+    wifi_connect_channel_hint(&connect_cfg.sta);
-+    if (esp_wifi_set_config(WIFI_IF_STA, &connect_cfg) != ESP_OK) {
++    prov_ctx->connect_cfg = *wifi_cfg;
++    wifi_connect_channel_hint(&prov_ctx->connect_cfg.sta);
++    if (esp_wifi_set_config(WIFI_IF_STA, &prov_ctx->connect_cfg) != ESP_OK) {
          ESP_LOGE(TAG, "Failed to set Wi-Fi configuration");
          RELEASE_LOCK(prov_ctx_lock);
          return ESP_FAIL;
+@@ -1881,6 +1974,7 @@
+                  * and connection_attempts_completed are less than wifi_conn_attempts.
+                  */
+                 prov_ctx->wifi_state = NETWORK_PROV_WIFI_STA_CONN_ATTEMPT_FAILED;
++                wifi_connect_retry_on_5g(((wifi_event_sta_disconnected_t *)event_data)->reason);
+                 esp_wifi_connect();
+             } else {
+                 /* Station couldn't connect to configured host SSID */
