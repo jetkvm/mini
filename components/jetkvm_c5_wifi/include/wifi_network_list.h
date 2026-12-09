@@ -24,7 +24,8 @@ typedef struct {
     /* 1 once the station has joined the network with this password. */
     uint8_t joined : 1;
     /* 1 when the network's APs do not send its name (see
-     * wifi_network_list_note_scan); offline, the device asks for it by name. */
+     * wifi_network_list_note_scan), or after a join to it that the last
+     * scan did not name; offline, the device asks for it by name. */
     uint8_t hidden : 1;
 } wifi_saved_network_t;
 

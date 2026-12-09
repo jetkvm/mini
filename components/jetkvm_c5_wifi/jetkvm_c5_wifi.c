@@ -979,6 +979,17 @@ static wifi_network_list_result_t c5_store_network(
     if (result == WIFI_NETWORK_LIST_OK) {
         if (joined) {
             (void)wifi_network_list_set_joined(&list, ssid, ssid_len, password, password_len);
+            /* The join asked for the name. If the last scan did not show
+             * it, the AP may hide it: mark it now, so that a link lost
+             * before the check scans after the join still leaves a way
+             * back. The next scan that shows the name clears the mark. */
+            bool named = false;
+            for (uint8_t i = 0; !named && i < s_scan_cache.count; ++i) {
+                const char *name = s_scan_cache.entries[i].ssid;
+                named = strnlen(name, sizeof(s_scan_cache.entries[i].ssid)) == ssid_len &&
+                        memcmp(name, ssid, ssid_len) == 0;
+            }
+            if (!named) list.items[wifi_network_list_find(&list, ssid, ssid_len)].hidden = 1U;
         }
         *save_error = c5_save_networks_locked(&list);
         if (*save_error == ESP_OK) {

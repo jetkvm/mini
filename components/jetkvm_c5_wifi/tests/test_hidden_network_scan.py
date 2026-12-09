@@ -167,6 +167,15 @@ static c5_join_result_t c5_join(const wifi_saved_network_t *network, uint8_t cha
     s_station_connected = true;
     return C5_JOIN_OK;
 }
+static void c5_auth_failure_set(const uint8_t *ssid, size_t length, bool failed)
+{
+    (void)ssid;(void)length;(void)failed;
+}
+static void c5_legacy_copy_write(const uint8_t *ssid, size_t ssid_len,
+                                 const uint8_t *password, size_t password_len)
+{
+    (void)ssid;(void)ssid_len;(void)password;(void)password_len;
+}
 '''
 
 test = r'''
@@ -389,6 +398,23 @@ int main(void)
     assert(c5_conn_connected(&(wifi_saved_network_t){0}) == C5_CONN_CONNECTED);
     assert(asked[0] == '\0' && !hidden("Home"));
 
+    /* BLE setup joins a network by name that the last scan did not name, and
+     * the link drops before any check scan: the network is stored as hidden,
+     * so the offline scan asks for it by name and joins it. A joined network
+     * that the last scan named stays unmarked and is never named on the air. */
+    reset();
+    save("Away", false);
+    (void)scan(street, 2, out, &snapshot);
+    esp_err_t error = ESP_FAIL;
+    assert(c5_store_network(S("Attic"), S("password1"), true, true, &error) == WIFI_NETWORK_LIST_OK &&
+           error == ESP_OK);
+    assert(c5_store_network(S("Neighbour"), S("password1"), true, true, &error) == WIFI_NETWORK_LIST_OK &&
+           error == ESP_OK);
+    assert(stored.items[wifi_network_list_find(&stored, S("Attic"))].hidden);
+    assert(!stored.items[wifi_network_list_find(&stored, S("Neighbour"))].hidden);
+    n = scan(street, 2, out, &snapshot);
+    assert(strcmp(asked, "* Attic ") == 0 && n == 2);
+
     puts("C5 hidden networks: asked by name only when marked and offline, marked when joined "
          "and its AP sends no name, cleared when shown: PASS");
     return 0;
@@ -400,6 +426,7 @@ with tempfile.TemporaryDirectory() as directory:
     (path / 'test.c').write_text(
         stub +
         function('static wifi_network_security_t c5_security(wifi_auth_mode_t authmode)') +
+        function('static wifi_network_list_result_t c5_store_network(') +
         function('static void c5_note_scan(') +
         function('static size_t c5_ask_hidden(') +
         function('static size_t c5_scan(') +
