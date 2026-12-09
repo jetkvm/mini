@@ -3505,7 +3505,7 @@ test('a Linux host sets a display mode of the wanted size at the rate nearest to
   fs.writeFileSync(path.join(directory, 'gi', '__init__.py'), '');
   fs.writeFileSync(path.join(directory, 'gi', 'repository.py'), `
 import json, os
-monitor = ("HDMI-A-0", "TSB", "JetKVM v1", "P4TC358743")
+monitor = ("HDMI-A-0", "CID", "JetKVM v1", "P4TC358743")
 mode = lambda w, h, hz, **flags: ("%dx%d@%.3f" % (w, h, hz), w, h, hz, 1.0, [1.0], flags)
 modes = [mode(1280, 720, 60.0), mode(1280, 720, 29.97), mode(1280, 720, 30.0), mode(1680, 1050, 30.0),
          mode(1920, 1080, 29.97), mode(1920, 1080, 30.0, **{"is-current": True, "is-preferred": True})]

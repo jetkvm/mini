@@ -46,10 +46,14 @@
 #define BASE_DESCRIPTORS 54U
 #define BASE_EXTENSIONS 126U
 
-/* "TSB" in the packed three-letter PNP ID, as in the EDID presets
- * (tools/edid/generate_presets.py): the sender looks for the KVM's display
- * by these bytes on every OS. */
-#define VENDOR_ID 0x5262U
+/* "CID" in the packed three-letter PNP ID: the ID reserved for a company
+ * without a PNP ID of its own. The Product Information Data Block in the CTA
+ * extension names the company by its IEEE OUI. */
+#define VENDOR_ID 0x0D24U
+/* The sender looks for the KVM's display by the prefix "JetKVM" of this
+ * name on every OS. */
+#define PRODUCT_NAME "JetKVM Guest"
+#define PRODUCT_NAME_LEN (sizeof(PRODUCT_NAME) - 1U)
 /* Manufactured in week 36 of 2026 (the year counts from 1990). */
 #define MANUFACTURE_WEEK 36U
 #define MANUFACTURE_YEAR (2026U - 1990U)
@@ -81,6 +85,7 @@
 #define CTA_VENDOR_BLOCK 3U
 #define CTA_EXTENDED_BLOCK 7U
 #define CTA_YCBCR420_VIDEO 0x0EU
+#define CTA_PRODUCT_INFO 0x21U
 #define CTA_NATIVE_SVD 0x80U
 
 typedef struct {
@@ -154,6 +159,12 @@ static const uint16_t s_chromaticity[8] = {
  * mode above 165 MHz, the 1440p one among them. */
 static const uint8_t s_hdmi_vsdb_payload[] = {
     0x03U, 0x0CU, 0x00U, 0x10U, 0x00U, 0x00U, 600U / 5U,
+};
+
+/* Product Information Data Block before the product name: BuildJet's IEEE
+ * OUI 30-52-53, most significant byte first, and version 0. */
+static const uint8_t s_product_info_head[] = {
+    CTA_PRODUCT_INFO, 0x30U, 0x52U, 0x53U, 0x00U,
 };
 
 static uint8_t block_checksum(const uint8_t *block)
@@ -288,7 +299,7 @@ static void build_base(const guest_timing_t *t, uint32_t serial,
     uint8_t *descriptor = base + BASE_DESCRIPTORS;
     put_detailed_timing(descriptor, t, width_mm, height_mm);
     descriptor += DESCRIPTOR_LEN;
-    put_text(descriptor, TAG_PRODUCT_NAME, "JetKVM Guest", 12U);
+    put_text(descriptor, TAG_PRODUCT_NAME, PRODUCT_NAME, PRODUCT_NAME_LEN);
     descriptor += DESCRIPTOR_LEN;
     put_range_limits(descriptor);
     descriptor += DESCRIPTOR_LEN;
@@ -342,6 +353,13 @@ static void build_cta(const guest_timing_t *preferred,
                               sizeof(s_hdmi_vsdb_payload));
     memcpy(cta + offset, s_hdmi_vsdb_payload, sizeof(s_hdmi_vsdb_payload));
     offset += sizeof(s_hdmi_vsdb_payload);
+
+    cta[offset++] = (uint8_t)((CTA_EXTENDED_BLOCK << 5) |
+                              (sizeof(s_product_info_head) + PRODUCT_NAME_LEN));
+    memcpy(cta + offset, s_product_info_head, sizeof(s_product_info_head));
+    offset += sizeof(s_product_info_head);
+    memcpy(cta + offset, PRODUCT_NAME, PRODUCT_NAME_LEN);
+    offset += PRODUCT_NAME_LEN;
 
     /* Detailed timings start after the data blocks: the modes without a
      * VIC, except the preferred one, which the base block carries. */
