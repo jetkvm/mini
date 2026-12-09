@@ -1809,10 +1809,10 @@ static void c5_show_failure(const uint8_t *ssid, size_t ssid_len, wifi_join_fail
  * scan saw its strongest AP (0 if unknown); the first attempt starts there
  * instead of scanning every channel again. `other_band_channel` is where it
  * saw its strongest AP on the other band (0 if none); a rejected handshake
- * is tried once more there. A failure other than a wrong password or a
- * missing AP is tried once more with a full scan. `failure` (may be NULL)
- * receives why the join failed; a failure other than a cancel also goes to
- * the display. */
+ * on 2.4 GHz is tried once more there. A failure other than a wrong
+ * password or a missing AP is tried once more with a full scan. `failure`
+ * (may be NULL) receives why the join failed; a failure other than a cancel
+ * also goes to the display. */
 static c5_join_result_t c5_join(const wifi_saved_network_t *network, uint8_t channel,
                                 uint8_t other_band_channel, wifi_join_failure_t *failure)
 {
@@ -1894,10 +1894,12 @@ static c5_join_result_t c5_join(const wifi_saved_network_t *network, uint8_t cha
                 why.kind = WIFI_JOIN_CANCELLED;
                 break;
             }
-            if (other_band_channel != 0U) {
+            if (other_band_channel > 14U) {
                 /* UniFi band steering (no2ghz_oui) refuses a dual-band
                  * station on 2.4 GHz with reason 202, while the 5 GHz AP of
-                 * the same SSID admits the same password. */
+                 * the same SSID admits the same password. Band steering
+                 * refuses only on 2.4 GHz; a handshake rejected on 5 GHz can
+                 * pass on the next attempt, so it is tried on the same AP. */
                 ESP_LOGI(TAG, "Wi-Fi handshake rejected on channel %u; trying channel %u",
                          (unsigned)config.sta.channel, (unsigned)other_band_channel);
                 config.sta.channel = other_band_channel;
