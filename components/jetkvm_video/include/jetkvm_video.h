@@ -196,8 +196,8 @@ bool jetkvm_video_screenshot_paused(void);
  * provider, with the call's lock held. The provider fills the sizes in
  * pixels of the stream (shown is the whole stream), sets guest and returns
  * the JPEG in PSRAM. With sizes_only it asks OS Services nothing. With
- * fingerprint_only it returns the JPEG of a picture that OS Services found
- * still within settle_ms, and no fingerprint. It returns
+ * fingerprint_only it returns no fingerprint, and the JPEG that OS Services
+ * takes when the picture is still or when settle_ms has passed. It returns
  * JETKVM_VIDEO_SCREENSHOT_SESSION_START soon after
  * jetkvm_video_screenshot_paused() turns true.
  */
