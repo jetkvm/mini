@@ -119,6 +119,9 @@ test('a factory reset erases the password and the Tailscale node, and the setup 
   assert.equal(await removePassword(NEW_PASSWORD), 200);
   assert.equal(await open(), true);
   assert.equal((await setup()).isSetup, true);
+  // The Mini ends every session when the password changes, and a request on
+  // the data channel of an ended session gets no answer.
+  await mini.open();
 
   // Tailscale is off with no key and the default control server, and the
   // node's identity is gone: enabled without a key, the Mini asks for a
