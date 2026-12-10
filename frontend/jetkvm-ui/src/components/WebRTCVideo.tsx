@@ -533,7 +533,7 @@ export default function WebRTCVideo({
               lastKeyDownRef.current.time === controlLeftDownTime
             ) {
               lastKeyDownRef.current = null;
-              handleKeyPress(keys.ControlLeft, true);
+              if (!agentWatching(useAgentStore.getState())) handleKeyPress(keys.ControlLeft, true);
             }
           }, altGrSyntheticThresholdMs);
           return;
@@ -598,7 +598,10 @@ export default function WebRTCVideo({
       if (osServices && isClipboardChord(e)) return;
       e.preventDefault();
       const agent = useAgentStore.getState();
-      if (agentWatching(agent)) return;
+      if (agentWatching(agent)) {
+        lastKeyDownRef.current = null;
+        return;
+      }
       const code = getAdjustedKeyCode(e);
       const hidKey = keys[code];
 
@@ -1022,6 +1025,19 @@ export default function WebRTCVideo({
       .catch(() => undefined);
   }
 
+  const videoHidden =
+    showDiagnosis ||
+    isVideoLoading ||
+    hdmiError ||
+    hasConnectionIssues ||
+    peerConnectionState !== "connected";
+  const videoShown = !videoHidden && !heldByKvm;
+  const setVideoShown = useAgentStore(state => state.setVideoShown);
+  useEffect(() => {
+    setVideoShown(videoShown);
+    return () => setVideoShown(false);
+  }, [videoShown, setVideoShown]);
+
   const showPointerLockBanner =
     isPointerLockPossible &&
     isFullscreen &&
@@ -1109,12 +1125,7 @@ export default function WebRTCVideo({
                           {
                             "cursor-none": settings.isCursorHidden && !watching,
                             "pointer-events-none": isOcrMode,
-                            "scale-[0.985] opacity-0!":
-                              showDiagnosis ||
-                              isVideoLoading ||
-                              hdmiError ||
-                              hasConnectionIssues ||
-                              peerConnectionState !== "connected",
+                            "scale-[0.985] opacity-0!": videoHidden,
                           },
                         )}
                       />

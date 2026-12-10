@@ -1241,17 +1241,20 @@ export interface AgentState {
   } | null;
   otherTokens: number;
   personControl: boolean;
+  videoShown: boolean;
   nudge: number;
   applyActivity: (activity: AgentActivity) => void;
   setPersonControl: (personControl: boolean) => void;
+  setVideoShown: (videoShown: boolean) => void;
   noteBlockedInput: () => void;
 }
 
-const agentIdleMs = 60_000;
+const agentIdleMs = 20_000;
 const agentLastSeen = new Map<string, number>();
 let agentIdleTimer: ReturnType<typeof setTimeout> | undefined;
 
-export const agentWatching = (state: AgentState) => state.active && !state.personControl;
+export const agentWatching = (state: AgentState) =>
+  state.active && !state.personControl && state.videoShown;
 
 export const useAgentStore = create<AgentState>((set, get) => ({
   activity: null,
@@ -1259,6 +1262,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   pointer: null,
   otherTokens: 0,
   personControl: false,
+  videoShown: false,
   nudge: 0,
   applyActivity: activity => {
     const now = Date.now();
@@ -1284,5 +1288,6 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }, agentIdleMs);
   },
   setPersonControl: personControl => set({ personControl }),
+  setVideoShown: videoShown => set({ videoShown }),
   noteBlockedInput: () => set(state => ({ nudge: state.nudge + 1 })),
 }));

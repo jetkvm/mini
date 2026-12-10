@@ -49,6 +49,7 @@ void osvc_bridge_settings_defaults(osvc_bridge_settings_t *settings)
     settings->files_enabled = true;
     settings->video_enabled = true;
     settings->clipboard_enabled = true;
+    settings->accessibility_enabled = true;
     settings->resolution = OSVC_RESOLUTION_1440P;
     settings->display_mode = OSVC_LAYOUT_EXTEND;
 }
