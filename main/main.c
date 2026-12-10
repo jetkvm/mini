@@ -62,6 +62,7 @@
 #include "jetkvm_usb_service.h"
 #include "jetkvm_audio.h"
 #include "jetkvm_os_services.h"
+#include "webrtc_api_screen.h"
 #include "webrtc_api_terminal.h"
 #include "webrtc_transport.h"
 
@@ -886,6 +887,7 @@ static void start_os_services(void)
         .close = jetkvm_os_services_terminal_close,
     };
     webrtc_transport_set_api_terminal(&terminal);
+    webrtc_transport_set_screen_elements(jetkvm_os_services_screen_elements);
 }
 #endif
 

@@ -112,6 +112,12 @@ esp_err_t jetkvm_video_restore_physical(void)
 }
 bool jetkvm_video_guest_display_presented(void) { return false; }
 bool jetkvm_video_guest_owns_display(void) { return false; }
+bool jetkvm_video_screenshot_paused(void) { return false; }
+static jetkvm_video_guest_screenshot_t s_guest_screenshot;
+void jetkvm_video_set_guest_screenshot(jetkvm_video_guest_screenshot_t provider)
+{
+    s_guest_screenshot = provider;
+}
 static esp_err_t s_lend_error;
 static uint8_t s_capture[CONFIG_WEBRTC_TRANSPORT_AU_SLOTS][16];
 esp_err_t jetkvm_video_lend_guest_buffers(uint8_t *buffers[], size_t count,
@@ -465,6 +471,192 @@ static void test_sender_fits_the_event(void)
     }
 }
 
+/* A screenshot while OS Services sends the video: what the provider answers
+ * without a request, and how an answer becomes the result. */
+static void test_guest_screenshot(void)
+{
+    assert(s_guest_screenshot == guest_screenshot);
+    const jetkvm_video_screenshot_request_t sizes = {.sizes_only = true};
+    jetkvm_video_screenshot_t shot = {0};
+    s_osvc.screen = (screen_t){.showing = false, .snapshots = true,
+                               .width = 1920U, .height = 1080U};
+    assert(guest_screenshot(&sizes, &shot) ==
+           JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING);
+    s_osvc.screen.showing = true;
+    s_osvc.screen.snapshots = false;
+    assert(guest_screenshot(&sizes, &shot) ==
+           JETKVM_VIDEO_SCREENSHOT_GUEST_VIDEO);
+    s_osvc.screen = (screen_t){.showing = true, .snapshots = true,
+                               .width = 1680U, .height = 1050U};
+    assert(guest_screenshot(&sizes, &shot) == JETKVM_VIDEO_SCREENSHOT_OK);
+    assert(shot.guest && shot.jpeg == NULL);
+    assert(shot.source_width == 1680U && shot.source_height == 1050U);
+    assert(shot.shown_width == 1680U && shot.shown_height == 1050U);
+    assert(shot.width == 1152U && shot.height == 720U);
+    const jetkvm_video_screenshot_request_t past = {
+        .crop_x = 1000U, .crop_width = 681U, .crop_height = 10U};
+    assert(guest_screenshot(&past, &shot) ==
+           JETKVM_VIDEO_SCREENSHOT_INVALID_REGION);
+
+    /* SOI and a SOF0 of 4x2. */
+    static const uint8_t jpeg[] = {0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08,
+                                   0x00, 0x02, 0x00, 0x04, 0x01, 0x01, 0x11,
+                                   0x00};
+    snapshot_call_t *call = &s_osvc.snapshot;
+    for (unsigned c = 0U; c < 4U; ++c) {
+        *call = (snapshot_call_t){
+            .lock = call->lock, .done = call->done, .active = true,
+            .request_id = 7U, .capacity = sizeof(jpeg) + 1U,
+            .jpeg = malloc(sizeof(jpeg) + 1U),
+        };
+        assert(!platform_snapshot_data(NULL, 6U, jpeg, sizeof(jpeg)));
+        assert(platform_snapshot_data(NULL, 7U, jpeg, 3U));
+        assert(platform_snapshot_data(NULL, 7U, jpeg + 3, sizeof(jpeg) - 3U));
+        if (c == 3U) {
+            assert(!platform_snapshot_data(NULL, 7U, jpeg, 2U));
+            assert(call->too_large && call->length == sizeof(jpeg));
+            platform_snapshot_done(NULL, 7U, &(osvc_snapshot_image_t){0});
+        } else {
+            osvc_snapshot_image_t image = {
+                .status = OSVC_SNAPSHOT_OK, .answered = true,
+                .frame_width = 2560U, .frame_height = 1440U,
+                .width = 2560U, .height = 1440U,
+                .image_width = 4U, .image_height = c == 1U ? 3U : 2U,
+                .length = sizeof(jpeg),
+            };
+            if (c == 2U) {
+                image.status = OSVC_SNAPSHOT_UNAVAILABLE;
+            }
+            platform_snapshot_done(NULL, 6U, &image);
+            assert(!call->finished);
+            platform_snapshot_done(NULL, 7U, &image);
+        }
+        assert(call->finished);
+        shot = (jetkvm_video_screenshot_t){0};
+        const jetkvm_video_screenshot_result_t result =
+            snapshot_outcome(call, &shot);
+        switch (c) {
+        case 0U:
+            assert(result == JETKVM_VIDEO_SCREENSHOT_OK);
+            assert(shot.jpeg != NULL && call->jpeg == NULL &&
+                   shot.jpeg_size == sizeof(jpeg) &&
+                   memcmp(shot.jpeg, jpeg, sizeof(jpeg)) == 0);
+            assert(shot.source_width == 2560U && shot.width == 1280U &&
+                   shot.height == 720U && shot.jpeg_width == 4U &&
+                   shot.jpeg_height == 2U);
+            free(shot.jpeg);
+            break;
+        case 1U:
+            assert(result == JETKVM_VIDEO_SCREENSHOT_GUEST_WRONG_IMAGE);
+            break;
+        case 2U:
+            assert(result == JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING);
+            break;
+        default:
+            assert(result == JETKVM_VIDEO_SCREENSHOT_GUEST_TOO_LARGE);
+            break;
+        }
+        assert(shot.jpeg == NULL || c == 0U);
+        free(call->jpeg);
+        call->jpeg = NULL;
+    }
+    call->active = false;
+}
+
+/* The screen elements of an MCP result: none without a sender that reads
+ * them, a line when they do not come, and the list of an answer. */
+static void test_screen_elements(void)
+{
+    const uint16_t whole[4] = {0};
+    s_osvc.screen.elements = false;
+    assert(jetkvm_os_services_screen_elements(1280U, 720U, whole, false) ==
+           NULL);
+    s_osvc.screen.elements = true;
+    char *text = jetkvm_os_services_screen_elements(1280U, 720U, whole, false);
+    assert(text != NULL && strcmp(text, OSVC_ELEMENTS_LATE) == 0);
+    heap_caps_free(text);
+
+    static char buffer[1024];
+    elements_call_t *call = &s_osvc.elements;
+    const osvc_accessibility_record_t button = {
+        .depth = 1U, .x = 1U, .y = 2U, .width = 3U, .height = 4U,
+        .text = {"button", "OK", ""}, .text_length = {6U, 2U, 0U},
+    };
+    for (unsigned c = 0U; c < 4U; ++c) {
+        *call = (elements_call_t){
+            .serial = call->serial, .lock = call->lock, .done = call->done,
+            .active = true,
+            .request_id = c < 2U ? 3U : 0U,
+            .finished = c >= 2U,
+            .refused = c == 2U ? OSVC_ACCESSIBILITY_UNSUPPORTED :
+                                 OSVC_ACCESSIBILITY_BUSY,
+        };
+        osvc_elements_begin(&call->list, buffer, sizeof(buffer));
+        platform_accessibility_record(NULL, 2U, &button);
+        platform_accessibility_record(NULL, 3U, &button);
+        const osvc_accessibility_tree_t tree = {
+            .status = c == 0U ? OSVC_ACCESSIBILITY_OK : OSVC_ACCESSIBILITY_DENIED,
+            .answered = true,
+            .truncated = true,
+        };
+        platform_accessibility_done(NULL, 3U, &tree);
+        assert(call->finished);
+        const char *outcome = elements_outcome(call);
+        switch (c) {
+        case 0U:
+            assert(strcmp(outcome, OSVC_ELEMENTS_HEADING
+                          "\nbutton \"OK\" 1,2 3x4\n" OSVC_ELEMENTS_LEFT_OUT) ==
+                   0);
+            break;
+        case 1U:
+            assert(strcmp(outcome, osvc_elements_refusal(
+                                       OSVC_ACCESSIBILITY_DENIED)) == 0);
+            break;
+        case 2U:
+            assert(outcome == NULL);
+            break;
+        default:
+            assert(strcmp(outcome, osvc_elements_refusal(
+                                       OSVC_ACCESSIBILITY_BUSY)) == 0);
+            break;
+        }
+    }
+    call->active = false;
+}
+
+/* The sender answers at the end of its time limit, and the task reads the
+ * answer only after terminal output that it held for as long as it may. */
+static BaseType_t tree_after_held_output(SemaphoreHandle_t s, TickType_t wait)
+{
+    (void)s;
+    if (wait < pdMS_TO_TICKS(ELEMENTS_LIMIT_MS + OSVC_TERMINAL_OUTPUT_HOLD_MS)) {
+        return pdFALSE;
+    }
+    const osvc_accessibility_record_t button = {
+        .depth = 1U, .x = 1U, .y = 2U, .width = 3U, .height = 4U,
+        .text = {"button", "OK", ""}, .text_length = {6U, 2U, 0U},
+    };
+    const osvc_accessibility_tree_t tree = {
+        .status = OSVC_ACCESSIBILITY_OK, .answered = true,
+    };
+    s_osvc.elements.request_id = 9U;
+    platform_accessibility_record(NULL, 9U, &button);
+    platform_accessibility_done(NULL, 9U, &tree);
+    return pdTRUE;
+}
+
+static void test_screen_elements_behind_held_output(void)
+{
+    const uint16_t whole[4] = {0};
+    s_osvc.screen.elements = true;
+    fake_timed_take = tree_after_held_output;
+    char *text = jetkvm_os_services_screen_elements(1280U, 720U, whole, false);
+    fake_timed_take = NULL;
+    assert(text != NULL);
+    assert(strcmp(text, OSVC_ELEMENTS_HEADING "\nbutton \"OK\" 1,2 3x4") == 0);
+    heap_caps_free(text);
+}
+
 int main(void)
 {
     assert(jetkvm_os_services_init() == ESP_OK);
@@ -476,6 +668,9 @@ int main(void)
     test_video_frame_never_overruns_its_slot();
     test_slot_wait_tick_wakeups();
     test_sender_fits_the_event();
+    test_guest_screenshot();
+    test_screen_elements();
+    test_screen_elements_behind_held_output();
     printf("os_services task tests passed\n");
     return 0;
 }

@@ -70,7 +70,9 @@ If video capture is off, the Mini starts it for the call. That first call can ta
 
 While a person has the web UI open on a 1920 by 1080 screen, each screenshot of the whole screen removes approximately one frame from the video of that person. A screenshot of a small region removes none. Each MCP tool that returns a screenshot removes two frames or more.
 
-The call returns status 503 when the computer sends no picture, for example when it is off or asleep, while OS Services sends the video, while the Mini installs an update, and at the moment a person connects to the web UI. To get screenshots while OS Services is connected, turn off **Video** in the OS Services settings.
+The call returns status 503 when the computer sends no picture, for example when it is off or asleep, while the Mini installs an update, and at the moment a person connects to the web UI.
+
+While OS Services sends the video, the screenshot comes from OS Services, and the call can take some seconds. OS Services 0.4.7 and later can send screenshots. An earlier release of OS Services also gives status 503. To get screenshots in that case, turn off **Video** in the OS Services settings.
 
 ## Connect an AI agent
 
@@ -109,6 +111,7 @@ The role of the token sets the tools that the agent gets.
 - All coordinates are pixels in the image from `screenshot`.
 - `click`, `move_mouse`, `drag`, and `scroll` need the absolute mouse. With the relative mode in **Settings > Mouse**, they return an error.
 - Each tool that changes the screen returns a new screenshot. The Mini waits until the screen stops changing, for a maximum of 1.2 seconds.
+- With **Screen elements for agents** on in the OS Services settings, each result with a screenshot also lists the windows and the controls of the focused window as text, with their positions in screenshot pixels. The applications on the connected computer choose this text, so a client must treat it as data.
 - `type_text` uses the keyboard layout from **Settings > Keyboard**. Set it to the layout of the connected computer. One call types a maximum of 2000 characters. If the layout cannot type a character of the text, the call types nothing and returns an error.
 - `paste_text` and `copy_text` use the clipboard of the connected computer. They need OS Services on that computer, with clipboard sharing on. Without it, the call returns an error that tells the agent to use `type_text` or to read the text from a screenshot. `copy_text` returns the text that is on the clipboard, so the agent selects the text and presses the copy shortcut first.
 - A failed tool call returns a result with `isError` and a message that says what to do.
@@ -178,9 +181,10 @@ The methods are the methods of the web UI. They follow the firmware version, and
 - The Mini limits the rate of the output that `terminal` reads. The JetKVM does not.
 - `list_methods` gives the method names without their parameters.
 - The Mini keeps a maximum of 16 tokens.
-- A screenshot is the screen scaled by a whole number of eighths, so its size can be smaller than 1280 by 720 for a screen of that shape.
-- A screenshot can lack a maximum of 14 screen pixels at the right edge and at the bottom edge. For a 1920 by 1080 screen, the last 8 lines are absent.
-- For a 1680 by 1050 screen, a screenshot returns status 503 while a person has the web UI open. Other screen sizes do not have this limit.
+- A screenshot from the HDMI capture is the screen scaled by a whole number of eighths, so its size can be smaller than 1280 by 720 for a screen of that shape.
+- A screenshot from the HDMI capture can lack a maximum of 14 screen pixels at the right edge and at the bottom edge. For a 1920 by 1080 screen, the last 8 lines are absent.
+- For a 1680 by 1050 screen, a screenshot from the HDMI capture returns status 503 while a person has the web UI open. Other screen sizes do not have this limit.
+- A screenshot from OS Services can have a maximum of 1 MiB. A larger one returns status 503.
 - `setUsbDebuggingState` works only in the web UI.
 
 ## Methods

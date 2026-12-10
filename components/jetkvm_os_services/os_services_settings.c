@@ -27,7 +27,8 @@ enum {
     FLAG_FILES = 1U << 1,
     FLAG_VIDEO = 1U << 2,
     FLAG_CLIPBOARD = 1U << 3,
-    FLAG_ALL = 0x0fU,
+    FLAG_ACCESSIBILITY = 1U << 4,
+    FLAG_ALL = 0x1fU,
 };
 
 static const struct {
@@ -59,6 +60,7 @@ bool osvc_bridge_settings_equal(const osvc_bridge_settings_t *left,
            left->files_enabled == right->files_enabled &&
            left->video_enabled == right->video_enabled &&
            left->clipboard_enabled == right->clipboard_enabled &&
+           left->accessibility_enabled == right->accessibility_enabled &&
            left->resolution == right->resolution &&
            left->display_mode == right->display_mode &&
            strcmp(left->capture_display, right->capture_display) == 0 &&
@@ -182,7 +184,10 @@ bool osvc_bridge_settings_merge(const osvc_bridge_settings_t *base,
         !merge_bool(request, "video_enabled", &merged.video_enabled, error,
                     "video_enabled must be a boolean") ||
         !merge_bool(request, "clipboard_enabled", &merged.clipboard_enabled,
-                    error, "clipboard_enabled must be a boolean")) {
+                    error, "clipboard_enabled must be a boolean") ||
+        !merge_bool(request, "accessibility_enabled",
+                    &merged.accessibility_enabled, error,
+                    "accessibility_enabled must be a boolean")) {
         return false;
     }
 
@@ -268,7 +273,9 @@ bool osvc_bridge_settings_to_json(const osvc_bridge_settings_t *settings,
         return false;
     }
     return cJSON_AddBoolToObject(object, "clipboard_enabled",
-                                 settings->clipboard_enabled) != NULL;
+                                 settings->clipboard_enabled) != NULL &&
+           cJSON_AddBoolToObject(object, "accessibility_enabled",
+                                 settings->accessibility_enabled) != NULL;
 }
 
 void osvc_bridge_settings_session(const osvc_bridge_settings_t *settings,
@@ -276,6 +283,7 @@ void osvc_bridge_settings_session(const osvc_bridge_settings_t *settings,
 {
     memset(session, 0, sizeof(*session));
     session->clipboard_enabled = settings->clipboard_enabled;
+    session->accessibility_enabled = settings->accessibility_enabled;
     session->terminal_enabled = settings->terminal_enabled;
     session->files_enabled = settings->files_enabled;
     session->video_enabled = settings->video_enabled;
@@ -327,7 +335,8 @@ void osvc_bridge_settings_encode(const osvc_bridge_settings_t *settings,
         (uint8_t)((settings->terminal_enabled ? FLAG_TERMINAL : 0U) |
                   (settings->files_enabled ? FLAG_FILES : 0U) |
                   (settings->video_enabled ? FLAG_VIDEO : 0U) |
-                  (settings->clipboard_enabled ? FLAG_CLIPBOARD : 0U));
+                  (settings->clipboard_enabled ? FLAG_CLIPBOARD : 0U) |
+                  (settings->accessibility_enabled ? FLAG_ACCESSIBILITY : 0U));
     record[RECORD_RESOLUTION] = (uint8_t)settings->resolution;
     record[RECORD_DISPLAY_MODE] = (uint8_t)settings->display_mode;
     memcpy(record + RECORD_ADAPTATION, settings->adaptation,
@@ -395,6 +404,7 @@ bool osvc_bridge_settings_decode(const uint8_t *record, size_t length,
     decoded.files_enabled = (flags & FLAG_FILES) != 0U;
     decoded.video_enabled = (flags & FLAG_VIDEO) != 0U;
     decoded.clipboard_enabled = (flags & FLAG_CLIPBOARD) != 0U;
+    decoded.accessibility_enabled = (flags & FLAG_ACCESSIBILITY) != 0U;
     decoded.resolution = (osvc_resolution_t)record[RECORD_RESOLUTION];
     decoded.display_mode = (osvc_layout_t)record[RECORD_DISPLAY_MODE];
     *settings = decoded;

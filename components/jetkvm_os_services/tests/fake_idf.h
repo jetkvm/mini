@@ -44,6 +44,10 @@ static inline void *heap_caps_malloc(size_t size, uint32_t caps)
 {
     return malloc(size);
 }
+static inline void *heap_caps_realloc(void *memory, size_t size, uint32_t caps)
+{
+    return realloc(memory, size);
+}
 static inline void heap_caps_free(void *memory)
 {
     free(memory);
@@ -102,6 +106,10 @@ BaseType_t xTaskCreatePinnedToCoreWithCaps(TaskFunction_t entry,
                                            UBaseType_t caps);
 void xTaskNotifyGive(TaskHandle_t task);
 uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t wait);
+static inline TickType_t xTaskGetTickCount(void)
+{
+    return 0U;
+}
 
 /* One thread: every lock is free and nothing waits. */
 typedef void *SemaphoreHandle_t;
@@ -113,8 +121,13 @@ static inline SemaphoreHandle_t fake_semaphore(void)
 #define xSemaphoreCreateMutex fake_semaphore
 #define xSemaphoreCreateRecursiveMutex fake_semaphore
 #define xSemaphoreCreateBinary fake_semaphore
+/* A test can answer a wait with a timeout itself. */
+static BaseType_t (*fake_timed_take)(SemaphoreHandle_t s, TickType_t wait);
 static inline BaseType_t xSemaphoreTake(SemaphoreHandle_t s, TickType_t wait)
 {
+    if (fake_timed_take != NULL && wait != 0U && wait != portMAX_DELAY) {
+        return fake_timed_take(s, wait);
+    }
     return pdTRUE;
 }
 static inline BaseType_t xSemaphoreGive(SemaphoreHandle_t s)

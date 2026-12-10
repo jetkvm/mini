@@ -29,8 +29,9 @@ export const SETTINGS = {
     },
   },
   // An adaptation that is not set reads as no field, and is stored as "".
+  // A build from before the screen elements reads no accessibility_enabled.
   osServices: {
-    read: rpc => rpc('getOsServicesSettings'),
+    read: async rpc => ({ accessibility_enabled: false, ...(await rpc('getOsServicesSettings')) }),
     store: (rpc, settings) => rpc('setOsServicesSettings', { settings: { ...settings, adaptation: settings.adaptation ?? '' } }),
   },
   // The password reads back masked; storing the mask keeps it. Leaving a

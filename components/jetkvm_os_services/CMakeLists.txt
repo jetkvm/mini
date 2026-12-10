@@ -1,7 +1,7 @@
 idf_component_register(
     SRCS "jetkvm_os_services.c" "os_services_usb.c" "os_services_identity.c"
          "os_services_session.c" "os_services_video_rate.c"
-         "os_services_wire.c" "os_services_link.c"
+         "os_services_wire.c" "os_services_elements.c" "os_services_link.c"
          "os_services_settings.c" "os_services_channels.c"
          "os_services_edid.c" "os_services_pgp.c" "os_services_update.c"
          "os_services_release.c" "os_services_relay.c"

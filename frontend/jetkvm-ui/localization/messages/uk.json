@@ -1130,6 +1130,8 @@
     "oh_no": "Ой!",
     "online": "У мережі",
     "os_services_access_title": "Віддалений доступ",
+    "os_services_accessibility_description": "Агенти отримують вікна й елементи керування на екрані з кожним знімком екрана. На macOS OS Services потребує дозволу «Універсальний доступ».",
+    "os_services_accessibility_title": "Елементи екрана для агентів",
     "os_services_capture_auto": "Автоматично (дисплей JetKVM)",
     "os_services_capture_description": "Автоматичний режим вибирає дисплей, підключений до JetKVM.",
     "os_services_capture_title": "Дисплей для захоплення",

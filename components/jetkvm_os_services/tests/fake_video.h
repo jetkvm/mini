@@ -20,6 +20,7 @@
 #define FAKE_VIDEO_SLOT_BYTES (3U * 1024U * 1024U)
 #define FAKE_VIDEO_FRAMES 256U
 #define FAKE_VIDEO_EVENTS 64U
+#define FAKE_SNAPSHOT_BYTES (256U * 1024U)
 
 typedef struct {
     osvc_video_frame_t meta;
@@ -75,6 +76,17 @@ typedef struct {
     uint32_t sent_kbps;
     int64_t interval_ms;
     uint32_t ceiling_kbps;
+    /* snapshot_data() takes the bytes unless refuse_snapshot_data, counts
+     * them for the last request that sent data and keeps the first
+     * FAKE_SNAPSHOT_BYTES; snapshot_done() records each call. */
+    bool refuse_snapshot_data;
+    uint32_t snapshot_data_id;
+    uint8_t snapshot_bytes[FAKE_SNAPSHOT_BYTES];
+    size_t snapshot_length;
+    unsigned snapshot_data_calls;
+    uint32_t snapshot_done_ids[FAKE_VIDEO_EVENTS];
+    osvc_snapshot_image_t snapshot_done[FAKE_VIDEO_EVENTS];
+    size_t snapshot_done_count;
     /* now_us() is the platform's now_ms() * 1000 plus this. */
     int64_t us_offset;
     int64_t (*now_ms)(void *ctx);
