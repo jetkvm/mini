@@ -638,9 +638,24 @@ static void record_mouse(bool relative, int32_t x, int32_t y, uint8_t buttons)
     pthread_mutex_unlock(&s_usb_lock);
 }
 
+static esp_err_t s_absolute_mouse_result = ESP_OK;
+
+void fake_usb_set_absolute_mouse_result(esp_err_t result)
+{
+    pthread_mutex_lock(&s_usb_lock);
+    s_absolute_mouse_result = result;
+    pthread_mutex_unlock(&s_usb_lock);
+}
+
 esp_err_t jetkvm_usb_hid_absolute_mouse_report(int32_t x, int32_t y,
                                                 uint8_t buttons)
 {
+    pthread_mutex_lock(&s_usb_lock);
+    esp_err_t result = s_absolute_mouse_result;
+    pthread_mutex_unlock(&s_usb_lock);
+    if (result != ESP_OK) {
+        return result;
+    }
     record_mouse(false, x, y, buttons);
     return ESP_OK;
 }

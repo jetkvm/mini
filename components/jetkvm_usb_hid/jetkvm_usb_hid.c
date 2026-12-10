@@ -704,6 +704,56 @@ static esp_err_t lock_instance(uint8_t instance, report_deadline_t *deadline)
     return ESP_OK;
 }
 
+/* Linux reads a mouse only while a program has it open, so a text console
+ * never takes the Mini's mouse reports. A mouse report that waited its full
+ * deadline behind a report in flight for HID_MOUSE_UNREAD_MS marks the mouse
+ * unread: until the host takes that report, the next ones fail at once with
+ * ESP_ERR_NOT_FINISHED, because each wait holds up the caller's key reports.
+ * No host that reads a mouse leaves a report untaken that long. Guarded by
+ * s_report_mutex[instance]. */
+#define HID_MOUSE_UNREAD_MS 200U
+static TickType_t s_report_in_flight_since[HID_INSTANCE_CAPACITY];
+static bool s_mouse_unread[HID_INSTANCE_CAPACITY];
+
+static bool instance_is_mouse(uint8_t instance)
+{
+    portENTER_CRITICAL(&s_state_lock);
+    const uint8_t function = s_descriptor_bank_ready ?
+        s_descriptor_banks[s_active_descriptor_bank]
+            .function_by_instance[instance] : HID_FUNCTION_COUNT;
+    portEXIT_CRITICAL(&s_state_lock);
+    return function == HID_FUNCTION_ABSOLUTE_MOUSE ||
+           function == HID_FUNCTION_RELATIVE_MOUSE;
+}
+
+static bool submit_report(uint8_t instance,
+                          uint8_t report_id,
+                          const void *report,
+                          uint16_t report_size)
+{
+    if (!tud_hid_n_ready(instance) ||
+        !tud_hid_n_report(instance, report_id, report, report_size)) {
+        return false;
+    }
+    s_report_in_flight_since[instance] = xTaskGetTickCount();
+    s_mouse_unread[instance] = false;
+    record_report_sent();
+    return true;
+}
+
+static esp_err_t report_timed_out(uint8_t instance)
+{
+    if (!reports_allowed()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (instance_is_mouse(instance) &&
+        xTaskGetTickCount() - s_report_in_flight_since[instance] >=
+            milliseconds_to_ticks_ceil(HID_MOUSE_UNREAD_MS)) {
+        s_mouse_unread[instance] = true;
+    }
+    return ESP_ERR_TIMEOUT;
+}
+
 /* The caller owns s_report_mutex[instance]. */
 static esp_err_t queue_report_locked(uint8_t instance,
                                      uint8_t report_id,
@@ -715,15 +765,16 @@ static esp_err_t queue_report_locked(uint8_t instance,
         if (!reports_allowed()) {
             return ESP_ERR_INVALID_STATE;
         }
-        if (tud_hid_n_ready(instance) &&
-            tud_hid_n_report(instance, report_id, report, report_size)) {
-            record_report_sent();
+        if (submit_report(instance, report_id, report, report_size)) {
             return ESP_OK;
+        }
+        if (s_mouse_unread[instance] && instance_is_mouse(instance)) {
+            return ESP_ERR_NOT_FINISHED;
         }
 
         const TickType_t remaining = report_deadline_remaining(deadline);
         if (remaining == 0) {
-            return ESP_ERR_TIMEOUT;
+            return report_timed_out(instance);
         }
 
         /*
@@ -731,12 +782,10 @@ static esp_err_t queue_report_locked(uint8_t instance,
          * A stale token is harmless: readiness is always rechecked in-loop.
          */
         if (xSemaphoreTake(s_report_complete[instance], remaining) != pdTRUE) {
-            if (tud_hid_n_ready(instance) &&
-                tud_hid_n_report(instance, report_id, report, report_size)) {
-                record_report_sent();
+            if (submit_report(instance, report_id, report, report_size)) {
                 return ESP_OK;
             }
-            return reports_allowed() ? ESP_ERR_TIMEOUT : ESP_ERR_INVALID_STATE;
+            return report_timed_out(instance);
         }
     }
 }

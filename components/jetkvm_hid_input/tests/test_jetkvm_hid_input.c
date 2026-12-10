@@ -1154,6 +1154,46 @@ static void test_unreliable_movement_buttons(void)
     assert(jetkvm_hid_input_submit_movement(1, &key) == JETKVM_HID_INPUT_SUBMIT_NOT_SUPPORTED);
 }
 
+static void move_mouse_that_fails(unsigned moves)
+{
+    jetkvm_hid_input_stats_t before;
+    assert(jetkvm_hid_input_get_stats(&before) == ESP_OK);
+    for (unsigned i = 0; i < moves; ++i) {
+        jetkvm_hidrpc_event_t move = {
+            .type = JETKVM_HIDRPC_EVENT_ABS_MOUSE_REPORT,
+            .data.abs_mouse = {.x = (int32_t)i},
+        };
+        assert(jetkvm_hid_input_submit_event(1U, &move) ==
+               JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    }
+    for (unsigned elapsed = 0; elapsed < 1000U; ++elapsed) {
+        jetkvm_hid_input_stats_t now;
+        assert(jetkvm_hid_input_get_stats(&now) == ESP_OK);
+        if (now.usb_errors == before.usb_errors + moves) {
+            return;
+        }
+        sleep_ms(1U);
+    }
+    assert(!"the worker did not give the reports up");
+}
+
+static void test_unread_mouse_report_gets_no_retry(void)
+{
+    jetkvm_hid_input_stats_t before;
+    jetkvm_hid_input_stats_t after;
+    assert(jetkvm_hid_input_get_stats(&before) == ESP_OK);
+    fake_usb_set_absolute_mouse_result(ESP_ERR_NOT_FINISHED);
+    move_mouse_that_fails(3U);
+    assert(jetkvm_hid_input_get_stats(&after) == ESP_OK);
+    assert(after.usb_report_retries == before.usb_report_retries);
+
+    fake_usb_set_absolute_mouse_result(ESP_ERR_TIMEOUT);
+    move_mouse_that_fails(3U);
+    assert(jetkvm_hid_input_get_stats(&after) == ESP_OK);
+    assert(after.usb_report_retries == before.usb_report_retries + 3U);
+    fake_usb_set_absolute_mouse_result(ESP_OK);
+}
+
 static atomic_uint s_recoveries;
 static atomic_uint s_recovery_timeouts;
 
@@ -2033,6 +2073,7 @@ int main(void)
     assert(fake_usb_release_all_count() >= 1U);
 
     test_unreliable_movement_buttons();
+    test_unread_mouse_report_gets_no_retry();
     uint64_t revision = snapshot().macro_state_revision;
     test_completion(&revision);
     test_cancel_during_delay(&revision);
