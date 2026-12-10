@@ -79,8 +79,8 @@
   ],
 
   "changes": [
-    { "change": { "https": true }, "pauses": ["framesPerSecond", "freezeMs"] },
-    { "change": { "https": false }, "pauses": ["framesPerSecond", "freezeMs"] },
+    { "change": { "https": true }, "pauses": ["framesPerSecond", "freezeMs", "keysLost", "keyLatencyP95Ms", "keyLatencyMaxMs", "mouseMovesLost", "mouseGapMs"] },
+    { "change": { "https": false }, "pauses": ["framesPerSecond", "freezeMs", "keysLost", "keyLatencyP95Ms", "keyLatencyMaxMs", "mouseMovesLost", "mouseGapMs"] },
     { "change": { "video": true }, "pauses": ["framesPerSecond", "freezeMs"] },
     { "change": { "cloud": true }, "pauses": ["cloudConnected", "framesPerSecond", "freezeMs"] },
     { "change": { "osVideo": true }, "pauses": ["framesPerSecond", "freezeMs", "serviceVideo"] },
@@ -110,8 +110,8 @@
     { "change": { "hostModeChange": false }, "pauses": ["framesPerSecond", "freezeMs", "videoHeight"] },
     { "change": { "packetLoss": true }, "pauses": ["framesPerSecond", "freezeMs", "keysLost", "keyLatencyP95Ms", "keyLatencyMaxMs", "mouseMovesLost", "mouseGapMs", "terminalBytesPerSecond", "fileBytesPerSecond", "clipboardMs"] },
     { "change": { "takeover": true }, "pauses": ["framesPerSecond", "freezeMs", "audioLevel", "audioToneHz", "audioConcealedMs"] },
-    { "change": { "tailscale": true }, "pauses": ["tailscaleRunning", "framesPerSecond", "freezeMs"] },
-    { "change": { "tailscale": false }, "pauses": ["framesPerSecond", "freezeMs"] },
+    { "change": { "tailscale": true }, "pauses": ["tailscaleRunning", "framesPerSecond", "freezeMs", "keysLost", "keyLatencyP95Ms", "keyLatencyMaxMs", "mouseMovesLost", "mouseGapMs"] },
+    { "change": { "tailscale": false }, "pauses": ["framesPerSecond", "freezeMs", "keysLost", "keyLatencyP95Ms", "keyLatencyMaxMs", "mouseMovesLost", "mouseGapMs"] },
     { "change": { "ota": true }, "finishSeconds": 170, "pauses": ["statsResponsesPerSecond", "deviceRestarts", "cloudConnected", "mqttSilentSeconds", "framesPerSecond", "freezeMs", "mountReadBytesPerSecond", "terminalBytesPerSecond", "fileBytesPerSecond"] }
   ]
 }
