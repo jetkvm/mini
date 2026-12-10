@@ -36,6 +36,7 @@ GPIO45 is the card-detect switch, low with a card present. The `tf_detect` task 
 
 - An inserted card gets the same power reset and mount as at boot. A card without a mountable filesystem is reported as such, and the UI offers to format it.
 - A removed card, under the storage mutex, closes the image mounted from it, ends any upload or download (the next write fails with `ESP_ERR_NOT_FOUND`), and unmounts the filesystem. Open files are dropped without writing, because the slot may already hold another card. HTTP and built-in mounts stay.
+- A card command to an empty slot fails at once with `ESP_ERR_NOT_FOUND`, after a second reading 20 ms later agrees, so a transfer ends before the `tf_detect` task counts the removal. A write waits at most 3 s for each event of its transaction. A card that loses its supply mid-write still answers with state PRG, so that wait sets how long the transfer takes to fail.
 - `getStorageState` reports `cardGeneration`, which advances on each removal, so the UI can detect a swap between polls. Bench builds (`JETKVM_MOCK_CLOUD_JWKS_URL`) add `testTfCardOut` to simulate removal.
 
 ## Constraints
