@@ -111,13 +111,13 @@ static void test_checksums_vendor_and_header(void)
             /* EDID 1.3, digital input. */
             assert(edid[18] == 1U && edid[19] == 3U && (edid[20] & 0x80U));
 
-            /* Vendor 0x28B4, big-endian, is "JET" in 5-bit letters. */
-            assert(edid[8] == 0x28U && edid[9] == 0xB4U);
+            /* Vendor 0x0D24, big-endian, is "CID" in 5-bit letters. */
+            assert(edid[8] == 0x0DU && edid[9] == 0x24U);
             const uint16_t id = (uint16_t)((edid[8] << 8) | edid[9]);
             const char vendor[4] = {(char)('A' - 1 + ((id >> 10) & 0x1F)),
                                     (char)('A' - 1 + ((id >> 5) & 0x1F)),
                                     (char)('A' - 1 + (id & 0x1F)), '\0'};
-            assert(strcmp(vendor, "JET") == 0);
+            assert(strcmp(vendor, "CID") == 0);
         }
     }
 }
@@ -226,16 +226,23 @@ static void test_preferred_timing_and_mode_set(void)
         assert(mode->width * 254U / width_mm / 10U >= 109U &&
                mode->width * 254U / width_mm / 10U <= 110U);
 
+        /* The sender on the host finds the KVM display by the monitor name
+         * prefix "JetKVM". */
+        const uint8_t *name = find_descriptor(edid, 0xFCU);
+        assert(name != NULL && memcmp(name + 5, "JetKVM", 6U) == 0);
+
         /* Walk the CTA data blocks: one Video Data Block, one YCbCr 4:2:0
-         * Video Data Block with the 4:2:0-only modes, the HDMI VSDB, nothing
-         * else. A 4:2:0-only mode in the plain Video Data Block would claim
-         * RGB, which needs a 594 MHz link at 2160p60. */
+         * Video Data Block with the 4:2:0-only modes, the HDMI VSDB, the
+         * Product Information Data Block, nothing else. A 4:2:0-only mode
+         * in the plain Video Data Block would claim RGB, which needs a
+         * 594 MHz link at 2160p60. */
         const uint8_t *cta = edid + BLOCK;
         bool seen[MODE_COUNT] = {false};
         seen[m] = true;
         unsigned native = 0U;
         bool hdmi = false;
         bool ycbcr420 = false;
+        bool product_info = false;
         for (size_t offset = 4U; offset < cta[2];) {
             const uint8_t tag = (uint8_t)(cta[offset] >> 5);
             const size_t length = cta[offset] & 0x1FU;
@@ -271,6 +278,14 @@ static void test_preferred_timing_and_mode_set(void)
                     assert(known);
                 }
                 ycbcr420 = true;
+            } else if (tag == 7U && length >= 1U &&
+                       cta[offset + 1U] == 0x21U) {
+                /* Product Information: OUI 30-52-53, most significant byte
+                 * first, and version 0; no product name follows. */
+                assert(length == 5U);
+                assert(cta[offset + 2U] == 0x30U && cta[offset + 3U] == 0x52U &&
+                       cta[offset + 4U] == 0x53U && cta[offset + 5U] == 0U);
+                product_info = true;
             } else if (tag == 3U) {
                 assert(length == 7U);
                 assert(cta[offset + 1U] == 0x03U && cta[offset + 2U] == 0x0CU &&
@@ -283,7 +298,7 @@ static void test_preferred_timing_and_mode_set(void)
             }
             offset += 1U + length;
         }
-        assert(hdmi && ycbcr420);
+        assert(hdmi && ycbcr420 && product_info);
         assert(native ==
                (mode->vic != 0U && !mode->ycbcr420_only ? 1U : 0U));
         /* Detailed timings after the data blocks list the rest. */

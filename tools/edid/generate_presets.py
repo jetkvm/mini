@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Generate the Mini's EDID presets. Each lists every mode the Mini captures.
 
-"JetKVM Default" carries upstream JetKVM's manufacturer ID "JET" and monitor
-name "JetKVM v1": OS Services finds the KVM's display by that ID. "DELL D2721H" carries
+"JetKVM Default" carries the manufacturer ID "CID" and monitor name
+"JetKVM v1": OS Services finds the KVM's display by the name prefix "JetKVM".
+"CID" is the ID reserved for a company without a PNP ID of its own; a
+Product Information Data Block in the CTA extension names the company by its
+IEEE OUI (BuildJet, 30-52-53). "DELL D2721H" carries
 the identity of upstream JetKVM's DELL D2721H preset (vendor, product, serial,
 date, size and name) for hosts that expect a known monitor; its modes are the
 Mini's, because the monitor's own 1920x1080p60 cannot be captured.
@@ -57,7 +60,7 @@ def descriptor(tag, text):
 # identity: vendor/product/serial/week/year, size in cm, name and serial text,
 # image size in mm for the detailed timings (it has to round to the cm size).
 IDENTITIES = {
-    'default': ('28b40100010000001c24', '341d', 'JetKVM v1\n', 'P4TC358743\n', (509, 286)),
+    'default': ('0d240100010000001c24', '341d', 'JetKVM v1\n', 'P4TC358743\n', (509, 286)),
     'dell_d2721h': ('10ac132045393639201e', '3c22',
                     'DELL D2721H\n', '3S5GQ23\n', (597, 336)),
 }
@@ -81,6 +84,10 @@ def preset(identity='default'):
                     # Video Capability: YCC and RGB quantization selectable;
                     # IT and CE formats both over- and underscanned.
                     0xe2, 0x00, 0xcf])
+    if ids.startswith('0d24'):
+        # "CID": Product Information Data Block with the OUI 30-52-53 (most
+        # significant byte first) and version 0, without a product name.
+        blocks += bytes([0xe5, 0x21, 0x30, 0x52, 0x53, 0])
     # Underscan IT formats, YCbCr 4:4:4 and 4:2:2, one native detailed
     # timing; no Basic Audio.
     extension = bytearray([2, 3, 4+len(blocks), 0xb1]) + blocks
