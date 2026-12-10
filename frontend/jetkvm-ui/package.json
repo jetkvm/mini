@@ -23,7 +23,8 @@
     "i18n:find-excess": "python3 ./tools/find_excess_messages.py",
     "i18n:find-unused": "python3 ./tools/find_unused_messages.py",
     "i18n:find-dupes": "python3 ./tools/find_duplicate_translations.py",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:unit": "node tools/run-unit-tests.mjs"
   },
   "dependencies": {
     "@headlessui/react": "^2.2.9",

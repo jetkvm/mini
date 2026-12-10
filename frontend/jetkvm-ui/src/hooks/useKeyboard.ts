@@ -12,6 +12,8 @@ import {
 import { hidKeyBufferSize, useHidStore, useRTCStore } from "@/hooks/stores";
 import { useHidRpc } from "@/hooks/useHidRpc";
 import { keys, modifiers } from "@/keyboardMappings";
+import notifications from "@/notifications";
+import { m } from "@localizations/messages.js";
 
 const MACRO_RESET_KEYBOARD_STATE = {
   keys: new Array(hidKeyBufferSize).fill(0),
@@ -199,6 +201,10 @@ export default function useKeyboard() {
 
   const executeMacro = useCallback(
     async (steps: MacroSteps) => {
+      if (steps.some(step => (step.keys?.length ?? 0) > hidKeyBufferSize)) {
+        notifications.error(m.macro_step_too_many_keys({ max: hidKeyBufferSize }));
+        return false;
+      }
       const macro: KeyboardMacroStep[] = [];
       for (const step of steps) {
         const keyValues = (step.keys || []).map(key => keys[key]).filter(Boolean);
