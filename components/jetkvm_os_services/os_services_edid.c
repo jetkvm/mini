@@ -161,9 +161,10 @@ static const uint8_t s_hdmi_vsdb_payload[] = {
     0x03U, 0x0CU, 0x00U, 0x10U, 0x00U, 0x00U, 600U / 5U,
 };
 
-/* Product Information Data Block before the product name: BuildJet's IEEE
- * OUI 30-52-53, most significant byte first, and version 0. */
-static const uint8_t s_product_info_head[] = {
+/* Product Information Data Block: BuildJet's IEEE OUI 30-52-53, most
+ * significant byte first, and version 0. It carries no product name; the
+ * base block has it. */
+static const uint8_t s_product_info[] = {
     CTA_PRODUCT_INFO, 0x30U, 0x52U, 0x53U, 0x00U,
 };
 
@@ -355,11 +356,9 @@ static void build_cta(const guest_timing_t *preferred,
     offset += sizeof(s_hdmi_vsdb_payload);
 
     cta[offset++] = (uint8_t)((CTA_EXTENDED_BLOCK << 5) |
-                              (sizeof(s_product_info_head) + PRODUCT_NAME_LEN));
-    memcpy(cta + offset, s_product_info_head, sizeof(s_product_info_head));
-    offset += sizeof(s_product_info_head);
-    memcpy(cta + offset, PRODUCT_NAME, PRODUCT_NAME_LEN);
-    offset += PRODUCT_NAME_LEN;
+                              sizeof(s_product_info));
+    memcpy(cta + offset, s_product_info, sizeof(s_product_info));
+    offset += sizeof(s_product_info);
 
     /* Detailed timings start after the data blocks: the modes without a
      * VIC, except the preferred one, which the base block carries. */

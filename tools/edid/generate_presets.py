@@ -86,9 +86,8 @@ def preset(identity='default'):
                     0xe2, 0x00, 0xcf])
     if ids.startswith('0d24'):
         # "CID": Product Information Data Block with the OUI 30-52-53 (most
-        # significant byte first), version 0 and the monitor name.
-        product = name.rstrip('\n').encode()
-        blocks += bytes([0xe0 | 5 + len(product), 0x21, 0x30, 0x52, 0x53, 0]) + product
+        # significant byte first) and version 0, without a product name.
+        blocks += bytes([0xe5, 0x21, 0x30, 0x52, 0x53, 0])
     # Underscan IT formats, YCbCr 4:4:4 and 4:2:2, one native detailed
     # timing; no Basic Audio.
     extension = bytearray([2, 3, 4+len(blocks), 0xb1]) + blocks

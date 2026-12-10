@@ -230,10 +230,6 @@ static void test_preferred_timing_and_mode_set(void)
          * prefix "JetKVM". */
         const uint8_t *name = find_descriptor(edid, 0xFCU);
         assert(name != NULL && memcmp(name + 5, "JetKVM", 6U) == 0);
-        size_t name_len = 0U;
-        while (name_len < 13U && name[5U + name_len] != '\n') {
-            ++name_len;
-        }
 
         /* Walk the CTA data blocks: one Video Data Block, one YCbCr 4:2:0
          * Video Data Block with the 4:2:0-only modes, the HDMI VSDB, the
@@ -285,12 +281,10 @@ static void test_preferred_timing_and_mode_set(void)
             } else if (tag == 7U && length >= 1U &&
                        cta[offset + 1U] == 0x21U) {
                 /* Product Information: OUI 30-52-53, most significant byte
-                 * first, version 0, and the monitor name without its line
-                 * feed. */
-                assert(length == 5U + name_len);
+                 * first, and version 0; no product name follows. */
+                assert(length == 5U);
                 assert(cta[offset + 2U] == 0x30U && cta[offset + 3U] == 0x52U &&
                        cta[offset + 4U] == 0x53U && cta[offset + 5U] == 0U);
-                assert(memcmp(cta + offset + 6U, name + 5, name_len) == 0);
                 product_info = true;
             } else if (tag == 3U) {
                 assert(length == 7U);

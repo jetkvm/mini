@@ -52,9 +52,9 @@ class PresetTests(unittest.TestCase):
             self.assertEqual(pos, ext[2])
             self.assertEqual(vics, [34, 62, 4, 1])  # 1080p30, 720p30, 720p60, 640x480p60
             # Product Information Data Block: OUI 30-52-53 (most significant
-            # byte first), version 0, and the monitor name.
+            # byte first) and version 0, without a product name.
             self.assertEqual(products, [] if name == 'dell_d2721h'
-                             else [bytes([0x30, 0x52, 0x53, 0]) + names[0].encode()])
+                             else [bytes([0x30, 0x52, 0x53, 0])])
             # IT formats underscanned, one native detailed timing, and a Video
             # Capability Data Block with selectable quantization ranges.
             self.assertTrue(ext[3] & 0x80)
