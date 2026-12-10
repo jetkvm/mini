@@ -683,12 +683,9 @@ esp_err_t jetkvm_access_check_request(httpd_req_t *req, bool require_origin)
     jetkvm_access_unlock();
     if (allowed) return ESP_OK;
     if (expired) {
-        /* Upstream clears the cookie of an expired login and names the reason,
-         * so the UI shows it on the login page. */
-        /* The header's text must stay until the answer is sent. */
-        char cleared[96];
-        snprintf(cleared, sizeof(cleared), "%s; Path=/; Max-Age=0; %s", cookie_name(req), cookie_flags(req));
-        httpd_resp_set_hdr(req, "Set-Cookie", cleared);
+        /* No Set-Cookie that clears the expired cookie: a browser applies it
+         * from a refused WebSocket upgrade, whose body the page cannot read,
+         * and every later request would then lose the reason. */
         (void)json_error_code(req, "401 Unauthorized", "Session expired", "session_expired");
     } else {
         (void)json_error(req, "401 Unauthorized", setup ? "Authentication required" : "Setup required");

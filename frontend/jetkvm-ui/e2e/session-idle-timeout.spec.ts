@@ -61,6 +61,10 @@ test("an idle KVM tab returns to the login page with the reason", async ({ page 
   await expectExpiredLoginPage(page, 100_000);
   const device = await page.request.get(`${origin()}/device`);
   expect(device.status(), "GET /device after expiry").toBe(401);
+  expect((await device.json()).code, "GET /device after expiry").toBe("session_expired");
+
+  await page.goto("/");
+  await expectExpiredLoginPage(page, 30_000);
 });
 
 test("keyboard and mouse input keep the login alive", async ({ page }) => {
