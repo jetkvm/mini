@@ -427,7 +427,8 @@ function ConnectFlow({
   const [expires, setExpires] = useState(kind === "api" ? "never" : "30");
   const [url, setUrl] = useState<string | null>(null);
   const address = addresses.find(option => option.url === (url ?? defaultAddress)) ?? addresses[0];
-  const serverName = hostname?.replace(/[^\w-]/g, "-") || "jetkvm";
+  const serverName =
+    hostname?.replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "") || "jetkvm";
   const localOnlyThroughCloud =
     throughCloud && addresses.every(option => option.network === "local");
 
