@@ -203,3 +203,33 @@ test("a toolbar macro cannot be interrupted by a previous paste", async () => {
     await callJsonRpc(page, "setKeyboardMacros", { params: { macros: saved } });
   }
 });
+
+test("the device refuses a changed step with more than 6 keys, and a step with 6 keys types them", async () => {
+  test.setTimeout(60_000);
+  const saved = (await callJsonRpc(page, "getKeyboardMacros")) as object[];
+  const keys = ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG"];
+  const macro = (stepKeys: string[]) => ({
+    id: "e2e_test_six_keys",
+    name: "E2E Six Keys",
+    sortOrder: 0,
+    steps: [{ keys: stepKeys, modifiers: [], delay: 50 }],
+  });
+  try {
+    await expect(
+      callJsonRpc(page, "setKeyboardMacros", { params: { macros: [...saved, macro(keys)] } }),
+    ).rejects.toThrow(/too many keys in step \(max 6\)/);
+    const six = macro(keys.slice(0, 6));
+    await callJsonRpc(page, "setKeyboardMacros", { params: { macros: [...saved, six] } });
+    await page.reload({ waitUntil: "networkidle" });
+    await waitForWebRTCReady(page);
+    await ensureRpcReady(page);
+    await page.waitForTimeout(1_000);
+    await clearTypedText();
+    await page.getByRole("button", { name: six.name, exact: true }).click();
+    await expect
+      .poll(async () => (await typedText()).split("").sort().join(""), { timeout: 10_000 })
+      .toBe("abcdef");
+  } finally {
+    await callJsonRpc(page, "setKeyboardMacros", { params: { macros: saved } });
+  }
+});

@@ -268,6 +268,55 @@ static bool parse_keyboard_macro_step(
     return true;
 }
 
+static bool keyboard_macro_step_keys_equal(
+    const jetkvm_control_keyboard_macro_step_t *left,
+    const jetkvm_control_keyboard_macro_step_t *right)
+{
+    return left->key_count == right->key_count &&
+           memcmp(left->key_ids, right->key_ids, left->key_count) == 0;
+}
+
+/* A keyboard report holds JETKVM_HIDRPC_KEY_COUNT keys. A step with more
+ * passes only with the keys of a step that `stored` holds, and each stored
+ * step can match one step of the whole save: `used` marks the stored steps
+ * that matched before, also in other macros with the same id. Returns the
+ * index of the first step that does not pass, or -1. */
+static int keyboard_macro_refused_step(
+    const jetkvm_control_keyboard_macro_t *macro,
+    const jetkvm_control_keyboard_macro_t *stored, bool used[])
+{
+    for (size_t i = 0U; i < macro->step_count; ++i) {
+        const jetkvm_control_keyboard_macro_step_t *step = &macro->steps[i];
+        if (step->key_count <= JETKVM_HIDRPC_KEY_COUNT) {
+            continue;
+        }
+        size_t j = 0U;
+        while (stored != NULL && j < stored->step_count &&
+               (used[j] ||
+                !keyboard_macro_step_keys_equal(step, &stored->steps[j]))) {
+            j++;
+        }
+        if (stored == NULL || j == stored->step_count) {
+            return (int)i;
+        }
+        used[j] = true;
+    }
+    return -1;
+}
+
+static const jetkvm_control_keyboard_macro_t *stored_keyboard_macro(
+    const jetkvm_control_keyboard_macro_list_t *stored, const char *id)
+{
+    const jetkvm_control_keyboard_macro_t *found = NULL;
+    for (size_t i = 0U; i < stored->count; ++i) {
+        if (strncmp(stored->macros[i].id, id,
+                    sizeof(stored->macros[i].id)) == 0) {
+            found = &stored->macros[i];
+        }
+    }
+    return found;
+}
+
 bool rpc_set_keyboard_macros(
     const jetkvm_control_context_t *context, const cJSON *params,
     rpc_dispatch_result_t *dispatch)
@@ -286,6 +335,7 @@ bool rpc_set_keyboard_macros(
     if (list == NULL) {
         return false;
     }
+    bool id_given[JETKVM_CONTROL_KEYBOARD_MACRO_MAX_COUNT] = {false};
     cJSON *item = NULL;
     cJSON_ArrayForEach(item, macros) {
         jetkvm_control_keyboard_macro_t *macro =
@@ -328,11 +378,53 @@ bool rpc_set_keyboard_macros(
             }
             macro->step_count++;
         }
-        if (macro->id[0] == '\0') {
+        id_given[list->count] = macro->id[0] != '\0';
+        if (!id_given[list->count]) {
             keyboard_macro_generate_id(macro, list->count);
         }
         list->count++;
     }
+    jetkvm_control_keyboard_macro_list_t *stored = NULL;
+    bool used[JETKVM_CONTROL_KEYBOARD_MACRO_MAX_COUNT]
+             [JETKVM_CONTROL_KEYBOARD_MACRO_MAX_STEPS] = {{false}};
+    for (size_t i = 0U; i < list->count; ++i) {
+        const jetkvm_control_keyboard_macro_t *macro = &list->macros[i];
+        if (keyboard_macro_refused_step(macro, NULL, NULL) < 0) {
+            continue;
+        }
+        if (id_given[i] && stored == NULL) {
+            stored = calloc(1U, sizeof(*stored));
+            if (stored == NULL) {
+                free(list);
+                return false;
+            }
+            if (!context->keyboard_macros.get ||
+                !context->keyboard_macros.get(stored,
+                                              context->keyboard_macros.ctx) ||
+                !keyboard_macro_list_valid(stored)) {
+                free(stored);
+                free(list);
+                return set_hid_unavailable(dispatch,
+                                           "Keyboard macros unavailable");
+            }
+        }
+        const jetkvm_control_keyboard_macro_t *old =
+            id_given[i] ? stored_keyboard_macro(stored, macro->id) : NULL;
+        int refused = keyboard_macro_refused_step(
+            macro, old, old != NULL ? used[old - stored->macros] : NULL);
+        if (refused >= 0) {
+            (void)snprintf(dispatch->error_storage,
+                           sizeof(dispatch->error_storage),
+                           "invalid macro at index %u: invalid step %d: too "
+                           "many keys in step (max %u)",
+                           (unsigned)i, refused + 1,
+                           (unsigned)JETKVM_HIDRPC_KEY_COUNT);
+            free(stored);
+            free(list);
+            return set_invalid_hid_params(dispatch, dispatch->error_storage);
+        }
+    }
+    free(stored);
     if (!keyboard_macro_list_valid(list)) {
         free(list);
         return set_invalid_hid_params(dispatch, "invalid keyboard macros");
