@@ -84,6 +84,8 @@
 #define TF_DETECT_TASK_STACK_BYTES (4U * 1024U)
 #define TF_DETECT_TASK_PRIORITY (tskIDLE_PRIORITY + 1U)
 #define TF_DETECT_POLL_MS 250U
+#define TF_DETECT_BOUNCE_MS 20U
+#define TF_WRITE_EVENT_TIMEOUT_MS 3000U
 
 typedef enum {
     TF_UPLOAD_METADATA_IDLE = 0,
@@ -1721,6 +1723,26 @@ static bool card_detected(void)
     return gpio_get_level(TF_CARD_DETECT_GPIO) == 0;
 }
 
+/* A card that has lost its supply still answers CMD13 with state PRG and
+ * holds DAT0 low, so a command to it fails only when the driver's wait runs
+ * out: 5 s per event for a write. A command to an empty slot therefore fails
+ * at once, and a write waits 3 s per event, as Linux allows an SD write. */
+static esp_err_t tf_do_transaction(int slot, sdmmc_command_t *cmd)
+{
+    if (!card_detected()) {
+        vTaskDelay(pdMS_TO_TICKS(TF_DETECT_BOUNCE_MS));
+        if (!card_detected()) {
+            return ESP_ERR_NOT_FOUND;
+        }
+    }
+    if ((cmd->opcode == MMC_WRITE_BLOCK_SINGLE ||
+         cmd->opcode == MMC_WRITE_BLOCK_MULTIPLE) &&
+        cmd->timeout_ms > TF_WRITE_EVENT_TIMEOUT_MS) {
+        cmd->timeout_ms = TF_WRITE_EVENT_TIMEOUT_MS;
+    }
+    return sdmmc_host_do_transaction(slot, cmd);
+}
+
 bool jetkvm_virtual_media_card_in_slot(void)
 {
     return card_detected();
@@ -1860,6 +1882,7 @@ static esp_err_t init_storage_locked(void)
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.slot = JETKVM_TF_SDMMC_SLOT;
     host.max_freq_khz = JETKVM_TF_SDMMC_FREQ_KHZ;
+    host.do_transaction = tf_do_transaction;
     const char *input_delay_policy = configure_tf_input_delay(&host);
     host.pwr_ctrl_handle = s_ctx.io_power;
     /* FatFs metadata buffers are not guaranteed to satisfy the SDMMC DMA
@@ -2113,6 +2136,7 @@ static esp_err_t register_unmounted_card_locked(void)
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.slot = JETKVM_TF_SDMMC_SLOT;
     host.max_freq_khz = JETKVM_TF_SDMMC_FREQ_KHZ;
+    host.do_transaction = tf_do_transaction;
     (void)configure_tf_input_delay(&host);
     host.pwr_ctrl_handle = s_ctx.io_power;
     host.flags |= SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF;
