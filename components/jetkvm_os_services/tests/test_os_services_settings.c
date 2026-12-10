@@ -27,7 +27,7 @@ static const char k_format_defaults[] =
     "{\"terminal_enabled\":true,\"files_enabled\":true,"
     "\"capture_display\":\"\",\"video_enabled\":true,"
     "\"resolution\":\"2560x1440\",\"display_mode\":\"extend\","
-    "\"clipboard_enabled\":true,\"accessibility_enabled\":false}";
+    "\"clipboard_enabled\":true,\"accessibility_enabled\":true}";
 
 static char *settings_json(const osvc_bridge_settings_t *settings)
 {
@@ -88,7 +88,7 @@ static void test_defaults_match_the_settings_format(void)
     osvc_bridge_settings_session(&settings, &session);
     assert(session.video_enabled && session.clipboard_enabled &&
            session.terminal_enabled && session.files_enabled &&
-           !session.accessibility_enabled);
+           session.accessibility_enabled);
     assert(session.width == 2560U && session.height == 1440U);
     assert(session.layout == OSVC_LAYOUT_EXTEND);
     assert(session.target_kbps == 0U && session.maximum_fps == 0U);
@@ -337,8 +337,8 @@ static void test_record_round_trip_and_layout(void)
     assert(memcmp(record, "JKOS", 4U) == 0);
     assert(osvc_get_u16(record + 4) == 1U);
     assert(osvc_get_u16(record + 6) == OSVC_SETTINGS_RECORD_LEN);
-    /* terminal, video, clipboard; not files. */
-    assert(record[REC_FLAGS] == 0x0dU);
+    /* terminal, video, clipboard, accessibility; not files. */
+    assert(record[REC_FLAGS] == 0x1dU);
     assert(record[REC_RESOLUTION] == 1U);
     assert(record[REC_DISPLAY_MODE] == (uint8_t)OSVC_LAYOUT_MIRROR);
     assert(record[REC_RESERVED] == 0U);

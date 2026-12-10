@@ -1175,7 +1175,7 @@ export const BENCH_BRIDGE_SETTINGS: OsServicesSettings = {
   resolution: "2560x1440",
   display_mode: "extend",
   clipboard_enabled: true,
-  accessibility_enabled: false,
+  accessibility_enabled: true,
 };
 
 /**
