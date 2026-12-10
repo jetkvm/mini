@@ -134,37 +134,30 @@ int main(void)
     const TickType_t deadline = milliseconds_to_ticks_ceil(HID_REPORT_DEADLINE_MS);
     const TickType_t unread = milliseconds_to_ticks_ceil(HID_MOUSE_UNREAD_MS);
 
-    /* A host that never reads the mouse: the first report goes in flight,
-     * and each next one waits its deadline until the first is old enough. */
     poll_period = 0;
     assert(send(MOUSE) == ESP_OK && waited == 0);
     while (now < unread) {
         assert(send(MOUSE) == ESP_ERR_TIMEOUT && waited == deadline);
     }
-    /* From then on a report costs the caller no time. */
     const TickType_t marked = now;
     for (unsigned i = 0; i < 1000; ++i) {
         assert(send(MOUSE) == ESP_ERR_NOT_FINISHED);
     }
     assert(now == marked && sent == 1);
 
-    /* The keyboard of the same host keeps its wait. */
     assert(send(KEYBOARD) == ESP_OK);
     now += unread;
     assert(send(KEYBOARD) == ESP_ERR_TIMEOUT && waited == deadline);
     assert(send(KEYBOARD) == ESP_ERR_TIMEOUT && waited == deadline);
 
-    /* A program opens the mouse: the host takes the old report, and the
-     * mouse works as before. */
     poll_period = 1;
     taken_at[MOUSE] = now;
     assert(send(MOUSE) == ESP_OK && waited == 0);
     assert(send(MOUSE) == ESP_OK && waited == 1);
     assert(send(MOUSE) == ESP_OK && waited == 1);
 
-    /* A host whose polls are further apart than the deadline loses reports,
-     * but a report is never refused without its wait: a button change keeps
-     * its chance. */
+    /* Polls further apart than the deadline: a report can time out, but none
+     * is refused without its wait, so a button change keeps its chance. */
     now += 10;
     poll_period = 3;
     unsigned taken = 0;

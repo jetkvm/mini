@@ -26,10 +26,8 @@ const OTHER_HID_INTERFACES =
   'done; ' +
   'done';
 
-// Runs in the page. Sends a pointer move every 8 ms, as a hand on the mouse
-// does. After 2 seconds of moves it presses `key` `count` times and takes the
-// time from each press to the Mini's key-state report (0x33) that has the key
-// down, which the Mini sends when the host's port has taken the key.
+// The Mini sends the key-state report (0x33) with a key down when the host's
+// port has taken the key.
 async function keyTimesDuringMoves([key, count, timeoutMs]) {
   const channel = window.__integrationChannels.hidrpc;
   const keys = window.__integrationKeys;
@@ -108,7 +106,6 @@ test('a key reaches the host at once while the host does not read the moving mou
     await host.exec(driver('bind', true), 10_000);
   }
 
-  // With a reader again, the mouse works as before.
   await host.inputDevices(INPUT_DEVICES, 30);
   const moves = await until(async () => {
     await host.clear('/events/mouse');

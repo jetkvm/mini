@@ -1154,8 +1154,6 @@ static void test_unreliable_movement_buttons(void)
     assert(jetkvm_hid_input_submit_movement(1, &key) == JETKVM_HID_INPUT_SUBMIT_NOT_SUPPORTED);
 }
 
-/* Moves the mouse while the fake host refuses each report, and waits until
- * the worker has given every report up. */
 static void move_mouse_that_fails(unsigned moves)
 {
     jetkvm_hid_input_stats_t before;
@@ -1179,9 +1177,6 @@ static void move_mouse_that_fails(unsigned moves)
     assert(!"the worker did not give the reports up");
 }
 
-/* ESP_ERR_NOT_FINISHED is a mouse report for a host that does not read the
- * mouse. The worker does not send it again, because the retry delay holds up
- * the keys in the queue. A report that timed out keeps its one retry. */
 static void test_unread_mouse_report_gets_no_retry(void)
 {
     jetkvm_hid_input_stats_t before;
