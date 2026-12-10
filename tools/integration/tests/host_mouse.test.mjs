@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 import { hostAgent } from '../lib/host.mjs';
+import { hidFunctions } from '../lib/input_devices.mjs';
 import { keyboard } from '../lib/keys.mjs';
 import { connect, until } from '../lib/mini.mjs';
 import { hostTestUsb } from '../lib/usb.mjs';
@@ -14,7 +15,7 @@ const BTN_SIDE = 0x113;
 const BTN_EXTRA = 0x114;
 const REL_WHEEL = 0x08;
 const REL_HWHEEL = 0x06;
-const INPUT_DEVICES = ['keyboard', 'absolute_mouse'];
+const INPUT_DEVICES = ['keyboard', 'absolute_mouse', 'relative_mouse'];
 const CENTRE = 16384;
 const EDGE = 32767;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -68,7 +69,7 @@ test('the host gets each press and release when the right button is pressed whil
   if (!host) return;
   const mini = await connect();
   t.after(() => mini.close());
-  await host.inputDevices(INPUT_DEVICES, 30);
+  await host.inputDevices(hidFunctions(await mini.rpc('getUsbDevices')), 30);
   // The watch judges a video that runs.
   await until(mini.frames, count => count > 0, 30);
   const startedAt = Date.now();
@@ -129,15 +130,15 @@ test('the wheel works with the relative mouse, and the absolute mouse is back af
     try {
       // Once more when the test did not get as far as its own change back.
       if (original !== null && !isDeepStrictEqual(await mini.rpc('getUsbDevices'), original)) {
-        await setDevices(original, INPUT_DEVICES, 45);
+        await setDevices(original, hidFunctions(original), 45);
       }
     } finally {
       await mini.close();
     }
   });
   await hdmiCapture(mini);
-  await host.inputDevices(INPUT_DEVICES, 30);
   const found = await mini.rpc('getUsbDevices');
+  await host.inputDevices(hidFunctions(found), 30);
   // The watch judges a video that runs.
   await until(mini.frames, count => count > 0, 30);
   const startedAt = Date.now();
@@ -171,7 +172,7 @@ test('the wheel works with the relative mouse, and the absolute mouse is back af
     assert.ok(horizontal.length > 0, 'the host gets the horizontal wheel');
     assert.notEqual(horizontal[0].value, 0);
   } finally {
-    await setDevices(found, INPUT_DEVICES, 45);
+    await setDevices(found, hidFunctions(found), 45);
   }
   const freeze = video();
   t.diagnostic(`longest time without a video frame ${freeze.ms} ms`);
@@ -186,6 +187,7 @@ test('a move to the centre and to each corner of the screen reaches the host', {
   const rig = await mouseTest(t);
   if (!rig) return;
   const { host, mini, events, done } = rig;
+  // Not the relative moves, which a jiggler that is on makes too.
   const MOVES = ['mouse_move_abs'];
   const move = (x, y) => mini.rpc('absMouseReport', { x, y, buttons: 0 });
 
@@ -217,7 +219,31 @@ test('the back and the forward button of the absolute mouse reach the host', { t
   done(60);
 });
 
-// A Linux host. The Mini has the absolute mouse, as a user's Mini has by default.
+// A Linux host. The host keeps the buttons of each mouse apart, so a button
+// that one mouse holds stays down until that mouse releases it.
+test('a report on one mouse first releases the button that the other mouse holds', { timeout: 120_000 }, async t => {
+  const rig = await mouseTest(t);
+  if (!rig) return;
+  const { host, mini, events, done } = rig;
+  const absolute = buttons => mini.rpc('absMouseReport', { x: CENTRE, y: CENTRE, buttons });
+  const relative = buttons => mini.rpc('relMouseReport', { dx: 1, dy: 0, buttons });
+
+  for (const [press, other, held, name] of [[absolute, relative, 'absolute', 'relative'], [relative, absolute, 'relative', 'absolute']]) {
+    await press(0);
+    await host.clear('/events/mouse');
+    await press(1);
+    assert.ok((await events(['mouse_button'], BTN_LEFT, 3)).some(event => event.value === 1),
+      `the host gets the press of the ${held} mouse`);
+    await host.clear('/events/mouse');
+    await other(0);
+    assert.ok((await events(['mouse_button'], BTN_LEFT, 3)).some(event => event.value === 0),
+      `a report of the ${name} mouse releases the button of the ${held} mouse`);
+    await other(0);
+  }
+  done(60);
+});
+
+// A Linux host. The Mini has both mice, as a user's Mini has.
 test('the host gets a wheel turn on each axis, and on both axes from one report', { timeout: 120_000 }, async t => {
   const rig = await mouseTest(t);
   if (!rig) return;
@@ -241,4 +267,37 @@ test('the host gets a wheel turn on each axis, and on both axes from one report'
   assert.ok((await events(WHEEL, REL_WHEEL, 3)).length > 0, 'the host gets the vertical part of a turn on both axes');
   assert.ok((await read(WHEEL, REL_HWHEEL)).length > 0, 'the host gets the horizontal part of a turn on both axes');
   done(60);
+});
+
+// A Linux host. The Mini has two mice, and a wheel turn goes to one of them:
+// a turn that both sent would scroll twice.
+test('the host gets only one event for a wheel turn while the Mini has both mice', { timeout: 120_000 }, async t => {
+  const rig = await mouseTest(t);
+  if (!rig) return;
+  const { host, mini, read, events, done } = rig;
+  const WHEEL = ['mouse_move_rel'];
+  const { wheel } = await keyboard(mini);
+  const turn = async (wheelY, wheelX) => {
+    await host.clear('/events/mouse');
+    await wheel(wheelY, wheelX);
+  };
+  // Every event of the axis that the host has 500 ms after the first one.
+  const counted = async code => {
+    await sleep(500);
+    const turns = await read(WHEEL, code);
+    t.diagnostic(`${turns.length} event(s) of the axis ${code} from ${[...new Set(turns.map(event => event.device))].join(', ') || 'no device'}`);
+    return turns.length;
+  };
+
+  // The turn is sent again until the host reports it, for 10 seconds at most.
+  const end = Date.now() + 10_000;
+  while (Date.now() < end) {
+    await turn(1, 0);
+    if ((await events(WHEEL, REL_WHEEL, 2)).length > 0) break;
+  }
+  assert.equal(await counted(REL_WHEEL), 1, 'one event for one vertical turn');
+  await turn(0, 1);
+  assert.ok((await events(WHEEL, REL_HWHEEL, 3)).length > 0, 'the host gets the horizontal wheel');
+  assert.equal(await counted(REL_HWHEEL), 1, 'one event for one horizontal turn');
+  done(30);
 });

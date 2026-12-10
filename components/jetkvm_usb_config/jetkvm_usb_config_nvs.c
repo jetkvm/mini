@@ -231,7 +231,6 @@ static esp_err_t decode_record(const usb_config_nvs_record_t *record,
 
     jetkvm_usb_config_t decoded;
     record_to_config(record, &decoded);
-    (void)jetkvm_usb_config_migrate_one_mouse(&decoded);
     if (!jetkvm_usb_config_validate(&decoded)) {
         return ESP_ERR_INVALID_STATE;
     }

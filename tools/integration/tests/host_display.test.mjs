@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { hostAgent } from '../lib/host.mjs';
+import { hidFunctions } from '../lib/input_devices.mjs';
 import { connect, until } from '../lib/mini.mjs';
 import { hdmiCapture } from '../lib/video.mjs';
 
 // The USB usage of the space key, and its Linux key code on the host.
 const HID_SPACE = 0x2c;
 const KEY_SPACE = 57;
-const INPUT_DEVICES = ['keyboard', 'absolute_mouse'];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // Presses space on the Mini until the host reports the key; [] when it
@@ -51,7 +51,8 @@ test('the host takes the resolution of another EDID preset, and the keyboard wor
 
   // The host has the Mini's input devices and gets its keys before the
   // change.
-  await host.inputDevices(INPUT_DEVICES, 30);
+  const functions = hidFunctions(await mini.rpc('getUsbDevices'));
+  await host.inputDevices(functions, 30);
   assert.ok((await keyboardWorks(host, mini, 15)).length > 0, 'the host gets a key before the change');
   await hdmiCapture(mini);
 
@@ -82,7 +83,7 @@ test('the host takes the resolution of another EDID preset, and the keyboard wor
     await mini.rpc('setEDID', { edid: current }, 30_000).catch(() => undefined);
     await sleep(5000);
     await mini.open();
-    await host.inputDevices(INPUT_DEVICES, 15);
+    await host.inputDevices(functions, 15);
   }
   assert.ok((await keyboardWorks(host, mini, 30)).length > 0, 'the host gets a key after the EDID is as before');
   assert.ok(Date.now() - startedAt <= 90_000, 'the test takes 90 seconds at most');
@@ -95,7 +96,7 @@ test('the host keeps the Mini\'s display without a session while idle hiding is 
   if (!host) return;
   const mini = await connect();
   t.after(() => mini.close());
-  await host.inputDevices(INPUT_DEVICES, 30);
+  await host.inputDevices(hidFunctions(await mini.rpc('getUsbDevices')), 30);
   assert.ok((await keyboardWorks(host, mini, 15)).length > 0, 'the host gets a key');
   await hdmiCapture(mini);
   const connected = async () => (await host.get('/display')).filter(display => display.status === 'connected');

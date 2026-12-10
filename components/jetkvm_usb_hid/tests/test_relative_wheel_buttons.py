@@ -12,7 +12,8 @@ import unittest
 
 
 def function(source, name):
-    match = re.search(r"^esp_err_t " + name + r"\([^;]*?\)\s*\{", source, re.M)
+    match = re.search(
+        r"^(?:static )?\w+ " + name + r"\([^;]*?\)\s*\{", source, re.M)
     if not match:
         raise ValueError("Missing production function: " + name)
     depth = 1
@@ -20,7 +21,7 @@ def function(source, name):
     while depth:
         depth += (source[end] == "{") - (source[end] == "}")
         end += 1
-    return source[match.start():end]
+    return source[match.start():end] + "\n"
 
 
 MODEL = r'''
@@ -31,6 +32,7 @@ MODEL = r'''
 typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_ERR_NOT_SUPPORTED 0x106
+#define ESP_ERR_TIMEOUT 0x107
 #define JETKVM_USB_HID_INTERFACE_DISABLED UINT8_MAX
 typedef int portMUX_TYPE;
 static portMUX_TYPE s_state_lock;
@@ -49,7 +51,17 @@ typedef struct __attribute__((packed)) {
     int8_t wheel_y;
     int8_t wheel_x;
 } relative_mouse_report_t;
-static struct { uint8_t relative_buttons; } s_ctx;
+typedef struct __attribute__((packed)) {
+    uint8_t buttons;
+    uint16_t x;
+    uint16_t y;
+} absolute_pointer_report_t;
+static struct {
+    absolute_pointer_report_t absolute_pointer;
+    bool absolute_pressed;
+    uint8_t relative_buttons;
+    bool relative_pressed;
+} s_ctx;
 static int s_report_mutex[2];
 static uint8_t sent[5];
 static unsigned sent_count;
@@ -88,11 +100,9 @@ static esp_err_t jetkvm_usb_hid_absolute_wheel_report(int8_t y, int8_t x)
     assert(!"relative mouse only");
     return ESP_OK;
 }
-static esp_err_t absolute_relative_report(int8_t dx, int8_t dy, uint8_t buttons)
+static esp_err_t send_absolute_pointer(const absolute_pointer_report_t *report)
 {
-    (void)dx;
-    (void)dy;
-    (void)buttons;
+    (void)report;
     assert(!"relative mouse only");
     return ESP_OK;
 }
@@ -142,6 +152,9 @@ class RelativeWheelButtonTests(unittest.TestCase):
             test_source = Path(temp) / "wheel.c"
             test_source.write_text(
                 MODEL
+                + function(source, "record_relative_mouse")
+                + function(source, "send_relative_mouse")
+                + function(source, "release_absolute_buttons")
                 + function(source, "jetkvm_usb_hid_wheel_report")
                 + function(source, "jetkvm_usb_hid_relative_mouse_report")
                 + SCENARIOS)

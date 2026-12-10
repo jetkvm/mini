@@ -11,8 +11,8 @@ const read = async rpc => ({
 });
 
 /**
- * USB on with default IDs (399b:0001), keyboard, absolute mouse and drive,
- * nothing mounted, and no microphone or camera. The audio device stays as
+ * USB on with default IDs (399b:0001), keyboard, both mice and drive, nothing
+ * mounted, and no microphone or camera. The audio device stays as
  * found; `audio: true` adds it and turns the sound to the browser off.
  * Every setting it changes is the Mini's default, so a run that ends before
  * restore() leaves no setting that a later run refuses. Returns restore().
@@ -56,7 +56,7 @@ export async function hostTestUsb(mini, { audio = false } = {}) {
     };
     await rpc('setUsbConfig', { usbConfig: config });
     await rpc('setUsbDevices', {
-      devices: { ...found.devices, keyboard: true, absolute_mouse: true, relative_mouse: false, mass_storage: true,
+      devices: { ...found.devices, keyboard: true, absolute_mouse: true, relative_mouse: true, mass_storage: true,
         microphone: false, camera: false, ...(audio ? { audio } : {}) },
     });
     const now = await until(() => rpc('getUsbConfig'), () => true, 60);

@@ -12,16 +12,20 @@ This component owns the target-facing USB device on the ESP32-P4 USB 2.0 high-sp
 
 ## HID functions
 
-The device has these HID functions in this order: boot keyboard (with an LED OUT endpoint), absolute mouse with wheel and a relative pointer report, boot relative mouse, and a vendor-defined remote-wake interface. The wake interface is always present and its report descriptor is byte-identical to JetKVM's Linux `wake_hid` gadget. The keyboard can be disabled, and at most one of the two mice is present: the user's mouse mode selects it.
+The device has these HID functions in this order: boot keyboard (with an LED OUT endpoint), absolute mouse with wheel, and boot relative mouse. Each can be disabled. The browser's mouse mode changes no USB function: absolute input goes to the absolute mouse, and relative input, also pointer lock, goes to the relative mouse. Relative input while the relative mouse is off is dropped.
 
-Interface and TinyUSB instance numbers are assigned densely in that order, and every report path resolves the saved function-to-instance map, so a disabled function never redirects reports into the next one. Wheel input and `jetkvm_usb_hid_mouse_move()` (the jiggler) go to the mouse that is present.
+Interface and TinyUSB instance numbers are assigned densely in that order, and every report path resolves the saved function-to-instance map, so a disabled function never redirects reports into the next one. Wheel input goes to the absolute mouse when it is on, and `jetkvm_usb_hid_mouse_move()` (the jiggler) to the relative mouse when it is on.
+
+The host keeps a button state for each mouse, so input on one mouse first releases the buttons that the other has down. Each mouse records the buttons that its last input asked for, and apart from them whether TinyUSB took a report with a button down. A move sends the first, and a release checks the second, so a release that timed out is sent again and a press that timed out is not.
+
+There is no wake function: `jetkvm_usb_hid_remote_wakeup()` signals remote wakeup for the whole device.
 
 `jetkvm_usb_hid_keypress()` maps usages `0xE0`–`0xE7` to modifier bits and tracks all held keys separately from the six-key boot report. Seven or more held keys send six `ErrorRollOver` (`0x01`) usages.
 
 ## Constraints
 
-- The build requires `CONFIG_TINYUSB_HID_COUNT=4`, the custom image-backed MSC backend, TinyUSB CDC off and the USB Serial/JTAG console on.
-- TinyUSB gives the high-speed controller a transmit FIFO for IN endpoints 1 to 7 only. The keyboard, each mouse, wake, MSC, the microphone and OS Services have a fixed IN endpoint number; the speaker's OUT endpoint has the microphone's number. The camera takes the lowest IN endpoint number that the other functions leave free. The mouse that is off always leaves one, so every configuration fits.
+- The build requires `CONFIG_TINYUSB_HID_COUNT=3`, the custom image-backed MSC backend, TinyUSB CDC off and the USB Serial/JTAG console on. The default product ID stays 0x4012, the value of esp_tinyusb's formula for the four HID functions of earlier firmware.
+- TinyUSB gives the high-speed controller a transmit FIFO for IN endpoints 1 to 7 only. The keyboard (1), each mouse (2, 3), MSC (5), the microphone (6) and OS Services (7) have a fixed IN endpoint number; the speaker's OUT endpoint has the microphone's number. The camera takes the lowest IN endpoint number that the other functions leave free, which is 4 or lower, so every configuration fits.
 - Descriptors live in two static banks. Reconfiguration builds the inactive bank, then selects it, so TinyUSB never points at caller-owned or rewritten storage.
 - USB strings longer than 31 printable ASCII characters are rejected, because ESP TinyUSB would silently truncate them.
 - The TinyUSB task is pinned to CPU0. The LED callback runs on it and must not block or send reports.

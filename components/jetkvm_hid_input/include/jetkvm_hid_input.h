@@ -229,8 +229,8 @@ jetkvm_hid_input_submit_result_t jetkvm_hid_input_submit_movement(
     uint32_t generation, const jetkvm_hidrpc_event_t *event);
 
 /**
- * Queue a device-owned move of the mouse that is on (see
- * jetkvm_usb_hid_mouse_move) without requiring a live WebRTC generation. This
+ * Queue a device-owned mouse move (see jetkvm_usb_hid_mouse_move) without
+ * requiring a live WebRTC generation. This
  * is reserved for persisted local automation such as the mouse jiggler and
  * still traverses the single USB worker/release barrier.
  */

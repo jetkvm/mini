@@ -2870,7 +2870,7 @@ int main(void)
             .product = "JetKVM USB Emulation Device",
             .configuration = "Config 1: HID",
             .absolute_mouse = true,
-            .relative_mouse = false,
+            .relative_mouse = true,
             .keyboard = true,
             .mass_storage = false,
             .serial_console = false,
@@ -3721,7 +3721,7 @@ int main(void)
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"getUsbDevices\",\"params\":{},\"id\":431}",
-        "{\"jsonrpc\":\"2.0\",\"id\":431,\"result\":{\"absolute_mouse\":true,\"relative_mouse\":false,\"keyboard\":true,\"mass_storage\":false,\"serial_console\":false,\"audio\":false,\"microphone\":false,\"camera\":true}}");
+        "{\"jsonrpc\":\"2.0\",\"id\":431,\"result\":{\"absolute_mouse\":true,\"relative_mouse\":true,\"keyboard\":true,\"mass_storage\":false,\"serial_console\":false,\"audio\":false,\"microphone\":false,\"camera\":true}}");
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"getUsbConfig\",\"id\":432}",
@@ -3872,21 +3872,7 @@ int main(void)
         "{\"jsonrpc\":\"2.0\",\"id\":43401,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"USB configuration change is unsupported\"}}");
     assert(observed_usb_configuration.last_devices.mass_storage);
     observed_usb_configuration.devices_change_result =
-        JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE;
-    expect_rpc_context(
-        &context,
-        "{\"jsonrpc\":\"2.0\",\"method\":\"setUsbDevices\",\"params\":{\"devices\":{\"keyboard\":true,\"absolute_mouse\":true,\"relative_mouse\":true}},\"id\":434001}",
-        "{\"jsonrpc\":\"2.0\",\"id\":434001,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"the absolute mouse and the relative mouse cannot both be on\"}}");
-    observed_usb_configuration.devices_change_result =
         JETKVM_USB_CONFIGURATION_CHANGE_COMPLETED;
-    observed_usb_configuration.device_change_result =
-        JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE;
-    expect_rpc_context(
-        &context,
-        "{\"jsonrpc\":\"2.0\",\"method\":\"setUsbDeviceState\",\"params\":{\"device\":\"relativeMouse\",\"enabled\":true},\"id\":434002}",
-        "{\"jsonrpc\":\"2.0\",\"id\":434002,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"the absolute mouse and the relative mouse cannot both be on\"}}");
-    assert(observed_usb_configuration.last_device ==
-           JETKVM_USB_DEVICE_RELATIVE_MOUSE);
     observed_usb_configuration.device_change_result =
         JETKVM_USB_CONFIGURATION_CHANGE_UNSUPPORTED;
     expect_rpc_context(

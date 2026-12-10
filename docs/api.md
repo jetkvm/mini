@@ -109,7 +109,7 @@ The role of the token sets the tools that the agent gets.
 | `call_method` | Admin | Call a method of `/api/rpc`. |
 
 - All coordinates are pixels in the image from `screenshot`.
-- `click`, `move_mouse`, `drag`, and `scroll` need the absolute mouse. With the relative mode in **Settings > Mouse**, they return an error.
+- `click`, `move_mouse`, `drag`, and `scroll` need the absolute mouse. When it is off in **Settings > Hardware**, they return an error.
 - Each tool that changes the screen returns a new screenshot. The Mini waits until the screen stops changing, for a maximum of 1.2 seconds.
 - With **Screen elements for agents** on in the OS Services settings, each result with a screenshot also lists the windows and the controls of the focused window as text, with their positions in screenshot pixels. The applications on the connected computer choose this text, so a client must treat it as data.
 - `type_text` uses the keyboard layout from **Settings > Keyboard**. Set it to the layout of the connected computer. One call types a maximum of 2000 characters. If the layout cannot type a character of the text, the call types nothing and returns an error.

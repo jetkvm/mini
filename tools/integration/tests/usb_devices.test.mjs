@@ -6,7 +6,7 @@ import { connect, until } from '../lib/mini.mjs';
 import { hostTestUsb } from '../lib/usb.mjs';
 import { MAX_FREEZE_MS, hdmiCapture, watchVideo } from '../lib/video.mjs';
 
-const INPUT_DEVICES = ['keyboard', 'absolute_mouse'];
+const INPUT_DEVICES = ['keyboard', 'absolute_mouse', 'relative_mouse'];
 // The vendor and product IDs of the Mini's default USB identity, as the host lists them.
 const ID_DEFAULT = '399b:0001';
 // The identity of the page's "Logitech" preset.
@@ -72,10 +72,8 @@ test('the host sees the Mini\'s USB devices and its USB identity after each chan
 
   const devices = await mini.rpc('getUsbDevices');
   const config = await mini.rpc('getUsbConfig');
-  await assert.rejects(mini.rpc('setUsbDevices', { devices: { ...devices, relative_mouse: true } }),
-    /the absolute mouse and the relative mouse cannot both be on/);
-  assert.deepEqual(await mini.rpc('getUsbDevices'), devices, 'the Mini keeps its USB devices after it refuses both mice');
-  await host.inputDevices(INPUT_DEVICES, 1);
+  await change('setUsbDevices', { devices: { ...devices, absolute_mouse: false } },
+    seconds => host.inputDevices(['keyboard', 'relative_mouse'], seconds));
   await change('setUsbDevices', { devices: { ...devices, absolute_mouse: false, relative_mouse: false, mass_storage: false } },
     seconds => host.inputDevices(['keyboard'], seconds));
   await change('setUsbDevices', { devices }, seconds => host.inputDevices(INPUT_DEVICES, seconds));

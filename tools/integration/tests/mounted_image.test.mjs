@@ -11,7 +11,7 @@ import { updateServer } from '../lib/servers.mjs';
 import { hostTestUsb } from '../lib/usb.mjs';
 import { MAX_FREEZE_MS, hdmiCapture, watchVideo } from '../lib/video.mjs';
 
-const INPUT_DEVICES = ['keyboard', 'absolute_mouse'];
+const INPUT_DEVICES = ['keyboard', 'absolute_mouse', 'relative_mouse'];
 const MIB = 1024 * 1024;
 // The Mini's drives on the host, by their SCSI type: the device names.
 const drives = type => `lsblk -Snpo NAME,TRAN,TYPE,VENDOR 2>/dev/null | awk '$2=="usb" && $3=="${type}" && $4=="JetKVM" {print $1}'`;

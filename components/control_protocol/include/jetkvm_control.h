@@ -282,10 +282,8 @@ typedef enum {
 } jetkvm_usb_device_t;
 
 /**
- * Result of a synchronous USB configuration transaction. INVALID,
- * UNSUPPORTED and BOTH_MICE map to JSON-RPC -32602; operational failures map
- * to -32603. BOTH_MICE: the device set has the absolute and the relative
- * mouse on.
+ * Result of a synchronous USB configuration transaction. INVALID and
+ * UNSUPPORTED map to JSON-RPC -32602; operational failures map to -32603.
  */
 typedef enum {
     JETKVM_USB_CONFIGURATION_CHANGE_COMPLETED = 0,
@@ -294,7 +292,6 @@ typedef enum {
     JETKVM_USB_CONFIGURATION_CHANGE_FAILED,
     JETKVM_USB_CONFIGURATION_CHANGE_UNAVAILABLE,
     JETKVM_USB_CONFIGURATION_CHANGE_BUSY,
-    JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE,
 } jetkvm_usb_configuration_change_result_t;
 
 /**

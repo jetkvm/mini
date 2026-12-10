@@ -51,7 +51,7 @@ interface Case {
 const baseUsb: UsbDeviceConfig = {
   keyboard: true,
   absolute_mouse: true,
-  relative_mouse: false,
+  relative_mouse: true,
   mass_storage: true,
   serial_console: false,
   audio: true,
@@ -292,24 +292,11 @@ const useLab = create<Lab>()(
   ),
 );
 
-class RpcError {
-  constructor(readonly error: { code: number; message: string; data: string }) {}
-}
-
-const mice = { absolute_mouse: false, relative_mouse: false };
-
 function mockDevice() {
   const lab = useLab.getState;
   const methods: Record<string, (params: never) => unknown> = {
     getUsbDevices: () => lab().device.usb,
     setUsbDevices: ({ devices }: { devices: UsbDeviceConfig }) => {
-      if (devices.absolute_mouse && devices.relative_mouse) {
-        return new RpcError({
-          code: -32602,
-          message: "Invalid params",
-          data: "the absolute mouse and the relative mouse cannot both be on",
-        });
-      }
       lab().setUsb(devices);
       return null;
     },
@@ -338,12 +325,9 @@ function mockDevice() {
     send(data: string) {
       const request = JSON.parse(data) as { id: number; method: string; params: never };
       const method = methods[request.method];
-      const result = method ? method(request.params) : undefined;
-      const reply = !method
-        ? { error: { code: -32601, message: "Method not found" } }
-        : result instanceof RpcError
-          ? { error: result.error }
-          : { result };
+      const reply = method
+        ? { result: method(request.params) }
+        : { error: { code: -32601, message: "Method not found" } };
       setTimeout(() => {
         channel.dispatchEvent(
           new MessageEvent("message", {
@@ -504,7 +488,7 @@ function Controls() {
             key={key}
             label={label}
             checked={device.usb[key]}
-            onChange={on => setUsb(on && key in mice ? { ...mice, [key]: true } : { [key]: on })}
+            onChange={on => setUsb({ [key]: on })}
           />
         ))}
       </Group>

@@ -389,10 +389,6 @@ static bool dispatch_usb_configuration_change(
     case JETKVM_USB_CONFIGURATION_CHANGE_UNSUPPORTED:
         return set_invalid_hid_params(
             dispatch, "USB configuration change is unsupported");
-    case JETKVM_USB_CONFIGURATION_CHANGE_BOTH_MICE:
-        return set_invalid_hid_params(
-            dispatch,
-            "the absolute mouse and the relative mouse cannot both be on");
     case JETKVM_USB_CONFIGURATION_CHANGE_BUSY:
         return set_hid_unavailable(
             dispatch, "USB configuration change already in progress");

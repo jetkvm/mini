@@ -14,8 +14,9 @@ export function syncUsbDevices(
   media.setShareDevices(devices.camera || devices.microphone);
   if (!devices.camera) media.stopCamera();
   if (!devices.microphone) media.stopMicrophone();
-  if (!devices.absolute_mouse && !devices.relative_mouse) return;
-  useMouseStore.getState().setMouseMode(devices.relative_mouse ? "relative" : "absolute");
+  useMouseStore
+    .getState()
+    .setMice({ absolute: devices.absolute_mouse, relative: devices.relative_mouse });
 }
 
 export function useUsbDevices(onApplied?: (set: UsbDeviceConfig) => void) {
