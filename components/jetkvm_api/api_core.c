@@ -488,6 +488,25 @@ bool jetkvm_api_screen_region(const jetkvm_api_screen_t *screen,
     return true;
 }
 
+static void view_span(int start, int size, int shown, int view,
+                      int *view_start, int *view_size)
+{
+    const int64_t first = (int64_t)start * view / shown;
+    const int64_t end = ((int64_t)(start + size) * view + shown - 1) / shown;
+    *view_start = (int)first;
+    *view_size = (int)(end - first);
+}
+
+void jetkvm_api_screen_view_area(const jetkvm_api_screen_t *screen,
+                                 const jetkvm_api_region_t *source,
+                                 jetkvm_api_region_t *view)
+{
+    view_span(source->x, source->width, screen->shown_width,
+              screen->view_width, &view->x, &view->width);
+    view_span(source->y, source->height, screen->shown_height,
+              screen->view_height, &view->y, &view->height);
+}
+
 bool jetkvm_api_region_parse(const char *text, jetkvm_api_region_t *region)
 {
     int *const fields[] = {

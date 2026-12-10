@@ -28,6 +28,7 @@ core_sources=(
   "$component/os_services_wire.c"
   "$component/os_services_session.c"
   "$component/os_services_video_rate.c"
+  "$component/os_services_elements.c"
 )
 # The update relay's pure parts: signatures, package checks, the index.
 update_sources=(

@@ -421,6 +421,11 @@ function OsServicesSettingsPage() {
                   m.os_services_terminal_description(),
                 ],
                 ["files_enabled", m.os_services_files_title(), m.os_services_files_description()],
+                [
+                  "accessibility_enabled",
+                  m.os_services_accessibility_title(),
+                  m.os_services_accessibility_description(),
+                ],
               ] as const
             ).map(([field, title, description]) => (
               <SettingsItem key={field} title={title} description={description} loading={loading}>

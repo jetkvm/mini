@@ -6,9 +6,9 @@
 /*
  * The OS Services task owns the session: it applies USB events, feeds the
  * OUT data to the session, runs its timers and publishes the status STATUS
- * reports. Clipboard requests reach it as commands, and it applies new
- * settings on its next pass; what the browser reads (the video state
- * fields) is a copy the task refreshes.
+ * reports. Clipboard and screenshot requests reach it as commands, and it
+ * applies new settings on its next pass; what the browser reads (the video
+ * state fields) is a copy the task refreshes.
  */
 
 #include "jetkvm_os_services.h"
@@ -34,6 +34,7 @@
 #include "nvs.h"
 #include "os_services_channels.h"
 #include "os_services_edid.h"
+#include "os_services_elements.h"
 #include "os_services_identity.h"
 #include "os_services_relay.h"
 #include "os_services_session.h"
@@ -90,6 +91,22 @@ _Static_assert(WRITE_TIMEOUT_MS + OSVC_TERMINAL_OUTPUT_HOLD_MS < CLIPBOARD_WAIT_
 #define LOCAL_TERMINAL_INTERVAL_MS 100
 #define LOCAL_TERMINAL_INTERVAL_BYTES (16U * 1024U)
 
+/* A screenshot waits this long past the session's own timeout of its
+ * snapshot, which does not run while terminal output is held. */
+#define SNAPSHOT_SLACK_MS 2500U
+#define SNAPSHOT_WAIT_SLICE_MS 100U
+/* The sender reads the screen elements for this long at most, and a
+ * result waits a little longer for them, also for an answer behind held
+ * terminal output. */
+#define ELEMENTS_LIMIT_MS 1200U
+#define ELEMENTS_WAIT_MS \
+    (ELEMENTS_LIMIT_MS + OSVC_TERMINAL_OUTPUT_HOLD_MS + 300U)
+/* The most elements that a result lists, and the PSRAM for their text:
+ * about 120 bytes for each line of a typical tree. A longer list ends with
+ * the line that OS Services left out more elements. */
+#define ELEMENTS_MAX 200U
+#define ELEMENTS_TEXT_BYTES (48U * 1024U)
+
 #define ERROR_UNAVAILABLE "no OS Services clipboard is connected"
 #define ERROR_DISABLED \
     "clipboard sharing is turned off in the OS Services settings"
@@ -97,6 +114,8 @@ _Static_assert(WRITE_TIMEOUT_MS + OSVC_TERMINAL_OUTPUT_HOLD_MS < CLIPBOARD_WAIT_
 typedef enum {
     COMMAND_CLIPBOARD = 0,
     COMMAND_FILE_DROP,
+    COMMAND_SNAPSHOT,
+    COMMAND_ELEMENTS,
 } command_t;
 
 /* What the browser reads, copied from the session by the task. */
@@ -157,6 +176,52 @@ typedef struct {
     char error[128];
 } drop_call_t;
 
+/* The service video stream that a screenshot shows. */
+typedef struct {
+    bool showing;
+    bool snapshots;
+    uint16_t width;
+    uint16_t height;
+    /* The sender reads the screen elements, and the setting is on. */
+    bool elements;
+} screen_t;
+
+/* One element list between its caller and the task. The caller owns the
+ * text; the task writes it only under lock while the call is active. */
+typedef struct {
+    /* One caller at a time. */
+    SemaphoreHandle_t serial;
+    SemaphoreHandle_t lock;
+    SemaphoreHandle_t done;
+    bool active;
+    bool finished;
+    osvc_accessibility_params_t params;
+    uint32_t request_id;
+    osvc_accessibility_status_t refused;
+    osvc_elements_t list;
+    osvc_accessibility_tree_t tree;
+} elements_call_t;
+
+/* One screenshot between its caller and the task. The caller owns jpeg;
+ * the task writes it only under lock while the call is active. */
+typedef struct {
+    /* Recursive: the session calls the hooks while the task starts a
+     * request. */
+    SemaphoreHandle_t lock;
+    SemaphoreHandle_t done;
+    bool active;
+    bool finished;
+    osvc_snapshot_params_t params;
+    uint32_t request_id;
+    /* Why no request went out. */
+    osvc_snapshot_status_t refused;
+    uint8_t *jpeg;
+    size_t capacity;
+    size_t length;
+    bool too_large;
+    osvc_snapshot_image_t image;
+} snapshot_call_t;
+
 static struct {
     /* Set once everything below exists; read from any task. */
     bool started;
@@ -183,6 +248,10 @@ static struct {
 
     clipboard_call_t call;
     drop_call_t drop;
+    snapshot_call_t snapshot;
+    elements_call_t elements;
+    /* Under view_lock. */
+    screen_t screen;
 
     /* The browser's terminal and file channels. The transport's task and
      * this task share the table under channels_lock. */
@@ -837,6 +906,390 @@ const char *jetkvm_os_services_file_drop(const cJSON *files, cJSON *result,
     return error;
 }
 
+/* --- Screenshots -------------------------------------------------------- */
+
+/* Under snapshot.lock, from the task. */
+static void finish_snapshot(void)
+{
+    s_osvc.snapshot.finished = true;
+    xSemaphoreGive(s_osvc.snapshot.done);
+}
+
+static void start_snapshot(void)
+{
+    snapshot_call_t *call = &s_osvc.snapshot;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    if (call->active && !call->finished && call->request_id == 0U) {
+        osvc_session_t *session = s_osvc.session;
+        /* What is open belongs to a call that stopped waiting. */
+        osvc_session_snapshot_cancel(session, session->snapshot.request_id);
+        const uint32_t id = osvc_session_snapshot_request(
+            session, &call->params, &call->refused);
+        if (id != 0U) {
+            call->request_id = id;
+        } else {
+            finish_snapshot();
+        }
+    }
+    xSemaphoreGiveRecursive(call->lock);
+}
+
+static bool platform_snapshot_data(void *ctx, uint32_t request_id,
+                                   const uint8_t *data, size_t length)
+{
+    (void)ctx;
+    snapshot_call_t *call = &s_osvc.snapshot;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    bool kept = false;
+    if (call->active && !call->finished && call->request_id == request_id) {
+        if (length <= call->capacity - call->length) {
+            memcpy(call->jpeg + call->length, data, length);
+            call->length += length;
+            kept = true;
+        } else {
+            call->too_large = true;
+        }
+    }
+    xSemaphoreGiveRecursive(call->lock);
+    return kept;
+}
+
+static void platform_snapshot_done(void *ctx, uint32_t request_id,
+                                   const osvc_snapshot_image_t *image)
+{
+    (void)ctx;
+    snapshot_call_t *call = &s_osvc.snapshot;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    if (call->active && !call->finished && call->request_id == request_id) {
+        call->image = *image;
+        finish_snapshot();
+    }
+    xSemaphoreGiveRecursive(call->lock);
+}
+
+/* The result of a call that has ended. On success the JPEG moves to the
+ * screenshot, else it stays in the call. */
+static jetkvm_video_screenshot_result_t snapshot_outcome(
+    snapshot_call_t *call, jetkvm_video_screenshot_t *screenshot)
+{
+    if (!call->finished) {
+        return JETKVM_VIDEO_SCREENSHOT_GUEST_NO_ANSWER;
+    }
+    const osvc_snapshot_image_t *image = &call->image;
+    if (call->request_id == 0U) {
+        return call->refused == OSVC_SNAPSHOT_UNAVAILABLE ?
+                   JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING :
+                   JETKVM_VIDEO_SCREENSHOT_GUEST_NOT_SENT;
+    }
+    if (!image->answered) {
+        return call->too_large ? JETKVM_VIDEO_SCREENSHOT_GUEST_TOO_LARGE :
+                                 JETKVM_VIDEO_SCREENSHOT_GUEST_NO_ANSWER;
+    }
+    if (image->status == OSVC_SNAPSHOT_UNAVAILABLE) {
+        return JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING;
+    }
+    if (image->status != OSVC_SNAPSHOT_OK) {
+        return JETKVM_VIDEO_SCREENSHOT_GUEST_FAILED;
+    }
+    /* A caller takes coordinates from the size in the answer. */
+    uint32_t width = 0U;
+    uint32_t height = 0U;
+    if (image->length != call->length ||
+        !osvc_jpeg_size(call->jpeg, call->length, &width, &height) ||
+        width != image->image_width || height != image->image_height) {
+        return JETKVM_VIDEO_SCREENSHOT_GUEST_WRONG_IMAGE;
+    }
+    uint32_t view_width = 0U;
+    uint32_t view_height = 0U;
+    osvc_snapshot_image_size(image->frame_width, image->frame_height,
+                             JETKVM_VIDEO_SCREENSHOT_MAX_WIDTH,
+                             JETKVM_VIDEO_SCREENSHOT_MAX_HEIGHT, &view_width,
+                             &view_height);
+    screenshot->source_width = image->frame_width;
+    screenshot->source_height = image->frame_height;
+    screenshot->shown_width = image->frame_width;
+    screenshot->shown_height = image->frame_height;
+    screenshot->width = (uint16_t)view_width;
+    screenshot->height = (uint16_t)view_height;
+    screenshot->jpeg_width = image->image_width;
+    screenshot->jpeg_height = image->image_height;
+    uint8_t *fitted = heap_caps_realloc(call->jpeg, call->length,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    screenshot->jpeg = fitted != NULL ? fitted : call->jpeg;
+    screenshot->jpeg_size = call->length;
+    call->jpeg = NULL;
+    return JETKVM_VIDEO_SCREENSHOT_OK;
+}
+
+/* jetkvm_video_guest_screenshot_t, on the caller's task. */
+static jetkvm_video_screenshot_result_t guest_screenshot(
+    const jetkvm_video_screenshot_request_t *request,
+    jetkvm_video_screenshot_t *screenshot)
+{
+    if (!started()) {
+        return JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING;
+    }
+    xSemaphoreTake(s_osvc.view_lock, portMAX_DELAY);
+    const screen_t screen = s_osvc.screen;
+    xSemaphoreGive(s_osvc.view_lock);
+    if (!screen.showing) {
+        return JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING;
+    }
+    if (!screen.snapshots) {
+        return JETKVM_VIDEO_SCREENSHOT_GUEST_VIDEO;
+    }
+    uint32_t view_width = 0U;
+    uint32_t view_height = 0U;
+    osvc_snapshot_image_size(screen.width, screen.height,
+                             JETKVM_VIDEO_SCREENSHOT_MAX_WIDTH,
+                             JETKVM_VIDEO_SCREENSHOT_MAX_HEIGHT, &view_width,
+                             &view_height);
+    screenshot->guest = true;
+    screenshot->source_width = screen.width;
+    screenshot->source_height = screen.height;
+    screenshot->shown_width = screen.width;
+    screenshot->shown_height = screen.height;
+    screenshot->width = (uint16_t)view_width;
+    screenshot->height = (uint16_t)view_height;
+    if (request->sizes_only) {
+        return JETKVM_VIDEO_SCREENSHOT_OK;
+    }
+    if (request->crop_width != 0U &&
+        (request->crop_height == 0U ||
+         (uint32_t)request->crop_x + request->crop_width > screen.width ||
+         (uint32_t)request->crop_y + request->crop_height > screen.height)) {
+        return JETKVM_VIDEO_SCREENSHOT_INVALID_REGION;
+    }
+
+    jetkvm_memory_policy_reservation_t reservation = {0};
+    if (!jetkvm_memory_policy_reserve_psram(
+            "os_services_screenshot", JETKVM_VIDEO_GUEST_SCREENSHOT_MAX_BYTES,
+            &reservation)) {
+        return JETKVM_VIDEO_SCREENSHOT_NO_MEMORY;
+    }
+    uint8_t *jpeg = heap_caps_malloc(JETKVM_VIDEO_GUEST_SCREENSHOT_MAX_BYTES,
+                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    jetkvm_memory_policy_release(&reservation);
+    if (jpeg == NULL) {
+        return JETKVM_VIDEO_SCREENSHOT_NO_MEMORY;
+    }
+
+    snapshot_call_t *call = &s_osvc.snapshot;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    call->active = true;
+    call->finished = false;
+    call->params = (osvc_snapshot_params_t){
+        .x = request->crop_width != 0U ? request->crop_x : 0U,
+        .y = request->crop_width != 0U ? request->crop_y : 0U,
+        .width = request->crop_width,
+        .height = request->crop_width != 0U ? request->crop_height : 0U,
+        .max_width = JETKVM_VIDEO_SCREENSHOT_MAX_WIDTH,
+        .max_height = JETKVM_VIDEO_SCREENSHOT_MAX_HEIGHT,
+        .settle_ms = request->settle_ms,
+    };
+    call->request_id = 0U;
+    call->refused = OSVC_SNAPSHOT_FAILED;
+    call->jpeg = jpeg;
+    call->capacity = JETKVM_VIDEO_GUEST_SCREENSHOT_MAX_BYTES;
+    call->length = 0U;
+    call->too_large = false;
+    memset(&call->image, 0, sizeof(call->image));
+    (void)xSemaphoreTake(call->done, 0);
+    xSemaphoreGiveRecursive(call->lock);
+
+    send_command(COMMAND_SNAPSHOT);
+    const TickType_t wait = pdMS_TO_TICKS(
+        (uint32_t)request->settle_ms + OSVC_SNAPSHOT_TIMEOUT_MS +
+        SNAPSHOT_SLACK_MS);
+    const TickType_t start = xTaskGetTickCount();
+    bool paused = false;
+    while (xSemaphoreTake(call->done, pdMS_TO_TICKS(SNAPSHOT_WAIT_SLICE_MS)) !=
+           pdTRUE) {
+        if (jetkvm_video_screenshot_paused()) {
+            paused = true;
+            break;
+        }
+        if (xTaskGetTickCount() - start >= wait) {
+            break;
+        }
+    }
+
+    /* After this the task no longer writes jpeg. A request still open ends
+     * at its next data, at its timeout or at the next call. */
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    call->active = false;
+    const jetkvm_video_screenshot_result_t result =
+        paused ? JETKVM_VIDEO_SCREENSHOT_SESSION_START :
+                 snapshot_outcome(call, screenshot);
+    jpeg = call->jpeg;
+    call->jpeg = NULL;
+    xSemaphoreGiveRecursive(call->lock);
+    heap_caps_free(jpeg);
+    return result;
+}
+
+/* --- Screen elements ---------------------------------------------------- */
+
+static void start_elements(void)
+{
+    elements_call_t *call = &s_osvc.elements;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    if (call->active && !call->finished && call->request_id == 0U) {
+        osvc_session_t *session = s_osvc.session;
+        /* What is open belongs to a call that stopped waiting. */
+        osvc_session_accessibility_cancel(session,
+                                          session->accessibility.request_id);
+        const uint32_t id = osvc_session_accessibility_request(
+            session, &call->params, &call->refused);
+        if (id != 0U) {
+            call->request_id = id;
+        } else {
+            call->finished = true;
+            xSemaphoreGive(call->done);
+        }
+    }
+    xSemaphoreGiveRecursive(call->lock);
+}
+
+static void platform_accessibility_record(
+    void *ctx, uint32_t request_id, const osvc_accessibility_record_t *record)
+{
+    (void)ctx;
+    elements_call_t *call = &s_osvc.elements;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    if (call->active && !call->finished && call->request_id == request_id) {
+        osvc_elements_add(&call->list, record);
+    }
+    xSemaphoreGiveRecursive(call->lock);
+}
+
+static void platform_accessibility_done(void *ctx, uint32_t request_id,
+                                        const osvc_accessibility_tree_t *tree)
+{
+    (void)ctx;
+    elements_call_t *call = &s_osvc.elements;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    if (call->active && !call->finished && call->request_id == request_id) {
+        call->tree = *tree;
+        call->finished = true;
+        xSemaphoreGive(call->done);
+    }
+    xSemaphoreGiveRecursive(call->lock);
+}
+
+/* The text of a call that has ended, or NULL when OS Services does not
+ * describe the screen. */
+static const char *elements_outcome(elements_call_t *call)
+{
+    if (!call->finished) {
+        return OSVC_ELEMENTS_LATE;
+    }
+    if (call->request_id == 0U) {
+        return call->refused == OSVC_ACCESSIBILITY_UNSUPPORTED ?
+                   NULL :
+                   osvc_elements_refusal(call->refused);
+    }
+    if (!call->tree.answered) {
+        return osvc_elements_refusal(OSVC_ACCESSIBILITY_FAILED);
+    }
+    if (call->tree.status != OSVC_ACCESSIBILITY_OK) {
+        return osvc_elements_refusal(call->tree.status);
+    }
+    return osvc_elements_finish(&call->list, call->tree.truncated);
+}
+
+static char *elements_text(const char *line)
+{
+    const size_t size = strlen(line) + 1U;
+    char *text = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (text != NULL) {
+        memcpy(text, line, size);
+    }
+    return text;
+}
+
+static char *read_elements(const osvc_accessibility_params_t *params)
+{
+    jetkvm_memory_policy_reservation_t reservation = {0};
+    if (!jetkvm_memory_policy_reserve_psram("os_services_elements",
+                                            ELEMENTS_TEXT_BYTES,
+                                            &reservation)) {
+        return NULL;
+    }
+    char *text = heap_caps_malloc(ELEMENTS_TEXT_BYTES,
+                                  MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    jetkvm_memory_policy_release(&reservation);
+    if (text == NULL) {
+        return NULL;
+    }
+
+    elements_call_t *call = &s_osvc.elements;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    call->active = true;
+    call->finished = false;
+    call->params = *params;
+    call->request_id = 0U;
+    call->refused = OSVC_ACCESSIBILITY_FAILED;
+    call->tree = (osvc_accessibility_tree_t){0};
+    osvc_elements_begin(&call->list, text, ELEMENTS_TEXT_BYTES);
+    (void)xSemaphoreTake(call->done, 0);
+    xSemaphoreGiveRecursive(call->lock);
+
+    send_command(COMMAND_ELEMENTS);
+    (void)xSemaphoreTake(call->done, pdMS_TO_TICKS(ELEMENTS_WAIT_MS));
+
+    /* After this the task no longer writes text. A request still open ends
+     * at its timeout or at the next call. */
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    call->active = false;
+    const char *outcome = elements_outcome(call);
+    xSemaphoreGiveRecursive(call->lock);
+    if (outcome == NULL) {
+        heap_caps_free(text);
+        return NULL;
+    }
+    const size_t length = strlen(outcome);
+    if (outcome != text) {
+        memcpy(text, outcome, length + 1U);
+    }
+    char *fitted = heap_caps_realloc(text, length + 1U,
+                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return fitted != NULL ? fitted : text;
+}
+
+char *jetkvm_os_services_screen_elements(uint16_t picture_width,
+                                         uint16_t picture_height,
+                                         const uint16_t area[4],
+                                         bool kvm_display)
+{
+    if (!started()) {
+        return NULL;
+    }
+    xSemaphoreTake(s_osvc.view_lock, portMAX_DELAY);
+    const bool available = s_osvc.screen.elements;
+    xSemaphoreGive(s_osvc.view_lock);
+    if (!available) {
+        return NULL;
+    }
+    if (xSemaphoreTake(s_osvc.elements.serial, 0) != pdTRUE) {
+        return elements_text(osvc_elements_refusal(OSVC_ACCESSIBILITY_BUSY));
+    }
+    const osvc_accessibility_params_t params = {
+        .kvm_display = kvm_display,
+        .max_elements = ELEMENTS_MAX,
+        .time_limit_ms = ELEMENTS_LIMIT_MS,
+        .picture_width = picture_width,
+        .picture_height = picture_height,
+        .x = area[0],
+        .y = area[1],
+        .width = area[2],
+        .height = area[3],
+    };
+    char *text = read_elements(&params);
+    xSemaphoreGive(s_osvc.elements.serial);
+    return text;
+}
+
 /* --- Channels ------------------------------------------------------------ */
 
 static void channels_lock(void *ctx)
@@ -1384,11 +1837,21 @@ static void publish_stats(void)
                  rate->kbps, rate->low_fps ? " at half the frame rate" : "",
                  s_video.stats_rate.kbps, rate->cuts, rate->raises);
     }
+    const osvc_session_t *session = s_osvc.session;
+    const screen_t screen = {
+        .showing = session->video_source == OSVC_SOURCE_GUEST &&
+                   session->video_stream_started,
+        .snapshots = osvc_session_snapshot_available(session),
+        .width = (uint16_t)session->video_width,
+        .height = (uint16_t)session->video_height,
+        .elements = osvc_session_accessibility_available(session),
+    };
     xSemaphoreTake(s_osvc.view_lock, portMAX_DELAY);
-    s_video.stats = s_osvc.session->video_counters;
-    s_video.stats_source = s_osvc.session->video_source;
+    s_video.stats = session->video_counters;
+    s_video.stats_source = session->video_source;
     s_video.stats_rate = *rate;
-    s_video.stats_sender_kbps = s_osvc.session->video_sender_kbps;
+    s_video.stats_sender_kbps = session->video_sender_kbps;
+    s_osvc.screen = screen;
     xSemaphoreGive(s_osvc.view_lock);
 }
 
@@ -1475,6 +1938,12 @@ static void handle_commands(void)
             break;
         case COMMAND_FILE_DROP:
             start_file_drop();
+            break;
+        case COMMAND_SNAPSHOT:
+            start_snapshot();
+            break;
+        case COMMAND_ELEMENTS:
+            start_elements();
             break;
         }
     }
@@ -1573,6 +2042,11 @@ esp_err_t jetkvm_os_services_init(void)
     s_osvc.drop.serial = xSemaphoreCreateMutex();
     s_osvc.drop.lock = xSemaphoreCreateMutex();
     s_osvc.drop.done = xSemaphoreCreateBinary();
+    s_osvc.snapshot.lock = xSemaphoreCreateRecursiveMutex();
+    s_osvc.snapshot.done = xSemaphoreCreateBinary();
+    s_osvc.elements.serial = xSemaphoreCreateMutex();
+    s_osvc.elements.lock = xSemaphoreCreateRecursiveMutex();
+    s_osvc.elements.done = xSemaphoreCreateBinary();
     s_osvc.channels_lock = xSemaphoreCreateMutex();
     s_osvc.channels = heap_caps_calloc(1U, sizeof(osvc_channels_t), psram);
     s_osvc.commands = xQueueCreate(COMMAND_QUEUE_LENGTH, sizeof(command_t));
@@ -1584,6 +2058,9 @@ esp_err_t jetkvm_os_services_init(void)
         s_osvc.call.serial == NULL || s_osvc.call.lock == NULL ||
         s_osvc.call.done == NULL || s_osvc.drop.serial == NULL ||
         s_osvc.drop.lock == NULL || s_osvc.drop.done == NULL ||
+        s_osvc.snapshot.lock == NULL || s_osvc.snapshot.done == NULL ||
+        s_osvc.elements.serial == NULL || s_osvc.elements.lock == NULL ||
+        s_osvc.elements.done == NULL ||
         s_osvc.channels_lock == NULL || s_osvc.channels == NULL ||
         s_osvc.commands == NULL ||
         s_osvc.session == NULL || s_osvc.payload == NULL ||
@@ -1635,6 +2112,10 @@ esp_err_t jetkvm_os_services_init(void)
         .keyframe_wanted = platform_keyframe_wanted,
         .keyframe_done = platform_keyframe_done,
         .video_network = platform_video_network,
+        .snapshot_data = platform_snapshot_data,
+        .snapshot_done = platform_snapshot_done,
+        .accessibility_record = platform_accessibility_record,
+        .accessibility_done = platform_accessibility_done,
     };
     osvc_settings_t session_settings;
     osvc_bridge_settings_session(&s_osvc.settings, &session_settings);
@@ -1668,6 +2149,7 @@ esp_err_t jetkvm_os_services_init(void)
         osvc_session_set_faulted(s_osvc.session, true);
     }
     __atomic_store_n(&s_osvc.started, true, __ATOMIC_RELEASE);
+    jetkvm_video_set_guest_screenshot(guest_screenshot);
     xTaskNotifyGive(s_osvc.task);
     ESP_LOGI(TAG, "OS Services ready (fingerprint %s)", fingerprint);
     return usb_error != ESP_OK ? usb_error : identity_error;

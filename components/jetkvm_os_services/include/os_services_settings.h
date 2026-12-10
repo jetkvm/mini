@@ -38,6 +38,9 @@ typedef struct {
     bool files_enabled;
     bool video_enabled;
     bool clipboard_enabled;
+    /* The sender describes the windows and controls on the screen, for the
+     * MCP results. Off by default. */
+    bool accessibility_enabled;
     /* The display the sender captures; empty lets it choose. */
     char capture_display[OSVC_CAPTURE_DISPLAY_CAPACITY];
     osvc_resolution_t resolution;

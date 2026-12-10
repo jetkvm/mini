@@ -27,7 +27,7 @@ static const char k_format_defaults[] =
     "{\"terminal_enabled\":true,\"files_enabled\":true,"
     "\"capture_display\":\"\",\"video_enabled\":true,"
     "\"resolution\":\"2560x1440\",\"display_mode\":\"extend\","
-    "\"clipboard_enabled\":true}";
+    "\"clipboard_enabled\":true,\"accessibility_enabled\":false}";
 
 static char *settings_json(const osvc_bridge_settings_t *settings)
 {
@@ -87,7 +87,8 @@ static void test_defaults_match_the_settings_format(void)
     osvc_settings_t session;
     osvc_bridge_settings_session(&settings, &session);
     assert(session.video_enabled && session.clipboard_enabled &&
-           session.terminal_enabled && session.files_enabled);
+           session.terminal_enabled && session.files_enabled &&
+           !session.accessibility_enabled);
     assert(session.width == 2560U && session.height == 1440U);
     assert(session.layout == OSVC_LAYOUT_EXTEND);
     assert(session.target_kbps == 0U && session.maximum_fps == 0U);
@@ -125,10 +126,14 @@ static void test_merge_keeps_omitted_fields(void)
                       "\"capture_display\":\"\\\\\\\\.\\\\DISPLAY2\","
                       "\"video_enabled\":false,\"resolution\":\"1280x720\","
                       "\"display_mode\":\"mirror\",\"adaptation\":\"off\","
-                      "\"clipboard_enabled\":true}",
+                      "\"clipboard_enabled\":true,"
+                      "\"accessibility_enabled\":true}",
                       &out, &error));
     assert(!out.terminal_enabled && out.files_enabled && !out.video_enabled &&
-           out.clipboard_enabled);
+           out.clipboard_enabled && out.accessibility_enabled);
+    osvc_settings_t described;
+    osvc_bridge_settings_session(&out, &described);
+    assert(described.accessibility_enabled);
     assert(strcmp(out.capture_display, "\\\\.\\DISPLAY2") == 0);
     assert(out.resolution == OSVC_RESOLUTION_720P);
     assert(out.display_mode == OSVC_LAYOUT_MIRROR);
@@ -140,7 +145,8 @@ static void test_merge_keeps_omitted_fields(void)
                   "\"capture_display\":\"\\\\\\\\.\\\\DISPLAY2\","
                   "\"video_enabled\":false,\"resolution\":\"1280x720\","
                   "\"display_mode\":\"mirror\",\"adaptation\":\"off\","
-                  "\"clipboard_enabled\":true}") == 0);
+                  "\"clipboard_enabled\":true,"
+                  "\"accessibility_enabled\":true}") == 0);
     cJSON_free(text);
 
     /* An empty adaptation clears a fixed one and is left out of the JSON. */
@@ -186,6 +192,8 @@ static void test_merge_rejects_invalid_settings(void)
     expect_rejected("{\"terminal_enabled\":{}}",
                     "terminal_enabled must be a boolean");
     expect_rejected("{\"files_enabled\":0}", "files_enabled must be a boolean");
+    expect_rejected("{\"accessibility_enabled\":\"on\"}",
+                    "accessibility_enabled must be a boolean");
     /* A valid field before an invalid one is not applied either. */
     expect_rejected("{\"video_enabled\":false,\"resolution\":\"640x480\"}",
                     "unsupported OS Services resolution");
@@ -351,14 +359,16 @@ static void test_record_round_trip_and_layout(void)
     cJSON_free(a);
     cJSON_free(b);
 
-    /* Every setting combination of the flags survives. */
-    for (unsigned flags = 0U; flags < 16U; ++flags) {
+    /* Every setting combination of the flags survives, each in its bit. */
+    for (unsigned flags = 0U; flags < 32U; ++flags) {
         osvc_bridge_settings_defaults(&settings);
         settings.terminal_enabled = (flags & 1U) != 0U;
         settings.files_enabled = (flags & 2U) != 0U;
         settings.video_enabled = (flags & 4U) != 0U;
         settings.clipboard_enabled = (flags & 8U) != 0U;
+        settings.accessibility_enabled = (flags & 16U) != 0U;
         osvc_bridge_settings_encode(&settings, record);
+        assert(record[REC_FLAGS] == flags);
         assert(osvc_bridge_settings_decode(record, sizeof(record), &decoded));
         assert(osvc_bridge_settings_equal(&decoded, &settings));
     }
@@ -409,7 +419,7 @@ static void test_record_rejects_damage(void)
         {0U, 'X'},                         /* magic */
         {4U, 2U},                          /* version */
         {6U, 0x41U},                       /* length */
-        {REC_FLAGS, 0x10U},                /* unknown flag */
+        {REC_FLAGS, 0x20U},                /* unknown flag */
         {REC_RESOLUTION, 4U},              /* resolution */
         {REC_DISPLAY_MODE, 2U},            /* display mode */
         {REC_RESERVED, 1U},                /* reserved byte */

@@ -39,6 +39,7 @@ export interface OsServicesSettings {
   // The Mini leaves an empty adaptation out.
   adaptation?: string;
   clipboard_enabled: boolean;
+  accessibility_enabled: boolean;
 }
 
 export interface OsServices {
@@ -1174,6 +1175,7 @@ export const BENCH_BRIDGE_SETTINGS: OsServicesSettings = {
   resolution: "2560x1440",
   display_mode: "extend",
   clipboard_enabled: true,
+  accessibility_enabled: false,
 };
 
 /**
