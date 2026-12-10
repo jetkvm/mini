@@ -5,7 +5,7 @@ import { keyboard } from '../lib/keys.mjs';
 import { connect, until } from '../lib/mini.mjs';
 import { hostTestUsb } from '../lib/usb.mjs';
 
-const INPUT_DEVICES = ['keyboard', 'absolute_mouse'];
+const INPUT_DEVICES = ['keyboard', 'absolute_mouse', 'relative_mouse'];
 const HID_SPACE = 0x2c;
 const KEY_SPACE = 57;
 const EDGE = 32767;
