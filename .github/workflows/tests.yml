@@ -135,24 +135,19 @@ jobs:
           HUSKY: 0
       # The checks run side by side; each one's output is printed whole when
       # all have ended. Lint and the build both write the generated
-      # localization files, so they run one after the other.
+      # localization files, so they run one after the other. The unit tests
+      # (every tests/*.mjs) come after the build, because
+      # tests/signaling-lifecycle.mjs serves dist-p4; the tests that need a
+      # browser use the runner image's Chrome through CHROME_BIN.
       - name: Lint, build, typecheck and unit-test
         shell: bash
         run: |
           checks=(
-            "npm run lint && npm run build:device -- --outDir dist-p4"
+            "npm run lint && npm run build:device -- --outDir dist-p4 && npm run test:unit"
             "npx tsc -p tsconfig.e2e.json --noEmit"
             "npx oxlint --deny-warnings e2e"
             "npx oxfmt --check e2e/mini"
             "node --test e2e/helpers/video-freeze.unit.ts"
-            "node --test tests/upload-eta.mjs"
-            "node --test tests/cloud-ui-version.mjs"
-            "node --test tests/display-schedule.mjs"
-            "node --test tests/connection-diagnosis.mjs"
-            "node --test tests/host-camera-chunks.mjs"
-            "node --test tests/host-camera-plan.mjs"
-            "node --test tests/host-media-capture.mjs"
-            "node --test tests/network-state-store.mjs"
           )
           logs="$(mktemp -d)"
           pids=()

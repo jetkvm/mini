@@ -919,8 +919,12 @@ static esp_err_t submit_usb_command_with_retry(
     const bool keyboard = command->type == COMMAND_KEYBOARD ||
                           command->type == COMMAND_KEYPRESS;
     const int64_t deadline_us = esp_timer_get_time() + HID_WRITE_DEADLINE_US;
+    /* ESP_ERR_NOT_FINISHED on a mouse report means the host does not read
+     * the mouse. A retry cannot succeed, and its delay holds up the key
+     * reports that wait in the queue. */
     while (retryable_type &&
-           (error == ESP_ERR_TIMEOUT || error == ESP_ERR_NOT_FINISHED) &&
+           (error == ESP_ERR_TIMEOUT ||
+            (keyboard && error == ESP_ERR_NOT_FINISHED)) &&
            may_retry) {
         portENTER_CRITICAL(&s_state_lock);
         s_ctx.stats.usb_report_retries++;
