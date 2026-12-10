@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { connect } from '../lib/mini.mjs';
 
-// The Mini stores up to 25 macros of up to 10 steps with up to 10 keys each.
+// The Mini stores up to 25 macros of up to 10 steps with up to 6 keys each:
+// one keyboard report has 6 keys.
 const MAX_MACROS = 25;
 const MAX_STEPS = 10;
-// The ten longest key names of the page's keyboard, and every modifier.
+const MAX_KEYS = 6;
+// The six longest key names of the page's keyboard, and every modifier.
 const LONGEST_KEY_NAMES = [
   'NumpadMemorySubtract', 'NumpadMemoryMultiply', 'ThousandsSeparator', 'NumpadMemoryRecall', 'NumpadMemoryDivide',
-  'NumpadMemoryStore', 'NumpadMemoryClear', 'NumpadHexadecimal', 'NumpadGreaterThan', 'NumpadExclamation',
+  'NumpadMemoryStore',
 ];
 const MODIFIERS = ['ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'];
 
@@ -25,10 +27,17 @@ const fullList = marker => Array.from({ length: MAX_MACROS }, (_, index) => {
   };
 });
 
-// connect() records the Mini's macros, and close() stores them again.
-test('25 macros of 10 steps with 10 keys come back as stored, and a second full list replaces the first', { timeout: 120_000 }, async t => {
+// connect() records the Mini's macros, and close() stores them again. The Mini
+// keeps a step of more than 6 keys from an older release only while that step
+// stays stored, so close() could not store such a step again.
+test('25 macros of 10 steps with 6 keys come back as stored, and a second full list replaces the first', { timeout: 120_000 }, async t => {
   const mini = await connect();
   t.after(() => mini.close());
+  const stored = await mini.rpc('getKeyboardMacros');
+  if (stored.some(macro => macro.steps.some(step => step.keys.length > MAX_KEYS))) {
+    t.skip(`the Mini stores a macro step of more than ${MAX_KEYS} keys, which the test could not store again`);
+    return;
+  }
   const startedAt = Date.now();
   for (const marker of ['a', 'b']) {
     const macros = fullList(marker);
