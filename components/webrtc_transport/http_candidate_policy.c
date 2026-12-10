@@ -506,3 +506,146 @@ webrtc_http_device_signal_t webrtc_http_candidate_policy_rewrite_device_signal(
         return WEBRTC_HTTP_DEVICE_SIGNAL_SKIP;
     }
 }
+
+static bool parse_canonical_ipv4(const char *text, size_t size,
+                                 webrtc_http_ipv4_t *address)
+{
+    webrtc_http_ipv4_t parsed = { 0 };
+    size_t cursor = 0;
+    for (size_t part = 0; part < 4; ++part) {
+        size_t begin = cursor;
+        while (cursor < size && cursor - begin < 3U && ascii_digit(text[cursor])) {
+            ++cursor;
+        }
+        size_t digits = cursor - begin;
+        uint32_t octet = 0;
+        if ((digits > 1U && text[begin] == '0') ||
+            !parse_decimal(text + begin, digits, 255U, &octet)) {
+            return false;
+        }
+        parsed.octet[part] = (uint8_t)octet;
+        if (part < 3) {
+            if (cursor == size || text[cursor] != '.') {
+                return false;
+            }
+            ++cursor;
+        }
+    }
+    if (cursor != size) {
+        return false;
+    }
+    *address = parsed;
+    return true;
+}
+
+bool webrtc_http_external_ipv4_from_host(const char *host,
+                                         const webrtc_http_ipv4_t *own,
+                                         size_t own_count,
+                                         webrtc_http_ipv4_t *external)
+{
+    static const size_t host_max = sizeof("255.255.255.255:65535") - 1U;
+    if (host == NULL || own == NULL || own_count == 0U || external == NULL) {
+        return false;
+    }
+    size_t size = 0;
+    while (host[size] != '\0') {
+        if (++size > host_max) {
+            return false;
+        }
+    }
+    size_t address_size = 0;
+    while (address_size < size && host[address_size] != ':') {
+        ++address_size;
+    }
+    if (address_size < size) {
+        uint32_t port = 0;
+        if (!parse_decimal(host + address_size + 1U, size - address_size - 1U,
+                           65535U, &port) ||
+            port == 0U) {
+            return false;
+        }
+    }
+    webrtc_http_ipv4_t address;
+    if (!parse_canonical_ipv4(host, address_size, &address)) {
+        return false;
+    }
+    uint8_t first = address.octet[0];
+    if (first == 0U || first == 127U || first >= 224U) {
+        return false;
+    }
+    for (size_t i = 0; i < own_count; ++i) {
+        if (webrtc_http_ipv4_equal(&own[i], &address)) {
+            return false;
+        }
+    }
+    *external = address;
+    return true;
+}
+
+static bool append_line(char *output, size_t output_size, size_t *used,
+                        const char *line, size_t length)
+{
+    if (length + 2U >= output_size - *used) {
+        return false;
+    }
+    memcpy(output + *used, line, length);
+    memcpy(output + *used + length, "\r\n", 2U);
+    *used += length + 2U;
+    return true;
+}
+
+webrtc_http_candidate_result_t webrtc_http_candidate_add_external_sdp(
+    const char *sdp, size_t sdp_size, const webrtc_http_ipv4_t *external,
+    char *output, size_t output_size)
+{
+    static const size_t prefix_size = sizeof("candidate:") - 1U;
+    char external_text[16];
+    if (sdp == NULL || external == NULL || output == NULL || output_size == 0U ||
+        !webrtc_http_ipv4_format(external, external_text, sizeof(external_text))) {
+        return WEBRTC_HTTP_CANDIDATE_OUTPUT_TOO_SMALL;
+    }
+    size_t used = 0;
+    for (size_t begin = 0; begin < sdp_size;) {
+        size_t end = begin;
+        while (end < sdp_size && sdp[end] != '\n') ++end;
+        size_t next = end < sdp_size ? end + 1U : end;
+        if (end > begin && sdp[end - 1U] == '\r') --end;
+        const char *line = sdp + begin;
+        size_t length = end - begin;
+        if (!append_line(output, output_size, &used, line, length)) {
+            return WEBRTC_HTTP_CANDIDATE_OUTPUT_TOO_SMALL;
+        }
+        begin = next;
+
+        candidate_token_t tokens[8];
+        uint16_t port = 0;
+        if (length < 2U || memcmp(line, "a=", 2U) != 0 ||
+            length - 2U > WEBRTC_HTTP_CANDIDATE_MAX ||
+            !valid_candidate(line + 2U, length - 2U, tokens, &port) ||
+            !valid_ipv4_token(line + 2U, &tokens[4])) {
+            continue;
+        }
+        const char *candidate = line + 2U;
+        size_t foundation_size = tokens[0].end - prefix_size;
+        if (foundation_size >= 32U) {
+            continue;
+        }
+        /* RFC 8445 priority with esp_peer's preferences (ice.c): type 100
+         * for server reflexive, the port as local preference, component 1. */
+        uint32_t priority = (100UL << 24) | ((uint32_t)port << 8) | 255U;
+        char added[160];
+        int written = snprintf(
+            added, sizeof(added),
+            "a=candidate:x%.*s 1 udp %lu %s %u typ srflx raddr %.*s rport %u",
+            (int)foundation_size, candidate + prefix_size,
+            (unsigned long)priority, external_text, (unsigned)port,
+            (int)(tokens[4].end - tokens[4].begin), candidate + tokens[4].begin,
+            (unsigned)port);
+        if (written <= 0 || (size_t)written >= sizeof(added) ||
+            !append_line(output, output_size, &used, added, (size_t)written)) {
+            return WEBRTC_HTTP_CANDIDATE_OUTPUT_TOO_SMALL;
+        }
+    }
+    output[used] = '\0';
+    return WEBRTC_HTTP_CANDIDATE_OK;
+}

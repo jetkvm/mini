@@ -108,3 +108,20 @@ typedef enum {
 webrtc_http_device_signal_t webrtc_http_candidate_policy_rewrite_device_signal(
     webrtc_http_candidate_policy_t *device_policy, uint32_t session_id, bool sdp,
     const char *signal, size_t signal_size, char *output, size_t output_size);
+
+/* The address of a Host header value "a.b.c.d" or "a.b.c.d:port", in dotted
+ * decimal without leading zeros, that is none of the device's `own`
+ * addresses: the address of a 1:1 NAT or a port forward in front of the
+ * device. False for a name, an IPv6 literal, any other form, an unspecified,
+ * loopback, multicast or reserved address, and for an empty `own`. */
+bool webrtc_http_external_ipv4_from_host(const char *host,
+                                         const webrtc_http_ipv4_t *own,
+                                         size_t own_count,
+                                         webrtc_http_ipv4_t *external);
+
+/* Copies the device's SDP and adds, after each component-1 UDP host
+ * candidate with an IPv4 address, a server-reflexive candidate at `external`
+ * with the same port. Lines end in CRLF. Input/output must not overlap. */
+webrtc_http_candidate_result_t webrtc_http_candidate_add_external_sdp(
+    const char *sdp, size_t sdp_size, const webrtc_http_ipv4_t *external,
+    char *output, size_t output_size);

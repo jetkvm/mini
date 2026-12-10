@@ -329,6 +329,97 @@ static void test_tailnet_candidates(void)
     assert(!policy.rewrite_enabled);
 }
 
+static void test_external_ipv4_from_host(void)
+{
+    const webrtc_http_ipv4_t own[] = {
+        ipv4("127.0.0.1"), ipv4("10.3.5.31"), ipv4("100.100.100.2"),
+    };
+    const size_t own_count = sizeof(own) / sizeof(own[0]);
+    const struct { const char *host, *external; } accepted[] = {
+        {"10.233.0.2", "10.233.0.2"},
+        {"10.233.0.2:8080", "10.233.0.2"},
+        {"203.0.113.7:443", "203.0.113.7"},
+        {"1.2.3.4:65535", "1.2.3.4"},
+        {"169.254.1.1", "169.254.1.1"},
+    };
+    for (size_t i = 0; i < sizeof(accepted) / sizeof(accepted[0]); ++i) {
+        webrtc_http_ipv4_t external = { { 0 } };
+        assert(webrtc_http_external_ipv4_from_host(accepted[i].host, own, own_count, &external));
+        webrtc_http_ipv4_t expected = ipv4(accepted[i].external);
+        assert(webrtc_http_ipv4_equal(&external, &expected));
+    }
+    static const char *const refused[] = {
+        "10.3.5.31", "10.3.5.31:443", "100.100.100.2", "127.0.0.1:8080",
+        "127.1.2.3", "0.0.0.0", "0.1.2.3:80", "224.0.0.251", "239.1.1.1:80",
+        "240.0.0.1", "255.255.255.255",
+        "jetkvm.local", "kvm.example.com:8443", "jetkvm",
+        "[2001:db8::2]", "[2001:db8::2]:8080", "[fe80::1]:80", "[::ffff:10.233.0.2]",
+        "", ":80", "10.233.0", "10.233.0.2.5", "10.233.0.256", "1234.1.1.1",
+        "010.233.0.2", "10.233.00.2", "0x0a.233.0.2", "10.233.0.2.", ".10.233.0.2",
+        "10.233.0.2:", "10.233.0.2:0", "10.233.0.2:65536", "10.233.0.2:80x",
+        "10.233.0.2:8080:1", "10.233.0.2 ", " 10.233.0.2", "+10.233.0.2",
+        "10.233.0.2:-80",
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i) {
+        webrtc_http_ipv4_t external = ipv4("9.9.9.9");
+        assert(!webrtc_http_external_ipv4_from_host(refused[i], own, own_count, &external));
+        webrtc_http_ipv4_t untouched = ipv4("9.9.9.9");
+        assert(webrtc_http_ipv4_equal(&external, &untouched));
+    }
+    webrtc_http_ipv4_t external;
+    assert(!webrtc_http_external_ipv4_from_host("10.233.0.2", own, 0, &external));
+    assert(!webrtc_http_external_ipv4_from_host("10.233.0.2", NULL, 0, &external));
+    assert(!webrtc_http_external_ipv4_from_host(NULL, own, own_count, &external));
+}
+
+static void test_external_candidates_in_answer(void)
+{
+    const char *answer =
+        "v=0\r\n"
+        "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+        "a=ice-ufrag:abcd\r\n"
+        "a=candidate:0 1 UDP 2122317567 192.168.1.20 61234 typ host\r\n"
+        "a=candidate:1 1 UDP 2122317311 2001:db8::20 61235 typ host\r\n"
+        "a=candidate:2 1 TCP 2122317055 192.168.1.20 9 typ host tcptype passive\r\n"
+        "a=candidate:3 1 UDP 1677721855 198.51.100.4 61234 typ srflx raddr 0.0.0.0 rport 0\r\n"
+        "a=candidate:4 2 UDP 2122317566 192.168.1.20 61236 typ host\r\n"
+        "a=candidate:5 1 UDP 2122317565 mini.local 61237 typ host\r\n"
+        "m=video 9 UDP/TLS/RTP/SAVPF 96\n"
+        "a=candidate:0 1 UDP 2122317567 192.168.1.20 61234 typ host";
+    const char *expected =
+        "v=0\r\n"
+        "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+        "a=ice-ufrag:abcd\r\n"
+        "a=candidate:0 1 UDP 2122317567 192.168.1.20 61234 typ host\r\n"
+        "a=candidate:x0 1 udp 1693397759 10.233.0.2 61234 typ srflx raddr 192.168.1.20 rport 61234\r\n"
+        "a=candidate:1 1 UDP 2122317311 2001:db8::20 61235 typ host\r\n"
+        "a=candidate:2 1 TCP 2122317055 192.168.1.20 9 typ host tcptype passive\r\n"
+        "a=candidate:3 1 UDP 1677721855 198.51.100.4 61234 typ srflx raddr 0.0.0.0 rport 0\r\n"
+        "a=candidate:4 2 UDP 2122317566 192.168.1.20 61236 typ host\r\n"
+        "a=candidate:5 1 UDP 2122317565 mini.local 61237 typ host\r\n"
+        "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
+        "a=candidate:0 1 UDP 2122317567 192.168.1.20 61234 typ host\r\n"
+        "a=candidate:x0 1 udp 1693397759 10.233.0.2 61234 typ srflx raddr 192.168.1.20 rport 61234\r\n";
+    webrtc_http_ipv4_t external = ipv4("10.233.0.2");
+    char output[2048];
+    assert(webrtc_http_candidate_add_external_sdp(answer, strlen(answer), &external,
+                                                  output, sizeof(output)) == WEBRTC_HTTP_CANDIDATE_OK);
+    assert(strcmp(output, expected) == 0);
+    assert(webrtc_http_candidate_add_external_sdp(answer, strlen(answer), &external,
+                                                  output, strlen(expected) + 1U) == WEBRTC_HTTP_CANDIDATE_OK);
+    assert(webrtc_http_candidate_add_external_sdp(answer, strlen(answer), &external,
+                                                  output, strlen(expected)) ==
+           WEBRTC_HTTP_CANDIDATE_OUTPUT_TOO_SMALL);
+
+    /* An ICE foundation has at most 32 characters (RFC 8839). */
+    const char *long_foundation =
+        "a=candidate:abcdefghijklmnopqrstuvwxyz012345 1 UDP 1 192.168.1.20 9 typ host\r\n";
+    assert(webrtc_http_candidate_add_external_sdp(long_foundation, strlen(long_foundation),
+                                                  &external, output, sizeof(output)) ==
+           WEBRTC_HTTP_CANDIDATE_OK);
+    assert(strcmp(output, long_foundation) == 0);
+}
+
 int main(void)
 {
     test_ipv4_and_session_ownership();
@@ -338,6 +429,8 @@ int main(void)
     test_embedded_offer_candidates();
     test_embedded_candidate_limits_preserve_offer();
     test_tailnet_candidates();
+    test_external_ipv4_from_host();
+    test_external_candidates_in_answer();
     puts("HTTP ICE candidate policy: OK");
     return 0;
 }
