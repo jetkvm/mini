@@ -258,10 +258,11 @@ void jetkvm_ethernet_selftest_receive_share(jetkvm_ethernet_receive_t *share)
     portEXIT_CRITICAL(&s_share_lock);
 }
 
-static void restore(void)
+/* Returns false only when a PHY write failed; the watchdog calls it
+ * directly, so it must not touch s_call_ok. */
+static bool restore_link(void)
 {
-    s_call_ok = true;
-    if (!atomic_exchange(&s_restore_needed, false)) return;
+    if (!atomic_exchange(&s_restore_needed, false)) return true;
     (void)esp_timer_stop(s_watchdog);
     atomic_store_explicit(&s_capturing, false, memory_order_release);
     count_test_receive_errors();
@@ -277,20 +278,26 @@ static void restore(void)
                                        BMCR_RESTART_AUTONEG);
         }
     }
-    s_call_ok = anar_ok && bmcr_ok;
+    const bool ok = anar_ok && bmcr_ok;
     s_phy->get_link = s_saved_get_link;
     /* The poll reports a link change only against the state it last
      * reported, which hold_link froze at up. Down makes the next poll
      * renegotiate speed, duplex and pause into the MAC. */
     s_phy->set_link(s_phy, ETH_LINK_DOWN);
-    ESP_LOGI(TAG, "normal link restored%s", s_call_ok ? "" : " with PHY write errors");
+    ESP_LOGI(TAG, "normal link restored%s", ok ? "" : " with PHY write errors");
+    return ok;
+}
+
+static void restore(void)
+{
+    s_call_ok = restore_link();
 }
 
 static void watchdog_fired(void *arg)
 {
     (void)arg;
     atomic_store(&s_aborted, true);
-    restore();
+    (void)restore_link();
 }
 
 static void setup(void)
@@ -320,6 +327,7 @@ static void power_down(void)
 
 static void enter_loopback(void)
 {
+    s_call_ok = false;
     if (!atomic_load(&s_restore_needed)) return;
     const bool fast = jetkvm_selftest_speeds[s_speed_index] == 100;
     s_call_ok = phy_write(0, BMCR_LOOPBACK | (fast ? BMCR_SPEED_100 : 0) | BMCR_FULL_DUPLEX) &&
@@ -457,6 +465,7 @@ static void run_probe_check(void)
     uint32_t passes = 0;
     int32_t first_failure = -1;
     const size_t count = sizeof(s_probe_cases) / sizeof(s_probe_cases[0]);
+    if (atomic_load(&s_aborted)) return;
     jetkvm_ethernet_probe_capture(true);
     if (esp_eth_ioctl(s_eth, ETH_MAC_ESP_CMD_SET_TDES0_CFG_BITS, &crc_off) == ESP_OK) {
         for (size_t i = 0; i < count && !atomic_load(&s_aborted); i++) {
