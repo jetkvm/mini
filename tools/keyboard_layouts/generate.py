@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Generate the Mini's keyboard layout tables from the JetKVM layout files.
 
-    tools/keyboard_layouts/generate.py [--check]
+    tools/keyboard_layouts/generate.py --output FILE
 
 The layout files in components/control_protocol/keyboard_layouts are the ones
 of JetKVM (internal/keyboard/layouts): the Windows files at the top, and in
 linux/ and macos/ the files of the layouts that type differently on those
 systems. This script reads them as JetKVM's internal/keyboard/layout.go does:
 the same checks, and the same derivation of `chars`, the strokes that type
-each character. It writes components/control_protocol/keyboard_layouts_table.h:
+each character. It writes keyboard_layouts_table.h, which the build of
+components/control_protocol generates in its build directory:
 
 - for each layout of each system, its keys and dead layers, from which the
   firmware writes getKeyboardLayoutData as Go's encoding/json writes it, and
@@ -17,19 +18,15 @@ each character. It writes components/control_protocol/keyboard_layouts_table.h:
 - the canonical compositions (base, mark -> character) and singletons that
   give a character of some layout, or a mark that composes into one, for the
   NFC of typed text.
-
---check fails when the committed table is not what the layout files give.
 """
 from pathlib import Path
 import argparse
 import json
 import re
-import sys
 import unicodedata
 
 ROOT = Path(__file__).resolve().parents[2]
 LAYOUTS = ROOT / 'components/control_protocol/keyboard_layouts'
-OUTPUT = ROOT / 'components/control_protocol/keyboard_layouts_table.h'
 KEY_NAMES = ROOT / 'components/control_protocol/keyboard_key_names.inc'
 KEY_CODES = ROOT / 'components/control_protocol/keyboard_key_codes.inc'
 
@@ -314,12 +311,6 @@ def stroke_byte(key, modifiers):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--layouts', type=Path, default=LAYOUTS)
-    parser.add_argument('--output', type=Path, default=OUTPUT)
-    parser.add_argument('--check', action='store_true')
+    parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    text = render(args.layouts)
-    if args.check:
-        if not args.output.exists() or args.output.read_text() != text:
-            sys.exit(f'{args.output} is not what the layout files give; run tools/keyboard_layouts/generate.py')
-    else:
-        args.output.write_text(text)
+    args.output.write_text(render(args.layouts))

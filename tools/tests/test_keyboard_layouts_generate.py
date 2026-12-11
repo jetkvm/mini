@@ -1,4 +1,4 @@
-"""tools/keyboard_layouts/generate.py: the committed table, the rules of
+"""tools/keyboard_layouts/generate.py: the rules of
 JetKVM's internal/keyboard/layout.go on layout files that the test writes, and
 the JSON that the firmware writes for each layout."""
 import importlib.util
@@ -124,10 +124,6 @@ class GenerateTest(unittest.TestCase):
     def run_script(self, *args):
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, timeout=120)
 
-    def test_the_committed_table_is_what_the_layout_files_give(self):
-        result = self.run_script("--check")
-        self.assertEqual(result.returncode, 0, result.stderr)
-
     def test_a_key_that_is_not_on_the_template_is_refused(self):
         (self.tmp / "xx-XX.json").write_text(json.dumps(layout(template="ansi", keys={"IntlBackslash": ["<"]})))
         result = self.run_script("--layouts", str(self.tmp), "--output", str(self.tmp / "table.h"))
@@ -222,8 +218,10 @@ class FirmwareJsonTest(unittest.TestCase):
             source = Path(tmp) / "dump.c"
             source.write_text(DUMP)
             binary = Path(tmp) / "dump"
+            subprocess.run([sys.executable, str(SCRIPT), "--output", str(Path(tmp) / "keyboard_layouts_table.h")],
+                           check=True)
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
-                            "-I", str(root / "components/control_protocol/include"),
+                            "-I", str(root / "components/control_protocol/include"), "-I", tmp,
                             str(source), str(root / "components/control_protocol/keyboard_layouts.c"),
                             "-o", str(binary)], check=True)
             lines = subprocess.run([str(binary)], check=True, capture_output=True,
