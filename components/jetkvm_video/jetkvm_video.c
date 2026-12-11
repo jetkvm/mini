@@ -193,6 +193,7 @@ static volatile int32_t s_video_sleep_after_seconds =
     JETKVM_DEFAULT_VIDEO_SLEEP_AFTER_SECONDS;
 static volatile bool s_video_sleep_active;
 static volatile bool s_capture_suspended;
+static volatile bool s_force_1080p60;
 
 _Static_assert(CSI_FRAME_BUFFER_COUNT == VIDEO_POOL_CAPTURE_SLOTS &&
                CSI_FRAME_BUFFER_COUNT_DEFAULT <= VIDEO_POOL_CAPTURE_SLOTS &&
@@ -395,6 +396,7 @@ typedef struct {
     volatile uint32_t locked_buffers;  /* bit N = buffer N is owned by encode/preview */
     volatile uint32_t csi_no_free_buffers;
     volatile uint32_t capture_sequence;
+    volatile uint8_t capture_frame_divisor;
     uint32_t current_capture_sequence;
     int64_t current_capture_timestamp_us;
     bool frame_buffer_owned_by_driver;
@@ -425,6 +427,8 @@ typedef struct {
 #endif
     /* The transport refused the encoder's mode; cleared by csi_destroy(). */
     bool h264_mode_refused;
+    /* s_force_1080p60 as the capture task last applied it. */
+    bool high_rate_capture;
     esp_h264_raw_format_t h264_pic_type;
     uint32_t h264_sync_idr_generation;
     direct_h264_slot_t direct_h264_slots[CSI_FRAME_BUFFER_COUNT];
@@ -1570,10 +1574,13 @@ static void video_metrics_record_frame(app_ctx_t *ctx,
     video_timing_window_t *window = &ctx->timing_window;
     portENTER_CRITICAL(&s_video_metrics_mux);
     video_metrics_add_encode_time(metrics, encode_time_us);
+    const uint32_t divisor = ctx->capture_frame_divisor > 1U ?
+                             ctx->capture_frame_divisor : 1U;
     if (metrics->last_encoded_capture_sequence &&
         capture_sequence > metrics->last_encoded_capture_sequence + 1) {
         metrics->capture_sequence_gaps +=
-            capture_sequence - metrics->last_encoded_capture_sequence - 1;
+            (capture_sequence - metrics->last_encoded_capture_sequence - 1) /
+            divisor;
     }
     metrics->last_encoded_capture_sequence = capture_sequence;
     metrics->encode_frames++;
@@ -1914,7 +1921,7 @@ static void h264_hw_deinit(app_ctx_t *ctx)
     ctx->h264_pic_type = 0;
 }
 
-static uint8_t h264_mode_fps(uint16_t width, uint16_t height, uint16_t detected_fps)
+static uint8_t h264_nominal_fps(uint16_t width, uint16_t height, uint16_t detected_fps)
 {
     if (width == 1920 && height == 1080 && detected_fps >= 28 && detected_fps <= 32) {
         return 30;
@@ -1926,6 +1933,25 @@ static uint8_t h264_mode_fps(uint16_t width, uint16_t height, uint16_t detected_
         return 30;
     }
     return detected_fps > UINT8_MAX ? UINT8_MAX : (uint8_t)detected_fps;
+}
+
+/* The H.264 encoder keeps up with the pixel rate of 1920x1080 at 30 frames a
+ * second. With high_rate, a faster source is captured in full and every
+ * second frame is encoded. */
+static uint8_t capture_frame_divisor(uint16_t width, uint16_t height,
+                                     uint16_t detected_fps, bool high_rate)
+{
+    const uint64_t pixel_rate_max = 1920ULL * 1080ULL * 30ULL;
+    return high_rate && (uint64_t)width * height *
+           h264_nominal_fps(width, height, detected_fps) > pixel_rate_max ? 2U : 1U;
+}
+
+static uint8_t h264_mode_fps(uint16_t width, uint16_t height,
+                             uint16_t detected_fps, bool high_rate)
+{
+    return h264_nominal_fps(width, height,
+                            detected_fps / capture_frame_divisor(width, height,
+                                                                 detected_fps, high_rate));
 }
 
 static uint32_t h264_target_bitrate(uint16_t width, uint16_t height,
@@ -2017,7 +2043,8 @@ static bool h264_hw_matches(const app_ctx_t *ctx, uint16_t width,
     /* GOP derives from the configured frame rate. */
     return ctx->h264_enc && ctx->h264_width == width &&
            ctx->h264_height == height &&
-           ctx->h264_fps == h264_mode_fps(width, height, fps) &&
+           ctx->h264_fps == h264_mode_fps(width, height, fps,
+                                          ctx->high_rate_capture) &&
            ctx->h264_pic_type == pic_type;
 }
 
@@ -2033,7 +2060,8 @@ static bool h264_hw_matches(const app_ctx_t *ctx, uint16_t width,
 static esp_err_t h264_hw_ensure(app_ctx_t *ctx, uint16_t width, uint16_t height,
                                 uint16_t fps, esp_h264_raw_format_t pic_type)
 {
-    uint8_t configured_fps = h264_mode_fps(width, height, fps);
+    uint8_t configured_fps = h264_mode_fps(width, height, fps,
+                                           ctx->high_rate_capture);
     /* As JetKVM native/cgo, scale GOP with frame rate so the IDR cadence is
      * the same for every accepted mode. */
     uint8_t configured_gop = configured_fps > 0 ?
@@ -3888,12 +3916,17 @@ static esp_err_t isp_init_csi_passthrough(app_ctx_t *ctx)
     return ESP_OK;
 }
 
-static bool tc_candidate_supports_mode(const tc358743_capture_candidate_t *candidate, const tc358743_timings_t *timings)
+static bool tc_candidate_supports_mode(const tc358743_capture_candidate_t *candidate,
+                                       const tc358743_timings_t *timings,
+                                       bool high_rate)
 {
     if (!candidate || !timings) {
         return false;
     }
-    if (candidate->lane_bps > 1000000000U) {
+    /* The TC358743 is specified for 1 Gbit/s per CSI lane. 1920x1080 at 60 Hz
+     * needs 1.04 Gbit/s on each of the two lanes, so the 1.25 Gbit/s that
+     * high_rate allows runs above that limit. */
+    if (candidate->lane_bps > (high_rate ? 1250000000U : 1000000000U)) {
         return false;
     }
 
@@ -3971,7 +4004,8 @@ static esp_err_t tc_try_candidates_held(app_ctx_t *ctx,
         for (size_t i = 0; i < sizeof(s_candidates) / sizeof(s_candidates[0]); i++) {
             if (strcmp(s_candidates[i].name, HDMI_DEBUG_FORCE_CANDIDATE) == 0) {
                 forced_candidate_supported =
-                    tc_candidate_supports_mode(&s_candidates[i], timings);
+                    tc_candidate_supports_mode(&s_candidates[i], timings,
+                                               ctx->high_rate_capture);
                 break;
             }
         }
@@ -4006,7 +4040,8 @@ static esp_err_t tc_try_candidates_held(app_ctx_t *ctx,
                 continue;
             }
 
-            if (!tc_candidate_supports_mode(candidate, timings)) {
+            if (!tc_candidate_supports_mode(candidate, timings,
+                                            ctx->high_rate_capture)) {
                 ESP_LOGI(TAG, "skip candidate=%s insufficient bandwidth for %ux%u@%u",
                          candidate->name, timings->width, timings->height, timings->fps);
                 continue;
@@ -4278,9 +4313,11 @@ static bool IRAM_ATTR csi_trans_finished(esp_cam_ctlr_handle_t handle, esp_cam_c
         ctx->frames_finished++;
         ctx->metrics.capture_frames++;
         portEXIT_CRITICAL_ISR(&s_csi_buffer_mux);
-        if (direct_handoff && !direct_h264_pipeline_submit_locked_from_isr(
+        const bool skipped = ctx->capture_frame_divisor > 1U &&
+                             capture_sequence % ctx->capture_frame_divisor != 0U;
+        if (direct_handoff && (skipped || !direct_h264_pipeline_submit_locked_from_isr(
                 ctx, index, capture_sequence, csi_dma_eof_timestamp_us,
-                &high_task_woken)) {
+                &high_task_woken))) {
             csi_release_consumed_buffer_from_isr(ctx, index);
         }
         portEXIT_CRITICAL_ISR(&s_direct_h264_pipeline_mux);
@@ -4595,7 +4632,11 @@ static esp_err_t tc_start_streaming(app_ctx_t *ctx, const tc358743_timings_t *ti
         encode_width = timings->width;
         encode_height = timings->height;
     }
-    uint8_t encode_fps = h264_mode_fps(encode_width, encode_height, timings->fps);
+    uint8_t encode_fps = h264_mode_fps(encode_width, encode_height, timings->fps,
+                                       ctx->high_rate_capture);
+    ctx->capture_frame_divisor = capture_frame_divisor(encode_width, encode_height,
+                                                       timings->fps,
+                                                       ctx->high_rate_capture);
     video_metrics_begin_mode(ctx, encode_width, encode_height, encode_fps);
     bool prealloc_h264 = candidate->output_rgb888 ?
                          (TC_H264_RAW_FORMAT == ESP_H264_RAW_FMT_BGR888) : true;
@@ -5378,6 +5419,21 @@ static void hdmi_capture_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
         }
+        const bool force_1080p60 =
+            __atomic_load_n(&s_force_1080p60, __ATOMIC_ACQUIRE);
+        if (force_1080p60 != ctx.high_rate_capture &&
+            !__atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE)) {
+            if (ctx.cam) {
+                hdmi_stream_stop(&ctx);
+                ESP_ERROR_CHECK(csi_destroy(&ctx));
+            }
+            ctx.high_rate_capture = force_1080p60;
+            ESP_LOGI(TAG, "1080p60 capture %s; rebuilding capture",
+                     force_1080p60 ? "forced" : "not forced");
+            hdmi_health_pause(&health);
+            no_signal_count = 0;
+            continue;
+        }
         /* During an OTA install a queued EDID waits: applying it would
          * rebuild the capture that the install holds suspended. */
         if (!__atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE) &&
@@ -5592,7 +5648,8 @@ static void hdmi_capture_task(void *arg)
 
         bool any_candidate = false;
         for (size_t i = 0; i < sizeof(s_candidates) / sizeof(s_candidates[0]); i++) {
-            if (tc_candidate_supports_mode(&s_candidates[i], &detected)) {
+            if (tc_candidate_supports_mode(&s_candidates[i], &detected,
+                                           ctx.high_rate_capture)) {
                 any_candidate = true;
                 break;
             }
@@ -5718,6 +5775,11 @@ void jetkvm_video_set_sleep_after_seconds(int32_t duration_seconds)
 {
     __atomic_store_n(&s_video_sleep_after_seconds, duration_seconds,
                      __ATOMIC_RELEASE);
+}
+
+void jetkvm_video_set_force_1080p60(bool enabled)
+{
+    __atomic_store_n(&s_force_1080p60, enabled, __ATOMIC_RELEASE);
 }
 
 void jetkvm_video_set_capture_suspended(bool suspended)

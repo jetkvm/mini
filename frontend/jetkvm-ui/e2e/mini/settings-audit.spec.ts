@@ -43,6 +43,7 @@ const REQUIRED_RPCS: Record<string, string[]> = {
   "/settings/video": [
     "getEDID",
     "getEDIDPresets",
+    "getForce1080p60Capture",
     "getHostDisplayIdleMode",
     "getStreamQualityFactor",
     "getSupportedVideoCodecs",

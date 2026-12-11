@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define JETKVM_SETTINGS_SCHEMA_VERSION 7U
+#define JETKVM_SETTINGS_SCHEMA_VERSION 8U
 #define JETKVM_KEYBOARD_LAYOUT_CAPACITY 16U
 #define JETKVM_DEFAULT_KEYBOARD_LAYOUT "en-US"
 #define JETKVM_LEGACY_KEYBOARD_LAYOUT "en_US"
@@ -48,6 +48,7 @@ typedef struct {
     uint32_t host_display_idle_enabled;
     int32_t video_sleep_after_seconds;
     uint32_t keyboard_target_system;
+    uint32_t video_force_1080p60;
 } jetkvm_settings_t;
 
 typedef struct {
@@ -99,6 +100,9 @@ esp_err_t jetkvm_settings_assign_video_sleep_after(
 
 esp_err_t jetkvm_settings_assign_keyboard_target_system(
     jetkvm_settings_t *settings, uint32_t system);
+
+esp_err_t jetkvm_settings_assign_video_force_1080p60(
+    jetkvm_settings_t *settings, bool enabled);
 
 /** Validate a complete in-memory settings snapshot. */
 bool jetkvm_settings_validate(const jetkvm_settings_t *settings);
@@ -160,6 +164,10 @@ esp_err_t jetkvm_settings_set_video_sleep_after(int32_t duration_seconds);
 esp_err_t jetkvm_settings_get_keyboard_target_system(uint32_t *system);
 
 esp_err_t jetkvm_settings_set_keyboard_target_system(uint32_t system);
+
+esp_err_t jetkvm_settings_get_video_force_1080p60(bool *enabled);
+
+esp_err_t jetkvm_settings_set_video_force_1080p60(bool enabled);
 
 /** Snapshot retained load/save diagnostics without exposing stored data. */
 esp_err_t jetkvm_settings_get_status(jetkvm_settings_status_t *status);

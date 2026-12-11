@@ -759,3 +759,73 @@ bool rpc_get_display_schedule_timezones(const jetkvm_control_context_t *context,
     dispatch->result = result;
     return true;
 }
+
+const jetkvm_force_1080p60_context_t *force_1080p60_context(
+    const jetkvm_control_context_t *context)
+{
+    if (context && (context->force_1080p60.get || context->force_1080p60.set)) {
+        return &context->force_1080p60;
+    }
+    return &s_default_force_1080p60;
+}
+
+bool rpc_get_force_1080p60(
+    const jetkvm_control_context_t *context, const cJSON *params,
+    rpc_dispatch_result_t *dispatch)
+{
+    (void)params;
+    const jetkvm_force_1080p60_context_t *control =
+        force_1080p60_context(context);
+    bool enabled = false;
+    if (!control->get || !control->get(&enabled, control->ctx)) {
+        dispatch->error_code = -32603;
+        dispatch->error_message = "Internal error";
+        dispatch->error_data = "1080p60 capture control unavailable";
+        return true;
+    }
+    cJSON *result = cJSON_CreateObject();
+    if (!result || !cJSON_AddBoolToObject(result, "enabled", enabled)) {
+        cJSON_Delete(result);
+        return false;
+    }
+    dispatch->result = result;
+    return true;
+}
+
+bool rpc_set_force_1080p60(
+    const jetkvm_control_context_t *context, const cJSON *params,
+    rpc_dispatch_result_t *dispatch)
+{
+    const cJSON *enabled = cJSON_IsObject(params) ?
+        cJSON_GetObjectItemCaseSensitive(params, "enabled") : NULL;
+    if (!cJSON_IsBool(enabled)) {
+        dispatch->error_code = -32602;
+        dispatch->error_message = "Invalid params";
+        dispatch->error_data = "enabled must be a boolean";
+        return true;
+    }
+    const jetkvm_force_1080p60_context_t *control =
+        force_1080p60_context(context);
+    if (!control->set) {
+        dispatch->error_code = -32603;
+        dispatch->error_message = "Internal error";
+        dispatch->error_data = "1080p60 capture control unavailable";
+        return true;
+    }
+    switch (control->set(cJSON_IsTrue(enabled), control->ctx)) {
+    case JETKVM_FORCE_1080P60_CHANGE_ACCEPTED:
+        dispatch->result = cJSON_CreateNull();
+        return dispatch->result != NULL;
+    case JETKVM_FORCE_1080P60_CHANGE_UNAVAILABLE:
+        dispatch->error_code = -32603;
+        dispatch->error_message = "Internal error";
+        dispatch->error_data = "1080p60 capture control unavailable";
+        return true;
+    case JETKVM_FORCE_1080P60_CHANGE_FAILED:
+    default:
+        dispatch->error_code = -32603;
+        dispatch->error_message = "Internal error";
+        dispatch->error_data = "Failed to save 1080p60 capture setting";
+        return true;
+    }
+}

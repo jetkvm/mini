@@ -115,6 +115,7 @@ typedef struct {
     uint16_t h264_width, h264_height, h264_fps, h264_gop;
     uint32_t h264_sync_idr_generation, h264_bitrate;
     direct_h264_slot_t direct_h264_slots[6];
+    uint8_t capture_frame_divisor;
     struct {
         /* METRICS */
     } metrics;
@@ -519,6 +520,14 @@ int main(void)
                       state.committed_meta.encode_start_timestamp_us));
     assert(s_video_encode_totals.qp_x100_sum - totals_at_reset.qp_x100_sum == 7850);
     assert(s_video_encode_totals.coarse_frames - totals_at_reset.coarse_frames == 1);
+
+    ctx = reset();
+    ctx.capture_frame_divisor = 2;
+    encode(&ctx, 2);
+    encode(&ctx, 4);
+    assert(ctx.metrics.capture_sequence_gaps == 0);
+    encode(&ctx, 8);
+    assert(ctx.metrics.capture_sequence_gaps == 1 && ctx.metrics.encode_frames == 3);
 
     /* Encoder errors and empty output retire/requeue sync and restart the
      * reference chain. Failed output never reaches the consuming commit. */

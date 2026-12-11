@@ -76,6 +76,7 @@ jetkvm_keyboard_layout_context_t s_default_keyboard_layout;
 jetkvm_edid_context_t s_default_edid;
 jetkvm_host_display_idle_context_t s_default_host_display_idle;
 jetkvm_video_sleep_context_t s_default_video_sleep;
+jetkvm_force_1080p60_context_t s_default_force_1080p60;
 jetkvm_mqtt_context_t s_default_mqtt;
 jetkvm_ota_context_t s_default_ota;
 jetkvm_tls_context_t s_default_tls;
@@ -129,6 +130,13 @@ void jetkvm_control_set_default_video_sleep_context(
 {
     s_default_video_sleep = context ? *context :
         (jetkvm_video_sleep_context_t){ 0 };
+}
+
+void jetkvm_control_set_default_force_1080p60_context(
+    const jetkvm_force_1080p60_context_t *context)
+{
+    s_default_force_1080p60 = context ? *context :
+        (jetkvm_force_1080p60_context_t){ 0 };
 }
 
 void jetkvm_control_set_default_mqtt_context(
@@ -359,6 +367,8 @@ static const rpc_method_t s_rpc_methods[] = {
     { "setHostDisplayIdleMode", rpc_set_host_display_idle },
     { "getVideoSleepMode", rpc_get_video_sleep_mode },
     { "setVideoSleepMode", rpc_set_video_sleep_mode },
+    { "getForce1080p60Capture", rpc_get_force_1080p60 },
+    { "setForce1080p60Capture", rpc_set_force_1080p60 },
     { "getMqttSettings", rpc_get_mqtt_settings },
     { "setMqttSettings", rpc_set_mqtt_settings },
     { "getMqttStatus", rpc_get_mqtt_status },

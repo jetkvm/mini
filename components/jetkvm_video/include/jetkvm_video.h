@@ -50,6 +50,10 @@ void jetkvm_video_set_network_available(bool available);
 /* Policy values are persisted by the caller before being published here. */
 void jetkvm_video_set_host_display_idle_enabled(bool enabled);
 void jetkvm_video_set_sleep_after_seconds(int32_t duration_seconds);
+/* Off: a mode above the pixel rate of 1080p30 is refused. On: it is captured
+ * with the bridge's CSI lanes above their specified rate, and every second
+ * frame is encoded. The capture task rebuilds the pipeline on a change. */
+void jetkvm_video_set_force_1080p60(bool enabled);
 
 /* Suspend/resume the capture pipeline while an OTA install runs; see the gate
  * in jetkvm_video.c for why a running capture would tear the session down. */

@@ -215,6 +215,25 @@ function useEdidIsDefault(rpcOpen: boolean) {
   return edidIsDefault;
 }
 
+function useForce1080p60(active: boolean) {
+  const { send } = useJsonRpc();
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const changes = useDiagnosisStore(state => state.force1080p60Changes);
+
+  useEffect(() => {
+    if (!active) {
+      setEnabled(null);
+      return;
+    }
+    send("getForce1080p60Capture", {}, (resp: JsonRpcResponse) => {
+      if ("error" in resp) return;
+      setEnabled((resp.result as { enabled: boolean }).enabled);
+    });
+  }, [active, send, changes]);
+
+  return enabled;
+}
+
 function useVideoFacts(peerConnection: RTCPeerConnection | null, connected: boolean) {
   const [video, setVideo] = useState<VideoFacts>(noVideo);
   const statsPeer = useConnectionStatsStore(state => state.peerConnection);
@@ -292,6 +311,7 @@ export function useDiagnosisEngine({
   );
   const cloudOnline = useProbe(!isOnDevice && !socketOpen, probeCloud, null);
   const edidIsDefault = useEdidIsDefault(rpcOpen);
+  const force1080p60 = useForce1080p60(rpcOpen && hdmiState === "out_of_range");
   const video = useVideoFacts(peerConnection, peerConnected);
   const computerOnline = useComputerOnline();
   const pageHidden = usePageHidden();
@@ -319,6 +339,7 @@ export function useDiagnosisEngine({
       outOfRangeMode,
       usbState,
       edidIsDefault,
+      force1080p60,
       ...video,
       playError,
     }),
@@ -337,6 +358,7 @@ export function useDiagnosisEngine({
       outOfRangeMode,
       usbState,
       edidIsDefault,
+      force1080p60,
       video,
       playError,
     ],

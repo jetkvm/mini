@@ -38,7 +38,9 @@ def define(name):
 
 functions = [function(name) for name in (
     'csi_effective_output_yuv_color', 'csi_output_matches_h264_raw',
-    'csi_use_compact_ring', 'h264_mode_fps', 'h264_hw_matches',
+    'csi_use_compact_ring', 'h264_nominal_fps', 'capture_frame_divisor',
+    'h264_mode_fps',
+    'h264_hw_matches',
     'h264_hw_deinit', 'video_mode_prepare',
 )]
 macros = [define(name) for name in (
@@ -99,6 +101,7 @@ typedef struct {
     uint8_t h264_fps, h264_gop;
     uint32_t h264_bitrate;
     esp_h264_raw_format_t h264_pic_type;
+    bool high_rate_capture;
 } app_ctx_t;
 
 static char pool[CSI_FRAME_BUFFER_COUNT];
@@ -163,7 +166,8 @@ static void change_to(const tc358743_timings_t *mode, const char *name) {
     ctx.h264_enc = &encoder;
     ctx.h264_width = mode->width;
     ctx.h264_height = mode->height;
-    ctx.h264_fps = h264_mode_fps(mode->width, mode->height, mode->fps);
+    ctx.h264_fps = h264_mode_fps(mode->width, mode->height, mode->fps,
+                                 ctx.high_rate_capture);
     ctx.h264_pic_type = TC_H264_RAW_FORMAT;
 }
 

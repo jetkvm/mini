@@ -609,6 +609,26 @@ settings_rpc_set_video_sleep(int32_t duration_seconds, void *ctx)
     return JETKVM_VIDEO_SLEEP_CHANGE_ACCEPTED;
 }
 
+static bool settings_rpc_get_force_1080p60(bool *enabled, void *ctx)
+{
+    (void)ctx;
+    return jetkvm_settings_get_video_force_1080p60(enabled) == ESP_OK;
+}
+
+static jetkvm_force_1080p60_change_result_t
+settings_rpc_set_force_1080p60(bool enabled, void *ctx)
+{
+    (void)ctx;
+    esp_err_t error = jetkvm_settings_set_video_force_1080p60(enabled);
+    if (error != ESP_OK) {
+        return error == ESP_ERR_INVALID_STATE ?
+            JETKVM_FORCE_1080P60_CHANGE_UNAVAILABLE :
+            JETKVM_FORCE_1080P60_CHANGE_FAILED;
+    }
+    jetkvm_video_set_force_1080p60(enabled);
+    return JETKVM_FORCE_1080P60_CHANGE_ACCEPTED;
+}
+
 /* Runs on the OTA task: render the current state and hand it to the
  * transport's peer-task notification queue.  Best-effort by design. */
 #define WEBRTC_OTA_NOTIFY_EVENT_CAPACITY 1536U
@@ -1278,6 +1298,19 @@ void app_main(void)
         jetkvm_control_set_default_video_sleep_context(
             &video_sleep_context);
         p4_device_set_video_sleep_control_available(true);
+
+        bool force_1080p60 = false;
+        if (jetkvm_settings_get_video_force_1080p60(&force_1080p60) != ESP_OK) {
+            ESP_LOGW(TAG, "1080p60 capture setting unavailable; not forcing it");
+            force_1080p60 = false;
+        }
+        jetkvm_video_set_force_1080p60(force_1080p60);
+        const jetkvm_force_1080p60_context_t force_1080p60_context = {
+            .get = settings_rpc_get_force_1080p60,
+            .set = settings_rpc_set_force_1080p60,
+        };
+        jetkvm_control_set_default_force_1080p60_context(
+            &force_1080p60_context);
 
         esp_err_t edid_control_error = p4_edid_control_init();
         if (edid_control_error != ESP_OK) {

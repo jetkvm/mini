@@ -9,6 +9,7 @@ interface DiagnosisState {
   overrides: Partial<Facts>;
   playError: string | null;
   edidChanges: number;
+  force1080p60Changes: number;
   sweepTitle: string | null;
   sweepDiagnosis: Diagnosis | null;
   answerState: Facts["answerState"];
@@ -19,6 +20,7 @@ interface DiagnosisState {
   setOverrides: (overrides: Partial<Facts>) => void;
   setPlayError: (playError: string | null) => void;
   edidChanged: () => void;
+  force1080p60Changed: () => void;
   setSweepTitle: (sweepTitle: string | null) => void;
   sessionStarted: () => void;
   setAnswerState: (answerState: Facts["answerState"]) => void;
@@ -35,6 +37,7 @@ export const useDiagnosisStore = create<DiagnosisState>(set => ({
   overrides: {},
   playError: null,
   edidChanges: 0,
+  force1080p60Changes: 0,
   sweepTitle: null,
   sweepDiagnosis: null,
   answerState: "none",
@@ -51,6 +54,7 @@ export const useDiagnosisStore = create<DiagnosisState>(set => ({
   setOverrides: overrides => set({ overrides }),
   setPlayError: playError => set({ playError }),
   edidChanged: () => set(state => ({ edidChanges: state.edidChanges + 1 })),
+  force1080p60Changed: () => set(state => ({ force1080p60Changes: state.force1080p60Changes + 1 })),
   sessionStarted: () => set({ answerState: "none", kvmHostAddresses: [] }),
   setAnswerState: answerState => set({ answerState }),
   addKvmCandidates: candidates =>

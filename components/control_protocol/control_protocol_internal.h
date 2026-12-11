@@ -45,6 +45,7 @@ extern jetkvm_keyboard_layout_context_t s_default_keyboard_layout;
 extern jetkvm_edid_context_t s_default_edid;
 extern jetkvm_host_display_idle_context_t s_default_host_display_idle;
 extern jetkvm_video_sleep_context_t s_default_video_sleep;
+extern jetkvm_force_1080p60_context_t s_default_force_1080p60;
 extern jetkvm_mqtt_context_t s_default_mqtt;
 extern jetkvm_ota_context_t s_default_ota;
 
@@ -56,6 +57,8 @@ const jetkvm_edid_context_t *edid_context(
 const jetkvm_host_display_idle_context_t *host_display_idle_context(
     const jetkvm_control_context_t *context);
 const jetkvm_video_sleep_context_t *video_sleep_context(
+    const jetkvm_control_context_t *context);
+const jetkvm_force_1080p60_context_t *force_1080p60_context(
     const jetkvm_control_context_t *context);
 const jetkvm_mqtt_context_t *mqtt_context(
     const jetkvm_control_context_t *context);
@@ -154,6 +157,12 @@ bool rpc_get_video_sleep_mode(const jetkvm_control_context_t *context,
 bool rpc_set_video_sleep_mode(const jetkvm_control_context_t *context,
                               const cJSON *params,
                               rpc_dispatch_result_t *dispatch);
+bool rpc_get_force_1080p60(const jetkvm_control_context_t *context,
+                           const cJSON *params,
+                           rpc_dispatch_result_t *dispatch);
+bool rpc_set_force_1080p60(const jetkvm_control_context_t *context,
+                           const cJSON *params,
+                           rpc_dispatch_result_t *dispatch);
 bool rpc_get_keyboard_layout(const jetkvm_control_context_t *context,
                              const cJSON *params,
                              rpc_dispatch_result_t *dispatch);

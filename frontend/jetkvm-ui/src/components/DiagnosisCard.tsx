@@ -26,6 +26,7 @@ const actionLabels: Partial<Record<CardAction, () => string>> = {
   restart: m.diagnosis_action_restart,
   videoSettings: m.diagnosis_action_video_settings,
   edidSweep: m.diagnosis_action_start,
+  force1080p60: m.diagnosis_action_turn_on,
 };
 
 const issueHeading = {

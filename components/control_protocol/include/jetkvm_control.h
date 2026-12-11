@@ -830,6 +830,22 @@ typedef struct {
     void *ctx;
 } jetkvm_video_sleep_context_t;
 
+typedef enum {
+    JETKVM_FORCE_1080P60_CHANGE_ACCEPTED = 0,
+    JETKVM_FORCE_1080P60_CHANGE_UNAVAILABLE,
+    JETKVM_FORCE_1080P60_CHANGE_FAILED,
+} jetkvm_force_1080p60_change_result_t;
+
+typedef bool (*jetkvm_get_force_1080p60_fn)(bool *enabled, void *ctx);
+typedef jetkvm_force_1080p60_change_result_t
+    (*jetkvm_set_force_1080p60_fn)(bool enabled, void *ctx);
+
+typedef struct {
+    jetkvm_get_force_1080p60_fn get;
+    jetkvm_set_force_1080p60_fn set;
+    void *ctx;
+} jetkvm_force_1080p60_context_t;
+
 #define JETKVM_CONTROL_MQTT_BROKER_CAPACITY 256U
 #define JETKVM_CONTROL_MQTT_USERNAME_CAPACITY 128U
 #define JETKVM_CONTROL_MQTT_PASSWORD_CAPACITY 128U
@@ -1472,6 +1488,7 @@ typedef struct {
     jetkvm_edid_context_t edid;
     jetkvm_host_display_idle_context_t host_display_idle;
     jetkvm_video_sleep_context_t video_sleep;
+    jetkvm_force_1080p60_context_t force_1080p60;
     jetkvm_mqtt_context_t mqtt;
     jetkvm_ota_context_t ota;
     jetkvm_tls_context_t tls;
@@ -1557,6 +1574,10 @@ void jetkvm_control_set_default_audio_context(const jetkvm_audio_context_t *cont
 /** Install HDMI power-saving callbacks before RPC service startup. */
 void jetkvm_control_set_default_video_sleep_context(
     const jetkvm_video_sleep_context_t *context);
+
+/** Install the forced 1080p60 capture callbacks before RPC service startup. */
+void jetkvm_control_set_default_force_1080p60_context(
+    const jetkvm_force_1080p60_context_t *context);
 
 /** Install the persistent MQTT service callbacks before RPC startup. */
 void jetkvm_control_set_default_mqtt_context(

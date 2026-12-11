@@ -72,6 +72,7 @@ function isEditableTarget(target: EventTarget | null) {
 }
 
 const RESTORE_TIMEOUT_MS = 15_000;
+const FORCE_1080P60_TIMEOUT_MS = 15_000;
 
 const settingsPages = {
   update: "/settings/general/update",
@@ -185,6 +186,7 @@ export default function WebRTCVideo({
   const sweepTitle = useDiagnosisStore(state => state.sweepTitle);
   const [restoringEdid, setRestoringEdid] = useState(false);
   const restoreAttempt = useRef(0);
+  const forceAttempt = useRef(0);
   const startEdidSweep = useEdidSweep();
   const sweepDiagnosis = useDiagnosisStore(state => state.sweepDiagnosis);
   const diagnosis: Diagnosis = sweepDiagnosis ?? liveDiagnosis;
@@ -192,6 +194,8 @@ export default function WebRTCVideo({
   const setDisableVideoFocusTrap = useUiStore(state => state.setDisableVideoFocusTrap);
   const setPlayError = useDiagnosisStore(state => state.setPlayError);
   const edidChanged = useDiagnosisStore(state => state.edidChanged);
+  const force1080p60Changed = useDiagnosisStore(state => state.force1080p60Changed);
+  const [forcing1080p60, setForcing1080p60] = useState(false);
   const heldByKvm =
     showSourceSwitchOverlay || updatePausesVideo || downloadPausesVideo || uploadPausesVideo;
   const setHeld = useDiagnosisStore(state => state.setHeld);
@@ -977,7 +981,9 @@ export default function WebRTCVideo({
           ? { action: "edidSweep", text: sweepTitle }
           : restoringEdid
             ? { action: "restoreEdid", text: "" }
-            : undefined
+            : forcing1080p60
+              ? { action: "force1080p60", text: "" }
+              : undefined
       }
     />
   );
@@ -999,6 +1005,34 @@ export default function WebRTCVideo({
     if (action === "wake") {
       sendRpc("wakeHost", {}, (resp: JsonRpcResponse) => {
         if ("error" in resp) console.error("Failed to wake host", resp.error);
+      });
+      return;
+    }
+    if (action === "force1080p60") {
+      const attempt = ++forceAttempt.current;
+      setForcing1080p60(true);
+      const settle = () => {
+        if (forceAttempt.current !== attempt) return false;
+        forceAttempt.current++;
+        clearTimeout(timeout);
+        setForcing1080p60(false);
+        return true;
+      };
+      const fail = (error?: string) => {
+        if (!settle()) return;
+        notifications.error(m.video_force_1080p60_failed({ error: error || m.unknown_error() }));
+      };
+      const timeout = setTimeout(() => fail(), FORCE_1080P60_TIMEOUT_MS);
+      void sendRpc("setForce1080p60Capture", { enabled: true }, (resp: JsonRpcResponse) => {
+        if ("error" in resp) {
+          fail(resp.error.data);
+          return;
+        }
+        if (!settle()) return;
+        notifications.success(m.video_force_1080p60_enabled());
+        force1080p60Changed();
+      }).then(sent => {
+        if (!sent) fail();
       });
       return;
     }
