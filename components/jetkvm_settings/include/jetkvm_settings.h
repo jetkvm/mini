@@ -101,7 +101,6 @@ esp_err_t jetkvm_settings_assign_video_sleep_after(
 esp_err_t jetkvm_settings_assign_keyboard_target_system(
     jetkvm_settings_t *settings, uint32_t system);
 
-/** Enable or disable the capture of 1920x1080 at 60 Hz at half rate. */
 esp_err_t jetkvm_settings_assign_video_force_1080p60(
     jetkvm_settings_t *settings, bool enabled);
 
@@ -168,7 +167,6 @@ esp_err_t jetkvm_settings_set_keyboard_target_system(uint32_t system);
 
 esp_err_t jetkvm_settings_get_video_force_1080p60(bool *enabled);
 
-/** Persist first, then publish the 1080p60 capture setting. */
 esp_err_t jetkvm_settings_set_video_force_1080p60(bool enabled);
 
 /** Snapshot retained load/save diagnostics without exposing stored data. */
