@@ -66,6 +66,18 @@ Measures the stream for 15 seconds while the host shows `tools/sprites/sprites.h
 
 The host must run Linux with GNOME and Chromium or Chrome, and accept an SSH key login; the tool sets its display mode and puts it back afterwards. The host must have one display in use, at a scale of 100 %; the tool refuses to change the mode of a host with more. The machine that runs the tool needs Chrome and `frontend/jetkvm-ui/node_modules`. `qpMax` (maximum QP) and `rateKbps` (rate target) override the encoder, 0 keeps the firmware's value. They need a bench build (`CONFIG_JETKVM_VIDEO_TUNING`, which `build.mjs` turns on); with a value other than 0, other firmware makes the tool stop with an error.
 
+## Test builds
+
+To give a person the firmware of one pull request, add the label `test build` to it. The `Test build` workflow builds both models from the head commit, as a release is built. After a reviewer of the `test-builds` environment approves the run, it publishes the build and comments the link on the pull request:
+
+```
+https://jetkvm.com/test-build/pr-<number>
+```
+
+That page installs the build over USB from a browser with Web Serial, and keeps the Mini's settings. The Mini needs **Menu > Advanced > USB Debugging: On** and a cable on its EXT port. The recovery page of the website puts the release back.
+
+The workflow runs only for pull requests that the maintainer opened from a branch of this repository. To build a later commit, remove the label and add it again. A published build expires after 90 days.
+
 ## Recovering a Mini
 
 A Mini that won't boot or update can be written over its USB debugger:

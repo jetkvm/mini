@@ -1,10 +1,5 @@
 name: Test build
 
-# The label "test build" on a pull request builds both models from its head
-# commit and, after a review, publishes them at jetkvm.com/test-build/pr-<n>,
-# where a person installs them over USB. To build a later commit, remove the
-# label and add it again.
-
 on:
   pull_request:
     types: [labeled]
@@ -30,11 +25,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      issues: read
     env:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
-      # Every release tag: the version comes from the highest one, and the
-      # release tool lists the changes since it.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -56,9 +50,7 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       # A prerelease of the patch version after the highest release: a Mini
-      # keeps it until that release or a later one, which replaces it. The
-      # dry run of the release tool builds and checks the images as it does
-      # for a release, and uploads nothing.
+      # keeps it until that release or a later one, which replaces it.
       - name: Build both models as a release is built
         shell: bash
         run: |
@@ -77,8 +69,6 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
           COMMIT: ${{ github.event.pull_request.head.sha }}
         run: |
-          # The issue to report to: the one that the pull request closes, or
-          # else the first number that its description names.
           issue=$(gh pr view "$PULL" --json closingIssuesReferences,body \
             --jq '.closingIssuesReferences[0].number // (.body | [scan("#([0-9]+)")][0][0]) // empty')
           mkdir upload
