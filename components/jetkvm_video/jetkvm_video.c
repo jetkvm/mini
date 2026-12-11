@@ -1918,18 +1918,8 @@ static void h264_hw_deinit(app_ctx_t *ctx)
     ctx->h264_pic_type = 0;
 }
 
-/* The H.264 encoder keeps up with the pixel rate of 1920x1080 at 30 frames a
- * second. A faster source is captured in full and every second frame is
- * encoded. */
-static uint8_t capture_frame_divisor(uint16_t width, uint16_t height, uint16_t detected_fps)
+static uint8_t h264_nominal_fps(uint16_t width, uint16_t height, uint16_t detected_fps)
 {
-    const uint64_t pixel_rate_max = 1920ULL * 1080ULL * 30ULL;
-    return (uint64_t)width * height * detected_fps > pixel_rate_max ? 2U : 1U;
-}
-
-static uint8_t h264_mode_fps(uint16_t width, uint16_t height, uint16_t detected_fps)
-{
-    detected_fps /= capture_frame_divisor(width, height, detected_fps);
     if (width == 1920 && height == 1080 && detected_fps >= 28 && detected_fps <= 32) {
         return 30;
     }
@@ -1940,6 +1930,22 @@ static uint8_t h264_mode_fps(uint16_t width, uint16_t height, uint16_t detected_
         return 30;
     }
     return detected_fps > UINT8_MAX ? UINT8_MAX : (uint8_t)detected_fps;
+}
+
+/* The H.264 encoder keeps up with the pixel rate of 1920x1080 at 30 frames a
+ * second. A faster source is captured in full and every second frame is
+ * encoded. */
+static uint8_t capture_frame_divisor(uint16_t width, uint16_t height, uint16_t detected_fps)
+{
+    const uint64_t pixel_rate_max = 1920ULL * 1080ULL * 30ULL;
+    return (uint64_t)width * height *
+           h264_nominal_fps(width, height, detected_fps) > pixel_rate_max ? 2U : 1U;
+}
+
+static uint8_t h264_mode_fps(uint16_t width, uint16_t height, uint16_t detected_fps)
+{
+    return h264_nominal_fps(width, height,
+                            detected_fps / capture_frame_divisor(width, height, detected_fps));
 }
 
 static uint32_t h264_target_bitrate(uint16_t width, uint16_t height,

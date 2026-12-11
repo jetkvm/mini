@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-"""A source mode that the transport streams keeps its frame rate, and every
-size at 50 to 61 Hz gives an encoder mode that the transport streams: a mode
-above the encoder's pixel rate is encoded at half its rate."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -27,6 +24,7 @@ code = r'''
 #include <stdint.h>
 #include <stdio.h>
 ''' + '\n'.join((
+    function(video, 'static uint8_t h264_nominal_fps('),
     function(video, 'static uint8_t capture_frame_divisor('),
     function(video, 'static uint8_t h264_mode_fps('),
     function(transport, 'static bool supported_mode('),
@@ -54,6 +52,10 @@ int main(void) {
     }
     assert(h264_mode_fps(1920, 1080, 60) == 30);
     assert(h264_mode_fps(1920, 1080, 30) == 30);
+    for (uint16_t fps = 28; fps <= 32; fps++) {
+        assert(capture_frame_divisor(1920, 1080, fps) == 1);
+        assert(h264_mode_fps(1920, 1080, fps) == 30);
+    }
     assert(h264_mode_fps(1280, 720, 60) == 60);
     return 0;
 }
