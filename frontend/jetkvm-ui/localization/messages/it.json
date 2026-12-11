@@ -1311,7 +1311,7 @@
     "video_failed_set_codec": "Impossibile impostare il codec video: {error}",
     "video_failed_set_edid": "Impossibile impostare EDID: {error}",
     "video_failed_set_stream_quality": "Impossibile impostare la qualità del flusso: {error}",
-    "video_force_1080p60_description": "Acquisisce 1920×1080 a 60 Hz, per le schermate BIOS che non inviano altre modalità. Lo stream mostra 30 fotogrammi al secondo. Sperimentale.",
+    "video_force_1080p60_description": "Per le schermate BIOS che inviano solo 1920×1080 a 60 Hz. Trasmette a 30 fps.",
     "video_force_1080p60_disabled": "Acquisizione 1080p60 disattivata",
     "video_force_1080p60_enabled": "Acquisizione 1080p60 attivata",
     "video_force_1080p60_failed": "Impossibile aggiornare l'acquisizione 1080p60: {error}",

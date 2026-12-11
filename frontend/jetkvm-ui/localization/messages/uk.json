@@ -1436,7 +1436,7 @@
     "video_failed_set_codec": "Не вдалося змінити відеокодек: {error}",
     "video_failed_set_edid": "Не вдалося встановити EDID: {error}",
     "video_failed_set_stream_quality": "Не вдалося змінити якість потоку: {error}",
-    "video_force_1080p60_description": "Захоплює 1920×1080 при 60 Гц для екранів BIOS, які не надсилають іншого режиму. Потік показує 30 кадрів на секунду. Експериментальна функція.",
+    "video_force_1080p60_description": "Для екранів BIOS, які надсилають лише 1920×1080 при 60 Гц. Потік 30 fps.",
     "video_force_1080p60_disabled": "Захоплення 1080p60 вимкнено",
     "video_force_1080p60_enabled": "Захоплення 1080p60 увімкнено",
     "video_force_1080p60_failed": "Не вдалося змінити захоплення 1080p60: {error}",

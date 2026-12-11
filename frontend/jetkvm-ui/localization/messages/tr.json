@@ -1287,7 +1287,7 @@
     "video_failed_set_codec": "Video codec'i ayarlanamadı: {error}",
     "video_failed_set_edid": "EDID ayarlanamadı: {error}",
     "video_failed_set_stream_quality": "Akış kalitesi ayarlanamadı: {error}",
-    "video_force_1080p60_description": "Başka mod göndermeyen BIOS ekranları için 1920×1080 60 Hz yakalar. Akış saniyede 30 kare gösterir. Deneysel.",
+    "video_force_1080p60_description": "Yalnızca 1920×1080 60 Hz gönderen BIOS ekranları için. 30 fps yayın yapar.",
     "video_force_1080p60_disabled": "1080p60 yakalama kapalı",
     "video_force_1080p60_enabled": "1080p60 yakalama açık",
     "video_force_1080p60_failed": "1080p60 yakalama güncellenemedi: {error}",

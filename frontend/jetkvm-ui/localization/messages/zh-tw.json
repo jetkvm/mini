@@ -1311,7 +1311,7 @@
     "video_failed_set_codec": "設定視訊編解碼器失敗: {error}",
     "video_failed_set_edid": "設定 EDID 失敗：{error}",
     "video_failed_set_stream_quality": "設定串流品質失敗：{error}",
-    "video_force_1080p60_description": "擷取 1920×1080 60 Hz，適用於不輸出其他模式的 BIOS 畫面。串流每秒顯示 30 格畫面。實驗性功能。",
+    "video_force_1080p60_description": "適用於只輸出 1920×1080 60 Hz 的 BIOS 畫面。以 30 fps 串流。",
     "video_force_1080p60_disabled": "已關閉 1080p60 擷取",
     "video_force_1080p60_enabled": "已開啟 1080p60 擷取",
     "video_force_1080p60_failed": "無法更新 1080p60 擷取：{error}",

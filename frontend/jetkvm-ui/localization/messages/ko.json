@@ -1245,7 +1245,7 @@
     "video_failed_set_codec": "실패했습니다: set video codec: {error}",
     "video_failed_set_edid": "실패했습니다: set EDID: {error}",
     "video_failed_set_stream_quality": "실패했습니다: set stream quality: {error}",
-    "video_force_1080p60_description": "다른 모드를 보내지 않는 BIOS 화면용으로 1920×1080 60Hz를 캡처합니다. 스트림은 초당 30프레임으로 표시됩니다. 실험적 기능입니다.",
+    "video_force_1080p60_description": "1920×1080 60Hz만 보내는 BIOS 화면용. 30fps로 스트리밍합니다.",
     "video_force_1080p60_disabled": "1080p60 캡처가 꺼졌습니다",
     "video_force_1080p60_enabled": "1080p60 캡처가 켜졌습니다",
     "video_force_1080p60_failed": "1080p60 캡처를 업데이트하지 못했습니다: {error}",

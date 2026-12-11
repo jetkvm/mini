@@ -1311,7 +1311,7 @@
     "video_failed_set_codec": "ビデオコーデックの設定に失敗しました: {error}",
     "video_failed_set_edid": "EDIDの設定に失敗しました: {error}",
     "video_failed_set_stream_quality": "ストリーム品質の設定に失敗しました: {error}",
-    "video_force_1080p60_description": "他のモードを送らない BIOS 画面向けに、1920×1080 60 Hz をキャプチャします。ストリームは毎秒 30 フレームです。実験的な機能です。",
+    "video_force_1080p60_description": "1920×1080 60 Hz のみを送る BIOS 画面向け。30 fps で配信します。",
     "video_force_1080p60_disabled": "1080p60 キャプチャをオフにしました",
     "video_force_1080p60_enabled": "1080p60 キャプチャをオンにしました",
     "video_force_1080p60_failed": "1080p60 キャプチャを更新できませんでした: {error}",

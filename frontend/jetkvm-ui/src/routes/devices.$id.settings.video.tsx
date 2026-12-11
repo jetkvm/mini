@@ -355,6 +355,7 @@ export default function SettingsVideoRoute() {
 
             {(force1080p60 !== null || force1080p60Loading) && (
               <SettingsItem
+                badge={m.experimental()}
                 title={m.video_force_1080p60_title()}
                 description={m.video_force_1080p60_description()}
                 loading={force1080p60Loading}
