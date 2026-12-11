@@ -1,0 +1,141 @@
+name: Test build
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+# The label is in the group, so another label on the pull request does not
+# cancel a build that waits for its review.
+concurrency:
+  group: test-build-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build
+    if: >-
+      github.event.label.name == 'test build'
+      && github.event.pull_request.user.login == 'adamshiervani'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.21.1
+          cache: npm
+          cache-dependency-path: frontend/jetkvm-ui/package-lock.json
+      - run: npm ci
+        working-directory: frontend/jetkvm-ui
+        env:
+          HUSKY: 0
+      # Docker Hub limits the pulls without a login per address, and the
+      # hosted runners share their addresses.
+      - if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # A prerelease of the patch version after the highest release: a Mini
+      # keeps it until that release or a later one, which replaces it.
+      - name: Build both models as a release is built
+        shell: bash
+        run: |
+          latest=$(git tag -l 'release/*' | sed -n 's|^release/\([0-9]*\.[0-9]*\.[0-9]*\)$|\1|p' | sort -V | tail -n 1)
+          [[ -n "$latest" ]] || { echo "::error::no release tag"; exit 1; }
+          version="${latest%.*}.$(( ${latest##*.} + 1 ))-dev$(date -u +%Y%m%d%H%M)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          tools/release_r2.sh --version "$version" --dry-run
+      # An image's name carries the commit, so a later build of this pull
+      # request never changes a file that an earlier description names.
+      - name: Describe the build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}
+          TITLE: ${{ github.event.pull_request.title }}
+          COMMIT: ${{ github.event.pull_request.head.sha }}
+        run: |
+          issue=$(gh pr view "$PULL" --json closingIssuesReferences,body \
+            --jq '.closingIssuesReferences[0].number // (.body | [scan("#([0-9]+)")][0][0]) // empty')
+          mkdir upload
+          images='{}'
+          for sku in jetkvm-mini-ethernet jetkvm-mini-wireless; do
+            file="$sku-${COMMIT:0:7}.bin"
+            cp "build-release-stage/$VERSION/skus/$sku/jetkvm-mini-full.bin" "upload/$file"
+            images=$(jq --arg sku "$sku" --arg file "$file" \
+              --arg sha256 "$(sha256sum "upload/$file" | cut -d' ' -f1)" \
+              '.[$sku] = {file: $file, sha256: $sha256}' <<<"$images")
+          done
+          jq -n --arg title "${TITLE:0:120}" --arg version "$VERSION" --arg commit "$COMMIT" \
+            --arg built "$(date -u +%FT%TZ)" --argjson pull "$PULL" --arg issue "$issue" \
+            --argjson images "$images" \
+            '{title: $title, version: $version, commit: $commit, built: $built, pull: $pull, images: $images}
+             + (if $issue == "" then {} else {issue: ($issue | tonumber)} end)' \
+            > upload/build.json
+          cat upload/build.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-build
+          path: upload/
+          retention-days: 7
+          if-no-files-found: error
+
+  # The environment has a required reviewer, so this job starts only after
+  # the review of each run. jetkvm.com takes the files from this job alone:
+  # GitHub names the repository, the environment and the pull request in the
+  # job's token, and the site stores only under that pull request's code.
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: test-builds
+      url: https://jetkvm.com/test-build/pr-${{ github.event.pull_request.number }}
+    permissions:
+      id-token: write
+      pull-requests: write
+    env:
+      CODE: pr-${{ github.event.pull_request.number }}
+      SITE: https://jetkvm.com
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-build
+      # The description goes last: the site refuses it until each image that
+      # it names is there, and the build exists once it is stored.
+      - name: Upload to jetkvm.com
+        shell: bash
+        run: |
+          token=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://jetkvm.com/test-build" | jq -r .value)
+          for file in *.bin build.json; do
+            echo "$file"
+            curl -sS --fail-with-body -X PUT -H "Authorization: Bearer $token" \
+              -H "Content-Type: application/octet-stream" --data-binary "@$file" \
+              "$SITE/test-build/$CODE/$file"
+          done
+      - name: Comment the link
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}
+        run: |
+          version=$(jq -r .version build.json)
+          commit=$(jq -r '.commit[0:7]' build.json)
+          gh pr comment "$PULL" --repo "$GITHUB_REPOSITORY" --body \
+            "Test build \`$CODE\`, version \`$version\` from commit $commit: $SITE/test-build/$CODE"
