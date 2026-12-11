@@ -2005,6 +2005,8 @@ static void service_task(void *arg)
         }
         osvc_session_display_held(s_osvc.session,
                                   jetkvm_video_capture_suspended());
+        osvc_session_hdmi_source(s_osvc.session,
+                                 jetkvm_video_is_hdmi_connected());
         osvc_session_display_status(s_osvc.session,
                                     jetkvm_video_guest_display_presented(),
                                     jetkvm_video_guest_owns_display());

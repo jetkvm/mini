@@ -142,6 +142,7 @@ esp_err_t webrtc_transport_set_guest_buffers(uint8_t *const *buffers,
     return s_buffers_error;
 }
 bool jetkvm_video_capture_suspended(void) { return false; }
+bool jetkvm_video_is_hdmi_connected(void) { return true; }
 esp_err_t webrtc_transport_set_guest_mode(uint16_t width, uint16_t height,
                                           uint16_t fps)
 {

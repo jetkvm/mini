@@ -947,6 +947,81 @@ static void expect_no_message(void)
     assert(!fake_next_message(&s_fake, &message));
 }
 
+static void send_displays(const char *list)
+{
+    char info[96];
+    const int n = snprintf(info, sizeof(info),
+                           "{\"version\":\"1.0\",\"displays\":[%s]}", list);
+    send_message(OSVC_SERVICE_SESSION, OSVC_SESSION_INFO, info, (size_t)n);
+}
+
+static void expect_capture_display(const char *display)
+{
+    const fake_message_t config =
+        expect_message(OSVC_SERVICE_SESSION, OSVC_SESSION_CONFIG);
+    check_config(&config, true, false, display);
+    expect_no_message();
+}
+
+static void test_target_display_is_captured_without_an_hdmi_source(void)
+{
+    setup();
+    uint8_t token[OSVC_TOKEN_LEN];
+    open_session(token);
+
+    osvc_session_hdmi_source(&s_session, true);
+    send_displays("\"eDP-1\",\"DP-2\"");
+    expect_no_message();
+
+    s_fake.now += OSVC_HDMI_ABSENT_MS - 1;
+    osvc_session_hdmi_source(&s_session, false);
+    expect_no_message();
+    s_fake.now += 1;
+    osvc_session_hdmi_source(&s_session, false);
+    expect_capture_display("eDP-1");
+    osvc_session_hdmi_source(&s_session, false);
+    expect_no_message();
+
+    send_displays("\"DP-2\"");
+    expect_capture_display("DP-2");
+    send_displays("");
+    expect_capture_display("");
+    send_displays("\"eDP-1\",\"DP-2\"");
+    expect_capture_display("eDP-1");
+
+    osvc_settings_t settings = default_settings();
+    snprintf(settings.capture_display, sizeof(settings.capture_display),
+             "DP-2");
+    osvc_session_apply_settings(&s_session, &settings);
+    expect_capture_display("DP-2");
+    send_displays("\"eDP-1\"");
+    expect_no_message();
+    settings.capture_display[0] = '\0';
+    osvc_session_apply_settings(&s_session, &settings);
+    expect_capture_display("eDP-1");
+    snprintf(settings.capture_display, sizeof(settings.capture_display),
+             "eDP-1");
+    osvc_session_apply_settings(&s_session, &settings);
+    expect_no_message();
+    settings.capture_display[0] = '\0';
+    osvc_session_apply_settings(&s_session, &settings);
+    expect_no_message();
+
+    osvc_session_hdmi_source(&s_session, true);
+    expect_capture_display("");
+    osvc_session_hdmi_source(&s_session, false);
+    expect_no_message();
+
+    /* open_session() checks that the first session.config names no display. */
+    s_fake.now += OSVC_HDMI_ABSENT_MS;
+    osvc_session_hdmi_source(&s_session, false);
+    expect_capture_display("eDP-1");
+    fake_clear_output(&s_fake);
+    open_session(token);
+    send_displays("\"HDMI-A-1\"");
+    expect_capture_display("HDMI-A-1");
+}
+
 static void register_service(uint16_t service, uint32_t flags)
 {
     uint8_t caps[4];
@@ -5174,6 +5249,7 @@ int main(void)
     test_session_errors();
     test_unknown_messages_keep_alignment();
     test_session_info_reports_changes();
+    test_target_display_is_captured_without_an_hdmi_source();
     test_approval_pending();
     test_clipboard();
     test_clipboard_primary_flag();
