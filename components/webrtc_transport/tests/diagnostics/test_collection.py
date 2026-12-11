@@ -24,6 +24,8 @@ prefix = r'''
 #include <stdio.h>
 #include <string.h>
 #include "cJSON.h"
+#include <math.h>
+#include "jetkvm_ethernet_selftest.h"
 #include "jetkvm_ethernet_stats.h"
 #define ESP_OK 0
 #define JETKVM_DEVICE_ID_CAPACITY 32
@@ -67,6 +69,10 @@ void jetkvm_ethernet_read_phy(jetkvm_ethernet_phy_t *phy) {
         phy->registers[i] = (jetkvm_ethernet_phy_register_t){addresses[i], addresses[i] != 5, values[i]};
 }
 void jetkvm_ethernet_receive_snapshot(jetkvm_ethernet_receive_t *r) { *r = ethernet; }
+const uint16_t jetkvm_selftest_sizes[JETKVM_SELFTEST_SIZES] = {64, 128, 256, 512, 768, 1024, 1280, 1514};
+const uint8_t jetkvm_selftest_speeds[JETKVM_SELFTEST_SPEEDS] = {100, 10};
+static jetkvm_selftest_result_t selftest;
+void jetkvm_ethernet_selftest_snapshot(jetkvm_selftest_result_t *r) { *r = selftest; }
 void jetkvm_ethernet_rx_stats_snapshot(jetkvm_ethernet_rx_stats_t *s) {
     *s = (jetkvm_ethernet_rx_stats_t){.netif_input_calls = 40, .pbuf_allocation_failures = 1, .tcpip_enqueue_failures = 2};
 }
@@ -106,12 +112,47 @@ int main(void) {
         "\"truncated\":34,\"copyErrors\":35},"
         "\"stack\":{\"pbufFailures\":1,\"queueFull\":2},"
         "\"lengths\":{\"128\":30,\"256\":1,\"512\":2,\"768\":3,\"1024\":4,\"max\":5},"
+        "\"loopback\":null,\"clock\":null,"
         "\"phy\":{\"registers\":{\"0\":12544,\"1\":30829,\"2\":579,\"3\":3156,\"4\":1505,\"5\":null,"
         "\"6\":1,\"20\":16,\"30\":262},"
         "\"advertised\":{\"10half\":true,\"10full\":true,\"100half\":true,\"100full\":true,\"100t4\":false,"
         "\"pause\":true,\"asymmetricPause\":false},\"partner\":null},"
         "\"heap\":{\"internalLargest\":600,\"dmaFree\":1000,\"dmaLargest\":600,\"psramLargest\":900}}") == 0);
     cJSON_free(json); cJSON_Delete(result);
+    selftest = (jetkvm_selftest_result_t) {
+        .state = JETKVM_SELFTEST_DONE, .runs = 2, .finished_uptime_s = 321, .ptp_skew_ppm = 500, .other_frames = 7,
+        .attempts = {1, 3},
+        .clock = {{.samples = 32, .ppm = 812.34, .spread_ppm = 15.06, .overhead_bytes = 24.004}, {.samples = 0}}};
+    selftest.counts[1][4] = (jetkvm_selftest_count_t){.sent = 256, .intact = 200, .crc_errors = 30,
+        .other_errors = 4, .wrong_content = 2, .missing = 20};
+    result = collect(); assert(result);
+    cJSON *selftest_ethernet = cJSON_GetObjectItemCaseSensitive(result, "ethernet");
+    json = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(selftest_ethernet, "clock"));
+    assert(strcmp(json, "{\"method\":\"rxTimestampSpacingInPhyLoopback\",\"referenceHz\":50000000,"
+                        "\"hz\":50040617,\"samples\":32,\"ppm\":812.3,\"spreadPpm\":15.1,\"overheadBytes\":24,"
+                        "\"ptpSkewPpm\":500,"
+                        "\"at10\":{\"samples\":0,\"ppm\":null,\"spreadPpm\":null,\"overheadBytes\":null}}") == 0);
+    cJSON_free(json);
+    cJSON *loopback = cJSON_GetObjectItemCaseSensitive(selftest_ethernet, "loopback");
+    json = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(loopback, "10"), "768"));
+    assert(strcmp(json, "{\"sent\":256,\"intact\":200,\"crcErrors\":30,\"otherErrors\":4,"
+                        "\"wrongContent\":2,\"missing\":20}") == 0);
+    cJSON_free(json);
+    json = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(loopback, "100"), "768"));
+    assert(strcmp(json, "{\"sent\":0,\"intact\":0,\"crcErrors\":0,\"otherErrors\":0,"
+                        "\"wrongContent\":0,\"missing\":0}") == 0);
+    cJSON_free(json);
+    assert(strcmp(cJSON_GetObjectItemCaseSensitive(loopback, "state")->valuestring, "done") == 0);
+    assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(loopback, "error")));
+    assert(cJSON_GetObjectItemCaseSensitive(loopback, "runs")->valueint == 2);
+    assert(cJSON_GetObjectItemCaseSensitive(loopback, "otherFrames")->valueint == 7);
+    json = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(loopback, "attempts"));
+    assert(strcmp(json, "{\"100\":1,\"10\":3}") == 0);
+    cJSON_free(json);
+    assert(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(loopback, "100")) == JETKVM_SELFTEST_SIZES);
+    cJSON_Delete(result);
     hdmi_receiver = (webrtc_transport_hdmi_receiver_t) {
         .bridge_setups = 3, .bridge_fault_resets = 6, .bridge_fault_seen = true,
         .bridge_fault_reason = "no answer", .bridge_fault_error = "ESP_ERR_TIMEOUT",
@@ -129,7 +170,7 @@ int main(void) {
     for (provider_error = 1; provider_error <= 4; ++provider_error) {
         result = collect(); assert(!result); assert(!live);
     }
-    puts("Collection hdmiBridge, ethernet, provider failures and every allocation failure: PASS");
+    puts("Collection hdmiBridge, ethernet, loopback and clock, provider failures and every allocation failure: PASS");
 }
 '''
 with tempfile.TemporaryDirectory() as directory:

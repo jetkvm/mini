@@ -6,13 +6,16 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "jetkvm_device_state.h"
+#include "jetkvm_ethernet_selftest.h"
 #include "jetkvm_ethernet_stats.h"
 #include "jetkvm_hid_input.h"
 #include "jetkvm_memory_policy.h"
 #include "jetkvm_network_settings.h"
 #include "jetkvm_usb_service.h"
 #include "webrtc_transport.h"
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static bool add_numbers(cJSON *object, const char *const *keys, const uint32_t *values, size_t count)
@@ -68,6 +71,66 @@ static bool add_heap(cJSON *ethernet)
         heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)};
     cJSON *heap = cJSON_AddObjectToObject(ethernet, "heap");
     return heap && add_numbers(heap, keys, values, 4);
+}
+
+static bool add_clock_values(cJSON *object, const jetkvm_selftest_clock_t *clock)
+{
+    if (!cJSON_AddNumberToObject(object, "samples", clock->samples)) return false;
+    if (clock->samples == 0) {
+        return cJSON_AddNullToObject(object, "ppm") && cJSON_AddNullToObject(object, "spreadPpm") &&
+               cJSON_AddNullToObject(object, "overheadBytes");
+    }
+    return cJSON_AddNumberToObject(object, "ppm", round(clock->ppm * 10) / 10) &&
+           cJSON_AddNumberToObject(object, "spreadPpm", round(clock->spread_ppm * 10) / 10) &&
+           cJSON_AddNumberToObject(object, "overheadBytes", round(clock->overhead_bytes * 100) / 100);
+}
+
+static bool add_selftest(cJSON *ethernet)
+{
+    jetkvm_selftest_result_t test;
+    jetkvm_ethernet_selftest_snapshot(&test);
+    if (test.state == JETKVM_SELFTEST_NOT_RUN) {
+        return cJSON_AddNullToObject(ethernet, "loopback") && cJSON_AddNullToObject(ethernet, "clock");
+    }
+    static const char *const states[] = {"notRun", "running", "done", "failed"};
+    cJSON *loopback = cJSON_AddObjectToObject(ethernet, "loopback");
+    if (!loopback || !cJSON_AddStringToObject(loopback, "state", states[test.state]) ||
+        !(test.error ? cJSON_AddStringToObject(loopback, "error", test.error)
+                     : cJSON_AddNullToObject(loopback, "error")) ||
+        !cJSON_AddNumberToObject(loopback, "runs", test.runs) ||
+        !cJSON_AddNumberToObject(loopback, "finishedUptimeSeconds", test.finished_uptime_s) ||
+        !cJSON_AddNumberToObject(loopback, "otherFrames", test.other_frames)) return false;
+    static const char *const count_keys[] = {
+        "sent", "intact", "crcErrors", "otherErrors", "wrongContent", "missing"};
+    cJSON *attempts = cJSON_AddObjectToObject(loopback, "attempts");
+    if (!attempts) return false;
+    for (size_t i = 0; i < JETKVM_SELFTEST_SPEEDS; i++) {
+        char key[8];
+        snprintf(key, sizeof(key), "%u", jetkvm_selftest_speeds[i]);
+        if (!cJSON_AddNumberToObject(attempts, key, test.attempts[i])) return false;
+    }
+    for (size_t i = 0; i < JETKVM_SELFTEST_SPEEDS; i++) {
+        char key[8];
+        snprintf(key, sizeof(key), "%u", jetkvm_selftest_speeds[i]);
+        cJSON *speed = cJSON_AddObjectToObject(loopback, key);
+        if (!speed) return false;
+        for (size_t s = 0; s < JETKVM_SELFTEST_SIZES; s++) {
+            const jetkvm_selftest_count_t *c = &test.counts[i][s];
+            const uint32_t values[] = {c->sent, c->intact, c->crc_errors, c->other_errors, c->wrong_content, c->missing};
+            snprintf(key, sizeof(key), "%u", jetkvm_selftest_sizes[s]);
+            cJSON *size = cJSON_AddObjectToObject(speed, key);
+            if (!size || !add_numbers(size, count_keys, values, 6)) return false;
+        }
+    }
+    const jetkvm_selftest_clock_t *fast = &test.clock[0];
+    cJSON *clock = cJSON_AddObjectToObject(ethernet, "clock");
+    if (!clock || !cJSON_AddStringToObject(clock, "method", "rxTimestampSpacingInPhyLoopback") ||
+        !cJSON_AddNumberToObject(clock, "referenceHz", 50000000) ||
+        !(fast->samples ? cJSON_AddNumberToObject(clock, "hz", round(50e6 * (1 + fast->ppm / 1e6)))
+                        : cJSON_AddNullToObject(clock, "hz")) ||
+        !add_clock_values(clock, fast) || !cJSON_AddNumberToObject(clock, "ptpSkewPpm", test.ptp_skew_ppm)) return false;
+    cJSON *at10 = cJSON_AddObjectToObject(clock, "at10");
+    return at10 && add_clock_values(at10, &test.clock[1]);
 }
 
 static bool add_ethernet(cJSON *root)
@@ -127,7 +190,7 @@ static bool add_ethernet(cJSON *root)
     return add_numbers(driver, driver_keys, driver_values, 14) &&
            add_numbers(stack_object, stack_keys, stack_values, 2) &&
            add_numbers(lengths, length_keys, rx.lengths, JETKVM_ETHERNET_LENGTH_BUCKETS) &&
-           add_phy(ethernet) && add_heap(ethernet);
+           add_selftest(ethernet) && add_phy(ethernet) && add_heap(ethernet);
 }
 
 /* Explicit fields only: never dump NVS, configuration blobs, request URLs,
@@ -227,21 +290,59 @@ static esp_err_t send_text(httpd_req_t *req, const char *status, const char *tex
     return httpd_resp_sendstr(req, text);
 }
 
-static esp_err_t ethernet_speed_handler(httpd_req_t *req)
+static esp_err_t ethernet_test_handler(httpd_req_t *req, const char *query)
 {
-    char query[32] = {0}, value[8] = {0};
+    char value[16] = {0};
+    long skew = 0;
+    if (httpd_query_key_value(query, "test", value, sizeof(value)) != ESP_OK || strcmp(value, "loopback") != 0) {
+        return send_text(req, "400 Bad Request", "Nothing changed. Use ?test=loopback.\n");
+    }
+    if (httpd_query_key_value(query, "skew", value, sizeof(value)) == ESP_OK) {
+        char *end = NULL;
+        skew = strtol(value, &end, 10);
+        if (end == value || *end != '\0' || skew < -5000 || skew > 5000) {
+            return send_text(req, "400 Bad Request", "Nothing changed. skew takes a whole number from -5000 to 5000.\n");
+        }
+    }
+    esp_err_t err = jetkvm_ethernet_selftest_start((int32_t)skew);
+    if (err == ESP_ERR_NOT_SUPPORTED) {
+        return send_text(req, "404 Not Found", "Nothing changed. This Mini has no Ethernet.\n");
+    }
+    if (err == ESP_ERR_INVALID_STATE) {
+        return send_text(req, "409 Conflict",
+                         "Nothing changed. The test runs already, or the Ethernet link is down.\n");
+    }
+    if (err != ESP_OK) {
+        return send_text(req, "500 Internal Server Error", "Nothing changed. The Mini could not start the test.\n");
+    }
+    return send_text(req, "202 Accepted",
+        "The Ethernet test starts in 1 second. The Mini leaves the network for about 30 seconds and then "
+        "comes back by itself. After 1 minute, download /diagnostics again: the results are in "
+        "ethernet.loopback and ethernet.clock.\n");
+}
+
+static esp_err_t ethernet_handler(httpd_req_t *req)
+{
+    char query[64] = {0}, value[8] = {0};
     int speed = -1;
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
-        httpd_query_key_value(query, "speed", value, sizeof(value)) == ESP_OK) {
+        httpd_query_key_value(query, "test", value, sizeof(value)) != ESP_ERR_NOT_FOUND) {
+        return ethernet_test_handler(req, query);
+    }
+    if (httpd_query_key_value(query, "speed", value, sizeof(value)) == ESP_OK) {
         speed = jetkvm_ethernet_parse_speed(value);
     }
     if (speed < 0) {
         return send_text(req, "400 Bad Request",
-                         "Nothing changed. Add ?speed=10 to limit the Ethernet link to 10 Mbit/s, or ?speed=auto to undo it.\n");
+                         "Nothing changed. Add ?speed=10 to limit the Ethernet link to 10 Mbit/s, ?speed=auto to undo it, "
+                         "or ?test=loopback to test the Ethernet hardware.\n");
     }
     esp_err_t err = jetkvm_ethernet_request_limit(speed == 10);
     if (err == ESP_ERR_NOT_SUPPORTED) {
         return send_text(req, "404 Not Found", "Nothing changed. This Mini has no Ethernet.\n");
+    }
+    if (err == ESP_ERR_INVALID_STATE) {
+        return send_text(req, "409 Conflict", "Nothing changed. The Ethernet test runs now.\n");
     }
     if (err != ESP_OK) {
         return send_text(req, "500 Internal Server Error", "Nothing changed. The Mini could not schedule the change.\n");
@@ -285,7 +386,7 @@ esp_err_t diagnostics_handler(httpd_req_t *req)
         return diagnostics_download(req);
     }
     if (path == strlen("/diagnostics/ethernet") && strncmp(req->uri, "/diagnostics/ethernet", path) == 0) {
-        return ethernet_speed_handler(req);
+        return ethernet_handler(req);
     }
     return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not found");
 }

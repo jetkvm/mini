@@ -14,3 +14,6 @@ CONFIG_WEBRTC_TRANSPORT_TASK_STACK=16384
 # and the 16 px Montserrat face supplies its icons.
 CONFIG_JETKVM_SCREEN_BUTTONS=y
 CONFIG_LV_FONT_MONTSERRAT_16=y
+
+# The Ethernet self-test transmits from its own task beside lwIP.
+CONFIG_ETH_TRANSMIT_MUTEX=y

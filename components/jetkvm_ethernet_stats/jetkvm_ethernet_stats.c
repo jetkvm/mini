@@ -1,4 +1,5 @@
 #include "jetkvm_ethernet_stats.h"
+#include "jetkvm_ethernet_selftest.h"
 
 #include <stdatomic.h>
 #include <string.h>
@@ -203,6 +204,7 @@ esp_err_t jetkvm_ethernet_request_limit(bool limit10)
 #if CONFIG_ETH_USE_ESP32_EMAC
     if (!atomic_load_explicit(&s_link.installed, memory_order_acquire)) return ESP_ERR_NOT_SUPPORTED;
     if (s_limit_timer == NULL) return ESP_FAIL;
+    if (jetkvm_ethernet_selftest_running()) return ESP_ERR_INVALID_STATE;
     atomic_store(&s_limit_requested, limit10);
     (void)esp_timer_stop(s_limit_timer);
     /* The HTTP answer must leave before the link drops for renegotiation. */

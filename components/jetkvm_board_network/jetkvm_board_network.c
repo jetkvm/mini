@@ -23,6 +23,7 @@
 #include "jetkvm_board_config.h"
 #include "jetkvm_cloud_service.h"
 #include "jetkvm_device_state.h"
+#include "jetkvm_ethernet_selftest.h"
 #include "jetkvm_ethernet_stats.h"
 #include "jetkvm_screen.h"
 #include "jetkvm_usb_debugging.h"
@@ -669,6 +670,7 @@ void jetkvm_board_network_ethernet_start(void)
     }
 
     ESP_ERROR_CHECK(esp_netif_attach(eth_netif, esp_eth_new_netif_glue(eth_handle)));
+    jetkvm_ethernet_selftest_attach(eth_handle, eth_netif);
 
     /* The EMAC passes only the multicast addresses in its 8-entry perfect
      * filter, which esp_netif fills from lwIP's MLD groups. lwIP never joins
