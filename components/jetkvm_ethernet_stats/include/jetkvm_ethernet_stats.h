@@ -139,6 +139,11 @@ jetkvm_ethernet_link_event_t *jetkvm_ethernet_link_log_add(jetkvm_ethernet_link_
 /* The ring in time order. */
 void jetkvm_ethernet_link_log_order(const jetkvm_ethernet_link_log_t *ring, size_t next,
                                     jetkvm_ethernet_link_log_t *out);
+/* Reads and clears the EMAC missed-frame and FIFO overflow register, adds it
+ * to the totals in /diagnostics, and returns the raw value. Every reader of
+ * that register must go through this. */
+uint32_t jetkvm_ethernet_take_emac_drop_register(void);
+
 void jetkvm_ethernet_link_log_snapshot(jetkvm_ethernet_link_log_t *log);
 
 typedef struct {

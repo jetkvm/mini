@@ -179,9 +179,11 @@ static jetkvm_ethernet_phy_t s_phy_read;
 static SemaphoreHandle_t s_phy_lock;
 static SemaphoreHandle_t s_phy_done;
 static esp_timer_handle_t s_phy_timer;
+static _Atomic uint32_t s_phy_request, s_phy_answered;
 
 static portMUX_TYPE s_link_log_lock = portMUX_INITIALIZER_UNLOCKED;
 static jetkvm_ethernet_link_event_t *s_link_log_pending;
+static uint32_t s_link_log_generation;
 
 static bool read_phy_register(void *eth, uint32_t reg, uint16_t *value)
 {
@@ -200,6 +202,7 @@ static bool write_phy_register(void *eth, uint32_t reg, uint32_t value)
 
 static void read_phy_on_timer_task(void *arg)
 {
+    const uint32_t request = atomic_load(&s_phy_request);
     for (size_t i = 0; i < JETKVM_ETHERNET_PHY_REGISTERS; i++) {
         s_phy_read.registers[i].valid = read_phy_register(arg, s_phy_addresses[i], &s_phy_read.registers[i].value);
     }
@@ -209,6 +212,7 @@ static void read_phy_on_timer_task(void *arg)
                                     read_phy_register(arg, s_phy_paged[i][1], &s_phy_read.paged[i].value);
     }
     (void)write_phy_register(arg, PHY_PAGE_SELECT, PHY_DRIVER_PAGE);
+    atomic_store(&s_phy_answered, request);
     xSemaphoreGive(s_phy_done);
 }
 
@@ -223,6 +227,11 @@ static void enable_phy_counters_on_timer_task(void *arg)
 
 static void read_link_event_on_timer_task(void *arg)
 {
+    portENTER_CRITICAL(&s_link_log_lock);
+    const bool pending = s_link_log_pending != NULL;
+    const uint32_t generation = s_link_log_generation;
+    portEXIT_CRITICAL(&s_link_log_lock);
+    if (!pending) return;
     jetkvm_ethernet_link_event_t regs = {0};
     regs.registers_valid = read_phy_register(arg, 0, &regs.bmcr) && read_phy_register(arg, 1, &regs.bmsr) &&
                            read_phy_register(arg, 4, &regs.advertised) &&
@@ -230,9 +239,10 @@ static void read_link_event_on_timer_task(void *arg)
                            write_phy_register(arg, PHY_PAGE_SELECT, PHY_DRIVER_PAGE) &&
                            read_phy_register(arg, 18, &regs.monitor);
     portENTER_CRITICAL(&s_link_log_lock);
-    jetkvm_ethernet_link_event_t *slot = s_link_log_pending;
-    s_link_log_pending = NULL;
+    /* A newer link change started its own read; these values may predate it. */
+    jetkvm_ethernet_link_event_t *slot = generation == s_link_log_generation ? s_link_log_pending : NULL;
     if (slot != NULL) {
+        s_link_log_pending = NULL;
         slot->registers_valid = regs.registers_valid;
         slot->bmcr = regs.bmcr;
         slot->bmsr = regs.bmsr;
@@ -336,8 +346,10 @@ void jetkvm_ethernet_set_link(bool up, uint32_t speed_mbps, bool full_duplex)
     };
     portENTER_CRITICAL(&s_link_log_lock);
     s_link_log_pending = jetkvm_ethernet_link_log_add(&s_link_log, &s_link_log_next, &event);
+    s_link_log_generation++;
     portEXIT_CRITICAL(&s_link_log_lock);
-    if (s_link_event_timer != NULL && !esp_timer_is_active(s_link_event_timer)) {
+    if (s_link_event_timer != NULL) {
+        (void)esp_timer_stop(s_link_event_timer);
         (void)esp_timer_start_once(s_link_event_timer, 0);
     }
 #endif
@@ -355,19 +367,26 @@ void jetkvm_ethernet_set_link(bool up, uint32_t speed_mbps, bool full_duplex)
 #define EMAC_HWFEATURE_MMC (1U << 11)
 #define MMC_REG(offset) REG_READ(DR_REG_EMAC_BASE + (offset))
 
+static portMUX_TYPE s_drop_lock = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_missed, s_overflows;
+
+/* Clear on read: the counts live here between reads. Bits 16 and 28 say
+ * that the 16-bit and 11-bit counters wrapped to 0. Call with s_drop_lock. */
+static uint32_t take_drop_register(void)
+{
+    const uint32_t value = REG_READ(EMAC_MISSEDFRAMEANDBUFFEROVERFLOWCOUNTER_REG);
+    s_missed += (value & 0xFFFFU) + ((value >> 16) & 1U) * 0x10000U;
+    s_overflows += ((value >> 17) & 0x7FFU) + ((value >> 28) & 1U) * 0x800U;
+    return value;
+}
+
 static void read_emac(jetkvm_ethernet_receive_t *receive)
 {
-    /* Clear on read: the counts live here between reads. Bits 16 and 28 say
-     * that the 16-bit and 11-bit counters wrapped to 0. */
-    static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
-    static uint32_t missed, overflows;
-    portENTER_CRITICAL(&lock);
-    const uint32_t value = REG_READ(EMAC_MISSEDFRAMEANDBUFFEROVERFLOWCOUNTER_REG);
-    missed += (value & 0xFFFFU) + ((value >> 16) & 1U) * 0x10000U;
-    overflows += ((value >> 17) & 0x7FFU) + ((value >> 28) & 1U) * 0x800U;
-    receive->missed_no_descriptor = missed;
-    receive->fifo_overflows = overflows;
-    portEXIT_CRITICAL(&lock);
+    portENTER_CRITICAL(&s_drop_lock);
+    (void)take_drop_register();
+    receive->missed_no_descriptor = s_missed;
+    receive->fifo_overflows = s_overflows;
+    portEXIT_CRITICAL(&s_drop_lock);
 
     receive->hw_feature = REG_READ(EMAC_HWFEATURE_REG);
     receive->mmc = (receive->hw_feature & EMAC_HWFEATURE_MMC) != 0;
@@ -388,6 +407,10 @@ static void read_emac(jetkvm_ethernet_receive_t *receive)
         receive->mmc_receive_errors = MMC_REG(0x1E0);
     }
 
+    /* The share only holds counts the driver had already made, so reading
+     * it first keeps each difference from wrapping. */
+    jetkvm_ethernet_receive_t test = {0};
+    jetkvm_ethernet_selftest_receive_share(&test);
     eth_esp32_emac_rx_counters_t driver;
     esp_eth_mac_esp32_get_rx_counters(&driver);
     receive->error_frames = driver.error_frames;
@@ -403,8 +426,6 @@ static void read_emac(jetkvm_ethernet_receive_t *receive)
     receive->no_buffer_drops = driver.no_buffer_drops;
     receive->truncated_frames = driver.truncated_frames;
     receive->copy_errors = driver.copy_errors;
-    jetkvm_ethernet_receive_t test = {0};
-    jetkvm_ethernet_selftest_receive_share(&test);
     receive->error_frames -= test.error_frames;
     receive->crc_errors -= test.crc_errors;
     receive->receive_errors -= test.receive_errors;
@@ -415,6 +436,18 @@ static void read_emac(jetkvm_ethernet_receive_t *receive)
     receive->dribble_errors -= test.dribble_errors;
 }
 #endif
+
+uint32_t jetkvm_ethernet_take_emac_drop_register(void)
+{
+#if CONFIG_ETH_USE_ESP32_EMAC
+    portENTER_CRITICAL(&s_drop_lock);
+    const uint32_t value = take_drop_register();
+    portEXIT_CRITICAL(&s_drop_lock);
+    return value;
+#else
+    return 0;
+#endif
+}
 
 void jetkvm_ethernet_link_log_snapshot(jetkvm_ethernet_link_log_t *log)
 {
@@ -432,10 +465,10 @@ void jetkvm_ethernet_transmit_snapshot(jetkvm_ethernet_transmit_t *transmit)
     *transmit = (jetkvm_ethernet_transmit_t){0};
 #if CONFIG_ETH_USE_ESP32_EMAC
     if (!atomic_load_explicit(&s_link.installed, memory_order_acquire)) return;
-    eth_esp32_emac_tx_counters_t driver;
-    esp_eth_mac_esp32_get_tx_counters(&driver);
     jetkvm_ethernet_transmit_t test;
     jetkvm_ethernet_selftest_transmit_share(&test);
+    eth_esp32_emac_tx_counters_t driver;
+    esp_eth_mac_esp32_get_tx_counters(&driver);
     *transmit = (jetkvm_ethernet_transmit_t){
         .error_frames = driver.error_frames - test.error_frames,
         .underflows = driver.underflows - test.underflows,
@@ -484,8 +517,16 @@ void jetkvm_ethernet_read_phy(jetkvm_ethernet_phy_t *phy)
 #if CONFIG_ETH_USE_ESP32_EMAC
     if (s_phy_timer == NULL || xSemaphoreTake(s_phy_lock, pdMS_TO_TICKS(500)) != pdTRUE) return;
     (void)xSemaphoreTake(s_phy_done, 0);
-    if (esp_timer_start_once(s_phy_timer, 0) == ESP_OK &&
-        xSemaphoreTake(s_phy_done, pdMS_TO_TICKS(200)) == pdTRUE) {
+    const uint32_t request = atomic_fetch_add(&s_phy_request, 1) + 1;
+    bool answered = false;
+    if (esp_timer_start_once(s_phy_timer, 0) == ESP_OK) {
+        /* A read that timed out earlier can still give the semaphore once. */
+        for (int i = 0; i < 2 && !answered; i++) {
+            answered = xSemaphoreTake(s_phy_done, pdMS_TO_TICKS(200)) == pdTRUE &&
+                       atomic_load(&s_phy_answered) == request;
+        }
+    }
+    if (answered) {
         for (size_t i = 0; i < JETKVM_ETHERNET_PHY_REGISTERS; i++) {
             phy->registers[i].valid = s_phy_read.registers[i].valid;
             phy->registers[i].value = s_phy_read.registers[i].value;

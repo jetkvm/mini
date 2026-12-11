@@ -453,8 +453,15 @@ static bool chip_temperature(float *celsius)
     if (!atomic_load(&ready)) {
         if (atomic_flag_test_and_set(&claimed)) return false;
         const temperature_sensor_config_t config = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
-        if (temperature_sensor_install(&config, &sensor) != ESP_OK) return false;
-        if (temperature_sensor_enable(sensor) != ESP_OK) return false;
+        if (temperature_sensor_install(&config, &sensor) != ESP_OK) {
+            atomic_flag_clear(&claimed);
+            return false;
+        }
+        if (temperature_sensor_enable(sensor) != ESP_OK) {
+            (void)temperature_sensor_uninstall(sensor);
+            atomic_flag_clear(&claimed);
+            return false;
+        }
         atomic_store(&ready, true);
     }
     return temperature_sensor_get_celsius(sensor, celsius) == ESP_OK;

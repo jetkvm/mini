@@ -269,8 +269,15 @@ static void restore(void)
     (void)esp_eth_ioctl(s_eth, ETH_MAC_ESP_CMD_CLEAR_TDES0_CFG_BITS, &crc_off);
     jetkvm_ethernet_probe_capture(false);
     (void)esp_eth_mac_ptp_disable(s_mac);
-    s_call_ok = phy_write(4, s_saved_anar) &&
-                phy_write(0, (s_saved_bmcr & ~BMCR_LOOPBACK) | BMCR_AUTONEG | BMCR_RESTART_AUTONEG);
+    bool anar_ok = false, bmcr_ok = false;
+    for (int i = 0; i < 3 && !(anar_ok && bmcr_ok); i++) {
+        if (!anar_ok) anar_ok = phy_write(4, s_saved_anar);
+        if (!bmcr_ok) {
+            bmcr_ok = phy_write(0, (s_saved_bmcr & ~(BMCR_LOOPBACK | BMCR_POWER_DOWN)) | BMCR_AUTONEG |
+                                       BMCR_RESTART_AUTONEG);
+        }
+    }
+    s_call_ok = anar_ok && bmcr_ok;
     s_phy->get_link = s_saved_get_link;
     /* The poll reports a link change only against the state it last
      * reported, which hold_link froze at up. Down makes the next poll
@@ -304,13 +311,16 @@ static void setup(void)
                 (s_skew_ppm == 0 || esp_eth_mac_adj_ptp_time(s_mac, s_skew_ppm * 1000) == ESP_OK);
 }
 
+/* Each change to the PHY or MAC runs on the esp_timer task, as the watchdog
+ * does; after the watchdog's restore none of them may touch the link. */
 static void power_down(void)
 {
-    s_call_ok = phy_write(0, BMCR_POWER_DOWN);
+    s_call_ok = atomic_load(&s_restore_needed) && phy_write(0, BMCR_POWER_DOWN);
 }
 
 static void enter_loopback(void)
 {
+    if (!atomic_load(&s_restore_needed)) return;
     const bool fast = jetkvm_selftest_speeds[s_speed_index] == 100;
     s_call_ok = phy_write(0, BMCR_LOOPBACK | (fast ? BMCR_SPEED_100 : 0) | BMCR_FULL_DUPLEX) &&
                 s_mac->set_speed(s_mac, fast ? ETH_SPEED_100M : ETH_SPEED_10M) == ESP_OK &&
@@ -433,12 +443,12 @@ static bool probe_case_passed(const probe_case_t *expected, const jetkvm_probe_s
 
 static void set_half_duplex(void)
 {
-    s_call_ok = s_mac->set_duplex(s_mac, ETH_DUPLEX_HALF) == ESP_OK;
+    s_call_ok = atomic_load(&s_restore_needed) && s_mac->set_duplex(s_mac, ETH_DUPLEX_HALF) == ESP_OK;
 }
 
 static void set_full_duplex(void)
 {
-    s_call_ok = s_mac->set_duplex(s_mac, ETH_DUPLEX_FULL) == ESP_OK;
+    s_call_ok = atomic_load(&s_restore_needed) && s_mac->set_duplex(s_mac, ETH_DUPLEX_FULL) == ESP_OK;
 }
 
 static void run_probe_check(void)
