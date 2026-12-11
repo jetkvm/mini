@@ -50,6 +50,7 @@ import { keys } from "@/keyboardMappings";
 import notifications from "@/notifications";
 import { m } from "@localizations/messages.js";
 
+const pointerLockOfferMs = 5000;
 const initialHdmiErrorGraceMs = 2500;
 // The device owns the switch between HDMI capture and OS Services video
 // and reports a switching source until the new path has a stable signal
@@ -1038,7 +1039,7 @@ export default function WebRTCVideo({
     return () => setVideoShown(false);
   }, [videoShown, setVideoShown]);
 
-  const showPointerLockBanner =
+  const offersPointerLock =
     isPointerLockPossible &&
     isFullscreen &&
     !isPointerLockActive &&
@@ -1051,6 +1052,16 @@ export default function WebRTCVideo({
     !updatePausesVideo &&
     !downloadPausesVideo &&
     !uploadPausesVideo;
+  const [pointerLockOfferEnded, setPointerLockOfferEnded] = useState(false);
+  useEffect(() => {
+    if (!offersPointerLock) return;
+    const timeout = window.setTimeout(() => setPointerLockOfferEnded(true), pointerLockOfferMs);
+    return () => {
+      window.clearTimeout(timeout);
+      setPointerLockOfferEnded(false);
+    };
+  }, [offersPointerLock]);
+  const showPointerLockBanner = offersPointerLock && !pointerLockOfferEnded;
 
   // Conditionally set the filter style so we don't fallback to software rendering if these values are default of 1.0
   const videoStyle = useMemo(() => {
