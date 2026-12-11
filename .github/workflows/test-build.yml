@@ -77,7 +77,10 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
           COMMIT: ${{ github.event.pull_request.head.sha }}
         run: |
-          issue=$(gh pr view "$PULL" --json closingIssuesReferences --jq '.closingIssuesReferences[0].number // empty')
+          # The issue to report to: the one that the pull request closes, or
+          # else the first number that its description names.
+          issue=$(gh pr view "$PULL" --json closingIssuesReferences,body \
+            --jq '.closingIssuesReferences[0].number // (.body | [scan("#([0-9]+)")][0][0]) // empty')
           mkdir upload
           images='{}'
           for sku in jetkvm-mini-ethernet jetkvm-mini-wireless; do
