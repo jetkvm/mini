@@ -30,9 +30,11 @@ def define(source, name):
 
 
 task = function(video, "static void hdmi_capture_task(")
-# Every HPD rise that arms the recovery pulses also restores the resets.
-assert task.count("hdmi_hpd_retry_arm(&hpd_retry);") == \
-    task.count("hdmi_health_arm(&health);") == 4
+# Every HPD rise that arms the recovery pulses also restores the resets, and
+# so does the bridge setup of the signal recovery, which keeps its steps.
+assert task.count("hdmi_hpd_retry_arm(&hpd_retry);") + task.count(
+    "hdmi_hpd_retry_arm_after(&hpd_retry,") + 1 == \
+    task.count("hdmi_health_arm(&health);") == 6
 # Capture running, a detected mode without capture, and a signal whose
 # timings stay out of range are judged.
 assert task.count("hdmi_health_check(&ctx, &health, &hpd_retry,") == 3
@@ -46,6 +48,8 @@ assert not re.search(r"ESP_ERROR_CHECK\((tc_|hdmi_bridge_reset)", video)
 production = "\n".join([
     re.search(r"^static const uint32_t TC358743_REFCLK_HZ = .*$", video,
               re.M).group(0),
+    define(video, "HDMI_STATUS_CHANGES"),
+    "#define TC_DIAG_REGISTER_COUNT 1",
     video[video.index("static portMUX_TYPE s_hdmi_receiver_mux"):
           video.index("static void video_update_hdmi_connection(")],
     function(video, "static void video_count_bridge_setup("),

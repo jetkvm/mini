@@ -170,6 +170,10 @@
 #define ACTIVE_TIMING_CHECK_MS      500
 #define HDMI_CONNECTION_CHECK_MS    500
 #define HDMI_BRIDGE_SETUP_CHECK_MS  1000
+/* The diagnostic register read while no capture runs, besides one after each
+ * change of SYS_STATUS and each recovery step. */
+#define HDMI_REGISTER_SNAPSHOT_MS   5000
+#define HDMI_STATUS_CHANGES         8
 /* Checks in a row without an answer before the bridge counts as faulted. */
 #define HDMI_BRIDGE_SILENT_CHECKS   3
 #define VIDEO_STATS_INTERVAL_US     (2 * 1000 * 1000)
@@ -193,6 +197,7 @@ static volatile int32_t s_video_sleep_after_seconds =
     JETKVM_DEFAULT_VIDEO_SLEEP_AFTER_SECONDS;
 static volatile bool s_video_sleep_active;
 static volatile bool s_capture_suspended;
+static volatile bool s_hdmi_setup_requested;
 
 _Static_assert(CSI_FRAME_BUFFER_COUNT == VIDEO_POOL_CAPTURE_SLOTS &&
                CSI_FRAME_BUFFER_COUNT_DEFAULT <= VIDEO_POOL_CAPTURE_SLOTS &&
@@ -226,6 +231,21 @@ static struct {
     const char *bridge_fault_reason;
     esp_err_t bridge_fault_error;
     int64_t bridge_fault_us;
+    uint32_t hpd_pulses;
+    uint32_t phy_resets;
+    uint32_t recovery_setups;
+    uint32_t manual_setups;
+    hdmi_hpd_retry_t retry;
+    hdmi_hpd_retry_action_t signal_after;
+    uint32_t signal_after_pulses;
+    uint32_t signal_after_steps;
+    int64_t signal_after_us;
+    uint32_t status_changes;
+    uint8_t change_status[HDMI_STATUS_CHANGES];
+    int64_t change_us[HDMI_STATUS_CHANGES];
+    bool registers_read;
+    uint16_t registers[TC_DIAG_REGISTER_COUNT];
+    int64_t registers_us;
 } s_hdmi_receiver;
 
 static void video_update_hdmi_connection(jetkvm_hdmi_bridge_t *bridge,
@@ -240,6 +260,13 @@ static void video_update_hdmi_connection(jetkvm_hdmi_bridge_t *bridge,
         __atomic_store_n(&s_video_hdmi_connected,
                          (sys_status & MASK_S_DDC5V) != 0, __ATOMIC_RELEASE);
         portENTER_CRITICAL(&s_hdmi_receiver_mux);
+        if (!s_hdmi_receiver.status_read ||
+            s_hdmi_receiver.sys_status != sys_status) {
+            const uint32_t slot =
+                s_hdmi_receiver.status_changes++ % HDMI_STATUS_CHANGES;
+            s_hdmi_receiver.change_status[slot] = sys_status;
+            s_hdmi_receiver.change_us[slot] = now_us;
+        }
         s_hdmi_receiver.status_read = true;
         s_hdmi_receiver.sys_status = sys_status;
         s_hdmi_receiver.status_us = now_us;
@@ -262,6 +289,17 @@ static esp_err_t video_detect_timings(jetkvm_hdmi_bridge_t *bridge,
     s_hdmi_receiver.detect_us = now_us;
     portEXIT_CRITICAL(&s_hdmi_receiver_mux);
     return result;
+}
+
+static const char *video_recovery_step_name(hdmi_hpd_retry_action_t action)
+{
+    switch (action) {
+    case HDMI_HPD_RETRY_PULSE: return "hpdPulse";
+    case HDMI_HPD_RETRY_PHY_RESET: return "phyReset";
+    case HDMI_HPD_RETRY_BRIDGE_SETUP: return "bridgeSetup";
+    case HDMI_HPD_RETRY_MANUAL_SETUP: return "manualSetup";
+    default: return NULL;
+    }
 }
 
 void jetkvm_video_get_hdmi_receiver_stats(
@@ -293,7 +331,107 @@ void jetkvm_video_get_hdmi_receiver_stats(
         .bridge_fault_error = esp_err_to_name(last.bridge_fault_error),
         .bridge_fault_uptime_ms = (uint64_t)last.bridge_fault_us / 1000,
         .bridge_fault_age_ms = (uint64_t)(now_us - last.bridge_fault_us) / 1000,
+        .hpd_pulses = last.hpd_pulses,
+        .phy_resets = last.phy_resets,
+        .recovery_setups = last.recovery_setups,
+        .manual_setups = last.manual_setups,
+        .i2c_failures = tc_i2c_failures(),
+        .retry_armed = last.retry.armed,
+        .retry_pulses = last.retry.pulses,
+        .retry_steps = last.retry.steps,
+        .retry_pulses_spent = last.retry.pulses >= HDMI_HPD_RETRY_MAX_PULSES,
+        .signal_after = video_recovery_step_name(last.signal_after),
+        .signal_after_pulses = last.signal_after_pulses,
+        .signal_after_steps = last.signal_after_steps,
+        .signal_after_uptime_ms = (uint64_t)last.signal_after_us / 1000,
+        .status_change_count = last.status_changes,
+        .register_names = tc_diag_register_names,
     };
+    _Static_assert(TC_DIAG_REGISTER_COUNT <= sizeof(receiver->registers) /
+                                             sizeof(receiver->registers[0]),
+                   "the report must hold every diagnostic register");
+    _Static_assert(HDMI_STATUS_CHANGES == sizeof(receiver->status_changes) /
+                                          sizeof(receiver->status_changes[0]),
+                   "the report must hold every kept status change");
+    const uint32_t kept = last.status_changes < HDMI_STATUS_CHANGES ?
+        last.status_changes : HDMI_STATUS_CHANGES;
+    for (uint32_t i = 0; i < kept; i++) {
+        const uint32_t slot = (last.status_changes - kept + i) % HDMI_STATUS_CHANGES;
+        receiver->status_changes[i].sys_status = last.change_status[slot];
+        receiver->status_changes[i].uptime_ms = (uint64_t)last.change_us[slot] / 1000;
+    }
+    receiver->status_change_len = (uint8_t)kept;
+    if (last.registers_read) {
+        receiver->register_count = TC_DIAG_REGISTER_COUNT;
+        memcpy(receiver->registers, last.registers, sizeof(last.registers));
+        receiver->registers_age_ms = (uint64_t)(now_us - last.registers_us) / 1000;
+    }
+}
+
+/* An action of the signal recovery that the capture task took. */
+static void video_count_recovery(hdmi_hpd_retry_action_t action)
+{
+    portENTER_CRITICAL(&s_hdmi_receiver_mux);
+    s_hdmi_receiver.hpd_pulses += action == HDMI_HPD_RETRY_PULSE;
+    s_hdmi_receiver.phy_resets += action == HDMI_HPD_RETRY_PHY_RESET;
+    s_hdmi_receiver.recovery_setups += action == HDMI_HPD_RETRY_BRIDGE_SETUP;
+    s_hdmi_receiver.manual_setups += action == HDMI_HPD_RETRY_MANUAL_SETUP;
+    portEXIT_CRITICAL(&s_hdmi_receiver_mux);
+}
+
+static void video_publish_retry(const hdmi_hpd_retry_t *retry)
+{
+    portENTER_CRITICAL(&s_hdmi_receiver_mux);
+    s_hdmi_receiver.retry = *retry;
+    portEXIT_CRITICAL(&s_hdmi_receiver_mux);
+}
+
+/* The first signal after an HPD rise; retry is the state before it. */
+static void video_note_signal(const hdmi_hpd_retry_t *retry,
+                              hdmi_hpd_retry_action_t after)
+{
+    if (after == HDMI_HPD_RETRY_IDLE) {
+        return;
+    }
+    ESP_LOGI(TAG, "HDMI signal after recovery %s (pulses %" PRIu32
+             ", steps %" PRIu32 ")", video_recovery_step_name(after),
+             retry->pulses, retry->steps);
+    const int64_t now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&s_hdmi_receiver_mux);
+    s_hdmi_receiver.signal_after = after;
+    s_hdmi_receiver.signal_after_pulses = retry->pulses;
+    s_hdmi_receiver.signal_after_steps = retry->steps;
+    s_hdmi_receiver.signal_after_us = now_us;
+    portEXIT_CRITICAL(&s_hdmi_receiver_mux);
+}
+
+/* Reads the diagnostic registers while no capture runs: when SYS_STATUS
+ * changed, when *next_us is due, or at once after the caller set it to 0. */
+static void video_snapshot_registers(jetkvm_hdmi_bridge_t *bridge,
+                                     bool capturing, int64_t *next_us,
+                                     uint32_t *changes_seen)
+{
+    if (capturing) {
+        return;
+    }
+    const int64_t now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&s_hdmi_receiver_mux);
+    const uint32_t changes = s_hdmi_receiver.status_changes;
+    portEXIT_CRITICAL(&s_hdmi_receiver_mux);
+    if (now_us < *next_us && changes == *changes_seen) {
+        return;
+    }
+    *next_us = now_us + HDMI_REGISTER_SNAPSHOT_MS * INT64_C(1000);
+    *changes_seen = changes;
+    uint16_t values[TC_DIAG_REGISTER_COUNT];
+    if (tc_read_diag_registers(bridge, values) != ESP_OK) {
+        return;
+    }
+    portENTER_CRITICAL(&s_hdmi_receiver_mux);
+    memcpy(s_hdmi_receiver.registers, values, sizeof(values));
+    s_hdmi_receiver.registers_read = true;
+    s_hdmi_receiver.registers_us = now_us;
+    portEXIT_CRITICAL(&s_hdmi_receiver_mux);
 }
 
 typedef struct {
@@ -5135,6 +5273,8 @@ static void hdmi_capture_task(void *arg)
     bool hpd_retry_pulse_low = false;
     hdmi_health_t health = {0};
     int64_t video_sleep_idle_since_us = 0;
+    int64_t next_register_snapshot_us = 0;
+    uint32_t register_snapshot_changes = 0;
 
     ctx.capture_task = xTaskGetCurrentTaskHandle();
     ctx.bridge.log_tag = TAG;
@@ -5268,9 +5408,40 @@ static void hdmi_capture_task(void *arg)
                 continue;
             }
         }
+        if (!bridge_recovery_held &&
+            __atomic_exchange_n(&s_hdmi_setup_requested, false,
+                                __ATOMIC_ACQ_REL)) {
+            ESP_LOGW(TAG, "HDMI bridge setup asked for by hand");
+            if (ctx.cam) {
+                hdmi_stream_stop(&ctx);
+                ESP_ERROR_CHECK(csi_destroy(&ctx));
+            }
+            video_count_recovery(HDMI_HPD_RETRY_MANUAL_SETUP);
+            esp_err_t manual_ret = hdmi_bridge_reset(&ctx);
+            if (manual_ret == ESP_OK) {
+                manual_ret = guest_display_after_bridge_setup(&ctx);
+            }
+            next_register_snapshot_us = 0;
+            if (manual_ret != ESP_OK) {
+                hdmi_bridge_fault(&ctx, "setup asked for by hand", manual_ret);
+                continue;
+            }
+            /* The EDID write of the setup raised HPD. */
+            host_display_advertised = true;
+            hpd_retry_pulse_low = false;
+            hdmi_hpd_retry_arm_after(&hpd_retry, HDMI_HPD_RETRY_MANUAL_SETUP);
+            hdmi_health_arm(&health);
+            no_signal_count = 0;
+            next_active_timing_check_us = 0;
+            continue;
+        }
         /* Poll before policy branches that skip capture during idle or sleep. */
         video_update_hdmi_connection(&ctx.bridge,
                                      &next_hdmi_connection_check_us);
+        video_snapshot_registers(&ctx.bridge, ctx.cam != NULL,
+                                 &next_register_snapshot_us,
+                                 &register_snapshot_changes);
+        video_publish_retry(&hpd_retry);
         /* OS Services guest video: while the guest holds the receiver the
          * preview, host display, sleep and EDID preset branches wait. An
          * EDID write leaves HPD high and physical capture torn down. */
@@ -5554,24 +5725,40 @@ static void hdmi_capture_task(void *arg)
             const int64_t now_us = esp_timer_get_time();
             const hdmi_hpd_retry_action_t retry_action = hdmi_hpd_retry_due(
                 &hpd_retry, now_us,
-                __atomic_load_n(&s_video_hdmi_connected, __ATOMIC_ACQUIRE));
-            if (retry_action == HDMI_HPD_RETRY_GIVE_UP) {
-                ESP_LOGI(TAG,
-                         "HDMI recovery: no signal after %d pulses; no more "
-                         "pulses until HPD rises again",
-                         HDMI_HPD_RETRY_MAX_PULSES);
-            } else if (retry_action == HDMI_HPD_RETRY_PULSE) {
-                /* Low for TC_HPD_LOW_MIN_MS like any other HPD pulse of the
-                 * Mini: the host display policy raises it again. */
+                __atomic_load_n(&s_video_hdmi_connected, __ATOMIC_ACQUIRE),
+                __atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE));
+            if (retry_action != HDMI_HPD_RETRY_IDLE) {
                 uint8_t sys_status = 0;
                 (void)tc_get_sys_status(&ctx.bridge, &sys_status);
                 ESP_LOGI(TAG,
-                         "HDMI recovery pulse %" PRIu32 ": +5 V and no signal "
-                         "for %" PRId64 " s since HPD rose (sys=0x%02x tmds=%d "
-                         "sync=%d); HPD low for %d ms",
-                         hpd_retry.pulses, (now_us - wait_start_us) / 1000000,
-                         sys_status, !!(sys_status & MASK_S_TMDS),
-                         !!(sys_status & MASK_S_SYNC), TC_HPD_LOW_MIN_MS);
+                         "HDMI recovery %s (pulses %" PRIu32 ", steps %" PRIu32
+                         "): +5 V and no signal for %" PRId64 " s (sys=0x%02x)",
+                         video_recovery_step_name(retry_action),
+                         hpd_retry.pulses, hpd_retry.steps,
+                         (now_us - wait_start_us) / 1000000, sys_status);
+                video_count_recovery(retry_action);
+                next_register_snapshot_us = 0;
+            }
+            if (retry_action == HDMI_HPD_RETRY_PHY_RESET) {
+                const esp_err_t phy_ret = tc_reset_phy(&ctx.bridge);
+                if (phy_ret != ESP_OK) {
+                    hdmi_bridge_fault(&ctx, "PHY reset of the signal recovery",
+                                      phy_ret);
+                }
+            } else if (retry_action == HDMI_HPD_RETRY_BRIDGE_SETUP) {
+                const esp_err_t setup_ret = hdmi_bridge_reset(&ctx);
+                if (setup_ret != ESP_OK) {
+                    hdmi_bridge_fault(&ctx, "setup of the signal recovery",
+                                      setup_ret);
+                }
+                /* The EDID write raised HPD again; the retry stays armed
+                 * with its steps. */
+                hdmi_health_arm(&health);
+                no_signal_count = 0;
+                continue;
+            } else if (retry_action == HDMI_HPD_RETRY_PULSE) {
+                /* Low for TC_HPD_LOW_MIN_MS like any other HPD pulse of the
+                 * Mini: the host display policy raises it again. */
                 if (tc_set_hpd_output(&ctx.bridge, false) == ESP_OK) {
                     s_host_display_hidden_since_us = esp_timer_get_time();
                     host_display_advertised = false;
@@ -5586,7 +5773,8 @@ static void hdmi_capture_task(void *arg)
             continue;
         }
 
-        hdmi_hpd_retry_signal(&hpd_retry);
+        const hdmi_hpd_retry_t retry_before = hpd_retry;
+        video_note_signal(&retry_before, hdmi_hpd_retry_signal(&hpd_retry));
         no_signal_count = 0;
         loop_trace++;
 
@@ -5692,6 +5880,15 @@ esp_err_t jetkvm_video_start(void)
         tskIDLE_PRIORITY + 2, NULL, VIDEO_MEDIA_CORE,
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     return created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
+esp_err_t jetkvm_video_request_hdmi_setup(void)
+{
+    if (__atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    __atomic_store_n(&s_hdmi_setup_requested, true, __ATOMIC_RELEASE);
+    return ESP_OK;
 }
 
 bool jetkvm_video_is_hdmi_connected(void)

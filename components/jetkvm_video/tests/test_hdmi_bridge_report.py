@@ -46,11 +46,14 @@ production = "".join([
     structure(bridge_header, "tc358743_timings_t"),
     structure(transport_header, "webrtc_transport_hdmi_receiver_t"),
     define("HDMI_BRIDGE_SETUP_CHECK_MS"),
+    define("HDMI_STATUS_CHANGES"),
+    re.search(r"#define TC_DIAG_REGISTER_COUNT.*\n", bridge_header)[0],
     define("HDMI_BRIDGE_SILENT_CHECKS"),
     re.search(r"^static const uint32_t TC358743_REFCLK_HZ = .*\n", video,
               re.M)[0],
     video[video.index("static portMUX_TYPE s_hdmi_receiver_mux"):
           video.index("static void video_update_hdmi_connection(")],
+    function(video, "static const char *video_recovery_step_name("),
     function(video, "void jetkvm_video_get_hdmi_receiver_stats("),
     function(bridge, "esp_err_t tc_setup_lost("),
     function(video, "static void video_count_bridge_setup("),
@@ -68,6 +71,7 @@ preamble = r'''
 #include <stdio.h>
 #include <string.h>
 #include "hdmi_bridge_fault.h"
+#include "hdmi_hpd_retry.h"
 #include "tc358743_regs.h"
 typedef int esp_err_t;
 #define ESP_OK 0
@@ -88,6 +92,8 @@ static const char *esp_err_to_name(esp_err_t error)
 }
 static int64_t now_us;
 static int64_t esp_timer_get_time(void) { return now_us; }
+static uint32_t tc_i2c_failures(void) { return 0; }
+static const char *const tc_diag_register_names[1];
 
 typedef struct {
     uint32_t fifo_level;

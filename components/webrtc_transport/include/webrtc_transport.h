@@ -843,6 +843,44 @@ typedef struct {
     const char *bridge_fault_error;
     uint64_t bridge_fault_uptime_ms;
     uint64_t bridge_fault_age_ms;
+    /* The recovery of a source without signal since boot: HPD pulses, PHY
+     * resets and bridge setups of the retry, setups asked for by hand, and
+     * failed I2C accesses of the bridge. */
+    uint32_t hpd_pulses;
+    uint32_t phy_resets;
+    uint32_t recovery_setups;
+    uint32_t manual_setups;
+    uint32_t i2c_failures;
+    /* The retry now: armed until a signal, its pulses and steps since the
+     * last arm, and whether its pulses are spent (where firmware without
+     * the steps gave up). */
+    bool retry_armed;
+    uint32_t retry_pulses;
+    uint32_t retry_steps;
+    bool retry_pulses_spent;
+    /* NULL until a signal came after an action of the retry or a setup by
+     * hand: "hpdPulse", "phyReset", "bridgeSetup" or "manualSetup", the last
+     * such action, the retry's counts at the signal, and the uptime then. */
+    const char *signal_after;
+    uint32_t signal_after_pulses;
+    uint32_t signal_after_steps;
+    uint64_t signal_after_uptime_ms;
+    /* Changes of SYS_STATUS that the capture task saw, oldest first; it
+     * reads the register every 500 ms at most, so a shorter state is lost.
+     * status_change_count counts all since boot. */
+    uint32_t status_change_count;
+    uint8_t status_change_len;
+    struct {
+        uint8_t sys_status;
+        uint64_t uptime_ms;
+    } status_changes[8];
+    /* The last read of the bridge's diagnostic registers; register_count is
+     * 0 before the first. The capture task reads them only while no capture
+     * runs. */
+    uint8_t register_count;
+    const char *const *register_names;
+    uint16_t registers[48];
+    uint64_t registers_age_ms;
 } webrtc_transport_hdmi_receiver_t;
 
 /**
@@ -858,6 +896,12 @@ void webrtc_transport_set_hdmi_receiver_source(
 /* Fills receiver from the source; false without one. */
 bool webrtc_transport_get_hdmi_receiver(
     webrtc_transport_hdmi_receiver_t *receiver);
+
+/* The function behind GET /diagnostics/hdmi?action=setup: it asks the
+ * capture task to reset the bridge and set it up as at boot, and returns
+ * at once; ESP_ERR_INVALID_STATE while it must not (an OTA install). main
+ * registers it before webrtc_transport_start(). */
+void webrtc_transport_set_hdmi_setup_handler(esp_err_t (*request)(void));
 
 struct cJSON;
 /**

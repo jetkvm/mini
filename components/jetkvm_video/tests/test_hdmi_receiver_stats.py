@@ -41,11 +41,22 @@ def structure(source, name):
         source, re.S)[0]
 
 
+def define(source, name):
+    return re.search(rf"^#define {name}\b.*$", source, re.M)[0]
+
+
 production = "\n".join([
     structure(bridge_header, "tc358743_timings_t"),
     structure(transport_header, "webrtc_transport_hdmi_receiver_t"),
-    next(line for line in video.splitlines()
-         if line.startswith("#define HDMI_CONNECTION_CHECK_MS")),
+    define(video, "HDMI_CONNECTION_CHECK_MS"),
+    define(video, "HDMI_REGISTER_SNAPSHOT_MS"),
+    define(video, "HDMI_STATUS_CHANGES"),
+    define(bridge_header, "TC_DIAG_REGISTER_COUNT"),
+    function(bridge, "static int tc_reg_size("),
+    function(bridge, "static esp_err_t tc_read_reg("),
+    function(bridge, "static esp_err_t tc_read_auto("),
+    between(bridge, "#define TC_DIAG_REGISTER_LIST",
+            "esp_err_t tc_get_sys_status("),
     function(bridge, "esp_err_t tc_get_sys_status("),
     function(bridge, "static bool tc_has_signal("),
     function(bridge, "esp_err_t tc_get_detected_timings("),
@@ -62,6 +73,7 @@ preamble = r'''
 #include <stdio.h>
 #include <string.h>
 #include "tc358743_regs.h"
+#include "hdmi_hpd_retry.h"
 typedef int esp_err_t;
 typedef struct { const char *log_tag; } jetkvm_hdmi_bridge_t;
 typedef int portMUX_TYPE;
@@ -77,6 +89,11 @@ typedef int portMUX_TYPE;
 #define ESP_RETURN_ON_ERROR(call, tag, ...) \
     do { (void)(tag); esp_err_t e_ = (call); if (e_ != ESP_OK) return e_; } while (0)
 #define ESP_LOGW(tag, ...) ((void)(tag))
+#define ESP_LOGI(tag, ...) ((void)(tag))
+#define ESP_ERR_INVALID_ARG 0x102
+#define TAG "test"
+static uint32_t i2c_failures;
+static uint32_t tc_i2c_failures(void) { return i2c_failures; }
 static const char *esp_err_to_name(esp_err_t error)
 {
     return error == ESP_OK ? "ESP_OK" :
@@ -99,15 +116,6 @@ static esp_err_t tc_read_bytes(jetkvm_hdmi_bridge_t *ctx, uint16_t reg,
     ++reads;
     if (read_error == ESP_OK) memcpy(data, &chip[reg], len);
     return read_error;
-}
-static esp_err_t tc_read_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg,
-                             int size, uint32_t *value)
-{
-    uint8_t byte = 0;
-    assert(size == 1);
-    esp_err_t error = tc_read_bytes(ctx, reg, &byte, 1);
-    if (error == ESP_OK) *value = byte;
-    return error;
 }
 static void chip_put16(uint16_t reg, uint16_t value)
 {
@@ -132,6 +140,132 @@ static void chip_signal(uint16_t width, uint16_t height, uint16_t total_width,
 '''
 
 checks = r'''
+static size_t register_index(const char *name)
+{
+    for (size_t i = 0; i < TC_DIAG_REGISTER_COUNT; i++) {
+        if (strcmp(tc_diag_register_names[i], name) == 0) return i;
+    }
+    assert(false);
+    return 0;
+}
+
+static void recovery_checks(void)
+{
+    jetkvm_hdmi_bridge_t bridge = { .log_tag = "test" };
+    webrtc_transport_hdmi_receiver_t report;
+    int64_t next_check_us = 0, next_snapshot_us = 0;
+    uint32_t changes_seen = 0;
+    memset(chip, 0, sizeof(chip));
+    memset(&s_hdmi_receiver, 0, sizeof(s_hdmi_receiver));
+    read_error = ESP_OK;
+    now_us = 10000000;
+
+    /* A status read that finds the same value adds no change; eleven changes
+     * keep the last eight, oldest first, with the uptime of the read. */
+    static const uint8_t states[] = {0x01, 0x01, 0x09, 0x09, 0x01, 0x0f, 0x8f,
+                                     0x9f, 0x01, 0x00, 0x01, 0x09, 0x9f};
+    for (size_t i = 0; i < sizeof(states); i++) {
+        chip[SYS_STATUS] = states[i];
+        video_update_hdmi_connection(&bridge, &next_check_us);
+        now_us += 500000;
+    }
+    jetkvm_video_get_hdmi_receiver_stats(&report);
+    assert(report.status_change_count == 11 && report.status_change_len == 8);
+    static const uint8_t kept[] = {0x01, 0x0f, 0x8f, 0x9f, 0x01, 0x00, 0x01,
+                                   0x09, 0x9f};
+    static const uint64_t kept_ms[] = {12000, 12500, 13000, 13500, 14000,
+                                       14500, 15000, 15500, 16000};
+    for (size_t i = 0; i < 8; i++) {
+        assert(report.status_changes[i].sys_status == kept[i + 1]);
+        assert(report.status_changes[i].uptime_ms == kept_ms[i + 1]);
+    }
+
+    /* No register read while a capture runs. Without one, the first pass
+     * reads them all; the report has each under its name, 16-bit registers
+     * whole. */
+    assert(report.register_count == 0);
+    chip[HPD_CTL] = MASK_HPD_OUT0;
+    chip[PHY_EN] = 0x01;
+    chip_put16(SYSCTL, 0x0c00);
+    const unsigned reads_before = reads;
+    video_snapshot_registers(&bridge, true, &next_snapshot_us, &changes_seen);
+    assert(reads == reads_before);
+    video_snapshot_registers(&bridge, false, &next_snapshot_us, &changes_seen);
+    assert(reads == reads_before + TC_DIAG_REGISTER_COUNT);
+    now_us += 300000;
+    jetkvm_video_get_hdmi_receiver_stats(&report);
+    assert(report.register_count == TC_DIAG_REGISTER_COUNT);
+    assert(report.registers_age_ms == 300);
+    assert(report.registers[register_index("SYS_STATUS")] == 0x9f);
+    assert(report.registers[register_index("HPD_CTL")] == MASK_HPD_OUT0);
+    assert(report.registers[register_index("PHY_EN")] == 0x01);
+    assert(report.registers[register_index("SYSCTL")] == 0x0c00);
+
+    /* The next read waits for the interval, or for a change of SYS_STATUS. */
+    const unsigned reads_after = reads;
+    now_us += HDMI_REGISTER_SNAPSHOT_MS * 1000 - 400000;
+    video_snapshot_registers(&bridge, false, &next_snapshot_us, &changes_seen);
+    assert(reads == reads_after);
+    chip[SYS_STATUS] = 0x01;
+    video_update_hdmi_connection(&bridge, &next_check_us);
+    video_snapshot_registers(&bridge, false, &next_snapshot_us, &changes_seen);
+    assert(reads == reads_after + 1 + TC_DIAG_REGISTER_COUNT);
+    jetkvm_video_get_hdmi_receiver_stats(&report);
+    assert(report.registers[register_index("SYS_STATUS")] == 0x01);
+
+    /* A read that fails keeps the last good values and their age. */
+    read_error = ESP_ERR_TIMEOUT;
+    i2c_failures = 3;
+    next_snapshot_us = 0;
+    video_snapshot_registers(&bridge, false, &next_snapshot_us, &changes_seen);
+    now_us += 1000000;
+    jetkvm_video_get_hdmi_receiver_stats(&report);
+    assert(report.registers[register_index("SYS_STATUS")] == 0x01);
+    assert(report.registers_age_ms == 1000 && report.i2c_failures == 3);
+    read_error = ESP_OK;
+
+    /* The recovery's counters, and the retry as the task published it. */
+    assert(report.signal_after == NULL);
+    video_count_recovery(HDMI_HPD_RETRY_PULSE);
+    video_count_recovery(HDMI_HPD_RETRY_PULSE);
+    video_count_recovery(HDMI_HPD_RETRY_PHY_RESET);
+    video_count_recovery(HDMI_HPD_RETRY_BRIDGE_SETUP);
+    video_count_recovery(HDMI_HPD_RETRY_MANUAL_SETUP);
+    hdmi_hpd_retry_t retry = {.armed = true, .pulses = 5, .steps = 2,
+                              .last = HDMI_HPD_RETRY_BRIDGE_SETUP};
+    video_publish_retry(&retry);
+    jetkvm_video_get_hdmi_receiver_stats(&report);
+    assert(report.hpd_pulses == 2 && report.phy_resets == 1 &&
+           report.recovery_setups == 1 && report.manual_setups == 1);
+    assert(report.retry_armed && report.retry_pulses == 5 &&
+           report.retry_steps == 2 && report.retry_pulses_spent);
+
+    /* A signal after the retry's bridge setup is reported with the counts
+     * then; a signal without an action of the Mini changes nothing. */
+    now_us = 600000000;
+    const hdmi_hpd_retry_t before = retry;
+    video_note_signal(&before, hdmi_hpd_retry_signal(&retry));
+    hdmi_hpd_retry_t idle = {.armed = true};
+    const hdmi_hpd_retry_t idle_before = idle;
+    video_note_signal(&idle_before, hdmi_hpd_retry_signal(&idle));
+    video_publish_retry(&retry);
+    jetkvm_video_get_hdmi_receiver_stats(&report);
+    assert(strcmp(report.signal_after, "bridgeSetup") == 0);
+    assert(report.signal_after_pulses == 5 && report.signal_after_steps == 2);
+    assert(report.signal_after_uptime_ms == 600000);
+    assert(!report.retry_armed && !report.retry_pulses_spent);
+
+    /* A setup by hand arms the retry; the signal after it names it. */
+    hdmi_hpd_retry_arm_after(&retry, HDMI_HPD_RETRY_MANUAL_SETUP);
+    const hdmi_hpd_retry_t manual = retry;
+    video_note_signal(&manual, hdmi_hpd_retry_signal(&retry));
+    jetkvm_video_get_hdmi_receiver_stats(&report);
+    assert(strcmp(report.signal_after, "manualSetup") == 0);
+    assert(report.signal_after_pulses == 0 && report.signal_after_steps == 0);
+    puts("hdmiReceiver recovery: status changes, registers off a running "
+         "capture, counters, signal after a step: PASS");
+}
+
 int main(void)
 {
     jetkvm_hdmi_bridge_t bridge = { .log_tag = "test" };
@@ -225,6 +359,7 @@ int main(void)
            report.detected_height == 720 && report.detected_fps == 60);
     puts("hdmiReceiver source: signal, display asleep, clock without sync, "
          "unsettled timings, I2C error: PASS");
+    recovery_checks();
 }
 '''
 
@@ -240,7 +375,7 @@ with tempfile.TemporaryDirectory(prefix="video-hdmi-receiver-") as directory:
     (path / "test.c").write_text(preamble + production + checks)
     subprocess.run([
         "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
-        "-I", str(components / "jetkvm_hdmi_bridge"),
+        "-I", str(components / "jetkvm_hdmi_bridge"), "-I", str(component),
         str(path / "test.c"), "-o", str(path / "test"),
     ], check=True)
     subprocess.run([str(path / "test")], check=True)

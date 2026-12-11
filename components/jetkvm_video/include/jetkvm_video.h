@@ -26,6 +26,12 @@ void jetkvm_video_get_encode_stats(webrtc_transport_video_encode_t *encode);
 void jetkvm_video_get_hdmi_receiver_stats(
     webrtc_transport_hdmi_receiver_t *receiver);
 
+/* Asks the capture task to reset the HDMI bridge and set it up as at boot,
+ * whatever the cable's +5 V, and returns at once. ESP_ERR_INVALID_STATE
+ * while an OTA install holds the capture suspended. Callable from any task;
+ * main registers it with webrtc_transport_set_hdmi_setup_handler(). */
+esp_err_t jetkvm_video_request_hdmi_setup(void);
+
 /* Allocates the video buffers for the device's lifetime: six capture slots
  * and the H.264 DB buffer of the largest mode (about 21.8 MB of PSRAM). Call
  * once at boot, before other long-lived PSRAM owners and before
