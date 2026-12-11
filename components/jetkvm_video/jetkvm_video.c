@@ -395,6 +395,7 @@ typedef struct {
     volatile uint32_t locked_buffers;  /* bit N = buffer N is owned by encode/preview */
     volatile uint32_t csi_no_free_buffers;
     volatile uint32_t capture_sequence;
+    volatile uint8_t capture_frame_divisor;
     uint32_t current_capture_sequence;
     int64_t current_capture_timestamp_us;
     bool frame_buffer_owned_by_driver;
@@ -1914,8 +1915,18 @@ static void h264_hw_deinit(app_ctx_t *ctx)
     ctx->h264_pic_type = 0;
 }
 
+/* The H.264 encoder keeps up with the pixel rate of 1920x1080 at 30 frames a
+ * second. A faster source is captured in full and every second frame is
+ * encoded. */
+static uint8_t capture_frame_divisor(uint16_t width, uint16_t height, uint16_t detected_fps)
+{
+    const uint64_t pixel_rate_max = 1920ULL * 1080ULL * 30ULL;
+    return (uint64_t)width * height * detected_fps > pixel_rate_max ? 2U : 1U;
+}
+
 static uint8_t h264_mode_fps(uint16_t width, uint16_t height, uint16_t detected_fps)
 {
+    detected_fps /= capture_frame_divisor(width, height, detected_fps);
     if (width == 1920 && height == 1080 && detected_fps >= 28 && detected_fps <= 32) {
         return 30;
     }
@@ -3893,7 +3904,10 @@ static bool tc_candidate_supports_mode(const tc358743_capture_candidate_t *candi
     if (!candidate || !timings) {
         return false;
     }
-    if (candidate->lane_bps > 1000000000U) {
+    /* The TC358743 is specified for 1 Gbit/s per CSI lane. 1920x1080 at 60 Hz
+     * needs 1.04 Gbit/s on each of the two lanes, so 1.25 Gbit/s runs above
+     * that limit. */
+    if (candidate->lane_bps > 1250000000U) {
         return false;
     }
 
@@ -4278,9 +4292,11 @@ static bool IRAM_ATTR csi_trans_finished(esp_cam_ctlr_handle_t handle, esp_cam_c
         ctx->frames_finished++;
         ctx->metrics.capture_frames++;
         portEXIT_CRITICAL_ISR(&s_csi_buffer_mux);
-        if (direct_handoff && !direct_h264_pipeline_submit_locked_from_isr(
+        const bool skipped = ctx->capture_frame_divisor > 1U &&
+                             capture_sequence % ctx->capture_frame_divisor != 0U;
+        if (direct_handoff && (skipped || !direct_h264_pipeline_submit_locked_from_isr(
                 ctx, index, capture_sequence, csi_dma_eof_timestamp_us,
-                &high_task_woken)) {
+                &high_task_woken))) {
             csi_release_consumed_buffer_from_isr(ctx, index);
         }
         portEXIT_CRITICAL_ISR(&s_direct_h264_pipeline_mux);
@@ -4596,6 +4612,7 @@ static esp_err_t tc_start_streaming(app_ctx_t *ctx, const tc358743_timings_t *ti
         encode_height = timings->height;
     }
     uint8_t encode_fps = h264_mode_fps(encode_width, encode_height, timings->fps);
+    ctx->capture_frame_divisor = capture_frame_divisor(encode_width, encode_height, timings->fps);
     video_metrics_begin_mode(ctx, encode_width, encode_height, encode_fps);
     bool prealloc_h264 = candidate->output_rgb888 ?
                          (TC_H264_RAW_FORMAT == ESP_H264_RAW_FMT_BGR888) : true;

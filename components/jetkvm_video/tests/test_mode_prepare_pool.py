@@ -38,7 +38,8 @@ def define(name):
 
 functions = [function(name) for name in (
     'csi_effective_output_yuv_color', 'csi_output_matches_h264_raw',
-    'csi_use_compact_ring', 'h264_mode_fps', 'h264_hw_matches',
+    'csi_use_compact_ring', 'capture_frame_divisor', 'h264_mode_fps',
+    'h264_hw_matches',
     'h264_hw_deinit', 'video_mode_prepare',
 )]
 macros = [define(name) for name in (

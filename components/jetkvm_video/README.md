@@ -6,7 +6,7 @@ This component captures HDMI through the TC358743 bridge and encodes it with the
 HDMI -> TC358743 (YUV422) -> MIPI CSI-2 -> P4 CSI_CM (O_UYY_E_VYY) -> H.264 -> WebRTC
 ```
 
-The CPU never touches pixels. On P4 revision 3, the CSI 8-bit swap and a reversed input-packing declaration together keep chroma and pixel order correct, and the CSI color-management block (CSI_CM) emits the encoder's native YUV420. The EDID offers 1920x1080p30 (preferred), 1280x720p30, and 1280x720p60; there is no 1080p60 or scaling. The encoder sends two keyframes per second on Ethernet and one on Wi-Fi.
+The CPU never touches pixels. On P4 revision 3, the CSI 8-bit swap and a reversed input-packing declaration together keep chroma and pixel order correct, and the CSI color-management block (CSI_CM) emits the encoder's native YUV420. The EDID offers 1920x1080p30 (preferred), 1280x720p30, and 1280x720p60; it offers no 1080p60, and there is no scaling. A source that sends a mode above the pixel rate of 1080p30 anyway, such as 1080p60, is captured in full and every second frame is encoded. The encoder sends two keyframes per second on Ethernet and one on Wi-Fi.
 
 ## Constraints
 
