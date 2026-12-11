@@ -33,6 +33,7 @@ export function registerResetCleanup(): void {
         ["getStreamQualityFactor", "setStreamQualityFactor", "factor"],
         ["getKeyboardLayout", "setKeyboardLayout", "layout"],
         ["getHostDisplayIdleMode", "setHostDisplayIdleMode", ""],
+        ["getForce1080p60Capture", "setForce1080p60Capture", ""],
         // The API masks the password; a masked one written back keeps the
         // current password, which is none after the reset.
         ["getMqttSettings", "setMqttSettings", "settings"],

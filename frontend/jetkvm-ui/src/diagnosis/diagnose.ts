@@ -26,6 +26,7 @@ export interface Facts {
   outOfRangeMode: HdmiMode | null;
   usbState: USBStates;
   edidIsDefault: boolean | null;
+  force1080p60: boolean | null;
 
   receivingBytes: boolean;
   decodingFrames: boolean;
@@ -46,7 +47,8 @@ export type CardAction =
   | "update"
   | "restart"
   | "videoSettings"
-  | "edidSweep";
+  | "edidSweep"
+  | "force1080p60";
 
 export interface Link {
   label: string;
@@ -337,6 +339,27 @@ const lowerResolution = (): Step => ({
   detail: m.diagnosis_step_lower_resolution_detail(),
 });
 
+const PIXEL_RATE_MAX = 1920 * 1080 * 30;
+
+const nominalFps = (width: number, height: number, fps: number) =>
+  ((width === 1920 && height === 1080) || (width === 1280 && height === 720)) &&
+  fps >= 28 &&
+  fps <= 32
+    ? 30
+    : fps;
+
+export function forcedCaptureFits({ width, height, fps }: HdmiMode) {
+  if (width < 640 || width > 1920 || height < 480 || height > 1080) return false;
+  if (width * height * nominalFps(width, height, fps) <= PIXEL_RATE_MAX) return false;
+  const half = nominalFps(width, height, Math.floor(fps / 2));
+  return half >= 23 && half <= 61 && width * height * half <= PIXEL_RATE_MAX;
+}
+
+const force1080p60 = (): Step => ({
+  title: m.diagnosis_step_force_1080p60(),
+  action: "force1080p60",
+});
+
 const edidSweep = (): Step => ({
   title: m.diagnosis_step_edid_sweep(),
   detail: m.diagnosis_step_edid_sweep_detail(),
@@ -373,7 +396,15 @@ function hdmiNotReady(facts: Facts): Diagnosis {
           ? m.diagnosis_out_of_range_summary_mode(facts.outOfRangeMode)
           : m.diagnosis_out_of_range_summary(),
         "certain",
-        withEdid(facts, [lowerResolution(), edidSweep()]),
+        withEdid(facts, [
+          lowerResolution(),
+          ...(facts.force1080p60 === false &&
+          facts.outOfRangeMode &&
+          forcedCaptureFits(facts.outOfRangeMode)
+            ? [force1080p60()]
+            : []),
+          edidSweep(),
+        ]),
       );
     case "no_lock":
       return failed(

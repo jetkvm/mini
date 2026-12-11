@@ -21,6 +21,7 @@ export const healthy: Facts = {
   outOfRangeMode: null,
   usbState: "configured",
   edidIsDefault: true,
+  force1080p60: false,
   receivingBytes: true,
   decodingFrames: true,
   codec: "H.264",
@@ -106,6 +107,10 @@ export const cases: { name: string; facts: Partial<Facts> }[] = [
   {
     name: "6.5 Out of range",
     facts: { hdmiState: "out_of_range", outOfRangeMode: { width: 1280, height: 1024, fps: 60 } },
+  },
+  {
+    name: "6.5b Out of range, 1080p60",
+    facts: { hdmiState: "out_of_range", outOfRangeMode: { width: 1920, height: 1080, fps: 60 } },
   },
   { name: "6.6 Unstable signal", facts: { hdmiState: "no_lock" } },
   {

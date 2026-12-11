@@ -41,6 +41,8 @@ const blockedMethodsByReason: Record<string, string[]> = {
     "setEDID",
     "getHostDisplayIdleMode",
     "setHostDisplayIdleMode",
+    "getForce1080p60Capture",
+    "setForce1080p60Capture",
     "getVideoLogStatus",
     "setDisplayRotation",
     "getVideoSleepMode",

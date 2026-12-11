@@ -39,6 +39,7 @@ const controls: { key: keyof Facts; values: FactValue[] }[] = [
     values: ["configured", "suspended", "not attached", "attached", "addressed"],
   },
   { key: "edidIsDefault", values: nullableBooleans },
+  { key: "force1080p60", values: nullableBooleans },
   { key: "receivingBytes", values: booleans },
   { key: "decodingFrames", values: booleans },
   { key: "codec", values: ["H.264", "H.265", null] },

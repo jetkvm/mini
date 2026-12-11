@@ -194,6 +194,8 @@ export default function WebRTCVideo({
   const setDisableVideoFocusTrap = useUiStore(state => state.setDisableVideoFocusTrap);
   const setPlayError = useDiagnosisStore(state => state.setPlayError);
   const edidChanged = useDiagnosisStore(state => state.edidChanged);
+  const force1080p60Changed = useDiagnosisStore(state => state.force1080p60Changed);
+  const [forcing1080p60, setForcing1080p60] = useState(false);
   const heldByKvm =
     showSourceSwitchOverlay || updatePausesVideo || downloadPausesVideo || uploadPausesVideo;
   const setHeld = useDiagnosisStore(state => state.setHeld);
@@ -955,7 +957,9 @@ export default function WebRTCVideo({
           ? { action: "edidSweep", text: sweepTitle }
           : restoringEdid
             ? { action: "restoreEdid", text: "" }
-            : undefined
+            : forcing1080p60
+              ? { action: "force1080p60", text: "" }
+              : undefined
       }
     />
   );
@@ -977,6 +981,21 @@ export default function WebRTCVideo({
     if (action === "wake") {
       sendRpc("wakeHost", {}, (resp: JsonRpcResponse) => {
         if ("error" in resp) console.error("Failed to wake host", resp.error);
+      });
+      return;
+    }
+    if (action === "force1080p60") {
+      setForcing1080p60(true);
+      sendRpc("setForce1080p60Capture", { enabled: true }, (resp: JsonRpcResponse) => {
+        setForcing1080p60(false);
+        if ("error" in resp) {
+          notifications.error(
+            m.video_force_1080p60_failed({ error: resp.error.data || m.unknown_error() }),
+          );
+          return;
+        }
+        notifications.success(m.video_force_1080p60_enabled());
+        force1080p60Changed();
       });
       return;
     }

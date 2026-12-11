@@ -70,6 +70,8 @@ export default function SettingsVideoRoute() {
 
   const [disableHostDisplayWhenIdle, setDisableHostDisplayWhenIdle] = useState(false);
   const [disableHostDisplayWhenIdleLoading, setDisableHostDisplayWhenIdleLoading] = useState(true);
+  const [force1080p60, setForce1080p60] = useState<boolean | null>(null);
+  const [force1080p60Loading, setForce1080p60Loading] = useState(true);
   const [customEdidValue, setCustomEdidValue] = useState<string | null>(null);
   const [edid, setEdid] = useState<string | null>(null);
   const [edidLoading, setEdidLoading] = useState(true);
@@ -132,6 +134,12 @@ export default function SettingsVideoRoute() {
       if ("error" in resp) return;
       const result = resp.result as { enabled: boolean };
       setDisableHostDisplayWhenIdle(result.enabled);
+    });
+
+    void send("getForce1080p60Capture", {}, (resp: JsonRpcResponse) => {
+      setForce1080p60Loading(false);
+      if ("error" in resp) return;
+      setForce1080p60((resp.result as { enabled: boolean }).enabled);
     });
   }, [send]);
 
@@ -220,6 +228,25 @@ export default function SettingsVideoRoute() {
 
       notifications.success(
         enabled ? m.video_idle_display_enabled() : m.video_idle_display_disabled(),
+      );
+    });
+  };
+
+  const handleForce1080p60Change = (enabled: boolean) => {
+    const previous = force1080p60;
+    setForce1080p60(enabled);
+    setForce1080p60Loading(true);
+    void send("setForce1080p60Capture", { enabled }, (resp: JsonRpcResponse) => {
+      setForce1080p60Loading(false);
+      if ("error" in resp) {
+        setForce1080p60(previous);
+        notifications.error(
+          m.video_force_1080p60_failed({ error: resp.error.data || m.unknown_error() }),
+        );
+        return;
+      }
+      notifications.success(
+        enabled ? m.video_force_1080p60_enabled() : m.video_force_1080p60_disabled(),
       );
     });
   };
@@ -325,6 +352,21 @@ export default function SettingsVideoRoute() {
                 onChange={e => handleDisableHostDisplayWhenIdleChange(e.target.checked)}
               />
             </SettingsItem>
+
+            {(force1080p60 !== null || force1080p60Loading) && (
+              <SettingsItem
+                title={m.video_force_1080p60_title()}
+                description={m.video_force_1080p60_description()}
+                loading={force1080p60Loading}
+              >
+                <Checkbox
+                  data-testid="force-1080p60"
+                  checked={force1080p60 ?? false}
+                  disabled={force1080p60Loading}
+                  onChange={e => handleForce1080p60Change(e.target.checked)}
+                />
+              </SettingsItem>
+            )}
 
             <SettingsItem
               title={m.video_scaling_title()}
