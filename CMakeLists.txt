@@ -99,6 +99,8 @@ apply_idf_patch(patches/esp-idf-6.0.2-emac-dma-status.patch)
 apply_idf_patch(patches/esp-idf-6.0.2-emac-rx-task-psram-stack.patch)
 # Counters of the received frames that the EMAC driver drops, for /diagnostics.
 apply_idf_patch(patches/esp-idf-6.0.2-emac-rx-counters.patch)
+# Diagnostic build only: error frames go to the driver, which counts them.
+apply_idf_patch(patches/esp-idf-6.0.2-emac-forward-error-frames.patch)
 apply_idf_patch(patches/esp-idf-6.0.2-hp-ldo-off-delay.patch)
 include(cmake/configure_lwip_tcpip_mbox.cmake)
 include(cmake/configure_usb_audio.cmake)

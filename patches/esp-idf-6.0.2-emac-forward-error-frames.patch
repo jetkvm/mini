@@ -1,0 +1,15 @@
+diff --git a/components/hal/emac_hal.c b/components/hal/emac_hal.c
+--- a/components/hal/emac_hal.c
++++ b/components/hal/emac_hal.c
+@@ -181,8 +181,9 @@
+     emac_hal_flush_trans_fifo(hal);
+     /* Transmit Threshold Control */
+     emac_ll_set_transmit_threshold(hal->dma_regs, EMAC_LL_TRANSMIT_THRESHOLD_CONTROL_64);
+-    /* Disable Forward Error Frame */
+-    emac_ll_forward_err_frame_enable(hal->dma_regs, false);
++    /* Forward Error Frame: without it the Rx FIFO drops an error frame whose start has not gone
++       to the DMA yet, uncounted; with it the driver counts and drops every error frame except runts */
++    emac_ll_forward_err_frame_enable(hal->dma_regs, true);
+     /* Disable forward undersized good frame */
+     emac_ll_forward_undersized_good_frame_enable(hal->dma_regs, false);
+     /* Receive Threshold Control */

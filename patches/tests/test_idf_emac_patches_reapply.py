@@ -14,6 +14,7 @@ assert names == [
     "esp-idf-6.0.2-emac-dma-status.patch",
     "esp-idf-6.0.2-emac-rx-task-psram-stack.patch",
     "esp-idf-6.0.2-emac-rx-counters.patch",
+    "esp-idf-6.0.2-emac-forward-error-frames.patch",
 ], names
 idf = Path(os.environ.get("IDF_PATH", "/nonexistent"))
 if not (idf / "components/esp_eth").is_dir():
@@ -29,7 +30,8 @@ def git_apply(cwd, *extra):
 
 with tempfile.TemporaryDirectory() as directory:
     tmp = Path(directory)
-    for name in ("components/esp_eth", "components/hal/esp32/include/hal/emac_ll.h",
+    for name in ("components/esp_eth", "components/hal/emac_hal.c",
+                 "components/hal/esp32/include/hal/emac_ll.h",
                  "components/hal/esp32p4/include/hal/emac_ll.h"):
         target = tmp / name
         target.parent.mkdir(parents=True, exist_ok=True)
