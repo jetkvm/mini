@@ -45,7 +45,8 @@ static void test_link_down_keeps_the_last_negotiated_mode(void)
     jetkvm_ethernet_receive_snapshot(&receive);
     assert(!receive.installed && !receive.link_up && receive.link_ups == 0);
 
-    jetkvm_ethernet_set_installed();
+    static int eth_handle;
+    jetkvm_ethernet_set_installed(&eth_handle);
     jetkvm_ethernet_set_link(true, 100, true);
     jetkvm_ethernet_set_link(false, 0, false);
     jetkvm_ethernet_set_link(true, 10, false);

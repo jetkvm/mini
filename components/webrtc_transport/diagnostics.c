@@ -12,6 +12,7 @@
 #include "jetkvm_network_settings.h"
 #include "jetkvm_usb_service.h"
 #include "webrtc_transport.h"
+#include <stdio.h>
 #include <string.h>
 
 static bool add_numbers(cJSON *object, const char *const *keys, const uint32_t *values, size_t count)
@@ -20,6 +21,53 @@ static bool add_numbers(cJSON *object, const char *const *keys, const uint32_t *
         if (!cJSON_AddNumberToObject(object, keys[i], values[i])) return false;
     }
     return true;
+}
+
+/* Registers 4 and 5 of IEEE 802.3 clause 22: technology ability bits 5 to 11. */
+static bool add_abilities(cJSON *phy, const char *key, const jetkvm_ethernet_phy_register_t *reg)
+{
+    if (!reg->valid) return cJSON_AddNullToObject(phy, key) != NULL;
+    static const char *const names[] = {
+        "10half", "10full", "100half", "100full", "100t4", "pause", "asymmetricPause"};
+    cJSON *abilities = cJSON_AddObjectToObject(phy, key);
+    if (!abilities) return false;
+    for (size_t bit = 0; bit < sizeof(names) / sizeof(names[0]); bit++) {
+        if (!cJSON_AddBoolToObject(abilities, names[bit], (reg->value >> (5 + bit)) & 1U)) return false;
+    }
+    return true;
+}
+
+static bool add_phy(cJSON *ethernet)
+{
+    jetkvm_ethernet_phy_t phy;
+    jetkvm_ethernet_read_phy(&phy);
+    cJSON *object = cJSON_AddObjectToObject(ethernet, "phy");
+    cJSON *registers = object ? cJSON_AddObjectToObject(object, "registers") : NULL;
+    if (!registers) return false;
+    const jetkvm_ethernet_phy_register_t *advertised = NULL, *partner = NULL;
+    for (size_t i = 0; i < JETKVM_ETHERNET_PHY_REGISTERS; i++) {
+        const jetkvm_ethernet_phy_register_t *reg = &phy.registers[i];
+        char key[4];
+        snprintf(key, sizeof(key), "%u", reg->address);
+        if (!(reg->valid ? cJSON_AddNumberToObject(registers, key, reg->value)
+                         : cJSON_AddNullToObject(registers, key))) return false;
+        if (reg->address == 4) advertised = reg;
+        if (reg->address == 5) partner = reg;
+    }
+    return advertised && partner && add_abilities(object, "advertised", advertised) &&
+           add_abilities(object, "partner", partner);
+}
+
+static bool add_heap(cJSON *ethernet)
+{
+    static const char *const keys[] = {"internalLargest", "dmaFree", "dmaLargest", "psramLargest"};
+    const uint32_t values[] = {
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+        heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+        heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+        heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)};
+    cJSON *heap = cJSON_AddObjectToObject(ethernet, "heap");
+    return heap && add_numbers(heap, keys, values, 4);
 }
 
 static bool add_ethernet(cJSON *root)
@@ -77,7 +125,8 @@ static bool add_ethernet(cJSON *root)
         "128", "256", "512", "768", "1024", "max"};
     return add_numbers(driver, driver_keys, driver_values, 14) &&
            add_numbers(stack_object, stack_keys, stack_values, 2) &&
-           add_numbers(lengths, length_keys, rx.lengths, JETKVM_ETHERNET_LENGTH_BUCKETS);
+           add_numbers(lengths, length_keys, rx.lengths, JETKVM_ETHERNET_LENGTH_BUCKETS) &&
+           add_phy(ethernet) && add_heap(ethernet);
 }
 
 /* Explicit fields only: never dump NVS, configuration blobs, request URLs,

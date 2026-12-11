@@ -8,8 +8,11 @@
 #include "sdkconfig.h"
 
 #if CONFIG_ETH_USE_ESP32_EMAC
+#include "esp_eth_driver.h"
 #include "esp_eth_mac_esp.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "soc/emac_reg.h"
 #include "soc/soc.h"
 #endif
@@ -114,8 +117,44 @@ static struct {
     atomic_uint_least32_t ups;
 } s_link;
 
-void jetkvm_ethernet_set_installed(void)
+static const uint8_t s_phy_addresses[JETKVM_ETHERNET_PHY_REGISTERS] = {0, 1, 2, 3, 4, 5, 6, 20, 30};
+
+#if CONFIG_ETH_USE_ESP32_EMAC
+static jetkvm_ethernet_phy_t s_phy_read;
+static SemaphoreHandle_t s_phy_lock;
+static SemaphoreHandle_t s_phy_done;
+static esp_timer_handle_t s_phy_timer;
+
+static void read_phy_on_timer_task(void *arg)
 {
+    for (size_t i = 0; i < JETKVM_ETHERNET_PHY_REGISTERS; i++) {
+        uint32_t value = 0;
+        esp_eth_phy_reg_rw_data_t request = {.reg_addr = s_phy_addresses[i], .reg_value_p = &value};
+        s_phy_read.registers[i].valid = esp_eth_ioctl(arg, ETH_CMD_READ_PHY_REG, &request) == ESP_OK;
+        s_phy_read.registers[i].value = (uint16_t)value;
+    }
+    xSemaphoreGive(s_phy_done);
+}
+
+static void create_phy_reader(void *eth_handle)
+{
+    s_phy_lock = xSemaphoreCreateMutex();
+    s_phy_done = xSemaphoreCreateBinary();
+    const esp_timer_create_args_t args = {
+        .callback = read_phy_on_timer_task, .arg = eth_handle, .name = "eth_phy_diag"};
+    if (s_phy_lock == NULL || s_phy_done == NULL || esp_timer_create(&args, &s_phy_timer) != ESP_OK) {
+        s_phy_timer = NULL;
+    }
+}
+#endif
+
+void jetkvm_ethernet_set_installed(void *eth_handle)
+{
+#if CONFIG_ETH_USE_ESP32_EMAC
+    create_phy_reader(eth_handle);
+#else
+    (void)eth_handle;
+#endif
     atomic_store_explicit(&s_link.installed, true, memory_order_release);
 }
 
@@ -202,5 +241,24 @@ void jetkvm_ethernet_receive_snapshot(jetkvm_ethernet_receive_t *receive)
     if (receive->installed) {
         read_emac(receive);
     }
+#endif
+}
+
+void jetkvm_ethernet_read_phy(jetkvm_ethernet_phy_t *phy)
+{
+    for (size_t i = 0; i < JETKVM_ETHERNET_PHY_REGISTERS; i++) {
+        phy->registers[i] = (jetkvm_ethernet_phy_register_t){.address = s_phy_addresses[i]};
+    }
+#if CONFIG_ETH_USE_ESP32_EMAC
+    if (s_phy_timer == NULL || xSemaphoreTake(s_phy_lock, pdMS_TO_TICKS(500)) != pdTRUE) return;
+    (void)xSemaphoreTake(s_phy_done, 0);
+    if (esp_timer_start_once(s_phy_timer, 0) == ESP_OK &&
+        xSemaphoreTake(s_phy_done, pdMS_TO_TICKS(200)) == pdTRUE) {
+        for (size_t i = 0; i < JETKVM_ETHERNET_PHY_REGISTERS; i++) {
+            phy->registers[i].valid = s_phy_read.registers[i].valid;
+            phy->registers[i].value = s_phy_read.registers[i].value;
+        }
+    }
+    xSemaphoreGive(s_phy_lock);
 #endif
 }

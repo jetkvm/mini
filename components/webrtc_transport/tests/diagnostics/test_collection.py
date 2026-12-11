@@ -30,6 +30,7 @@ prefix = r'''
 #define MALLOC_CAP_INTERNAL 1
 #define MALLOC_CAP_8BIT 2
 #define MALLOC_CAP_SPIRAM 4
+#define MALLOC_CAP_DMA 8
 static unsigned allocations, failure, live;
 static int provider_error;
 static void *allocate(size_t size) {
@@ -58,6 +59,13 @@ static int esp_reset_reason(void) { return 1; }
 static size_t heap_caps_get_free_size(int caps) { (void)caps; return 1000; }
 static size_t heap_caps_get_minimum_free_size(int caps) { (void)caps; return 500; }
 static jetkvm_ethernet_receive_t ethernet;
+static size_t heap_caps_get_largest_free_block(int caps) { return caps == MALLOC_CAP_SPIRAM ? 900 : 600; }
+void jetkvm_ethernet_read_phy(jetkvm_ethernet_phy_t *phy) {
+    static const uint8_t addresses[] = {0, 1, 2, 3, 4, 5, 6, 20, 30};
+    static const uint16_t values[] = {0x3100, 0x786D, 0x0243, 0x0C54, 0x05E1, 0, 1, 16, 0x0106};
+    for (size_t i = 0; i < JETKVM_ETHERNET_PHY_REGISTERS; i++)
+        phy->registers[i] = (jetkvm_ethernet_phy_register_t){addresses[i], addresses[i] != 5, values[i]};
+}
 void jetkvm_ethernet_receive_snapshot(jetkvm_ethernet_receive_t *r) { *r = ethernet; }
 void jetkvm_ethernet_rx_stats_snapshot(jetkvm_ethernet_rx_stats_t *s) {
     *s = (jetkvm_ethernet_rx_stats_t){.netif_input_calls = 40, .pbuf_allocation_failures = 1, .tcpip_enqueue_failures = 2};
@@ -97,7 +105,12 @@ int main(void) {
         "\"dribbleErrors\":32,\"lastErrorStatus\":2147484418,\"lastErrorLength\":646,\"noBuffer\":33,"
         "\"truncated\":34,\"copyErrors\":35},"
         "\"stack\":{\"pbufFailures\":1,\"queueFull\":2},"
-        "\"lengths\":{\"128\":30,\"256\":1,\"512\":2,\"768\":3,\"1024\":4,\"max\":5}}") == 0);
+        "\"lengths\":{\"128\":30,\"256\":1,\"512\":2,\"768\":3,\"1024\":4,\"max\":5},"
+        "\"phy\":{\"registers\":{\"0\":12544,\"1\":30829,\"2\":579,\"3\":3156,\"4\":1505,\"5\":null,"
+        "\"6\":1,\"20\":16,\"30\":262},"
+        "\"advertised\":{\"10half\":true,\"10full\":true,\"100half\":true,\"100full\":true,\"100t4\":false,"
+        "\"pause\":true,\"asymmetricPause\":false},\"partner\":null},"
+        "\"heap\":{\"internalLargest\":600,\"dmaFree\":1000,\"dmaLargest\":600,\"psramLargest\":900}}") == 0);
     cJSON_free(json); cJSON_Delete(result);
     hdmi_receiver = (webrtc_transport_hdmi_receiver_t) {
         .bridge_setups = 3, .bridge_fault_resets = 6, .bridge_fault_seen = true,

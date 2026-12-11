@@ -80,7 +80,24 @@ typedef struct {
     uint32_t copy_errors;
 } jetkvm_ethernet_receive_t;
 
-void jetkvm_ethernet_set_installed(void);
+/* IP101 registers 0-6, 20 (page select) and 30 (page 16: mode and link). */
+#define JETKVM_ETHERNET_PHY_REGISTERS 9
+
+typedef struct {
+    uint8_t address;
+    bool valid;
+    uint16_t value;
+} jetkvm_ethernet_phy_register_t;
+
+typedef struct {
+    jetkvm_ethernet_phy_register_t registers[JETKVM_ETHERNET_PHY_REGISTERS];
+} jetkvm_ethernet_phy_t;
+
+void jetkvm_ethernet_set_installed(void *eth_handle);
+/* Reads the registers on the esp_timer task, where the driver polls the
+ * PHY, so that the two never share the MDIO bus. A register that could not
+ * be read has valid false. */
+void jetkvm_ethernet_read_phy(jetkvm_ethernet_phy_t *phy);
 void jetkvm_ethernet_set_link(bool up, uint32_t speed_mbps, bool full_duplex);
 void jetkvm_ethernet_receive_snapshot(jetkvm_ethernet_receive_t *receive);
 
