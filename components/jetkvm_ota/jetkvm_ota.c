@@ -128,6 +128,7 @@ typedef struct {
     char app_constraint[JETKVM_OTA_VERSION_CAPACITY];
     char system_constraint[JETKVM_OTA_VERSION_CAPACITY];
     bool include_prerelease;
+    bool manual;
     bool reset_config;
     bool pending;
 } ota_request_t;
@@ -842,7 +843,7 @@ static void run_update(const ota_request_t *request)
     char url[JETKVM_OTA_RELEASES_URL_CAPACITY];
     if (!jetkvm_ota_build_releases_url(
             url, sizeof(url), config.update_api_url, device_id,
-            JETKVM_DEVICE_SKU, request->include_prerelease,
+            JETKVM_DEVICE_SKU, request->include_prerelease, request->manual,
             request->app_constraint, request->system_constraint)) {
         set_error("update server URL is too long");
         return;
@@ -1219,7 +1220,8 @@ esp_err_t jetkvm_ota_check_update(const char *app_constraint,
     if (!jetkvm_ota_build_releases_url(url, sizeof(url),
                                        config.update_api_url, device_id,
                                        JETKVM_DEVICE_SKU, include_prerelease,
-                                       app_constraint, system_constraint)) {
+                                       true, app_constraint,
+                                       system_constraint)) {
         return ESP_ERR_INVALID_SIZE;
     }
     jetkvm_ota_metadata_t metadata;
@@ -1282,6 +1284,7 @@ esp_err_t jetkvm_ota_try_update(const char *app_constraint,
                        system_constraint);
     }
     s_ota.request.include_prerelease = include_prerelease;
+    s_ota.request.manual = true;
     s_ota.request.reset_config = reset_config;
     s_ota.request.pending = true;
     TaskHandle_t task = s_ota.task;
