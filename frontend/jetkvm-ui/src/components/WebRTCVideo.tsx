@@ -1051,7 +1051,9 @@ export default function WebRTCVideo({
     !showSourceSwitchOverlay &&
     !updatePausesVideo &&
     !downloadPausesVideo &&
-    !uploadPausesVideo;
+    !uploadPausesVideo &&
+    !hasConnectionIssues &&
+    peerConnectionState === "connected";
   const [pointerLockOfferEnded, setPointerLockOfferEnded] = useState(false);
   useEffect(() => {
     if (!offersPointerLock) return;
