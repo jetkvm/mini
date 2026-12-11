@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useResizeObserver } from "usehooks-ts";
+import { LuKeyboardOff } from "react-icons/lu";
 import { AnimatePresence, motion } from "framer-motion";
 
 import { cx } from "@/cva.config";
-import { isWindows } from "@/utils";
+import { isMac, isWindows } from "@/utils";
 import useGuestClipboard from "@hooks/useGuestClipboard";
 import useGuestFileDrop from "@hooks/useGuestFileDrop";
 import useKeyboard from "@hooks/useKeyboard";
+import useKeyboardLayout from "@hooks/useKeyboardLayout";
+import useTypeByCharacter from "@hooks/useTypeByCharacter";
 import useMouse from "@hooks/useMouse";
 import { useDevicePixelRatio } from "@hooks/useDevicePixelRatio";
 import {
@@ -87,10 +90,12 @@ export default function WebRTCVideo({
   hasConnectionIssues,
   hideStatusBar,
   onRetryConnection,
+  typingField,
 }: {
   hasConnectionIssues: boolean;
   hideStatusBar?: boolean;
   onRetryConnection: () => void;
+  typingField: HTMLTextAreaElement | null;
 }) {
   // Video and stream related refs and states
   const videoElm = useRef<HTMLVideoElement>(null);
@@ -122,7 +127,7 @@ export default function WebRTCVideo({
   // Store hooks
   const settings = useSettingsStore();
   const mouseMode = useMouseMode();
-  const { handleKeyPress, resetKeyboardState, releaseHeldKeys } = useKeyboard();
+  const { handleKeyPress, resetKeyboardState, releaseHeldKeys, typeText } = useKeyboard();
   const watching = useAgentStore(agentWatching);
   const dragInProgressRef = useRef(false);
   const {
@@ -217,6 +222,15 @@ export default function WebRTCVideo({
   // AltGr Fix for Windows Clients
   const altGrSyntheticThresholdMs = 3;
   const isWindowsClient = useMemo(() => isWindows(), []);
+  const isMacClient = useMemo(() => isMac(), []);
+  const keyboardLayout = useKeyboardLayout();
+  const typing = useTypeByCharacter({
+    field: isOcrMode || watching ? null : typingField,
+    macClient: isMacClient,
+    layout: keyboardLayout,
+    typeText,
+    handleKeyPress,
+  });
   const lastKeyDownRef = useRef<{ hidKey: number; time: number } | null>(null);
   const altGrLoopRef = useRef(false);
 
@@ -512,9 +526,10 @@ export default function WebRTCVideo({
         if (!e.repeat && e.code === "KeyC") void copyFromGuest();
         return;
       }
-      e.preventDefault();
       const code = getAdjustedKeyCode(e);
       const hidKey = keys[code];
+      if (typing.keyDown(e, hidKey)) return;
+      e.preventDefault();
 
       if (hidKey === undefined) {
         console.warn(`Key down not mapped: ${code}`);
@@ -557,6 +572,8 @@ export default function WebRTCVideo({
         }
       }
 
+      if (typing.beforePress(hidKey)) return;
+
       // When pressing the meta key + another key, the key will never trigger a keyup
       // event, so we need to clear the keys after a short delay
       // https://bugs.chromium.org/p/chromium/issues/detail?id=28089
@@ -588,6 +605,7 @@ export default function WebRTCVideo({
       osServices,
       copyFromGuest,
       retryBlockedAudio,
+      typing,
     ],
   );
 
@@ -604,6 +622,7 @@ export default function WebRTCVideo({
       }
       const code = getAdjustedKeyCode(e);
       const hidKey = keys[code];
+      if (typing.keyUp(e, hidKey)) return;
 
       if (hidKey === undefined) {
         console.warn(`Key up not mapped: ${code}`);
@@ -638,7 +657,7 @@ export default function WebRTCVideo({
       console.debug(`Key up: ${hidKey}`);
       handleKeyPress(hidKey, false);
     },
-    [handleKeyPress, isOcrMode, isWindowsClient, osServices],
+    [handleKeyPress, isOcrMode, isWindowsClient, osServices, typing],
   );
 
   const videoKeyUpHandler = useCallback((e: KeyboardEvent) => {
@@ -746,7 +765,7 @@ export default function WebRTCVideo({
   // request to paste this browser's clipboard into the target.
   const pasteHandler = useCallback(
     (e: ClipboardEvent) => {
-      if (isOcrMode || isEditableTarget(e.target)) return;
+      if (isOcrMode || (isEditableTarget(e.target) && e.target !== typingField)) return;
       e.preventDefault();
       if (agentWatching(useAgentStore.getState())) return;
       const text = e.clipboardData?.getData("text/plain") ?? "";
@@ -760,7 +779,7 @@ export default function WebRTCVideo({
         if (result === "unavailable") setPendingPasteText(text);
       });
     },
-    [isOcrMode, pasteViaGuest, setPendingPasteText],
+    [isOcrMode, pasteViaGuest, setPendingPasteText, typingField],
   );
 
   // Setup Keyboard Events
@@ -771,7 +790,7 @@ export default function WebRTCVideo({
 
       document.addEventListener("keydown", keyDownHandler, { signal });
       document.addEventListener("keyup", keyUpHandler, { signal });
-      if (osServices) document.addEventListener("paste", pasteHandler, { signal });
+      if (osServices || typingField) document.addEventListener("paste", pasteHandler, { signal });
 
       const resetKeyboard = () => {
         if (!agentWatching(useAgentStore.getState())) void resetKeyboardState();
@@ -783,7 +802,7 @@ export default function WebRTCVideo({
         abortController.abort();
       };
     },
-    [keyDownHandler, keyUpHandler, osServices, pasteHandler, resetKeyboardState],
+    [keyDownHandler, keyUpHandler, osServices, pasteHandler, resetKeyboardState, typingField],
   );
 
   // Setup Video Event Listeners
@@ -1130,6 +1149,24 @@ export default function WebRTCVideo({
                         )}
                       />
                       {audioEnabled && <audio ref={audioElm} autoPlay playsInline hidden />}
+                      {typingField && (
+                        <div
+                          role="status"
+                          aria-live="polite"
+                          className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2"
+                        >
+                          {typing.skipped && (
+                            <div
+                              data-testid="type-by-character-skipped"
+                              className="flex items-center gap-1.5 rounded-md bg-amber-500 px-3 py-1.5 text-sm whitespace-nowrap text-white shadow-md"
+                            >
+                              <LuKeyboardOff className="h-4 w-4" aria-hidden />
+                              <span>{typing.skipped}</span>
+                              <span className="opacity-80">· {keyboardLayout?.name}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <OcrOverlay />
                       <VideoTouch
                         video={videoElm}
