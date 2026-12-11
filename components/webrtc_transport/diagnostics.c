@@ -1,11 +1,15 @@
 #include "diagnostics.h"
 #include "diagnostics_zip.h"
 #include "cJSON.h"
+#include "driver/temperature_sensor.h"
+#include "soc/soc_caps.h"
+#include <stdatomic.h>
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "jetkvm_device_state.h"
+#include "jetkvm_ethernet_probe.h"
 #include "jetkvm_ethernet_selftest.h"
 #include "jetkvm_ethernet_stats.h"
 #include "jetkvm_hid_input.h"
@@ -17,6 +21,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static bool chip_temperature(float *celsius);
 
 static bool add_numbers(cJSON *object, const char *const *keys, const uint32_t *values, size_t count)
 {
@@ -57,8 +63,142 @@ static bool add_phy(cJSON *ethernet)
         if (reg->address == 4) advertised = reg;
         if (reg->address == 5) partner = reg;
     }
-    return advertised && partner && add_abilities(object, "advertised", advertised) &&
-           add_abilities(object, "partner", partner);
+    if (!advertised || !partner || !add_abilities(object, "advertised", advertised) ||
+        !add_abilities(object, "partner", partner)) return false;
+    if (!(phy.status_again.valid ? cJSON_AddNumberToObject(object, "statusAgain", phy.status_again.value)
+                                 : cJSON_AddNullToObject(object, "statusAgain"))) return false;
+    cJSON *paged = cJSON_AddObjectToObject(object, "paged");
+    if (!paged) return false;
+    const jetkvm_ethernet_phy_paged_t *enable = NULL, *crc = NULL, *packets = NULL, *symbols = NULL;
+    for (size_t i = 0; i < JETKVM_ETHERNET_PHY_PAGED; i++) {
+        const jetkvm_ethernet_phy_paged_t *reg = &phy.paged[i];
+        char key[12];
+        snprintf(key, sizeof(key), "p%ur%u", reg->page, reg->address);
+        if (!(reg->valid ? cJSON_AddNumberToObject(paged, key, reg->value)
+                         : cJSON_AddNullToObject(paged, key))) return false;
+        if (reg->page == 1 && reg->address == 17) enable = reg;
+        if (reg->page == 1 && reg->address == 18) crc = reg;
+        if (reg->page == 2 && reg->address == 18) packets = reg;
+        if (reg->page == 11 && reg->address == 18) symbols = reg;
+    }
+    cJSON *counters = cJSON_AddObjectToObject(object, "counters");
+    if (!counters || !enable || !crc || !packets || !symbols) return false;
+    const jetkvm_ethernet_phy_paged_t *values[] = {crc, packets, symbols};
+    static const char *const keys[] = {"crcErrors", "packets", "symbolErrors"};
+    if (!(enable->valid ? cJSON_AddBoolToObject(counters, "enabled", (enable->value >> 13) & 1U)
+                        : cJSON_AddNullToObject(counters, "enabled"))) return false;
+    for (size_t i = 0; i < 3; i++) {
+        if (!(values[i]->valid ? cJSON_AddNumberToObject(counters, keys[i], values[i]->value)
+                               : cJSON_AddNullToObject(counters, keys[i]))) return false;
+    }
+    return true;
+}
+
+static bool add_count_array(cJSON *object, const char *key, const uint32_t *values, size_t count,
+                            const char *const *names)
+{
+    cJSON *child = cJSON_AddObjectToObject(object, key);
+    return child && add_numbers(child, names, values, count);
+}
+
+static bool add_probe(cJSON *ethernet)
+{
+    jetkvm_probe_stats_t *stats = jetkvm_memory_policy_control_alloc(sizeof(*stats));
+    if (!stats) return false;
+    jetkvm_ethernet_probe_snapshot(stats, false);
+    char pattern[2 * JETKVM_PROBE_PATTERN_LENGTH + 1];
+    for (size_t i = 0; i < JETKVM_PROBE_PATTERN_LENGTH; i++) {
+        snprintf(pattern + 2 * i, 3, "%02x", jetkvm_probe_pattern[i]);
+    }
+    static const char *const length_names[] = {"128", "256", "512", "768", "1024", "max"};
+    static const char *const delta_names[] = {"-4", "-3", "-2", "-1", "0", "1", "2", "3", "4", "other", "unknown"};
+    static const char *const offset_names[] = {
+        "0", "128", "256", "384", "512", "640", "768", "896", "1024", "1152", "1280", "1408"};
+    static const char *const shift_names[] = {
+        "-8", "-7", "-6", "-5", "-4", "-3", "-2", "-1", "none", "1", "2", "3", "4", "5", "6", "7", "8"};
+    static const char *const bit_names[] = {"1", "2", "3to8", "more"};
+    static const char *const kind_names[] = {"notProbe", "payloadIntact", "shifted", "tooLate", "bitErrors"};
+    cJSON *probe = cJSON_AddObjectToObject(ethernet, "probe");
+    cJSON *recent = NULL;
+    bool ok = probe && cJSON_AddStringToObject(probe, "pattern", pattern) &&
+              cJSON_AddNumberToObject(probe, "good", stats->good) &&
+              cJSON_AddNumberToObject(probe, "damaged", stats->damaged) &&
+              cJSON_AddNumberToObject(probe, "unrecognized", stats->unrecognized) &&
+              add_count_array(probe, "errorLengths", stats->error_lengths, JETKVM_PROBE_LENGTH_BINS, length_names) &&
+              add_count_array(probe, "lengthDelta", stats->length_delta, 11, delta_names) &&
+              add_count_array(probe, "firstWrong", stats->first_wrong, JETKVM_PROBE_OFFSET_BINS, offset_names) &&
+              add_count_array(probe, "shiftBits", stats->shift, 2 * JETKVM_PROBE_MAX_SHIFT + 1, shift_names) &&
+              cJSON_AddNumberToObject(probe, "tooLate", stats->too_late) &&
+              cJSON_AddNumberToObject(probe, "payloadIntact", stats->payload_intact) &&
+              add_count_array(probe, "wrongBits", stats->wrong_bits, 4, bit_names) &&
+              (recent = cJSON_AddArrayToObject(probe, "recent")) != NULL;
+    const uint32_t shown = stats->recent_count < JETKVM_PROBE_RECENT ? stats->recent_count : JETKVM_PROBE_RECENT;
+    for (uint32_t i = 0; ok && i < shown; i++) {
+        const jetkvm_probe_record_t *r = &stats->recent[(stats->recent_count - shown + i) % JETKVM_PROBE_RECENT];
+        cJSON *item = cJSON_CreateObject();
+        if (!item || !cJSON_AddItemToArray(recent, item)) {
+            cJSON_Delete(item);
+            ok = false;
+            break;
+        }
+        ok = cJSON_AddNumberToObject(item, "length", r->length) &&
+             cJSON_AddNumberToObject(item, "expectedLength", r->expected_length) &&
+             cJSON_AddNumberToObject(item, "firstWrong", r->first_wrong) &&
+             cJSON_AddNumberToObject(item, "shiftBits", r->shift_bits) &&
+             cJSON_AddStringToObject(item, "kind", kind_names[r->kind < 5 ? r->kind : 0]);
+    }
+    jetkvm_memory_policy_control_free(stats);
+    return ok;
+}
+
+static bool add_transmit(cJSON *ethernet)
+{
+    jetkvm_ethernet_transmit_t tx;
+    jetkvm_ethernet_transmit_snapshot(&tx);
+    cJSON *object = cJSON_AddObjectToObject(ethernet, "transmit");
+    static const char *const keys[] = {
+        "errorFrames", "underflows", "lateCollisions", "excessiveCollisions", "collisions", "noCarrier",
+        "lossOfCarrier", "deferred", "excessiveDeferral", "jabberTimeouts", "flushed"};
+    const uint32_t values[] = {
+        tx.error_frames, tx.underflows, tx.late_collisions, tx.excessive_collisions, tx.collisions,
+        tx.no_carrier, tx.loss_of_carrier, tx.deferred, tx.excessive_deferral, tx.jabber_timeouts, tx.flushed};
+    return object && add_numbers(object, keys, values, 11);
+}
+
+static bool add_link_events(cJSON *ethernet)
+{
+    jetkvm_ethernet_link_log_t *log = jetkvm_memory_policy_control_alloc(sizeof(*log));
+    cJSON *object = log ? cJSON_AddObjectToObject(ethernet, "linkEvents") : NULL;
+    cJSON *events = object ? cJSON_AddArrayToObject(object, "events") : NULL;
+    bool ok = events != NULL;
+    if (ok) {
+        jetkvm_ethernet_link_log_snapshot(log);
+        ok = cJSON_AddNumberToObject(object, "total", log->total) != NULL;
+    }
+    for (size_t i = 0; ok && i < log->count; i++) {
+        const jetkvm_ethernet_link_event_t *e = &log->events[i];
+        cJSON *item = cJSON_CreateObject();
+        if (!item || !cJSON_AddItemToArray(events, item)) {
+            cJSON_Delete(item);
+            ok = false;
+            break;
+        }
+        ok = cJSON_AddNumberToObject(item, "uptimeMs", e->uptime_ms) && cJSON_AddBoolToObject(item, "up", e->up) &&
+             cJSON_AddNumberToObject(item, "speedMbps", e->speed_mbps) &&
+             cJSON_AddBoolToObject(item, "fullDuplex", e->full_duplex) &&
+             cJSON_AddBoolToObject(item, "duringTest", e->during_test);
+        if (!ok) break;
+        if (!e->registers_valid) {
+            ok = cJSON_AddNullToObject(item, "registers") != NULL;
+            continue;
+        }
+        cJSON *regs = cJSON_AddObjectToObject(item, "registers");
+        static const char *const keys[] = {"bmcr", "bmsr", "advertised", "partner", "expansion", "monitor"};
+        const uint32_t values[] = {e->bmcr, e->bmsr, e->advertised, e->partner, e->expansion, e->monitor};
+        ok = regs && add_numbers(regs, keys, values, 6);
+    }
+    jetkvm_memory_policy_control_free(log);
+    return ok;
 }
 
 static bool add_heap(cJSON *ethernet)
@@ -121,6 +261,22 @@ static bool add_selftest(cJSON *ethernet)
             cJSON *size = cJSON_AddObjectToObject(speed, key);
             if (!size || !add_numbers(size, count_keys, values, 6)) return false;
         }
+    }
+    cJSON *probe_check = cJSON_AddObjectToObject(loopback, "probeCheck");
+    if (!probe_check || !cJSON_AddNumberToObject(probe_check, "cases", test.probe_checks) ||
+        !cJSON_AddNumberToObject(probe_check, "passed", test.probe_passes) ||
+        !(test.probe_checks > test.probe_passes
+              ? cJSON_AddNumberToObject(probe_check, "firstFailure", test.probe_first_failure)
+              : cJSON_AddNullToObject(probe_check, "firstFailure"))) return false;
+    if (!test.collision_checked) {
+        if (!cJSON_AddNullToObject(loopback, "collisionCheck")) return false;
+    } else {
+        cJSON *collision = cJSON_AddObjectToObject(loopback, "collisionCheck");
+        static const char *const collision_keys[] = {
+            "frames", "errorFrames", "collisions", "lateCollisions", "excessiveCollisions"};
+        const uint32_t collision_values[] = {test.collision_frames, test.collision_errors, test.collision_count,
+                                             test.collision_late, test.collision_excessive};
+        if (!collision || !add_numbers(collision, collision_keys, collision_values, 5)) return false;
     }
     const jetkvm_selftest_clock_t *fast = &test.clock[0];
     cJSON *clock = cJSON_AddObjectToObject(ethernet, "clock");
@@ -190,6 +346,7 @@ static bool add_ethernet(cJSON *root)
     return add_numbers(driver, driver_keys, driver_values, 14) &&
            add_numbers(stack_object, stack_keys, stack_values, 2) &&
            add_numbers(lengths, length_keys, rx.lengths, JETKVM_ETHERNET_LENGTH_BUCKETS) &&
+           add_transmit(ethernet) && add_link_events(ethernet) && add_probe(ethernet) &&
            add_selftest(ethernet) && add_phy(ethernet) && add_heap(ethernet);
 }
 
@@ -261,6 +418,11 @@ static cJSON *collect(void)
         NUM(last_fault, "uptimeSeconds", receiver.bridge_fault_uptime_ms / 1000);
     } else if (!cJSON_AddNullToObject(hdmiBridge, "lastFault")) goto fail;
     if (!add_ethernet(root)) goto fail;
+    OBJ(chip);
+    float celsius = 0;
+    if (chip_temperature(&celsius)) {
+        NUM(chip, "temperatureC", round(celsius * 10) / 10);
+    } else if (!cJSON_AddNullToObject(chip, "temperatureC")) goto fail;
     OBJ(memory);
     NUM(memory, "internalFree", heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     NUM(memory, "internalMinimum", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
@@ -281,6 +443,29 @@ fail:
 
 static bool send_chunk(const void *data, size_t size, void *ctx)
 { return httpd_resp_send_chunk(ctx, data, size) == ESP_OK; }
+
+#if SOC_TEMP_SENSOR_SUPPORTED
+static bool chip_temperature(float *celsius)
+{
+    static temperature_sensor_handle_t sensor;
+    static atomic_flag claimed = ATOMIC_FLAG_INIT;
+    static atomic_bool ready;
+    if (!atomic_load(&ready)) {
+        if (atomic_flag_test_and_set(&claimed)) return false;
+        const temperature_sensor_config_t config = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
+        if (temperature_sensor_install(&config, &sensor) != ESP_OK) return false;
+        if (temperature_sensor_enable(sensor) != ESP_OK) return false;
+        atomic_store(&ready, true);
+    }
+    return temperature_sensor_get_celsius(sensor, celsius) == ESP_OK;
+}
+#else
+static bool chip_temperature(float *celsius)
+{
+    (void)celsius;
+    return false;
+}
+#endif
 
 static esp_err_t send_text(httpd_req_t *req, const char *status, const char *text)
 {

@@ -90,9 +90,72 @@ typedef struct {
     uint16_t value;
 } jetkvm_ethernet_phy_register_t;
 
+/* IP101 registers behind the page select (register 20); see s_phy_paged. */
+#define JETKVM_ETHERNET_PHY_PAGED 14
+
+typedef struct {
+    uint8_t page;
+    uint8_t address;
+    bool valid;
+    uint16_t value;
+} jetkvm_ethernet_phy_paged_t;
+
 typedef struct {
     jetkvm_ethernet_phy_register_t registers[JETKVM_ETHERNET_PHY_REGISTERS];
+    /* Register 1 again: its link bit latches low until read. */
+    jetkvm_ethernet_phy_register_t status_again;
+    jetkvm_ethernet_phy_paged_t paged[JETKVM_ETHERNET_PHY_PAGED];
 } jetkvm_ethernet_phy_t;
+
+#define JETKVM_ETHERNET_LINK_EVENTS 16
+
+typedef struct {
+    uint32_t uptime_ms;
+    bool up;
+    uint16_t speed_mbps;
+    bool full_duplex;
+    bool during_test;
+    /* Read on the esp_timer task shortly after the event. */
+    bool registers_valid;
+    uint16_t bmcr;
+    uint16_t bmsr;
+    uint16_t advertised;
+    uint16_t partner;
+    uint16_t expansion;
+    uint16_t monitor;
+} jetkvm_ethernet_link_event_t;
+
+typedef struct {
+    uint32_t total;
+    uint32_t count;
+    /* Oldest first. */
+    jetkvm_ethernet_link_event_t events[JETKVM_ETHERNET_LINK_EVENTS];
+} jetkvm_ethernet_link_log_t;
+
+/* Appends to a ring of the last JETKVM_ETHERNET_LINK_EVENTS events and
+ * returns the slot used. */
+jetkvm_ethernet_link_event_t *jetkvm_ethernet_link_log_add(jetkvm_ethernet_link_log_t *ring, size_t *next,
+                                                           const jetkvm_ethernet_link_event_t *event);
+/* The ring in time order. */
+void jetkvm_ethernet_link_log_order(const jetkvm_ethernet_link_log_t *ring, size_t next,
+                                    jetkvm_ethernet_link_log_t *out);
+void jetkvm_ethernet_link_log_snapshot(jetkvm_ethernet_link_log_t *log);
+
+typedef struct {
+    uint32_t error_frames;
+    uint32_t underflows;
+    uint32_t late_collisions;
+    uint32_t excessive_collisions;
+    uint32_t collisions;
+    uint32_t no_carrier;
+    uint32_t loss_of_carrier;
+    uint32_t deferred;
+    uint32_t excessive_deferral;
+    uint32_t jabber_timeouts;
+    uint32_t flushed;
+} jetkvm_ethernet_transmit_t;
+
+void jetkvm_ethernet_transmit_snapshot(jetkvm_ethernet_transmit_t *transmit);
 
 void jetkvm_ethernet_set_installed(void *eth_handle, void *phy);
 /* 10 for "10", 0 for "auto", -1 for anything else. */

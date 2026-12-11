@@ -20,6 +20,8 @@
 #include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "hal/emac_hal.h"
+#include "jetkvm_ethernet_probe.h"
 #include "jetkvm_ethernet_stats.h"
 #endif
 
@@ -161,6 +163,7 @@ static esp_err_t selftest_input(esp_eth_handle_t eth, uint8_t *buffer, uint32_t 
 {
     (void)eth;
     if (!atomic_load_explicit(&s_capturing, memory_order_acquire)) {
+        jetkvm_ethernet_probe_count_good(buffer, length);
         return esp_netif_receive((esp_netif_t *)priv, buffer, length, NULL);
     }
     uint32_t seq = 0;
@@ -222,13 +225,49 @@ static esp_err_t hold_link(esp_eth_phy_t *phy)
     return ESP_OK;
 }
 
+static portMUX_TYPE s_share_lock = portMUX_INITIALIZER_UNLOCKED;
+static eth_esp32_emac_rx_counters_t s_rx_at_start, s_rx_from_tests;
+
+static void count_test_receive_errors(void)
+{
+    eth_esp32_emac_rx_counters_t now;
+    esp_eth_mac_esp32_get_rx_counters(&now);
+    portENTER_CRITICAL(&s_share_lock);
+    s_rx_from_tests.error_frames += now.error_frames - s_rx_at_start.error_frames;
+    s_rx_from_tests.crc_errors += now.crc_errors - s_rx_at_start.crc_errors;
+    s_rx_from_tests.receive_errors += now.receive_errors - s_rx_at_start.receive_errors;
+    s_rx_from_tests.overflow_errors += now.overflow_errors - s_rx_at_start.overflow_errors;
+    s_rx_from_tests.descriptor_errors += now.descriptor_errors - s_rx_at_start.descriptor_errors;
+    s_rx_from_tests.watchdog_timeouts += now.watchdog_timeouts - s_rx_at_start.watchdog_timeouts;
+    s_rx_from_tests.late_collisions += now.late_collisions - s_rx_at_start.late_collisions;
+    s_rx_from_tests.dribble_errors += now.dribble_errors - s_rx_at_start.dribble_errors;
+    portEXIT_CRITICAL(&s_share_lock);
+}
+
+void jetkvm_ethernet_selftest_receive_share(jetkvm_ethernet_receive_t *share)
+{
+    portENTER_CRITICAL(&s_share_lock);
+    share->error_frames = s_rx_from_tests.error_frames;
+    share->crc_errors = s_rx_from_tests.crc_errors;
+    share->receive_errors = s_rx_from_tests.receive_errors;
+    share->overflow_errors = s_rx_from_tests.overflow_errors;
+    share->descriptor_errors = s_rx_from_tests.descriptor_errors;
+    share->watchdog_timeouts = s_rx_from_tests.watchdog_timeouts;
+    share->late_collisions = s_rx_from_tests.late_collisions;
+    share->dribble_errors = s_rx_from_tests.dribble_errors;
+    portEXIT_CRITICAL(&s_share_lock);
+}
+
 static void restore(void)
 {
     s_call_ok = true;
     if (!atomic_exchange(&s_restore_needed, false)) return;
     (void)esp_timer_stop(s_watchdog);
     atomic_store_explicit(&s_capturing, false, memory_order_release);
-    (void)esp_eth_mac_enable_ts4all(s_mac, false);
+    count_test_receive_errors();
+    uint32_t crc_off = EMAC_HAL_TDES0_CRC_APPEND_DISABLE;
+    (void)esp_eth_ioctl(s_eth, ETH_MAC_ESP_CMD_CLEAR_TDES0_CFG_BITS, &crc_off);
+    jetkvm_ethernet_probe_capture(false);
     (void)esp_eth_mac_ptp_disable(s_mac);
     s_call_ok = phy_write(4, s_saved_anar) &&
                 phy_write(0, (s_saved_bmcr & ~BMCR_LOOPBACK) | BMCR_AUTONEG | BMCR_RESTART_AUTONEG);
@@ -256,6 +295,7 @@ static void setup(void)
     ptp.roll_type = ETH_PTP_DIGITAL_ROLLOVER;
     s_saved_get_link = s_phy->get_link;
     s_phy->get_link = hold_link;
+    esp_eth_mac_esp32_get_rx_counters(&s_rx_at_start);
     atomic_store(&s_restore_needed, true);
     (void)esp_timer_start_once(s_watchdog, WATCHDOG_US);
     (void)s_mac->set_peer_pause_ability(s_mac, 0);
@@ -358,6 +398,148 @@ static void run_clock(double byte_ns, uint32_t *seq, jetkvm_selftest_clock_t *cl
     xSemaphoreGive(s_result_lock);
 }
 
+typedef struct {
+    size_t at_byte;
+    int8_t shift;
+    size_t flip_bit;
+    uint8_t drop;
+    jetkvm_probe_kind_t kind;
+} probe_case_t;
+
+static const probe_case_t s_probe_cases[] = {
+    {300, 2, 0, 0, JETKVM_PROBE_SHIFTED},
+    {500, -2, 0, 0, JETKVM_PROBE_SHIFTED},
+    {650, 1, 0, 0, JETKVM_PROBE_SHIFTED},
+    {700, -8, 0, 1, JETKVM_PROBE_SHIFTED},
+    {0, 0, 400 * 8 + 3, 0, JETKVM_PROBE_BIT_ERRORS},
+    {0, 0, 0, 0, JETKVM_PROBE_PAYLOAD_INTACT},
+};
+
+#define PROBE_CHECK_SIZE 1000
+
+static bool probe_case_passed(const probe_case_t *expected, const jetkvm_probe_stats_t *stats, uint32_t before)
+{
+    if (stats->recent_count != before + 1) return false;
+    const jetkvm_probe_record_t *r = &stats->recent[before % JETKVM_PROBE_RECENT];
+    const uint32_t length = PROBE_CHECK_SIZE - expected->drop + 4;
+    if (r->kind != expected->kind || r->length != length || r->expected_length != PROBE_CHECK_SIZE + 4) return false;
+    if (expected->kind == JETKVM_PROBE_SHIFTED) {
+        return r->shift_bits == expected->shift && r->first_wrong >= expected->at_byte &&
+               r->first_wrong <= expected->at_byte + 1;
+    }
+    if (expected->kind == JETKVM_PROBE_BIT_ERRORS) return r->first_wrong == expected->flip_bit / 8;
+    return true;
+}
+
+static void set_half_duplex(void)
+{
+    s_call_ok = s_mac->set_duplex(s_mac, ETH_DUPLEX_HALF) == ESP_OK;
+}
+
+static void set_full_duplex(void)
+{
+    s_call_ok = s_mac->set_duplex(s_mac, ETH_DUPLEX_FULL) == ESP_OK;
+}
+
+static void run_probe_check(void)
+{
+    uint32_t crc_off = EMAC_HAL_TDES0_CRC_APPEND_DISABLE;
+    uint32_t passes = 0;
+    int32_t first_failure = -1;
+    const size_t count = sizeof(s_probe_cases) / sizeof(s_probe_cases[0]);
+    jetkvm_ethernet_probe_capture(true);
+    if (esp_eth_ioctl(s_eth, ETH_MAC_ESP_CMD_SET_TDES0_CFG_BITS, &crc_off) == ESP_OK) {
+        for (size_t i = 0; i < count && !atomic_load(&s_aborted); i++) {
+            const probe_case_t *c = &s_probe_cases[i];
+            jetkvm_probe_stats_t stats;
+            jetkvm_ethernet_probe_snapshot(&stats, true);
+            const uint32_t before = stats.recent_count;
+            const size_t length = jetkvm_probe_build(s_frames, PROBE_CHECK_SIZE, s_mac_address, c->at_byte, c->shift,
+                                                     c->flip_bit, c->drop);
+            (void)esp_eth_transmit(s_eth, s_frames, length);
+            vTaskDelay(pdMS_TO_TICKS(20));
+            jetkvm_ethernet_probe_snapshot(&stats, true);
+            if (probe_case_passed(c, &stats, before)) {
+                passes++;
+            } else if (first_failure < 0) {
+                first_failure = (int32_t)i;
+            }
+        }
+    }
+    (void)esp_eth_ioctl(s_eth, ETH_MAC_ESP_CMD_CLEAR_TDES0_CFG_BITS, &crc_off);
+    jetkvm_ethernet_probe_capture(false);
+    xSemaphoreTake(s_result_lock, portMAX_DELAY);
+    s_result.probe_checks = (uint32_t)count;
+    s_result.probe_passes = passes;
+    s_result.probe_first_failure = first_failure;
+    xSemaphoreGive(s_result_lock);
+}
+
+#define COLLISION_FRAMES 4
+
+static jetkvm_ethernet_transmit_t s_tx_from_tests;
+
+static void run_collision_check(double byte_ns, uint32_t *seq)
+{
+    jetkvm_ethernet_transmit_t before, after;
+    jetkvm_ethernet_transmit_snapshot(&before);
+    if (!call_on_timer_task(set_half_duplex)) return;
+    for (size_t j = 0; j < COLLISION_FRAMES; j++) {
+        jetkvm_selftest_frame(s_frames + j * CLOCK_LARGE, CLOCK_LARGE, s_mac_address, s_run, *seq + (uint32_t)j);
+        (void)esp_eth_transmit(s_eth, s_frames + j * CLOCK_LARGE, CLOCK_LARGE);
+    }
+    *seq += COLLISION_FRAMES;
+    /* 16 attempts with up to 1023 slot times of backoff each take up to
+     * about 40 ms per frame at 100 Mbit/s. */
+    vTaskDelay(pdMS_TO_TICKS(400));
+    (void)call_on_timer_task(set_full_duplex);
+    /* Each descriptor's status is read when the driver reuses it. */
+    send_burst(64, *seq, byte_ns);
+    *seq += JETKVM_SELFTEST_BURST;
+    jetkvm_ethernet_transmit_snapshot(&after);
+    const jetkvm_ethernet_transmit_t delta = {
+        .error_frames = after.error_frames - before.error_frames,
+        .underflows = after.underflows - before.underflows,
+        .late_collisions = after.late_collisions - before.late_collisions,
+        .excessive_collisions = after.excessive_collisions - before.excessive_collisions,
+        .collisions = after.collisions - before.collisions,
+        .no_carrier = after.no_carrier - before.no_carrier,
+        .loss_of_carrier = after.loss_of_carrier - before.loss_of_carrier,
+        .deferred = after.deferred - before.deferred,
+        .excessive_deferral = after.excessive_deferral - before.excessive_deferral,
+        .jabber_timeouts = after.jabber_timeouts - before.jabber_timeouts,
+        .flushed = after.flushed - before.flushed,
+    };
+    xSemaphoreTake(s_result_lock, portMAX_DELAY);
+    s_tx_from_tests.error_frames += delta.error_frames;
+    s_tx_from_tests.underflows += delta.underflows;
+    s_tx_from_tests.late_collisions += delta.late_collisions;
+    s_tx_from_tests.excessive_collisions += delta.excessive_collisions;
+    s_tx_from_tests.collisions += delta.collisions;
+    s_tx_from_tests.no_carrier += delta.no_carrier;
+    s_tx_from_tests.loss_of_carrier += delta.loss_of_carrier;
+    s_tx_from_tests.deferred += delta.deferred;
+    s_tx_from_tests.excessive_deferral += delta.excessive_deferral;
+    s_tx_from_tests.jabber_timeouts += delta.jabber_timeouts;
+    s_tx_from_tests.flushed += delta.flushed;
+    s_result.collision_checked = true;
+    s_result.collision_frames = COLLISION_FRAMES;
+    s_result.collision_errors = delta.error_frames;
+    s_result.collision_count = delta.collisions;
+    s_result.collision_late = delta.late_collisions;
+    s_result.collision_excessive = delta.excessive_collisions;
+    xSemaphoreGive(s_result_lock);
+}
+
+void jetkvm_ethernet_selftest_transmit_share(jetkvm_ethernet_transmit_t *share)
+{
+    *share = (jetkvm_ethernet_transmit_t){0};
+    if (s_result_lock == NULL) return;
+    xSemaphoreTake(s_result_lock, portMAX_DELAY);
+    *share = s_tx_from_tests;
+    xSemaphoreGive(s_result_lock);
+}
+
 static void finish(const char *error)
 {
     xSemaphoreTake(s_result_lock, portMAX_DELAY);
@@ -417,6 +599,10 @@ static void selftest_task(void *arg)
             run_size(jetkvm_selftest_sizes[s], byte_ns, &seq, &s_result.counts[i][s]);
         }
         run_clock(byte_ns, &seq, &s_result.clock[i]);
+        if (i == 0) {
+            run_probe_check();
+            run_collision_check(byte_ns, &seq);
+        }
     }
     if (!call_on_timer_task(restore) && error == NULL) error = "the PHY did not take the normal link settings back";
     if (atomic_load(&s_aborted)) error = "the test stopped after 60 s and the normal link was restored";
@@ -445,7 +631,9 @@ void jetkvm_ethernet_selftest_attach(void *eth_handle, void *esp_netif)
         esp_eth_update_input_path_info(eth_handle, selftest_input, esp_netif) != ESP_OK) {
         ESP_LOGE(TAG, "self-test unavailable");
         s_eth = NULL;
+        return;
     }
+    jetkvm_ethernet_probe_attach(s_mac_address);
 }
 
 esp_err_t jetkvm_ethernet_selftest_start(int32_t ptp_skew_ppm)
@@ -509,6 +697,16 @@ esp_err_t jetkvm_ethernet_selftest_start(int32_t ptp_skew_ppm)
 bool jetkvm_ethernet_selftest_running(void)
 {
     return false;
+}
+
+void jetkvm_ethernet_selftest_transmit_share(jetkvm_ethernet_transmit_t *share)
+{
+    *share = (jetkvm_ethernet_transmit_t){0};
+}
+
+void jetkvm_ethernet_selftest_receive_share(jetkvm_ethernet_receive_t *share)
+{
+    (void)share;
 }
 
 void jetkvm_ethernet_selftest_snapshot(jetkvm_selftest_result_t *result)

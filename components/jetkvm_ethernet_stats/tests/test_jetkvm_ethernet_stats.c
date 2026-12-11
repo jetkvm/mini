@@ -1,3 +1,4 @@
+#include "jetkvm_ethernet_probe.h"
 #include "jetkvm_ethernet_selftest.h"
 #include "jetkvm_ethernet_stats.h"
 #include "lwip/esp_netif_net_stack.h"
@@ -153,8 +154,103 @@ static void test_clock_summary_is_mean_and_sample_spread(void)
     assert(clock.samples == 0 && clock.ppm == 0 && clock.spread_ppm == 0);
 }
 
+static const uint8_t probe_mac[6] = {0x30, 0x52, 0x53, 0x1b, 0xc5, 0xf5};
+
+static void test_probe_finds_each_wire_shift_where_it_starts(void)
+{
+    static uint8_t frame[1600];
+    const int shifts[] = {1, 2, 4, 8, -1, -2, -4, -8};
+    for (size_t i = 0; i < sizeof(shifts) / sizeof(shifts[0]); i++) {
+        const size_t length = jetkvm_probe_build(frame, 1000, probe_mac, 300, shifts[i], 0, 0);
+        assert(length == 1004);
+        const jetkvm_probe_result_t r = jetkvm_probe_analyze(frame, length, probe_mac);
+        assert(r.kind == JETKVM_PROBE_SHIFTED);
+        assert(r.shift_bits == shifts[i]);
+        assert(r.first_wrong >= 300 && r.first_wrong <= 301);
+        assert(r.expected_length == 1004);
+    }
+    const size_t length = jetkvm_probe_build(frame, 1000, probe_mac, 20, 2, 0, 0);
+    const jetkvm_probe_result_t early = jetkvm_probe_analyze(frame, length, probe_mac);
+    assert(early.kind == JETKVM_PROBE_SHIFTED && early.shift_bits == 2);
+    assert(early.first_wrong == JETKVM_PROBE_PAYLOAD_OFFSET && early.expected_length == 0);
+}
+
+static void test_probe_tells_bit_errors_and_intact_payloads_from_shifts(void)
+{
+    static uint8_t frame[1600];
+    size_t length = jetkvm_probe_build(frame, 1000, probe_mac, 0, 0, 400 * 8 + 3, 0);
+    jetkvm_probe_result_t r = jetkvm_probe_analyze(frame, length, probe_mac);
+    assert(r.kind == JETKVM_PROBE_BIT_ERRORS && r.first_wrong == 400 && r.wrong_bits == 1);
+    frame[700] ^= 0x41;
+    r = jetkvm_probe_analyze(frame, length, probe_mac);
+    assert(r.kind == JETKVM_PROBE_BIT_ERRORS && r.first_wrong == 400 && r.wrong_bits == 3);
+    length = jetkvm_probe_build(frame, 1000, probe_mac, 0, 0, 0, 0);
+    r = jetkvm_probe_analyze(frame, length, probe_mac);
+    assert(r.kind == JETKVM_PROBE_PAYLOAD_INTACT && r.expected_length == 1004);
+    length = jetkvm_probe_build(frame, 1000, probe_mac, 990, 2, 0, 0);
+    assert(jetkvm_probe_analyze(frame, length, probe_mac).kind == JETKVM_PROBE_TOO_LATE);
+    const uint8_t other[6] = {2, 0, 0, 0, 0, 1};
+    assert(jetkvm_probe_analyze(frame, length, other).kind == JETKVM_PROBE_NOT_PROBE);
+    memset(frame + JETKVM_PROBE_PAYLOAD_OFFSET, 0x55, 900);
+    assert(jetkvm_probe_analyze(frame, length, probe_mac).kind == JETKVM_PROBE_NOT_PROBE);
+}
+
+static void test_probe_counts_intact_requests_and_records_histograms(void)
+{
+    static uint8_t frame[1600];
+    jetkvm_probe_build(frame, 600, probe_mac, 0, 0, 0, 0);
+    assert(jetkvm_probe_is_intact(frame, 600, probe_mac));
+    const uint8_t other[6] = {2, 0, 0, 0, 0, 1};
+    assert(!jetkvm_probe_is_intact(frame, 600, other));
+    frame[34] = 0;
+    assert(!jetkvm_probe_is_intact(frame, 600, probe_mac));
+
+    jetkvm_probe_stats_t stats = {0};
+    size_t length = jetkvm_probe_build(frame, 1000, probe_mac, 700, -8, 0, 1);
+    jetkvm_probe_result_t r = jetkvm_probe_analyze(frame, length, probe_mac);
+    jetkvm_probe_record(&stats, &r, length);
+    length = jetkvm_probe_build(frame, 300, probe_mac, 200, 2, 0, 0);
+    r = jetkvm_probe_analyze(frame, length, probe_mac);
+    jetkvm_probe_record(&stats, &r, length);
+    r = jetkvm_probe_analyze(frame, length, other);
+    jetkvm_probe_record(&stats, &r, length);
+    assert(stats.damaged == 2 && stats.unrecognized == 1);
+    assert(stats.length_delta[4 - 1] == 1 && stats.length_delta[4] == 1);
+    assert(stats.first_wrong[700 / 128] == 1 && stats.first_wrong[200 / 128] == 1);
+    assert(stats.shift[8 - 8] == 1 && stats.shift[8 + 2] == 1);
+    assert(stats.error_lengths[4] == 1 && stats.error_lengths[2] == 2);
+    assert(stats.recent_count == 2 && stats.recent[0].length == 1003 && stats.recent[0].shift_bits == -8);
+}
+
+static void test_link_log_keeps_the_last_events_in_time_order(void)
+{
+    jetkvm_ethernet_link_log_t ring = {0}, out;
+    size_t next = 0;
+    for (uint32_t i = 1; i <= 3; i++) {
+        jetkvm_ethernet_link_log_add(&ring, &next, &(jetkvm_ethernet_link_event_t){.uptime_ms = i});
+    }
+    jetkvm_ethernet_link_log_order(&ring, next, &out);
+    assert(out.total == 3 && out.count == 3);
+    assert(out.events[0].uptime_ms == 1 && out.events[2].uptime_ms == 3);
+    for (uint32_t i = 4; i <= 20; i++) {
+        jetkvm_ethernet_link_event_t *slot =
+            jetkvm_ethernet_link_log_add(&ring, &next, &(jetkvm_ethernet_link_event_t){.uptime_ms = i});
+        slot->monitor = (uint16_t)(i * 2);
+    }
+    jetkvm_ethernet_link_log_order(&ring, next, &out);
+    assert(out.total == 20 && out.count == JETKVM_ETHERNET_LINK_EVENTS);
+    for (size_t i = 0; i < JETKVM_ETHERNET_LINK_EVENTS; i++) {
+        assert(out.events[i].uptime_ms == 5 + i);
+        assert(out.events[i].monitor == (5 + i) * 2);
+    }
+}
+
 int main(void)
 {
+    test_link_log_keeps_the_last_events_in_time_order();
+    test_probe_finds_each_wire_shift_where_it_starts();
+    test_probe_tells_bit_errors_and_intact_payloads_from_shifts();
+    test_probe_counts_intact_requests_and_records_histograms();
     test_loopback_frames_tell_intact_from_damaged_and_foreign();
     test_burst_period_uses_only_back_to_back_neighbours();
     test_clock_sample_finds_the_offset_without_assuming_the_gap();

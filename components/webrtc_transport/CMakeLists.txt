@@ -25,7 +25,7 @@ idf_component_register(
              jetkvm_ota jetkvm_virtual_media jetkvm_virtual_media_http jetkvm_wol web_app jetkvm_api jetkvm_video
     EMBED_TXTFILES "acceptance_page.html"
     LDFRAGMENTS "linker.lf"
-    PRIV_REQUIRES esp_mm jetkvm_board_config jetkvm_flash_read_mode jetkvm_memory_owners
+    PRIV_REQUIRES esp_driver_tsens esp_mm jetkvm_board_config jetkvm_flash_read_mode jetkvm_memory_owners
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE

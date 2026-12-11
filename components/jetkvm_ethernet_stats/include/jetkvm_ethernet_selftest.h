@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "jetkvm_ethernet_stats.h"
+
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -54,6 +56,18 @@ typedef struct {
     uint32_t attempts[JETKVM_SELFTEST_SPEEDS];
     jetkvm_selftest_count_t counts[JETKVM_SELFTEST_SPEEDS][JETKVM_SELFTEST_SIZES];
     jetkvm_selftest_clock_t clock[JETKVM_SELFTEST_SPEEDS];
+    /* Damaged frames built on purpose and sent in loopback at 100 Mbit/s. */
+    uint32_t probe_checks;
+    uint32_t probe_passes;
+    int32_t probe_first_failure;
+    /* Transmit counters gained while the MAC ran half duplex in loopback,
+     * where its own looped frame collides with the transmission. */
+    bool collision_checked;
+    uint32_t collision_frames;
+    uint32_t collision_errors;
+    uint32_t collision_count;
+    uint32_t collision_late;
+    uint32_t collision_excessive;
 } jetkvm_selftest_result_t;
 
 typedef enum {
@@ -80,6 +94,12 @@ void jetkvm_ethernet_selftest_attach(void *eth_handle, void *esp_netif);
 esp_err_t jetkvm_ethernet_selftest_start(int32_t ptp_skew_ppm);
 bool jetkvm_ethernet_selftest_running(void);
 void jetkvm_ethernet_selftest_snapshot(jetkvm_selftest_result_t *result);
+/* Transmit errors that the self-test's collision checks caused, summed over
+ * runs, so that the transmit counters can leave them out. */
+void jetkvm_ethernet_selftest_transmit_share(jetkvm_ethernet_transmit_t *share);
+/* The same for the driver's receive error counts while the test ran; only
+ * the error fields are written. */
+void jetkvm_ethernet_selftest_receive_share(jetkvm_ethernet_receive_t *share);
 
 #ifdef __cplusplus
 }

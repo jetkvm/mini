@@ -137,26 +137,117 @@ uint16_t jetkvm_ethernet_advertisement(uint16_t anar, bool limit10)
 
 static const uint8_t s_phy_addresses[JETKVM_ETHERNET_PHY_REGISTERS] = {0, 1, 2, 3, 4, 5, 6, 20, 30};
 
+/* IP101G data sheet IP101G-DS-R01: RMII mode, status monitor, pin drive and
+ * I/O control on page 16; receive counter enable, CRC errors, regulator and
+ * RX-to-TX loopback on page 1; packets on page 2; RXC drive on page 4; the
+ * counters' read-clear control on page 8; symbol errors on page 11. */
+static const uint8_t s_phy_paged[JETKVM_ETHERNET_PHY_PAGED][2] = {
+    {16, 16}, {16, 18}, {16, 26}, {16, 27}, {16, 29}, {16, 30}, {1, 17},
+    {1, 18}, {1, 22}, {1, 23}, {2, 18}, {4, 22}, {8, 17}, {11, 18}};
+
+#define PHY_PAGE_SELECT 20
+/* The IP101 driver reads page 16 at each link poll and selects it itself. */
+#define PHY_DRIVER_PAGE 16
+#define PHY_RX_COUNTER_ENABLE (1U << 13)
+
+jetkvm_ethernet_link_event_t *jetkvm_ethernet_link_log_add(jetkvm_ethernet_link_log_t *ring, size_t *next,
+                                                           const jetkvm_ethernet_link_event_t *event)
+{
+    jetkvm_ethernet_link_event_t *slot = &ring->events[*next];
+    *slot = *event;
+    *next = (*next + 1) % JETKVM_ETHERNET_LINK_EVENTS;
+    ring->total++;
+    if (ring->count < JETKVM_ETHERNET_LINK_EVENTS) ring->count++;
+    return slot;
+}
+
+void jetkvm_ethernet_link_log_order(const jetkvm_ethernet_link_log_t *ring, size_t next,
+                                    jetkvm_ethernet_link_log_t *out)
+{
+    *out = (jetkvm_ethernet_link_log_t){.total = ring->total, .count = ring->count};
+    const size_t first = ring->count < JETKVM_ETHERNET_LINK_EVENTS ? 0 : next;
+    for (size_t i = 0; i < ring->count; i++) {
+        out->events[i] = ring->events[(first + i) % JETKVM_ETHERNET_LINK_EVENTS];
+    }
+}
+
+static jetkvm_ethernet_link_log_t s_link_log;
+static size_t s_link_log_next;
+
 #if CONFIG_ETH_USE_ESP32_EMAC
 static jetkvm_ethernet_phy_t s_phy_read;
 static SemaphoreHandle_t s_phy_lock;
 static SemaphoreHandle_t s_phy_done;
 static esp_timer_handle_t s_phy_timer;
 
+static portMUX_TYPE s_link_log_lock = portMUX_INITIALIZER_UNLOCKED;
+static jetkvm_ethernet_link_event_t *s_link_log_pending;
+
+static bool read_phy_register(void *eth, uint32_t reg, uint16_t *value)
+{
+    uint32_t raw = 0;
+    esp_eth_phy_reg_rw_data_t request = {.reg_addr = reg, .reg_value_p = &raw};
+    const bool ok = esp_eth_ioctl(eth, ETH_CMD_READ_PHY_REG, &request) == ESP_OK;
+    *value = (uint16_t)raw;
+    return ok;
+}
+
+static bool write_phy_register(void *eth, uint32_t reg, uint32_t value)
+{
+    esp_eth_phy_reg_rw_data_t request = {.reg_addr = reg, .reg_value_p = &value};
+    return esp_eth_ioctl(eth, ETH_CMD_WRITE_PHY_REG, &request) == ESP_OK;
+}
+
 static void read_phy_on_timer_task(void *arg)
 {
     for (size_t i = 0; i < JETKVM_ETHERNET_PHY_REGISTERS; i++) {
-        uint32_t value = 0;
-        esp_eth_phy_reg_rw_data_t request = {.reg_addr = s_phy_addresses[i], .reg_value_p = &value};
-        s_phy_read.registers[i].valid = esp_eth_ioctl(arg, ETH_CMD_READ_PHY_REG, &request) == ESP_OK;
-        s_phy_read.registers[i].value = (uint16_t)value;
+        s_phy_read.registers[i].valid = read_phy_register(arg, s_phy_addresses[i], &s_phy_read.registers[i].value);
     }
+    s_phy_read.status_again.valid = read_phy_register(arg, 1, &s_phy_read.status_again.value);
+    for (size_t i = 0; i < JETKVM_ETHERNET_PHY_PAGED; i++) {
+        s_phy_read.paged[i].valid = write_phy_register(arg, PHY_PAGE_SELECT, s_phy_paged[i][0]) &&
+                                    read_phy_register(arg, s_phy_paged[i][1], &s_phy_read.paged[i].value);
+    }
+    (void)write_phy_register(arg, PHY_PAGE_SELECT, PHY_DRIVER_PAGE);
     xSemaphoreGive(s_phy_done);
+}
+
+static void enable_phy_counters_on_timer_task(void *arg)
+{
+    uint16_t control = 0;
+    if (write_phy_register(arg, PHY_PAGE_SELECT, 1) && read_phy_register(arg, 17, &control)) {
+        (void)write_phy_register(arg, 17, control | PHY_RX_COUNTER_ENABLE);
+    }
+    (void)write_phy_register(arg, PHY_PAGE_SELECT, PHY_DRIVER_PAGE);
+}
+
+static void read_link_event_on_timer_task(void *arg)
+{
+    jetkvm_ethernet_link_event_t regs = {0};
+    regs.registers_valid = read_phy_register(arg, 0, &regs.bmcr) && read_phy_register(arg, 1, &regs.bmsr) &&
+                           read_phy_register(arg, 4, &regs.advertised) &&
+                           read_phy_register(arg, 5, &regs.partner) && read_phy_register(arg, 6, &regs.expansion) &&
+                           write_phy_register(arg, PHY_PAGE_SELECT, PHY_DRIVER_PAGE) &&
+                           read_phy_register(arg, 18, &regs.monitor);
+    portENTER_CRITICAL(&s_link_log_lock);
+    jetkvm_ethernet_link_event_t *slot = s_link_log_pending;
+    s_link_log_pending = NULL;
+    if (slot != NULL) {
+        slot->registers_valid = regs.registers_valid;
+        slot->bmcr = regs.bmcr;
+        slot->bmsr = regs.bmsr;
+        slot->advertised = regs.advertised;
+        slot->partner = regs.partner;
+        slot->expansion = regs.expansion;
+        slot->monitor = regs.monitor;
+    }
+    portEXIT_CRITICAL(&s_link_log_lock);
 }
 
 static esp_eth_handle_t s_eth;
 static esp_eth_phy_t *s_phy;
 static esp_timer_handle_t s_limit_timer;
+static esp_timer_handle_t s_link_event_timer;
 static atomic_bool s_limit_requested;
 
 static bool write_phy(uint32_t reg, uint32_t value)
@@ -196,6 +287,13 @@ static void create_phy_reader(void *eth_handle, void *phy)
         s_phy_timer = NULL;
     }
     if (esp_timer_create(&limit_args, &s_limit_timer) != ESP_OK) s_limit_timer = NULL;
+    const esp_timer_create_args_t event_args = {
+        .callback = read_link_event_on_timer_task, .arg = eth_handle, .name = "eth_link_log"};
+    if (esp_timer_create(&event_args, &s_link_event_timer) != ESP_OK) s_link_event_timer = NULL;
+    const esp_timer_create_args_t counter_args = {
+        .callback = enable_phy_counters_on_timer_task, .arg = eth_handle, .name = "eth_phy_count"};
+    esp_timer_handle_t counters = NULL;
+    if (esp_timer_create(&counter_args, &counters) == ESP_OK) (void)esp_timer_start_once(counters, 0);
 }
 #endif
 
@@ -228,6 +326,21 @@ void jetkvm_ethernet_set_installed(void *eth_handle, void *phy)
 
 void jetkvm_ethernet_set_link(bool up, uint32_t speed_mbps, bool full_duplex)
 {
+#if CONFIG_ETH_USE_ESP32_EMAC
+    const jetkvm_ethernet_link_event_t event = {
+        .uptime_ms = (uint32_t)(esp_timer_get_time() / 1000),
+        .up = up,
+        .speed_mbps = (uint16_t)speed_mbps,
+        .full_duplex = full_duplex,
+        .during_test = jetkvm_ethernet_selftest_running(),
+    };
+    portENTER_CRITICAL(&s_link_log_lock);
+    s_link_log_pending = jetkvm_ethernet_link_log_add(&s_link_log, &s_link_log_next, &event);
+    portEXIT_CRITICAL(&s_link_log_lock);
+    if (s_link_event_timer != NULL && !esp_timer_is_active(s_link_event_timer)) {
+        (void)esp_timer_start_once(s_link_event_timer, 0);
+    }
+#endif
     if (up) {
         atomic_store_explicit(&s_link.speed_mbps, speed_mbps, memory_order_relaxed);
         atomic_store_explicit(&s_link.full_duplex, full_duplex, memory_order_relaxed);
@@ -290,8 +403,54 @@ static void read_emac(jetkvm_ethernet_receive_t *receive)
     receive->no_buffer_drops = driver.no_buffer_drops;
     receive->truncated_frames = driver.truncated_frames;
     receive->copy_errors = driver.copy_errors;
+    jetkvm_ethernet_receive_t test = {0};
+    jetkvm_ethernet_selftest_receive_share(&test);
+    receive->error_frames -= test.error_frames;
+    receive->crc_errors -= test.crc_errors;
+    receive->receive_errors -= test.receive_errors;
+    receive->overflow_errors -= test.overflow_errors;
+    receive->descriptor_errors -= test.descriptor_errors;
+    receive->watchdog_timeouts -= test.watchdog_timeouts;
+    receive->late_collisions -= test.late_collisions;
+    receive->dribble_errors -= test.dribble_errors;
 }
 #endif
+
+void jetkvm_ethernet_link_log_snapshot(jetkvm_ethernet_link_log_t *log)
+{
+#if CONFIG_ETH_USE_ESP32_EMAC
+    portENTER_CRITICAL(&s_link_log_lock);
+    jetkvm_ethernet_link_log_order(&s_link_log, s_link_log_next, log);
+    portEXIT_CRITICAL(&s_link_log_lock);
+#else
+    jetkvm_ethernet_link_log_order(&s_link_log, s_link_log_next, log);
+#endif
+}
+
+void jetkvm_ethernet_transmit_snapshot(jetkvm_ethernet_transmit_t *transmit)
+{
+    *transmit = (jetkvm_ethernet_transmit_t){0};
+#if CONFIG_ETH_USE_ESP32_EMAC
+    if (!atomic_load_explicit(&s_link.installed, memory_order_acquire)) return;
+    eth_esp32_emac_tx_counters_t driver;
+    esp_eth_mac_esp32_get_tx_counters(&driver);
+    jetkvm_ethernet_transmit_t test;
+    jetkvm_ethernet_selftest_transmit_share(&test);
+    *transmit = (jetkvm_ethernet_transmit_t){
+        .error_frames = driver.error_frames - test.error_frames,
+        .underflows = driver.underflows - test.underflows,
+        .late_collisions = driver.late_collisions - test.late_collisions,
+        .excessive_collisions = driver.excessive_collisions - test.excessive_collisions,
+        .collisions = driver.collisions - test.collisions,
+        .no_carrier = driver.no_carrier - test.no_carrier,
+        .loss_of_carrier = driver.loss_of_carrier - test.loss_of_carrier,
+        .deferred = driver.deferred - test.deferred,
+        .excessive_deferral = driver.excessive_deferral - test.excessive_deferral,
+        .jabber_timeouts = driver.jabber_timeouts - test.jabber_timeouts,
+        .flushed = driver.flushed - test.flushed,
+    };
+#endif
+}
 
 void jetkvm_ethernet_receive_snapshot(jetkvm_ethernet_receive_t *receive)
 {
@@ -318,6 +477,10 @@ void jetkvm_ethernet_read_phy(jetkvm_ethernet_phy_t *phy)
     for (size_t i = 0; i < JETKVM_ETHERNET_PHY_REGISTERS; i++) {
         phy->registers[i] = (jetkvm_ethernet_phy_register_t){.address = s_phy_addresses[i]};
     }
+    phy->status_again = (jetkvm_ethernet_phy_register_t){.address = 1};
+    for (size_t i = 0; i < JETKVM_ETHERNET_PHY_PAGED; i++) {
+        phy->paged[i] = (jetkvm_ethernet_phy_paged_t){.page = s_phy_paged[i][0], .address = s_phy_paged[i][1]};
+    }
 #if CONFIG_ETH_USE_ESP32_EMAC
     if (s_phy_timer == NULL || xSemaphoreTake(s_phy_lock, pdMS_TO_TICKS(500)) != pdTRUE) return;
     (void)xSemaphoreTake(s_phy_done, 0);
@@ -326,6 +489,12 @@ void jetkvm_ethernet_read_phy(jetkvm_ethernet_phy_t *phy)
         for (size_t i = 0; i < JETKVM_ETHERNET_PHY_REGISTERS; i++) {
             phy->registers[i].valid = s_phy_read.registers[i].valid;
             phy->registers[i].value = s_phy_read.registers[i].value;
+        }
+        phy->status_again.valid = s_phy_read.status_again.valid;
+        phy->status_again.value = s_phy_read.status_again.value;
+        for (size_t i = 0; i < JETKVM_ETHERNET_PHY_PAGED; i++) {
+            phy->paged[i].valid = s_phy_read.paged[i].valid;
+            phy->paged[i].value = s_phy_read.paged[i].value;
         }
     }
     xSemaphoreGive(s_phy_lock);
