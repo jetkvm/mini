@@ -26,6 +26,7 @@ const STORED = [
   ['getEDID', 'setEDID', edid => ({ edid })],
   ['getVideoSleepMode', 'setVideoSleepMode', ({ duration }) => ({ duration })],
   ['getHostDisplayIdleMode', 'setHostDisplayIdleMode', mode => mode],
+  ['getForce1080p60Capture', 'setForce1080p60Capture', mode => mode],
   ['getAudioConfig', 'setAudioConfig', params => ({ params })],
   ['getUsbDevices', 'setUsbDevices', devices => ({ devices })],
   ['getUsbConfig', 'setUsbConfig', usbConfig => ({ usbConfig })],

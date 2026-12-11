@@ -175,6 +175,32 @@ static jetkvm_host_display_idle_change_result_t set_host_display_idle(
 
 typedef struct {
     bool enabled;
+    unsigned get_calls;
+    unsigned set_calls;
+    jetkvm_force_1080p60_change_result_t result;
+} observed_force_1080p60_t;
+
+static bool get_force_1080p60(bool *enabled, void *ctx)
+{
+    observed_force_1080p60_t *observed = ctx;
+    observed->get_calls++;
+    *enabled = observed->enabled;
+    return true;
+}
+
+static jetkvm_force_1080p60_change_result_t set_force_1080p60(
+    bool enabled, void *ctx)
+{
+    observed_force_1080p60_t *observed = ctx;
+    observed->set_calls++;
+    if (observed->result == JETKVM_FORCE_1080P60_CHANGE_ACCEPTED) {
+        observed->enabled = enabled;
+    }
+    return observed->result;
+}
+
+typedef struct {
+    bool enabled;
     int32_t duration;
     bool readable;
     unsigned get_calls;
@@ -2915,6 +2941,9 @@ int main(void)
         .readable = true,
         .result = JETKVM_VIDEO_SLEEP_CHANGE_ACCEPTED,
     };
+    observed_force_1080p60_t observed_force_1080p60 = {
+        .result = JETKVM_FORCE_1080P60_CHANGE_ACCEPTED,
+    };
     observed_mqtt_t observed_mqtt = {
         .settings = {
             .enabled = true,
@@ -3022,6 +3051,11 @@ int main(void)
             .get = get_video_sleep,
             .set = set_video_sleep,
             .ctx = &observed_video_sleep,
+        },
+        .force_1080p60 = {
+            .get = get_force_1080p60,
+            .set = set_force_1080p60,
+            .ctx = &observed_force_1080p60,
         },
         .mqtt = {
             .get_settings = get_mqtt_settings,
@@ -4460,6 +4494,30 @@ int main(void)
         "{\"jsonrpc\":\"2.0\",\"id\":613,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Failed to save video sleep mode\"}}"
     );
     observed_video_sleep.result = JETKVM_VIDEO_SLEEP_CHANGE_ACCEPTED;
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getForce1080p60Capture\",\"id\":614}",
+        "{\"jsonrpc\":\"2.0\",\"id\":614,\"result\":{\"enabled\":false}}");
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setForce1080p60Capture\",\"params\":{\"enabled\":true},\"id\":615}",
+        "{\"jsonrpc\":\"2.0\",\"id\":615,\"result\":null}");
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getForce1080p60Capture\",\"id\":616}",
+        "{\"jsonrpc\":\"2.0\",\"id\":616,\"result\":{\"enabled\":true}}");
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setForce1080p60Capture\",\"params\":{\"enabled\":\"false\"},\"id\":617}",
+        "{\"jsonrpc\":\"2.0\",\"id\":617,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"enabled must be a boolean\"}}");
+    assert(observed_force_1080p60.set_calls == 1U);
+    observed_force_1080p60.result = JETKVM_FORCE_1080P60_CHANGE_FAILED;
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setForce1080p60Capture\",\"params\":{\"enabled\":false},\"id\":618}",
+        "{\"jsonrpc\":\"2.0\",\"id\":618,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Failed to save 1080p60 capture setting\"}}");
+    assert(observed_force_1080p60.enabled);
+    observed_force_1080p60.result = JETKVM_FORCE_1080P60_CHANGE_ACCEPTED;
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"setVideoCodecPreference\",\"params\":{\"codec\":\"h264\"},\"id\":61}",

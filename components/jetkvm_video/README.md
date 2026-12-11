@@ -6,7 +6,7 @@ This component captures HDMI through the TC358743 bridge and encodes it with the
 HDMI -> TC358743 (YUV422) -> MIPI CSI-2 -> P4 CSI_CM (O_UYY_E_VYY) -> H.264 -> WebRTC
 ```
 
-The CPU never touches pixels. On P4 revision 3, the CSI 8-bit swap and a reversed input-packing declaration together keep chroma and pixel order correct, and the CSI color-management block (CSI_CM) emits the encoder's native YUV420. The EDID offers 1920x1080p30 (preferred), 1280x720p30, and 1280x720p60; it offers no 1080p60, and there is no scaling. A source that sends a mode above the pixel rate of 1080p30 anyway, such as 1080p60, is captured in full and every second frame is encoded. The encoder sends two keyframes per second on Ethernet and one on Wi-Fi.
+The CPU never touches pixels. On P4 revision 3, the CSI 8-bit swap and a reversed input-packing declaration together keep chroma and pixel order correct, and the CSI color-management block (CSI_CM) emits the encoder's native YUV420. The EDID offers 1920x1080p30 (preferred), 1280x720p30, and 1280x720p60; it offers no 1080p60, and there is no scaling. A mode above the pixel rate of 1080p30, such as 1080p60, is refused and reported as `out_of_range`. With the setting Force 1080p60 capture (`setForce1080p60Capture`, off by default), such a mode is captured in full and every second frame is encoded. For 1080p60 the TC358743 then runs its CSI lanes at 1.25 Gbit/s, above the 1 Gbit/s of its specification. A change of the setting rebuilds the capture pipeline; the Mini does not restart. The encoder sends two keyframes per second on Ethernet and one on Wi-Fi.
 
 ## Constraints
 
