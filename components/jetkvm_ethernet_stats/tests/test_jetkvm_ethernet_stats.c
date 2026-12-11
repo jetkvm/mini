@@ -46,7 +46,7 @@ static void test_link_down_keeps_the_last_negotiated_mode(void)
     assert(!receive.installed && !receive.link_up && receive.link_ups == 0);
 
     static int eth_handle;
-    jetkvm_ethernet_set_installed(&eth_handle);
+    jetkvm_ethernet_set_installed(&eth_handle, NULL);
     jetkvm_ethernet_set_link(true, 100, true);
     jetkvm_ethernet_set_link(false, 0, false);
     jetkvm_ethernet_set_link(true, 10, false);
@@ -57,8 +57,28 @@ static void test_link_down_keeps_the_last_negotiated_mode(void)
     assert(receive.link_ups == 2);
 }
 
+static void test_speed_query_accepts_only_10_and_auto(void)
+{
+    assert(jetkvm_ethernet_parse_speed("10") == 10);
+    assert(jetkvm_ethernet_parse_speed("auto") == 0);
+    assert(jetkvm_ethernet_parse_speed(NULL) == -1);
+    assert(jetkvm_ethernet_parse_speed("") == -1);
+    assert(jetkvm_ethernet_parse_speed("100") == -1);
+    assert(jetkvm_ethernet_parse_speed("10x") == -1);
+    assert(jetkvm_ethernet_parse_speed("AUTO") == -1);
+}
+
+static void test_advertisement_changes_only_the_100base_tx_bits(void)
+{
+    assert(jetkvm_ethernet_advertisement(0x0DE1, true) == 0x0C61);
+    assert(jetkvm_ethernet_advertisement(0x0C61, false) == 0x0DE1);
+    assert(jetkvm_ethernet_advertisement(0x0C61, true) == 0x0C61);
+}
+
 int main(void)
 {
+    test_speed_query_accepts_only_10_and_auto();
+    test_advertisement_changes_only_the_100base_tx_bits();
     test_lengths_count_every_frame_passed_up();
     test_link_down_keeps_the_last_negotiated_mode();
     return 0;

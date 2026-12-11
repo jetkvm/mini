@@ -87,7 +87,8 @@ static bool add_ethernet(cJSON *root)
         !cJSON_AddBoolToObject(link, "up", rx.link_up) ||
         !cJSON_AddNumberToObject(link, "speedMbps", rx.link_speed_mbps) ||
         !cJSON_AddBoolToObject(link, "fullDuplex", rx.link_full_duplex) ||
-        !cJSON_AddNumberToObject(link, "ups", rx.link_ups)) return false;
+        !cJSON_AddNumberToObject(link, "ups", rx.link_ups) ||
+        !cJSON_AddBoolToObject(link, "limit10", rx.link_limit10)) return false;
 
     static const char *const mac_keys[] = {"missedNoDescriptor", "fifoOverflows", "hwFeature"};
     const uint32_t mac_values[] = {rx.missed_no_descriptor, rx.fifo_overflows, rx.hw_feature};
@@ -218,7 +219,39 @@ fail:
 static bool send_chunk(const void *data, size_t size, void *ctx)
 { return httpd_resp_send_chunk(ctx, data, size) == ESP_OK; }
 
-esp_err_t diagnostics_handler(httpd_req_t *req)
+static esp_err_t send_text(httpd_req_t *req, const char *status, const char *text)
+{
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, text);
+}
+
+static esp_err_t ethernet_speed_handler(httpd_req_t *req)
+{
+    char query[32] = {0}, value[8] = {0};
+    int speed = -1;
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+        httpd_query_key_value(query, "speed", value, sizeof(value)) == ESP_OK) {
+        speed = jetkvm_ethernet_parse_speed(value);
+    }
+    if (speed < 0) {
+        return send_text(req, "400 Bad Request",
+                         "Nothing changed. Add ?speed=10 to limit the Ethernet link to 10 Mbit/s, or ?speed=auto to undo it.\n");
+    }
+    esp_err_t err = jetkvm_ethernet_request_limit(speed == 10);
+    if (err == ESP_ERR_NOT_SUPPORTED) {
+        return send_text(req, "404 Not Found", "Nothing changed. This Mini has no Ethernet.\n");
+    }
+    if (err != ESP_OK) {
+        return send_text(req, "500 Internal Server Error", "Nothing changed. The Mini could not schedule the change.\n");
+    }
+    return send_text(req, "200 OK", speed == 10 ?
+        "The Ethernet link is limited to 10 Mbit/s until the Mini restarts.\n" :
+        "The Ethernet link negotiates its full speed again.\n");
+}
+
+static esp_err_t diagnostics_download(httpd_req_t *req)
 {
     cJSON *root = collect();
     char *json = root ? cJSON_PrintUnformatted(root) : NULL;
@@ -243,4 +276,16 @@ esp_err_t diagnostics_handler(httpd_req_t *req)
     cJSON_free(json);
     /* A failed transfer must remain incomplete, never become a valid empty ZIP. */
     return sent ? httpd_resp_send_chunk(req, NULL, 0) : ESP_FAIL;
+}
+
+esp_err_t diagnostics_handler(httpd_req_t *req)
+{
+    size_t path = strcspn(req->uri, "?");
+    if (path == strlen("/diagnostics") && strncmp(req->uri, "/diagnostics", path) == 0) {
+        return diagnostics_download(req);
+    }
+    if (path == strlen("/diagnostics/ethernet") && strncmp(req->uri, "/diagnostics/ethernet", path) == 0) {
+        return ethernet_speed_handler(req);
+    }
+    return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not found");
 }

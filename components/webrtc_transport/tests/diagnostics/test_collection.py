@@ -82,7 +82,7 @@ int main(void) {
     assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(result, "ethernet")));
     cJSON_Delete(result);
     ethernet = (jetkvm_ethernet_receive_t) {
-        .installed = true, .link_up = true, .link_speed_mbps = 100, .link_full_duplex = true, .link_ups = 2,
+        .installed = true, .link_up = true, .link_speed_mbps = 100, .link_full_duplex = true, .link_ups = 2, .link_limit10 = true,
         .lengths = {30, 1, 2, 3, 4, 5}, .missed_no_descriptor = 6, .fifo_overflows = 7, .hw_feature = 0x800,
         .mmc = true, .mmc_frames = 50, .mmc_crc_errors = 8, .mmc_alignment_errors = 9, .mmc_runt_frames = 10,
         .mmc_jabber_frames = 11, .mmc_undersize_frames = 12, .mmc_oversize_frames = 13, .mmc_length_errors = 14,
@@ -94,7 +94,7 @@ int main(void) {
     result = collect(); assert(result);
     json = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(result, "ethernet"));
     assert(strcmp(json,
-        "{\"link\":{\"up\":true,\"speedMbps\":100,\"fullDuplex\":true,\"ups\":2},"
+        "{\"link\":{\"up\":true,\"speedMbps\":100,\"fullDuplex\":true,\"ups\":2,\"limit10\":true},"
         "\"mac\":{\"missedNoDescriptor\":6,\"fifoOverflows\":7,\"hwFeature\":2048,"
         "\"mmc\":{\"frames\":50,\"crcErrors\":8,\"alignmentErrors\":9,\"runtFrames\":10,\"jabberFrames\":11,"
         "\"undersizeFrames\":12,\"oversizeFrames\":13,\"lengthErrors\":14,\"fifoOverflows\":15,"

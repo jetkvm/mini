@@ -662,7 +662,7 @@ void jetkvm_board_network_ethernet_start(void)
         ESP_LOGE(ETH_TAG, "EMAC init failed: %s", esp_err_to_name(eth_ret));
         return;
     }
-    jetkvm_ethernet_set_installed(eth_handle);
+    jetkvm_ethernet_set_installed(eth_handle, phy);
     uint8_t mac_addr[6] = {0};
     if (esp_eth_ioctl(eth_handle, ETH_CMD_G_MAC_ADDR, mac_addr) == ESP_OK) {
         screen_network_set_mac(mac_addr);

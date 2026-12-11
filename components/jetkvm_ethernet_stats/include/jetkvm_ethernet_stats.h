@@ -48,6 +48,7 @@ typedef struct {
     uint32_t link_speed_mbps;
     bool link_full_duplex;
     uint32_t link_ups;
+    bool link_limit10;
     uint32_t lengths[JETKVM_ETHERNET_LENGTH_BUCKETS];
     uint32_t missed_no_descriptor;
     uint32_t fifo_overflows;
@@ -93,7 +94,14 @@ typedef struct {
     jetkvm_ethernet_phy_register_t registers[JETKVM_ETHERNET_PHY_REGISTERS];
 } jetkvm_ethernet_phy_t;
 
-void jetkvm_ethernet_set_installed(void *eth_handle);
+void jetkvm_ethernet_set_installed(void *eth_handle, void *phy);
+/* 10 for "10", 0 for "auto", -1 for anything else. */
+int jetkvm_ethernet_parse_speed(const char *value);
+/* Register 4 with the 100BASE-TX bits cleared (limit10) or set. */
+uint16_t jetkvm_ethernet_advertisement(uint16_t anar, bool limit10);
+/* Rewrites the advertisement and restarts negotiation 500 ms later; nothing
+ * is stored. ESP_ERR_NOT_SUPPORTED without an installed Ethernet driver. */
+esp_err_t jetkvm_ethernet_request_limit(bool limit10);
 /* Reads the registers on the esp_timer task, where the driver polls the
  * PHY, so that the two never share the MDIO bus. A register that could not
  * be read has valid false. */

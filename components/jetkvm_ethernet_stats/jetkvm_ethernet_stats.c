@@ -1,6 +1,7 @@
 #include "jetkvm_ethernet_stats.h"
 
 #include <stdatomic.h>
+#include <string.h>
 
 #include "esp_netif.h"
 #include "lwip/esp_netif_net_stack.h"
@@ -10,6 +11,7 @@
 #if CONFIG_ETH_USE_ESP32_EMAC
 #include "esp_eth_driver.h"
 #include "esp_eth_mac_esp.h"
+#include "esp_eth_phy.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -115,7 +117,22 @@ static struct {
     atomic_uint_least32_t speed_mbps;
     atomic_bool full_duplex;
     atomic_uint_least32_t ups;
+    atomic_bool limit10;
 } s_link;
+
+int jetkvm_ethernet_parse_speed(const char *value)
+{
+    if (value == NULL) return -1;
+    if (strcmp(value, "10") == 0) return 10;
+    if (strcmp(value, "auto") == 0) return 0;
+    return -1;
+}
+
+uint16_t jetkvm_ethernet_advertisement(uint16_t anar, bool limit10)
+{
+    const uint16_t base100_tx = (1U << 7) | (1U << 8);
+    return limit10 ? (uint16_t)(anar & ~base100_tx) : (uint16_t)(anar | base100_tx);
+}
 
 static const uint8_t s_phy_addresses[JETKVM_ETHERNET_PHY_REGISTERS] = {0, 1, 2, 3, 4, 5, 6, 20, 30};
 
@@ -136,24 +153,73 @@ static void read_phy_on_timer_task(void *arg)
     xSemaphoreGive(s_phy_done);
 }
 
-static void create_phy_reader(void *eth_handle)
+static esp_eth_handle_t s_eth;
+static esp_eth_phy_t *s_phy;
+static esp_timer_handle_t s_limit_timer;
+static atomic_bool s_limit_requested;
+
+static bool write_phy(uint32_t reg, uint32_t value)
 {
+    esp_eth_phy_reg_rw_data_t request = {.reg_addr = reg, .reg_value_p = &value};
+    return esp_eth_ioctl(s_eth, ETH_CMD_WRITE_PHY_REG, &request) == ESP_OK;
+}
+
+static void apply_limit_on_timer_task(void *arg)
+{
+    (void)arg;
+    bool limit10 = atomic_load(&s_limit_requested);
+    uint32_t anar = 0, bmcr = 0;
+    esp_eth_phy_reg_rw_data_t anar_read = {.reg_addr = 4, .reg_value_p = &anar};
+    esp_eth_phy_reg_rw_data_t bmcr_read = {.reg_addr = 0, .reg_value_p = &bmcr};
+    if (esp_eth_ioctl(s_eth, ETH_CMD_READ_PHY_REG, &anar_read) != ESP_OK ||
+        !write_phy(4, jetkvm_ethernet_advertisement((uint16_t)anar, limit10)) ||
+        esp_eth_ioctl(s_eth, ETH_CMD_READ_PHY_REG, &bmcr_read) != ESP_OK ||
+        !write_phy(0, bmcr | (1U << 9))) return;
+    atomic_store(&s_link.limit10, limit10);
+    /* The link poll reports a change only against the link state it last
+     * reported, so a renegotiation that ends between two polls would keep
+     * the old speed. Marking the link down makes the next poll report it. */
+    s_phy->set_link(s_phy, ETH_LINK_DOWN);
+}
+
+static void create_phy_reader(void *eth_handle, void *phy)
+{
+    s_eth = eth_handle;
+    s_phy = phy;
     s_phy_lock = xSemaphoreCreateMutex();
     s_phy_done = xSemaphoreCreateBinary();
     const esp_timer_create_args_t args = {
         .callback = read_phy_on_timer_task, .arg = eth_handle, .name = "eth_phy_diag"};
+    const esp_timer_create_args_t limit_args = {.callback = apply_limit_on_timer_task, .name = "eth_limit"};
     if (s_phy_lock == NULL || s_phy_done == NULL || esp_timer_create(&args, &s_phy_timer) != ESP_OK) {
         s_phy_timer = NULL;
     }
+    if (esp_timer_create(&limit_args, &s_limit_timer) != ESP_OK) s_limit_timer = NULL;
 }
 #endif
 
-void jetkvm_ethernet_set_installed(void *eth_handle)
+esp_err_t jetkvm_ethernet_request_limit(bool limit10)
 {
 #if CONFIG_ETH_USE_ESP32_EMAC
-    create_phy_reader(eth_handle);
+    if (!atomic_load_explicit(&s_link.installed, memory_order_acquire)) return ESP_ERR_NOT_SUPPORTED;
+    if (s_limit_timer == NULL) return ESP_FAIL;
+    atomic_store(&s_limit_requested, limit10);
+    (void)esp_timer_stop(s_limit_timer);
+    /* The HTTP answer must leave before the link drops for renegotiation. */
+    return esp_timer_start_once(s_limit_timer, 500 * 1000);
+#else
+    (void)limit10;
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
+
+void jetkvm_ethernet_set_installed(void *eth_handle, void *phy)
+{
+#if CONFIG_ETH_USE_ESP32_EMAC
+    create_phy_reader(eth_handle, phy);
 #else
     (void)eth_handle;
+    (void)phy;
 #endif
     atomic_store_explicit(&s_link.installed, true, memory_order_release);
 }
@@ -233,6 +299,7 @@ void jetkvm_ethernet_receive_snapshot(jetkvm_ethernet_receive_t *receive)
     receive->link_speed_mbps = atomic_load_explicit(&s_link.speed_mbps, memory_order_relaxed);
     receive->link_full_duplex = atomic_load_explicit(&s_link.full_duplex, memory_order_relaxed);
     receive->link_ups = atomic_load_explicit(&s_link.ups, memory_order_relaxed);
+    receive->link_limit10 = atomic_load(&s_link.limit10);
     for (size_t i = 0; i < JETKVM_ETHERNET_LENGTH_BUCKETS; i++) {
         receive->lengths[i] = atomic_load_explicit(&s_rx.lengths[i], memory_order_relaxed);
     }
