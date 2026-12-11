@@ -9,6 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "jetkvm_keyboard_layout.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -983,9 +985,19 @@ typedef bool (*jetkvm_get_keyboard_layout_fn)(
 typedef jetkvm_keyboard_layout_change_result_t
     (*jetkvm_set_keyboard_layout_fn)(const char *layout, void *ctx);
 
+typedef bool (*jetkvm_get_keyboard_target_system_fn)(
+    jetkvm_keyboard_system_t *system, void *ctx);
+
+typedef jetkvm_keyboard_layout_change_result_t
+    (*jetkvm_set_keyboard_target_system_fn)(jetkvm_keyboard_system_t system,
+                                            void *ctx);
+
 typedef struct {
     jetkvm_get_keyboard_layout_fn get;
     jetkvm_set_keyboard_layout_fn set;
+    jetkvm_get_keyboard_target_system_fn get_target_system;
+    jetkvm_set_keyboard_target_system_fn set_target_system;
+    jetkvm_get_keyboard_target_system_fn reported_target_system;
     void *ctx;
 } jetkvm_keyboard_layout_context_t;
 
@@ -1539,6 +1551,10 @@ bool jetkvm_control_render_capabilities_notification(
  */
 void jetkvm_control_set_default_keyboard_layout_context(
     const jetkvm_keyboard_layout_context_t *context);
+
+const jetkvm_keyboard_layout_t *jetkvm_control_typing_layout(
+    const jetkvm_control_context_t *context,
+    jetkvm_keyboard_system_t *system);
 
 /** Install application-owned EDID callbacks before the RPC service starts. */
 void jetkvm_control_set_default_edid_context(

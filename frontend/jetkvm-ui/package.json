@@ -61,6 +61,7 @@
     "zustand": "^4.5.2"
   },
   "devDependencies": {
+    "@gfx/zopfli": "1.0.15",
     "@inlang/cli": "^3.0.12",
     "@inlang/paraglide-js": "^2.6.0",
     "@inlang/plugin-m-function-matcher": "2.2.15",
@@ -78,13 +79,16 @@
     "@types/validator": "^13.15.10",
     "@vitejs/plugin-react-swc": "^4.3.0",
     "autoprefixer": "^10.4.23",
+    "harfbuzzjs": "1.6.4",
     "oxfmt": "^0.42.0",
     "oxlint": "^1.57.0",
     "oxlint-tsgolint": "^0.18.1",
     "postcss": "^8.5.23",
+    "subset-font": "2.10.0",
     "tailwindcss": "^4.1.18",
     "typescript": "^5.9.3",
-    "vite": "^8.1.6"
+    "vite": "^8.1.6",
+    "wawoff2": "2.0.1"
   },
   "overrides": {
     "kysely": "^0.28.17",

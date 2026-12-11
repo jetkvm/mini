@@ -175,6 +175,12 @@ bool rpc_get_keyboard_layout_data(const jetkvm_control_context_t *context,
 bool rpc_set_keyboard_layout(const jetkvm_control_context_t *context,
                              const cJSON *params,
                              rpc_dispatch_result_t *dispatch);
+bool rpc_get_keyboard_target_system(const jetkvm_control_context_t *context,
+                                    const cJSON *params,
+                                    rpc_dispatch_result_t *dispatch);
+bool rpc_set_keyboard_target_system(const jetkvm_control_context_t *context,
+                                    const cJSON *params,
+                                    rpc_dispatch_result_t *dispatch);
 
 /* rpc_usb.c */
 bool rpc_get_keyboard_led_state(const jetkvm_control_context_t *context,

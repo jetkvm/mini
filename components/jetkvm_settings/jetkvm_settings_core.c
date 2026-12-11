@@ -58,6 +58,17 @@ esp_err_t jetkvm_settings_assign_video_sleep_after(
     return ESP_OK;
 }
 
+esp_err_t jetkvm_settings_assign_keyboard_target_system(
+    jetkvm_settings_t *settings, uint32_t system)
+{
+    if (!settings || system >= JETKVM_KEYBOARD_TARGET_SYSTEM_COUNT) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    settings->keyboard_target_system = system;
+    settings->schema_version = JETKVM_SETTINGS_SCHEMA_VERSION;
+    return ESP_OK;
+}
+
 esp_err_t jetkvm_settings_assign_video_force_1080p60(
     jetkvm_settings_t *settings, bool enabled)
 {
@@ -193,5 +204,7 @@ bool jetkvm_settings_validate(const jetkvm_settings_t *settings)
                 JETKVM_VIDEO_EDID_PRESET_DELL_D2721H) &&
            settings->host_display_idle_enabled <= 1U &&
            settings->video_sleep_after_seconds >= -1 &&
+           settings->keyboard_target_system <
+               JETKVM_KEYBOARD_TARGET_SYSTEM_COUNT &&
            settings->video_force_1080p60 <= 1U;
 }

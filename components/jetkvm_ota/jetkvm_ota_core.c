@@ -360,7 +360,7 @@ static bool append_query_param(char *output, size_t capacity, size_t *length,
 bool jetkvm_ota_build_releases_url(char *output, size_t capacity,
                                    const char *api_url, const char *device_id,
                                    const char *sku, bool include_prerelease,
-                                   const char *app_constraint,
+                                   bool manual, const char *app_constraint,
                                    const char *system_constraint)
 {
     if (!output || !jetkvm_ota_validate_api_url(api_url) || !device_id ||
@@ -387,6 +387,11 @@ bool jetkvm_ota_build_releases_url(char *output, size_t capacity,
         return false;
     }
     if (!append_query_param(output, capacity, &length, "sku", sku, false)) {
+        return false;
+    }
+    if (manual &&
+        !append_query_param(output, capacity, &length, "manual", "true",
+                            false)) {
         return false;
     }
     if (app_constraint && app_constraint[0] != '\0' &&

@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define JETKVM_SETTINGS_SCHEMA_VERSION 7U
+#define JETKVM_SETTINGS_SCHEMA_VERSION 8U
 #define JETKVM_KEYBOARD_LAYOUT_CAPACITY 16U
 #define JETKVM_DEFAULT_KEYBOARD_LAYOUT "en-US"
 #define JETKVM_LEGACY_KEYBOARD_LAYOUT "en_US"
@@ -28,6 +28,7 @@ extern "C" {
 #define JETKVM_VIDEO_CODEC_PREFERENCE_CAPACITY 8U
 #define JETKVM_DEFAULT_VIDEO_CODEC_PREFERENCE "auto"
 #define JETKVM_DEFAULT_VIDEO_SLEEP_AFTER_SECONDS (-1)
+#define JETKVM_KEYBOARD_TARGET_SYSTEM_COUNT 3U
 
 /* EDID presets (tools/edid/generate_presets.py). A settings record saved with
  * the removed 720p60 preset (1) loads as DELL D2721H. */
@@ -46,6 +47,7 @@ typedef struct {
     uint32_t video_edid_preset;
     uint32_t host_display_idle_enabled;
     int32_t video_sleep_after_seconds;
+    uint32_t keyboard_target_system;
     uint32_t video_force_1080p60;
 } jetkvm_settings_t;
 
@@ -95,6 +97,9 @@ esp_err_t jetkvm_settings_assign_host_display_idle(
 /** Store -1 for disabled, 0 for the upstream default, or a positive delay. */
 esp_err_t jetkvm_settings_assign_video_sleep_after(
     jetkvm_settings_t *settings, int32_t duration_seconds);
+
+esp_err_t jetkvm_settings_assign_keyboard_target_system(
+    jetkvm_settings_t *settings, uint32_t system);
 
 /** Enable or disable the capture of 1920x1080 at 60 Hz at half rate. */
 esp_err_t jetkvm_settings_assign_video_force_1080p60(
@@ -156,6 +161,10 @@ esp_err_t jetkvm_settings_get_video_sleep_after(int32_t *duration_seconds);
 
 /** Persist first, then publish the HDMI sleep delay. */
 esp_err_t jetkvm_settings_set_video_sleep_after(int32_t duration_seconds);
+
+esp_err_t jetkvm_settings_get_keyboard_target_system(uint32_t *system);
+
+esp_err_t jetkvm_settings_set_keyboard_target_system(uint32_t system);
 
 esp_err_t jetkvm_settings_get_video_force_1080p60(bool *enabled);
 

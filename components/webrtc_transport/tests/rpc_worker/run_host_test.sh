@@ -3,12 +3,15 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 cjson="$root/managed_components/espressif__cjson/cJSON"
 out="${TMPDIR:-/tmp}"
+generated="$(mktemp -d)"
+trap 'rm -r "$generated"' EXIT
+python3 "$root/tools/keyboard_layouts/generate.py" --output "$generated/keyboard_layouts_table.h"
 includes=(
   -I"$root/components/webrtc_transport/tests/rpc_worker/compat"
   -I"$root/components/jetkvm_device_state/tests/compat"
   -I"$root/components/jetkvm_cloud_config/tests/compat"
   -I"$root/components/webrtc_transport"
-  -I"$root/components/control_protocol/include"
+  -I"$root/components/control_protocol/include" -I"$generated"
   -I"$root/components/jetkvm_cloud_registration/include"
   -I"$root/components/jetkvm_device_state/include"
   -I"$root/components/jetkvm_identity/include"

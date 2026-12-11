@@ -77,6 +77,9 @@ extern "C" {
 /* After video.config with enabled 0, the KVM waits this long for the
  * disabled video.status before it removes its display anyway. */
 #define OSVC_VIDEO_DISABLE_TIMEOUT_MS 15000
+/* A change of the capture display restarts the sender's stream, so +5 V
+ * from the target's HDMI output counts as gone only after this long. */
+#define OSVC_HDMI_ABSENT_MS 3000
 /* The retry budget: this many switches in the window, across sessions. */
 #define OSVC_VIDEO_RETRY_SWITCHES 3U
 #define OSVC_VIDEO_RETRY_WINDOW_MS 120000
@@ -605,6 +608,8 @@ typedef struct osvc_session {
     /* Display names, NUL-separated, display_count of them. */
     char displays[OSVC_INFO_DISPLAYS_MAX * (OSVC_INFO_DISPLAY_MAX + 1U)];
     size_t display_count;
+    /* The capture_display of the last session.config. */
+    char config_display[OSVC_CAPTURE_DISPLAY_CAPACITY];
     char fingerprint[OSVC_FINGERPRINT_TEXT_CAPACITY];
     /* Messages received in this session. */
     uint32_t session_messages;
@@ -728,6 +733,9 @@ typedef struct osvc_session {
     bool video_restoring;
     /* The platform holds display handovers (osvc_session_display_held). */
     bool video_display_held;
+    /* The KVM's HDMI input has no source (osvc_session_hdmi_source). */
+    bool hdmi_absent;
+    int64_t hdmi_seen_ms;
     osvc_video_recovery_t video_recovery;
     /* The current switch has been taken back out of the retry budget. */
     bool video_switch_refunded;
@@ -841,6 +849,15 @@ void osvc_session_display_status(osvc_session_t *session, bool presented,
  * hold ends.
  */
 void osvc_session_display_held(osvc_session_t *session, bool held);
+
+/*
+ * Whether the target's HDMI output supplies +5 V to the KVM's HDMI input,
+ * reported every tick. Without it the target never sees the KVM display.
+ * While the user has picked no capture display, session.config then names
+ * the first display of the sender's session.info, and the sender captures
+ * that display of the target.
+ */
+void osvc_session_hdmi_source(osvc_session_t *session, bool present);
 
 /* "physical", "switching_to_guest", "guest" or "switching_to_physical". */
 const char *osvc_video_source_name(osvc_video_source_t source);

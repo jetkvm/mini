@@ -38,6 +38,7 @@ These should stay in the Mini:
 - The MAC address source setting (`MacAddressSourceSetting.tsx`), which chooses between the factory address and the ESP32's.
 - USB debugging in the advanced settings, which is the ESP32-P4's USB Serial/JTAG port.
 - The Agents and API page (`AgentAccessSettings.tsx`) lists what the Mini's API can do: its `power` tool only wakes the host, and it has no serial or shell tools. Its API reference link goes to `docs/api.md` of this repository.
+- The device build steps in `tools/device-assets.mjs` (`vite.config.ts` adds them for `build:device`, `tests/device-font-subset.mjs` checks the font). Inter is cut to the characters of the messages and the UI source, plus Latin-1, Latin Extended-A, basic Cyrillic and general punctuation, and each text file gets a Zopfli `.gz` that the firmware's pack stores. They keep the UI inside the Mini's 6 MiB app slot.
 - `e2e/mini/`, and the e2e changes that remove or shorten upstream specs for hardware or OTA paths the Mini doesn't have.
 
 ## Exporting a patch

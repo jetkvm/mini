@@ -584,7 +584,11 @@ bool jetkvm_os_services_add_video_state(cJSON *object, void *ctx)
               cJSON_AddBoolToObject(bridge, "approvalPending",
                                     view->approval_pending) &&
               cJSON_AddStringToObject(bridge, "fingerprint",
-                                      view->fingerprint);
+                                      view->fingerprint) &&
+              (view->os == OSVC_OS_UNKNOWN ||
+               cJSON_AddStringToObject(bridge, "os",
+                                       osvc_target_os_name(view->os)) !=
+                   NULL);
     if (ok && view->clipboard) {
         cJSON *clipboard = cJSON_AddObjectToObject(object, "guestClipboard");
         ok = clipboard != NULL &&
@@ -612,6 +616,17 @@ bool jetkvm_os_services_add_video_state(cJSON *object, void *ctx)
     }
     xSemaphoreGive(s_osvc.view_lock);
     return ok && osvc_relay_add_state(object);
+}
+
+const char *jetkvm_os_services_target_os(void)
+{
+    if (!started()) {
+        return NULL;
+    }
+    xSemaphoreTake(s_osvc.view_lock, portMAX_DELAY);
+    const osvc_target_os_t os = s_osvc.view->os;
+    xSemaphoreGive(s_osvc.view_lock);
+    return os == OSVC_OS_UNKNOWN ? NULL : osvc_target_os_name(os);
 }
 
 const char *jetkvm_os_services_update_start(void *ctx)
@@ -2005,6 +2020,8 @@ static void service_task(void *arg)
         }
         osvc_session_display_held(s_osvc.session,
                                   jetkvm_video_capture_suspended());
+        osvc_session_hdmi_source(s_osvc.session,
+                                 jetkvm_video_is_hdmi_connected());
         osvc_session_display_status(s_osvc.session,
                                     jetkvm_video_guest_display_presented(),
                                     jetkvm_video_guest_owns_display());

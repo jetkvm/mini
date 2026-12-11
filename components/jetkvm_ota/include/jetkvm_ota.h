@@ -39,9 +39,9 @@ typedef struct {
     char sku[JETKVM_OTA_IMAGE_SKU_CAPACITY];
     uint8_t reserved[28];
 } jetkvm_ota_image_desc_t;
-/** {api_url}/releases plus deviceId, prerelease, sku and both version
- * constraints at their maximum lengths. */
-#define JETKVM_OTA_RELEASES_URL_CAPACITY 384U
+/** {api_url}/releases plus deviceId, prerelease, sku, manual and both
+ * version constraints at their maximum lengths. */
+#define JETKVM_OTA_RELEASES_URL_CAPACITY 400U
 
 /**
  * Go-compatible update metadata for one release check.  The release server
@@ -166,6 +166,7 @@ esp_err_t jetkvm_ota_get_update_status(jetkvm_ota_update_status_t *status);
  * Fetch release metadata now (blocking, network) and update the cached
  * status.  Constraints may be NULL (latest) or an exact version string.
  * Returns ESP_OK when metadata was fetched; check status.error/remote.
+ * The request is a user's (manual): the scheduled check does not use this.
  */
 esp_err_t jetkvm_ota_check_update(const char *app_constraint,
                                   const char *system_constraint,
@@ -176,6 +177,7 @@ esp_err_t jetkvm_ota_check_update(const char *app_constraint,
  * Start an asynchronous update: check metadata, download/verify/install the
  * offered components, then reboot through the hook.  Returns
  * ESP_ERR_INVALID_STATE when an update is already running.
+ * The request is a user's (manual): the scheduled update does not use this.
  */
 esp_err_t jetkvm_ota_try_update(const char *app_constraint,
                                 const char *system_constraint,
@@ -250,11 +252,13 @@ bool jetkvm_ota_image_desc_matches(const jetkvm_ota_image_desc_t *desc,
 bool jetkvm_ota_validate_api_url(const char *url);
 
 /** Build the release-metadata request URL; false when it would truncate.
- * The SKU selects the image built for this board variant. */
+ * The SKU selects the image built for this board variant.  manual marks a
+ * request that a user started: the server then offers a release that is
+ * still rolling out, whatever the rollout stage of this device. */
 bool jetkvm_ota_build_releases_url(char *output, size_t capacity,
                                    const char *api_url, const char *device_id,
                                    const char *sku, bool include_prerelease,
-                                   const char *app_constraint,
+                                   bool manual, const char *app_constraint,
                                    const char *system_constraint);
 
 /** Fill the JSON-RPC control-protocol context with this service's handlers. */

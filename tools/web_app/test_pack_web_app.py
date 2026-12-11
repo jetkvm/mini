@@ -29,6 +29,10 @@ class WebAppPackTest(unittest.TestCase):
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
+            if path.suffix in (".html", ".js", ".css"):
+                path.with_name(path.name + ".gz").write_bytes(
+                    gzip.compress(content, compresslevel=1, mtime=0)
+                )
         return files
 
     def test_pack_is_deterministic_and_response_metadata_matches(self) -> None:
@@ -48,9 +52,10 @@ class WebAppPackTest(unittest.TestCase):
             self.assertEqual(index["contentEncoding"], "gzip")
             self.assertEqual(index["cacheControl"], "no-cache")
             self.assertEqual(
-                gzip.decompress(first[index["offset"] : index["offset"] + index["size"]]),
-                source["index.html"],
+                first[index["offset"] : index["offset"] + index["size"]],
+                (root / "index.html.gz").read_bytes(),
             )
+            self.assertNotIn("/static/index.html.gz", by_url)
 
             script = by_url["/static/assets/immutable/app-a1.js"]
             self.assertEqual(script["contentEncoding"], "gzip")
@@ -86,6 +91,56 @@ class WebAppPackTest(unittest.TestCase):
             )
             self.assertEqual(png["cacheControl"], "public, max-age=300")
             self.assertTrue(index["etag"].startswith('"sha256-'))
+
+    def test_text_asset_needs_matching_precompressed_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.make_tree(root)
+            (root / "assets/theme.css.gz").unlink()
+            with self.assertRaisesRegex(packer.PackError, "no precompressed theme.css.gz"):
+                packer.build_pack(root, 256 * 1024)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.make_tree(root)
+            (root / "assets/theme.css.gz").write_bytes(
+                gzip.compress(b"body { color: #000; }\n", mtime=0)
+            )
+            with self.assertRaisesRegex(packer.PackError, "does not decompress to theme.css"):
+                packer.build_pack(root, 256 * 1024)
+
+        for invalid in (b"body", bytes.fromhex("1f8b08000000000000ffff0000000000000000")):
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                self.make_tree(root)
+                (root / "assets/theme.css.gz").write_bytes(invalid)
+                with self.assertRaisesRegex(packer.PackError, "not valid gzip"):
+                    packer.build_pack(root, 256 * 1024)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.make_tree(root)
+            (root / "empty.txt").write_bytes(b"")
+            (root / "empty.txt.gz").write_bytes(b"")
+            with self.assertRaisesRegex(packer.PackError, "empty.txt.gz is not valid gzip"):
+                packer.build_pack(root, 256 * 1024)
+            (root / "empty.txt.gz").write_bytes(gzip.compress(b"", mtime=0))
+            packer.build_pack(root, 256 * 1024)
+
+    def test_stray_precompressed_files_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.make_tree(root)
+            (root / "gone.js.gz").write_bytes(gzip.compress(b"x", mtime=0))
+            with self.assertRaisesRegex(packer.PackError, "has no source file"):
+                packer.build_pack(root, 256 * 1024)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.make_tree(root)
+            (root / "favicon.png.gz").write_bytes(gzip.compress(b"x", mtime=0))
+            with self.assertRaisesRegex(packer.PackError, "takes no .gz"):
+                packer.build_pack(root, 256 * 1024)
 
     def test_pack_rejects_partition_overflow(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -131,6 +186,7 @@ class WebAppPackTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "index.html").write_text("ok", encoding="utf-8")
+            (root / "index.html.gz").write_bytes(gzip.compress(b"ok", mtime=0))
             (root / "linked").symlink_to(root / "index.html")
             with self.assertRaisesRegex(packer.PackError, "Symbolic|symbolic"):
                 packer.build_pack(root, 8192)

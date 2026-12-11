@@ -5,24 +5,38 @@
 
 #include "jetkvm_keyboard_layout.h"
 
+#include <stdint.h>
 #include <string.h>
 
-#define NO_STROKE 0xffU
+#define STROKE_KEY 0x3fU
+#define STROKE_SHIFT 0x40U
+#define STROKE_ALTGR 0x80U
+#define NO_STROKE STROKE_KEY
+#define NO_CHAR SIZE_MAX
+#define KEY_LAYERS 0x07U
+#define KEY_DEAD_SHIFT 4U
 
 typedef struct {
-    uint32_t codepoint;
-    uint8_t keys[JETKVM_KEYBOARD_STROKES_MAX];
-    uint8_t modifiers[JETKVM_KEYBOARD_STROKES_MAX];
+    uint16_t low;
+    uint8_t strokes[JETKVM_KEYBOARD_STROKES_MAX];
 } keyboard_char_t;
 
 struct jetkvm_keyboard_layout {
     const char *id;
     const char *name;
-    const char *json_head;
+    const char *template_name;
+    const uint8_t *keys;
+    size_t keys_size;
     const keyboard_char_t *chars;
     size_t char_count;
+    size_t bmp_count;
 };
 typedef struct jetkvm_keyboard_layout keyboard_layout_t;
+
+typedef struct {
+    const keyboard_layout_t *layouts;
+    size_t count;
+} keyboard_system_layouts_t;
 
 typedef struct {
     uint32_t base;
@@ -43,6 +57,35 @@ _Static_assert(COUNT(s_stroke_key_names) == COUNT(s_stroke_key_codes),
                "stroke key names and codes must pair up");
 _Static_assert(COUNT(s_stroke_key_codes) < NO_STROKE,
                "a stroke key index must not be NO_STROKE");
+
+static const char *const s_system_names[] = {
+    [JETKVM_KEYBOARD_SYSTEM_WINDOWS] = "windows",
+    [JETKVM_KEYBOARD_SYSTEM_LINUX] = "linux",
+    [JETKVM_KEYBOARD_SYSTEM_MACOS] = "macos",
+};
+
+_Static_assert(COUNT(s_system_layouts) == COUNT(s_system_names),
+               "each target system needs its layout list");
+
+const char *jetkvm_keyboard_system_name(jetkvm_keyboard_system_t system)
+{
+    return (size_t)system < COUNT(s_system_names) ? s_system_names[system] :
+                                                    NULL;
+}
+
+bool jetkvm_keyboard_system_from_name(const char *name,
+                                      jetkvm_keyboard_system_t *system)
+{
+    for (size_t i = 0U; name != NULL && i < COUNT(s_system_names); ++i) {
+        if (strcmp(name, s_system_names[i]) == 0) {
+            if (system != NULL) {
+                *system = (jetkvm_keyboard_system_t)i;
+            }
+            return true;
+        }
+    }
+    return false;
+}
 
 size_t jetkvm_keyboard_layout_count(void)
 {
@@ -85,16 +128,47 @@ const char *jetkvm_keyboard_layout_name(
     return layout ? layout->name : NULL;
 }
 
-static const keyboard_char_t *find_char(
-    const jetkvm_keyboard_layout_t *layout, uint32_t codepoint)
+const jetkvm_keyboard_layout_t *jetkvm_keyboard_layout_on_system(
+    const jetkvm_keyboard_layout_t *layout, jetkvm_keyboard_system_t system)
+{
+    if (layout == NULL || (size_t)system >= COUNT(s_system_layouts)) {
+        return layout;
+    }
+    const keyboard_system_layouts_t *list = &s_system_layouts[system];
+    for (size_t i = 0U; i < list->count; ++i) {
+        if (strcmp(list->layouts[i].id, layout->id) == 0) {
+            return &list->layouts[i];
+        }
+    }
+    return layout;
+}
+
+static uint32_t char_codepoint(const jetkvm_keyboard_layout_t *layout,
+                               size_t index)
+{
+    return layout->chars[index].low |
+           (index >= layout->bmp_count ? 0x10000U : 0U);
+}
+
+static jetkvm_keyboard_stroke_t stroke_of(uint8_t stroke)
+{
+    return (jetkvm_keyboard_stroke_t){
+        .key = s_stroke_key_codes[stroke & STROKE_KEY],
+        .modifier = (uint8_t)(((stroke & STROKE_SHIFT) ? 0x02U : 0U) |
+                              ((stroke & STROKE_ALTGR) ? 0x40U : 0U)),
+    };
+}
+
+static size_t find_char(const jetkvm_keyboard_layout_t *layout,
+                        uint32_t codepoint)
 {
     size_t low = 0U;
     size_t high = layout->char_count;
     while (low < high) {
         size_t middle = low + (high - low) / 2U;
-        uint32_t value = layout->chars[middle].codepoint;
+        uint32_t value = char_codepoint(layout, middle);
         if (value == codepoint) {
-            return &layout->chars[middle];
+            return middle;
         }
         if (value < codepoint) {
             low = middle + 1U;
@@ -102,25 +176,22 @@ static const keyboard_char_t *find_char(
             high = middle;
         }
     }
-    return NULL;
+    return NO_CHAR;
 }
 
 size_t jetkvm_keyboard_layout_strokes(
     const jetkvm_keyboard_layout_t *layout, uint32_t character,
     jetkvm_keyboard_stroke_t strokes[JETKVM_KEYBOARD_STROKES_MAX])
 {
-    const keyboard_char_t *entry =
-        layout && strokes ? find_char(layout, character) : NULL;
-    if (entry == NULL) {
+    size_t index = layout && strokes ? find_char(layout, character) : NO_CHAR;
+    if (index == NO_CHAR) {
         return 0U;
     }
+    const keyboard_char_t *entry = &layout->chars[index];
     size_t count = 0U;
     while (count < JETKVM_KEYBOARD_STROKES_MAX &&
-           entry->keys[count] != NO_STROKE) {
-        strokes[count] = (jetkvm_keyboard_stroke_t){
-            .key = s_stroke_key_codes[entry->keys[count]],
-            .modifier = entry->modifiers[count],
-        };
+           entry->strokes[count] != NO_STROKE) {
+        strokes[count] = stroke_of(entry->strokes[count]);
         count++;
     }
     return count;
@@ -300,9 +371,8 @@ static void put_escape(json_writer_t *writer, uint32_t codepoint)
 }
 
 /* Go's encoding/json escapes HTML characters and U+2028/U+2029 too. */
-static void put_json_character(json_writer_t *writer, uint32_t codepoint)
+static void put_json_codepoint(json_writer_t *writer, uint32_t codepoint)
 {
-    put(writer, "\"", 1U);
     switch (codepoint) {
     case '"':
         put(writer, "\\\"", 2U);
@@ -362,19 +432,145 @@ static void put_json_character(json_writer_t *writer, uint32_t codepoint)
         }
         break;
     }
+}
+
+static void put_json_character(json_writer_t *writer, uint32_t codepoint)
+{
+    put(writer, "\"", 1U);
+    put_json_codepoint(writer, codepoint);
     put(writer, "\"", 1U);
 }
 
-static void put_stroke(json_writer_t *writer, uint8_t key, uint8_t modifier)
+static void put_json_text(json_writer_t *writer, const char *text)
+{
+    const uint8_t *bytes = (const uint8_t *)text;
+    size_t size = strlen(text);
+    put(writer, "\"", 1U);
+    for (size_t offset = 0U; offset < size;) {
+        uint32_t codepoint;
+        size_t length = utf8_decode(bytes + offset, size - offset, &codepoint);
+        if (length == 0U) {
+            break;
+        }
+        put_json_codepoint(writer, codepoint);
+        offset += length;
+    }
+    put(writer, "\"", 1U);
+}
+
+typedef struct {
+    const uint8_t *next;
+    const uint8_t *end;
+    uint8_t key;
+    uint8_t layers;
+    uint8_t dead;
+    const uint8_t *legends;
+} key_record_t;
+
+static bool next_key_record(key_record_t *record)
+{
+    if (record->next + 2 > record->end) {
+        return false;
+    }
+    record->key = record->next[0];
+    record->layers = record->next[1] & KEY_LAYERS;
+    record->dead = (uint8_t)(record->next[1] >> KEY_DEAD_SHIFT);
+    record->legends = record->next + 2;
+    const uint8_t *cursor = record->legends;
+    for (uint8_t i = 0U; i < record->layers && cursor < record->end; ++i) {
+        uint32_t codepoint = 0U;
+        size_t length = *cursor == 0U ? 1U :
+            utf8_decode(cursor, (size_t)(record->end - cursor), &codepoint);
+        if (length == 0U) {
+            return false;
+        }
+        cursor += length;
+    }
+    record->next = cursor;
+    return true;
+}
+
+static void put_key_legends(json_writer_t *writer,
+                            const key_record_t *record)
+{
+    const uint8_t *cursor = record->legends;
+    put(writer, "[", 1U);
+    for (uint8_t i = 0U; i < record->layers; ++i) {
+        if (i > 0U) {
+            put(writer, ",", 1U);
+        }
+        if (*cursor == 0U) {
+            put(writer, "\"\"", 2U);
+            cursor++;
+            continue;
+        }
+        uint32_t codepoint = 0U;
+        cursor += utf8_decode(cursor, (size_t)(record->next - cursor),
+                              &codepoint);
+        put_json_character(writer, codepoint);
+    }
+    put(writer, "]", 1U);
+}
+
+static void put_keys(json_writer_t *writer,
+                     const jetkvm_keyboard_layout_t *layout)
+{
+    key_record_t record = {
+        .next = layout->keys,
+        .end = layout->keys + layout->keys_size,
+    };
+    bool any_dead = false;
+    put_text(writer, ",\"keys\":{");
+    for (bool first = true; next_key_record(&record); first = false) {
+        if (!first) {
+            put(writer, ",", 1U);
+        }
+        put_json_text(writer, s_stroke_key_names[record.key]);
+        put(writer, ":", 1U);
+        put_key_legends(writer, &record);
+        any_dead = any_dead || record.dead != 0U;
+    }
+    put(writer, "}", 1U);
+    if (!any_dead) {
+        return;
+    }
+    record.next = layout->keys;
+    put_text(writer, ",\"dead\":{");
+    for (bool first = true; next_key_record(&record);) {
+        if (record.dead == 0U) {
+            continue;
+        }
+        if (!first) {
+            put(writer, ",", 1U);
+        }
+        first = false;
+        put_json_text(writer, s_stroke_key_names[record.key]);
+        put(writer, ":[", 2U);
+        for (unsigned layer = 0U, listed = 0U; layer < 4U; ++layer) {
+            if ((record.dead & (1U << layer)) == 0U) {
+                continue;
+            }
+            char digit = (char)('0' + layer);
+            if (listed++ > 0U) {
+                put(writer, ",", 1U);
+            }
+            put(writer, &digit, 1U);
+        }
+        put(writer, "]", 1U);
+    }
+    put(writer, "}", 1U);
+}
+
+static void put_stroke(json_writer_t *writer, uint8_t stroke)
 {
     put_text(writer, "{\"key\":\"");
-    put_text(writer, s_stroke_key_names[key]);
+    put_text(writer, s_stroke_key_names[stroke & STROKE_KEY]);
     put(writer, "\"", 1U);
-    if (modifier & 0x02U) {
-        put_text(writer, modifier & 0x40U ?
+    if (stroke & STROKE_SHIFT) {
+        put_text(writer, stroke & STROKE_ALTGR ?
                      ",\"modifiers\":[\"ShiftLeft\",\"AltRight\"]" :
                      ",\"modifiers\":[\"ShiftLeft\"]");
-    } else if (modifier & 0x40U) {
+    } else if (stroke & STROKE_ALTGR) {
         put_text(writer, ",\"modifiers\":[\"AltRight\"]");
     }
     put(writer, "}", 1U);
@@ -390,22 +586,28 @@ size_t jetkvm_keyboard_layout_json(const jetkvm_keyboard_layout_t *layout,
         .output = output,
         .capacity = output ? capacity : 0U,
     };
-    put_text(&writer, layout->json_head);
-    put(&writer, "{", 1U);
+    put_text(&writer, "{\"id\":");
+    put_json_text(&writer, layout->id);
+    put_text(&writer, ",\"name\":");
+    put_json_text(&writer, layout->name);
+    put_text(&writer, ",\"template\":");
+    put_json_text(&writer, layout->template_name);
+    put_keys(&writer, layout);
+    put_text(&writer, ",\"chars\":{");
     for (size_t i = 0U; i < layout->char_count; ++i) {
         const keyboard_char_t *entry = &layout->chars[i];
         if (i > 0U) {
             put(&writer, ",", 1U);
         }
-        put_json_character(&writer, entry->codepoint);
+        put_json_character(&writer, char_codepoint(layout, i));
         put(&writer, ":[", 2U);
         for (size_t j = 0U; j < JETKVM_KEYBOARD_STROKES_MAX &&
-                            entry->keys[j] != NO_STROKE;
+                            entry->strokes[j] != NO_STROKE;
              ++j) {
             if (j > 0U) {
                 put(&writer, ",", 1U);
             }
-            put_stroke(&writer, entry->keys[j], entry->modifiers[j]);
+            put_stroke(&writer, entry->strokes[j]);
         }
         put(&writer, "]", 1U);
     }

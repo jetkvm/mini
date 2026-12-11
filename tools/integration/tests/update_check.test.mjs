@@ -75,6 +75,25 @@ test('the release request names the Mini, its board and its channel, and the Min
   }
 });
 
+// The update server offers a release that is still rolling out to a request
+// with manual=true, whatever the rollout stage of the Mini. The scheduled
+// update sends no manual and follows the stages.
+test('a check and an update that a user starts ask the update server to skip the rollout stages', { timeout: 180_000 }, async t => {
+  // No build is older than 0.0.1, so the update of this test installs nothing.
+  const { mini, server } = await miniWithServer(t, (query, base) => ({ body: release(base, '0.0.1') }));
+  const requests = [
+    ['getUpdateStatus', {}],
+    ['checkUpdateComponents', { params: { components: { system: '0.0.1' } } }],
+    ['tryUpdate', {}],
+  ];
+  for (const [method, params] of requests) {
+    const before = server.asked.length;
+    await mini.rpc(method, params, 30_000);
+    const asked = await until(() => server.asked, all => all.length > before, 60);
+    assert.equal(asked.at(-1).query.manual, 'true', `${method} asked with manual=true`);
+  }
+});
+
 test('a check that the update server answers with 503 is an error, not "no update"', { timeout: 120_000 }, async t => {
   const { mini, server } = await miniWithServer(t, () => ({ status: 503, body: { message: 'unavailable' } }));
   await assert.rejects(mini.rpc('getUpdateStatus', {}, 30_000), /error checking for updates: could not reach the update server/);

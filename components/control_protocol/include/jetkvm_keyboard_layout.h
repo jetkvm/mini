@@ -22,6 +22,16 @@ typedef struct {
 
 typedef struct jetkvm_keyboard_layout jetkvm_keyboard_layout_t;
 
+typedef enum {
+    JETKVM_KEYBOARD_SYSTEM_WINDOWS = 0,
+    JETKVM_KEYBOARD_SYSTEM_LINUX,
+    JETKVM_KEYBOARD_SYSTEM_MACOS,
+} jetkvm_keyboard_system_t;
+
+const char *jetkvm_keyboard_system_name(jetkvm_keyboard_system_t system);
+bool jetkvm_keyboard_system_from_name(const char *name,
+                                      jetkvm_keyboard_system_t *system);
+
 size_t jetkvm_keyboard_layout_count(void);
 const jetkvm_keyboard_layout_t *jetkvm_keyboard_layout_at(size_t index);
 const jetkvm_keyboard_layout_t *jetkvm_keyboard_layout_find(const char *id);
@@ -30,6 +40,8 @@ const jetkvm_keyboard_layout_t *jetkvm_keyboard_layout_find_or_en_us(
 const char *jetkvm_keyboard_layout_id(const jetkvm_keyboard_layout_t *layout);
 const char *jetkvm_keyboard_layout_name(
     const jetkvm_keyboard_layout_t *layout);
+const jetkvm_keyboard_layout_t *jetkvm_keyboard_layout_on_system(
+    const jetkvm_keyboard_layout_t *layout, jetkvm_keyboard_system_t system);
 
 size_t jetkvm_keyboard_layout_strokes(
     const jetkvm_keyboard_layout_t *layout, uint32_t character,

@@ -1,33 +1,32 @@
 #!/usr/bin/env python3
 """Generate the Mini's keyboard layout tables from the JetKVM layout files.
 
-    tools/keyboard_layouts/generate.py [--check]
+    tools/keyboard_layouts/generate.py --output FILE
 
 The layout files in components/control_protocol/keyboard_layouts are the ones
-of JetKVM (internal/keyboard/layouts), made from Windows KLC files. This
-script reads them as JetKVM's internal/keyboard/layout.go does: the same
-checks, and the same derivation of `chars`, the strokes that type each
-character. It writes components/control_protocol/keyboard_layouts_table.h:
+of JetKVM (internal/keyboard/layouts): the Windows files at the top, and in
+linux/ and macos/ the files of the layouts that type differently on those
+systems. This script reads them as JetKVM's internal/keyboard/layout.go does:
+the same checks, and the same derivation of `chars`, the strokes that type
+each character. It writes keyboard_layouts_table.h, which the build of
+components/control_protocol generates in its build directory:
 
-- for each layout, the start of its getKeyboardLayoutData JSON, from "id" to
-  "chars", written as Go's encoding/json writes it, and its characters sorted
-  by code point, each with one stroke or two (a dead key and a base);
+- for each layout of each system, its keys and dead layers, from which the
+  firmware writes getKeyboardLayoutData as Go's encoding/json writes it, and
+  its characters sorted by code point, each with one stroke or two (a dead
+  key and a base, or two dead keys);
 - the canonical compositions (base, mark -> character) and singletons that
   give a character of some layout, or a mark that composes into one, for the
   NFC of typed text.
-
---check fails when the committed table is not what the layout files give.
 """
 from pathlib import Path
 import argparse
 import json
 import re
-import sys
 import unicodedata
 
 ROOT = Path(__file__).resolve().parents[2]
 LAYOUTS = ROOT / 'components/control_protocol/keyboard_layouts'
-OUTPUT = ROOT / 'components/control_protocol/keyboard_layouts_table.h'
 KEY_NAMES = ROOT / 'components/control_protocol/keyboard_key_names.inc'
 KEY_CODES = ROOT / 'components/control_protocol/keyboard_key_codes.inc'
 
@@ -48,8 +47,10 @@ TEMPLATE_EXCLUDED_KEYS = {
     'jis': ['IntlBackslash'],
 }
 LAYER_MODIFIERS = [[], ['ShiftLeft'], ['AltRight'], ['ShiftLeft', 'AltRight']]
-MODIFIER_MASKS = {'ShiftLeft': 0x02, 'AltRight': 0x40}
+STROKE_MODIFIER_BITS = {'ShiftLeft': 0x40, 'AltRight': 0x80}
 FIXED_CHARS = {'\n': 'Enter', '\t': 'Tab', '\b': 'Backspace'}
+SYSTEMS = ['windows', 'linux', 'macos']
+NO_STROKE = 0x3f
 
 
 def go_json(value):
@@ -67,6 +68,8 @@ def go_json(value):
             else:
                 out += char
         return out + '"'
+    if isinstance(value, int):
+        return str(value)
     if isinstance(value, list):
         return '[' + ','.join(go_json(item) for item in value) + ']'
     if isinstance(value, dict):
@@ -92,47 +95,60 @@ def validate(layout_id, data):
         for legend in legends:
             if len(legend) > 1:
                 fail(f'key {key} has legend "{legend}" with more than one character')
-    for key, dead in data.get('dead', {}).items():
-        for legend in dead:
-            if not legend or legend not in keys.get(key, []):
-                fail(f'dead key "{legend}" is not on key {key}')
+    for key, layers in data.get('dead', {}).items():
+        for layer in layers:
+            if not legend_of(data, key, layer):
+                fail(f'dead layer {layer} of key {key} has no legend')
     for char, key in data.get('prefer', {}).items():
         if char not in keys.get(key, []):
             fail(f'preferred key {key} has no "{char}"')
-    dead_legends = {legend for dead in data.get('dead', {}).values() for legend in dead}
+    dead_legends = {legend_of(data, key, layer)
+                    for key, layers in data.get('dead', {}).items() for layer in layers}
     for dead in data.get('compose', {}):
         if dead not in dead_legends:
             fail(f'compose table for "{dead}" has no dead key')
 
 
+def legend_of(data, key, layer):
+    legends = data.get('keys', {}).get(key, [])
+    if not isinstance(layer, int) or isinstance(layer, bool) or layer < 0 or layer >= len(legends):
+        return ''
+    return legends[layer]
+
+
 def chars_of(data):
     """JetKVM's LayoutFile.chars(): character -> list of (key, modifiers)."""
-    keys = data.get('keys', {})
     dead_keys = data.get('dead', {})
     prefer = data.get('prefer', {})
+    compose = data.get('compose', {})
     chars = {char: [(key, [])] for char, key in FIXED_CHARS.items()}
     dead_strokes = []
     for layer, modifiers in enumerate(LAYER_MODIFIERS):
         for key in TYPING_ORDER:
-            legends = keys.get(key, [])
-            if layer >= len(legends) or legends[layer] == '':
+            legend = legend_of(data, key, layer)
+            if not legend:
                 continue
-            legend = legends[layer]
             stroke = (key, modifiers)
-            if legend in dead_keys.get(key, []):
+            if layer in dead_keys.get(key, []):
                 dead_strokes.append((legend, stroke))
                 continue
             if legend in prefer and prefer[legend] != key:
                 continue
             chars.setdefault(legend, [stroke])
+    singles = dict(chars)
+    first_dead = {}
     for legend, stroke in dead_strokes:
-        table = data.get('compose', {}).get(legend, {})
+        first_dead.setdefault(legend, stroke)
+    for legend, stroke in dead_strokes:
+        table = compose.get(legend, {})
         for base in sorted(table, key=str.encode):
             result = table[base]
-            base_strokes = chars.get(base)
-            if not base_strokes or len(base_strokes) != 1 or result in chars:
+            if result in chars:
                 continue
-            chars[result] = [stroke, base_strokes[0]]
+            if base in singles:
+                chars[result] = [stroke, singles[base][0]]
+            elif base in first_dead:
+                chars[result] = [stroke, first_dead[base]]
     return chars
 
 
@@ -183,18 +199,50 @@ def c_string(text):
                          for c in escaped) + '"'
 
 
+def key_records(layout_id, data):
+    dead = data.get('dead', {})
+    for key, layers in dead.items():
+        if not layers or layers != sorted(set(layers)):
+            raise SystemExit(f'layout {layout_id}: dead layers of key {key} are not one ascending list')
+    out = bytearray()
+    for key in sorted(data['keys'], key=str.encode):
+        legends = data['keys'][key]
+        out += bytes([STROKE_KEYS.index(key), len(legends) | sum(1 << layer for layer in dead.get(key, [])) << 4])
+        for legend in legends:
+            out += legend.encode() if legend else b'\0'
+    return bytes(out)
+
+
+def load(layouts_dir):
+    systems = {}
+    for system in SYSTEMS:
+        folder = layouts_dir if system == 'windows' else layouts_dir / system
+        layouts = []
+        for path in sorted(folder.glob('*.json')):
+            layout_id = path.stem
+            data = json.loads(path.read_text())
+            validate(layout_id, data)
+            chars = chars_of(data)
+            for char in chars:
+                if len(char) != 1:
+                    raise SystemExit(f'layout {layout_id}: character "{char}" is more than one code point')
+            layouts.append((layout_id, data, chars))
+        systems[system] = layouts
+    windows = {layout_id: (data, chars) for layout_id, data, chars in systems['windows']}
+    for system in SYSTEMS[1:]:
+        for layout_id, data, chars in systems[system]:
+            if layout_id not in windows:
+                raise SystemExit(f'{system} layout {layout_id} has no Windows layout')
+            same = windows[layout_id]
+            if (data['keys'] == same[0]['keys'] and data.get('dead', {}) == same[0].get('dead', {}) and
+                    chars == same[1]):
+                raise SystemExit(f'{system} layout {layout_id} types as the Windows layout does')
+    return systems
+
+
 def render(layouts_dir=LAYOUTS):
     codes = hid_codes()
-    layouts = []
-    for path in sorted(layouts_dir.glob('*.json')):
-        layout_id = path.stem
-        data = json.loads(path.read_text())
-        validate(layout_id, data)
-        chars = chars_of(data)
-        for char in chars:
-            if len(char) != 1:
-                raise SystemExit(f'layout {layout_id}: character "{char}" is more than one code point')
-        layouts.append((layout_id, data, chars))
+    systems = load(layouts_dir)
 
     text = ('/* Generated by tools/keyboard_layouts/generate.py from components/control_protocol/keyboard_layouts;\n'
             ' * do not edit by hand. */\n')
@@ -204,30 +252,45 @@ def render(layouts_dir=LAYOUTS):
     text += ''.join(f'    0x{codes[key]:02x},\n' for key in STROKE_KEYS) + '};\n'
 
     targets = set()
-    for layout_id, data, chars in layouts:
-        targets.update(chars)
-        ident = layout_id.replace('-', '_')
-        text += f'static const keyboard_char_t s_chars_{ident}[] = {{\n'
-        for char in sorted(chars, key=ord):
-            strokes = chars[char]
-            keys = [STROKE_KEYS.index(key) for key, _ in strokes] + [NO_STROKE] * (2 - len(strokes))
-            masks = [sum(MODIFIER_MASKS[name] for name in modifiers) for _, modifiers in strokes]
-            masks += [0] * (2 - len(masks))
-            text += (f'    {{0x{ord(char):04x}, {{{keys[0]}, {keys[1]}}}, '
-                     f'{{0x{masks[0]:02x}, 0x{masks[1]:02x}}}}},\n')
-        text += '};\n'
+    for system in SYSTEMS:
+        prefix = '' if system == 'windows' else system + '_'
+        for layout_id, data, chars in systems[system]:
+            targets.update(chars)
+            ident = prefix + layout_id.replace('-', '_')
+            text += f'static const keyboard_char_t s_chars_{ident}[] = {{\n'
+            for char in sorted(chars, key=ord):
+                if ord(char) >= 0x20000:
+                    raise SystemExit(f'layout {layout_id}: character U+{ord(char):04X} is past plane 1')
+                packed = [stroke_byte(key, modifiers) for key, modifiers in chars[char]]
+                packed += [NO_STROKE] * (2 - len(packed))
+                text += f'    {{0x{ord(char) & 0xffff:04x}, {{0x{packed[0]:02x}, 0x{packed[1]:02x}}}}},\n'
+            text += '};\n'
 
-    text += 'static const keyboard_layout_t s_layouts[] = {\n'
-    for layout_id, data, chars in layouts:
-        ident = layout_id.replace('-', '_')
-        head = ('{"id":' + go_json(layout_id) + ',"name":' + go_json(data['name']) +
-                ',"template":' + go_json(data['template']) + ',"keys":' + go_json(data['keys']))
-        if data.get('dead'):
-            head += ',"dead":' + go_json(data['dead'])
-        head += ',"chars":'
-        text += (f'    {{{c_string(layout_id)}, {c_string(data["name"])},\n'
-                 f'     {c_string(head)},\n'
-                 f'     s_chars_{ident}, {len(chars)}U}},\n')
+    for system in SYSTEMS:
+        if not systems[system]:
+            continue
+        prefix = '' if system == 'windows' else system + '_'
+        for layout_id, data, chars in systems[system]:
+            ident = prefix + layout_id.replace('-', '_')
+            text += f'static const uint8_t s_keys_{ident}[] = {{\n'
+            record = key_records(layout_id, data)
+            for offset in range(0, len(record), 16):
+                text += '    ' + ' '.join(f'0x{byte:02x},' for byte in record[offset:offset + 16]) + '\n'
+            text += '};\n'
+        text += f'static const keyboard_layout_t s_{prefix}layouts[] = {{\n'
+        for layout_id, data, chars in systems[system]:
+            ident = prefix + layout_id.replace('-', '_')
+            text += (f'    {{{c_string(layout_id)}, {c_string(data["name"])}, {c_string(data["template"])},\n'
+                     f'     s_keys_{ident}, sizeof(s_keys_{ident}),\n'
+                     f'     s_chars_{ident}, {len(chars)}U, {sum(ord(char) < 0x10000 for char in chars)}U}},\n')
+        text += '};\n'
+    text += 'static const keyboard_system_layouts_t s_system_layouts[] = {\n'
+    for system in SYSTEMS:
+        prefix = '' if system == 'windows' else system + '_'
+        if systems[system]:
+            text += f'    {{s_{prefix}layouts, {len(systems[system])}U}},\n'
+        else:
+            text += '    {NULL, 0U},\n'
     text += '};\n'
 
     pairs, singletons = compositions_for(targets)
@@ -241,17 +304,13 @@ def render(layouts_dir=LAYOUTS):
     return text + '};\n'
 
 
-NO_STROKE = 0xff
+def stroke_byte(key, modifiers):
+    return STROKE_KEYS.index(key) | sum(STROKE_MODIFIER_BITS[name] for name in modifiers)
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--layouts', type=Path, default=LAYOUTS)
-    parser.add_argument('--output', type=Path, default=OUTPUT)
-    parser.add_argument('--check', action='store_true')
+    parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    text = render(args.layouts)
-    if args.check:
-        if not args.output.exists() or args.output.read_text() != text:
-            sys.exit(f'{args.output} is not what the layout files give; run tools/keyboard_layouts/generate.py')
-    else:
-        args.output.write_text(text)
+    args.output.write_text(render(args.layouts))

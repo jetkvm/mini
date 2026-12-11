@@ -213,36 +213,56 @@ static void test_build_releases_url(void)
     char url[JETKVM_OTA_RELEASES_URL_CAPACITY];
     assert(jetkvm_ota_build_releases_url(
         url, sizeof(url), "http://192.168.50.1:8765", "e8f60ae2ce70",
-        "jetkvm-mini-wireless", false, NULL, NULL));
+        "jetkvm-mini-wireless", false, false, NULL, NULL));
     assert(strcmp(url, "http://192.168.50.1:8765/releases?deviceId=e8f60ae2ce70&prerelease=false&sku=jetkvm-mini-wireless") == 0);
 
     assert(jetkvm_ota_build_releases_url(
+        url, sizeof(url), "http://192.168.50.1:8765", "e8f60ae2ce70",
+        "jetkvm-mini-wireless", false, true, NULL, NULL));
+    assert(strcmp(url, "http://192.168.50.1:8765/releases?deviceId=e8f60ae2ce70&prerelease=false&sku=jetkvm-mini-wireless&manual=true") == 0);
+
+    assert(jetkvm_ota_build_releases_url(
         url, sizeof(url), "http://192.168.50.1:8765/", "dev",
-        "jetkvm-mini-ethernet", true, NULL, "0.5.0-p4.2"));
+        "jetkvm-mini-ethernet", true, false, NULL, "0.5.0-p4.2"));
     assert(strcmp(url, "http://192.168.50.1:8765/releases?deviceId=dev&prerelease=true&sku=jetkvm-mini-ethernet&systemVersion=0.5.0-p4.2") == 0);
 
     assert(jetkvm_ota_build_releases_url(
         url, sizeof(url), "https://updates.example.com", "dev",
-        "jetkvm-mini-wireless", false, "1.0.0", "1.0.1"));
-    assert(strcmp(url, "https://updates.example.com/releases?deviceId=dev&prerelease=false&sku=jetkvm-mini-wireless&appVersion=1.0.0&systemVersion=1.0.1") == 0);
+        "jetkvm-mini-wireless", false, true, "1.0.0", "1.0.1"));
+    assert(strcmp(url, "https://updates.example.com/releases?deviceId=dev&prerelease=false&sku=jetkvm-mini-wireless&manual=true&appVersion=1.0.0&systemVersion=1.0.1") == 0);
+
+    /* every part at its maximum length fits */
+    char api_url[JETKVM_OTA_API_URL_CAPACITY];
+    memset(api_url, 'a', sizeof(api_url) - 1);
+    api_url[sizeof(api_url) - 1] = '\0';
+    memcpy(api_url, "http://", 7);
+    char device_id[32];
+    memset(device_id, 'd', sizeof(device_id) - 1);
+    device_id[sizeof(device_id) - 1] = '\0';
+    char version[JETKVM_OTA_VERSION_CAPACITY];
+    memset(version, '1', sizeof(version) - 1);
+    version[sizeof(version) - 1] = '\0';
+    assert(jetkvm_ota_build_releases_url(url, sizeof(url), api_url, device_id,
+                                         "jetkvm-mini-wireless", false, true,
+                                         version, version));
 
     /* invalid base, missing identity, missing SKU or tiny buffer rejected */
     assert(!jetkvm_ota_build_releases_url(url, sizeof(url), "ftp://x", "dev",
-                                          "jetkvm-mini-wireless", false, NULL,
-                                          NULL));
+                                          "jetkvm-mini-wireless", false, false,
+                                          NULL, NULL));
     char small[32];
     assert(!jetkvm_ota_build_releases_url(small, sizeof(small),
                                           "http://192.168.50.1:8765",
                                           "e8f60ae2ce70",
-                                          "jetkvm-mini-wireless", false, NULL,
-                                          NULL));
+                                          "jetkvm-mini-wireless", false, false,
+                                          NULL, NULL));
     assert(!jetkvm_ota_build_releases_url(url, sizeof(url),
                                           "http://192.168.50.1", "",
-                                          "jetkvm-mini-wireless", false, NULL,
-                                          NULL));
+                                          "jetkvm-mini-wireless", false, false,
+                                          NULL, NULL));
     assert(!jetkvm_ota_build_releases_url(url, sizeof(url),
                                           "http://192.168.50.1", "dev", "",
-                                          false, NULL, NULL));
+                                          false, false, NULL, NULL));
 }
 
 static void test_image_desc_matches(void)
