@@ -7,7 +7,6 @@ import argparse
 import binascii
 import gzip
 import hashlib
-import io
 import json
 import os
 from dataclasses import dataclass
@@ -111,13 +110,7 @@ def align_up(value: int, alignment: int) -> int:
     return (value + alignment - 1) // alignment * alignment
 
 
-def deterministic_gzip(data: bytes) -> bytes:
-    output = io.BytesIO()
-    with gzip.GzipFile(
-        filename="", mode="wb", compresslevel=9, fileobj=output, mtime=0
-    ) as compressor:
-        compressor.write(data)
-    return output.getvalue()
+PRECOMPRESSED_SUFFIX = ".gz"
 
 
 def discover_assets(root: Path) -> list[SourceAsset]:
@@ -132,6 +125,10 @@ def discover_assets(root: Path) -> list[SourceAsset]:
         if path.is_symlink():
             raise PackError(f"symbolic links are not allowed in the web pack: {path}")
         if not path.is_file():
+            continue
+        if path.suffix == PRECOMPRESSED_SUFFIX:
+            if not path.with_suffix("").is_file():
+                raise PackError(f"precompressed file has no source file: {path}")
             continue
         relative = PurePosixPath(path.relative_to(root).as_posix())
         relative_text = str(relative)
@@ -156,14 +153,33 @@ def cache_policy(url: str, suffix: str) -> int:
     return CACHE_NO_CACHE
 
 
+def load_precompressed(source: Path, source_data: bytes) -> bytes:
+    path = source.with_name(source.name + PRECOMPRESSED_SUFFIX)
+    if not path.is_file():
+        raise PackError(
+            f"text asset has no precompressed {path.name}; build the UI with "
+            f"npm run build:device: {source}"
+        )
+    stored = path.read_bytes()
+    try:
+        matches = gzip.decompress(stored) == source_data
+    except (OSError, EOFError) as error:
+        raise PackError(f"{path} is not valid gzip: {error}") from error
+    if not matches:
+        raise PackError(f"{path} does not decompress to {source.name}")
+    return stored
+
+
 def load_asset(asset: SourceAsset) -> PackedAsset:
     source_data = asset.source.read_bytes()
     mime_id, mime, is_text = MIME.get(asset.suffix, DEFAULT_MIME)
     if is_text:
-        stored = deterministic_gzip(source_data)
+        stored = load_precompressed(asset.source, source_data)
         encoding_id = ENCODING_GZIP
         encoding = "gzip"
     else:
+        if asset.source.with_name(asset.source.name + PRECOMPRESSED_SUFFIX).exists():
+            raise PackError(f"binary asset is stored as is and takes no .gz: {asset.source}")
         stored = source_data
         encoding_id = ENCODING_IDENTITY
         encoding = None

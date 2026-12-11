@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react-swc";
 import tailwindcss from "@tailwindcss/vite";
 import basicSsl from "@vitejs/plugin-basic-ssl";
 import { paraglideVitePlugin } from "@inlang/paraglide-js";
+import { deviceAssets } from "./tools/device-assets.mjs";
 
 declare const process: {
   env: {
@@ -21,6 +22,10 @@ export default defineConfig(({ mode, command }) => {
 
   if (useSSL) {
     plugins.push(basicSsl());
+  }
+
+  if (onDevice && command === "build") {
+    plugins.push(...deviceAssets());
   }
 
   plugins.push(
