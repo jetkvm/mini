@@ -58,9 +58,6 @@ export function clipboardShortcut(key: "V" | "C") {
   return isMac() ? `⌘⇧${key}` : `Ctrl+Shift+${key}`;
 }
 
-// Ctrl+Shift+V and Ctrl+Shift+C (Cmd on macOS) move the clipboard between
-// this browser and the target while OS Services on the target offers that
-// direction. Without it they reach the target as keystrokes.
 export function takesClipboardChord(
   e: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "code">,
   guest: Pick<GuestClipboardState, "read" | "write"> | null,
