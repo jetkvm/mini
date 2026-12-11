@@ -32,7 +32,7 @@ set(ACCEPTANCE_PAGE_GZ "${CMAKE_CURRENT_BINARY_DIR}/acceptance_page.html.gz")
 add_custom_command(
     OUTPUT "${ACCEPTANCE_PAGE_GZ}"
     COMMAND "${PYTHON}" -c
-            "import gzip, sys; open(sys.argv[2], 'wb').write(gzip.compress(open(sys.argv[1], 'rb').read(), 9, mtime=0))"
+            "import gzip, pathlib, sys; pathlib.Path(sys.argv[2]).write_bytes(gzip.compress(pathlib.Path(sys.argv[1]).read_bytes(), 9, mtime=0))"
             "${ACCEPTANCE_PAGE}" "${ACCEPTANCE_PAGE_GZ}"
     DEPENDS "${ACCEPTANCE_PAGE}"
     COMMENT "Compressing the acceptance page"

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 import struct
 import sys
+import zlib
 from typing import Any, Iterable
 
 
@@ -161,9 +162,11 @@ def load_precompressed(source: Path, source_data: bytes) -> bytes:
             f"npm run build:device: {source}"
         )
     stored = path.read_bytes()
+    if not stored:
+        raise PackError(f"{path} is not valid gzip: the file is empty")
     try:
         matches = gzip.decompress(stored) == source_data
-    except (OSError, EOFError) as error:
+    except (OSError, EOFError, zlib.error) as error:
         raise PackError(f"{path} is not valid gzip: {error}") from error
     if not matches:
         raise PackError(f"{path} does not decompress to {source.name}")

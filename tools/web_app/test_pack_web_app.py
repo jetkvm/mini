@@ -109,12 +109,23 @@ class WebAppPackTest(unittest.TestCase):
             with self.assertRaisesRegex(packer.PackError, "does not decompress to theme.css"):
                 packer.build_pack(root, 256 * 1024)
 
+        for invalid in (b"body", bytes.fromhex("1f8b08000000000000ffff0000000000000000")):
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                self.make_tree(root)
+                (root / "assets/theme.css.gz").write_bytes(invalid)
+                with self.assertRaisesRegex(packer.PackError, "not valid gzip"):
+                    packer.build_pack(root, 256 * 1024)
+
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.make_tree(root)
-            (root / "assets/theme.css.gz").write_bytes(b"body")
-            with self.assertRaisesRegex(packer.PackError, "not valid gzip"):
+            (root / "empty.txt").write_bytes(b"")
+            (root / "empty.txt.gz").write_bytes(b"")
+            with self.assertRaisesRegex(packer.PackError, "empty.txt.gz is not valid gzip"):
                 packer.build_pack(root, 256 * 1024)
+            (root / "empty.txt.gz").write_bytes(gzip.compress(b"", mtime=0))
+            packer.build_pack(root, 256 * 1024)
 
     def test_stray_precompressed_files_fail(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

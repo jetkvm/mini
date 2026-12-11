@@ -6,8 +6,8 @@ import subsetFont from "subset-font";
 const FONT_SOURCE = "src/assets/fonts/InterVariable.woff2";
 const FONT_SUBSET_DIR = "node_modules/.cache/device-font";
 const TEXT_SOURCES = ["index.html", "src", "public", "localization/messages"];
-const SOURCE_TEXT = /\.(html|css|js|mjs|ts|tsx|json|svg|webmanifest|txt|md)$/;
-const OUTPUT_TEXT = /\.(html|htm|css|js|mjs|json|map|svg|webmanifest|txt|md|xml)$/;
+const SOURCE_TEXT = /\.(html|css|js|mjs|ts|tsx|json|svg|webmanifest|txt|md)$/i;
+const OUTPUT_TEXT = /\.(html|htm|css|js|mjs|json|map|svg|webmanifest|txt|md|xml)$/i;
 const FONT_RANGES = [
   [0x20, 0x17f],
   [0x400, 0x45f],
