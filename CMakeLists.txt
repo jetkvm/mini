@@ -101,6 +101,10 @@ apply_idf_patch(patches/esp-idf-6.0.2-emac-rx-task-psram-stack.patch)
 apply_idf_patch(patches/esp-idf-6.0.2-emac-rx-counters.patch)
 # Diagnostic build only: error frames go to the driver, which counts them.
 apply_idf_patch(patches/esp-idf-6.0.2-emac-forward-error-frames.patch)
+# Diagnostic build only: transmit status counters from the TX descriptors.
+apply_idf_patch(patches/esp-idf-6.0.2-emac-tx-status.patch)
+# Diagnostic build only: the content of a damaged frame before it is dropped.
+apply_idf_patch(patches/esp-idf-6.0.2-emac-rx-error-hook.patch)
 apply_idf_patch(patches/esp-idf-6.0.2-hp-ldo-off-delay.patch)
 include(cmake/configure_lwip_tcpip_mbox.cmake)
 include(cmake/configure_usb_audio.cmake)

@@ -15,6 +15,8 @@ assert names == [
     "esp-idf-6.0.2-emac-rx-task-psram-stack.patch",
     "esp-idf-6.0.2-emac-rx-counters.patch",
     "esp-idf-6.0.2-emac-forward-error-frames.patch",
+    "esp-idf-6.0.2-emac-tx-status.patch",
+    "esp-idf-6.0.2-emac-rx-error-hook.patch",
 ], names
 idf = Path(os.environ.get("IDF_PATH", "/nonexistent"))
 if not (idf / "components/esp_eth").is_dir():
