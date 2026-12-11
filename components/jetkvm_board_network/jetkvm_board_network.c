@@ -697,6 +697,16 @@ void jetkvm_board_network_ethernet_start(void)
     ESP_LOGI(ETH_TAG, "IEEE 802.3x RX-ring flow control enabled");
 #endif
 
+    /* Test build only: advertise 10BASE-T alone, half and full duplex, and
+     * keep auto-negotiation on so that both ends agree on the duplex. Only the
+     * PHY reset in the driver install restores the 100BASE-TX bits; the pause
+     * ioctl above keeps them as read. esp_eth_start restarts negotiation. */
+    uint32_t anar = 0;
+    esp_eth_phy_reg_rw_data_t anar_access = {.reg_addr = 4, .reg_value_p = &anar};
+    ESP_ERROR_CHECK(esp_eth_ioctl(eth_handle, ETH_CMD_READ_PHY_REG, &anar_access));
+    anar &= ~((1U << 7) | (1U << 8));
+    ESP_ERROR_CHECK(esp_eth_ioctl(eth_handle, ETH_CMD_WRITE_PHY_REG, &anar_access));
+
     ESP_ERROR_CHECK(jetkvm_network_settings_init(eth_netif));
     ESP_ERROR_CHECK(esp_eth_start(eth_handle));
 
