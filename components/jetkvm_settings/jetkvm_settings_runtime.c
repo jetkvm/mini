@@ -335,6 +335,47 @@ esp_err_t jetkvm_settings_set_video_sleep_after(int32_t duration_seconds)
     return err;
 }
 
+esp_err_t jetkvm_settings_get_keyboard_target_system(uint32_t *system)
+{
+    if (!runtime_ready()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!system) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    xSemaphoreTake(s_runtime.lock, portMAX_DELAY);
+    *system = s_runtime.settings.keyboard_target_system;
+    xSemaphoreGive(s_runtime.lock);
+    return ESP_OK;
+}
+
+esp_err_t jetkvm_settings_set_keyboard_target_system(uint32_t system)
+{
+    if (!runtime_ready()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(s_runtime.lock, portMAX_DELAY);
+    jetkvm_settings_t validated = s_runtime.settings;
+    esp_err_t err = jetkvm_settings_assign_keyboard_target_system(
+        &validated, system);
+    if (err == ESP_OK && validated.keyboard_target_system ==
+                         s_runtime.settings.keyboard_target_system) {
+        xSemaphoreGive(s_runtime.lock);
+        return ESP_OK;
+    }
+    if (err == ESP_OK) {
+        err = jetkvm_settings_save(&validated);
+    }
+    if (err == ESP_OK) {
+        s_runtime.settings = validated;
+        s_runtime.status.persistence_error = ESP_OK;
+    } else if (err != ESP_ERR_INVALID_ARG) {
+        s_runtime.status.persistence_error = err;
+    }
+    xSemaphoreGive(s_runtime.lock);
+    return err;
+}
+
 esp_err_t jetkvm_settings_get_status(jetkvm_settings_status_t *status)
 {
     if (!runtime_ready()) {

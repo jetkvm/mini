@@ -349,13 +349,57 @@ static bool settings_rpc_get_keyboard_layout(char *output,
            ESP_OK;
 }
 
+_Static_assert(JETKVM_KEYBOARD_TARGET_SYSTEM_COUNT ==
+                   JETKVM_KEYBOARD_SYSTEM_MACOS + 1,
+               "stored target systems are jetkvm_keyboard_system_t values");
+
 static void use_stored_keyboard_layout(void)
 {
-    char layout[JETKVM_KEYBOARD_LAYOUT_CAPACITY] = { 0 };
-    bool stored =
-        jetkvm_settings_get_keyboard_layout(layout, sizeof(layout)) == ESP_OK;
-    jetkvm_hid_input_set_keyboard_layout(
-        jetkvm_keyboard_layout_find_or_en_us(stored ? layout : NULL));
+    const jetkvm_keyboard_layout_t *layout =
+        jetkvm_control_typing_layout(NULL, NULL);
+    if (layout != NULL) {
+        jetkvm_hid_input_set_keyboard_layout(layout);
+    }
+}
+
+static bool settings_rpc_get_keyboard_target_system(
+    jetkvm_keyboard_system_t *system, void *ctx)
+{
+    (void)ctx;
+    uint32_t stored = 0U;
+    if (jetkvm_settings_get_keyboard_target_system(&stored) != ESP_OK) {
+        return false;
+    }
+    *system = (jetkvm_keyboard_system_t)stored;
+    return true;
+}
+
+static jetkvm_keyboard_layout_change_result_t
+settings_rpc_set_keyboard_target_system(jetkvm_keyboard_system_t system,
+                                        void *ctx)
+{
+    (void)ctx;
+    esp_err_t err = jetkvm_settings_set_keyboard_target_system(
+        (uint32_t)system);
+    if (err == ESP_OK) {
+        use_stored_keyboard_layout();
+        return JETKVM_KEYBOARD_LAYOUT_CHANGE_ACCEPTED;
+    }
+    return err == ESP_ERR_INVALID_ARG ? JETKVM_KEYBOARD_LAYOUT_CHANGE_INVALID :
+                                        JETKVM_KEYBOARD_LAYOUT_CHANGE_FAILED;
+}
+
+static bool reported_keyboard_target_system(jetkvm_keyboard_system_t *system,
+                                            void *ctx)
+{
+    (void)ctx;
+#if CONFIG_JETKVM_OS_SERVICES
+    return jetkvm_keyboard_system_from_name(jetkvm_os_services_target_os(),
+                                            system);
+#else
+    (void)system;
+    return false;
+#endif
 }
 
 static jetkvm_keyboard_layout_change_result_t
@@ -792,6 +836,7 @@ static void hid_write_recovery_requested(unsigned consecutive_timeouts,
 static void os_services_state_changed(void *ctx)
 {
     (void)ctx;
+    use_stored_keyboard_layout();
     webrtc_transport_video_state_changed();
 }
 
@@ -1190,6 +1235,9 @@ void app_main(void)
         const jetkvm_keyboard_layout_context_t keyboard_layout_context = {
             .get = settings_rpc_get_keyboard_layout,
             .set = settings_rpc_set_keyboard_layout,
+            .get_target_system = settings_rpc_get_keyboard_target_system,
+            .set_target_system = settings_rpc_set_keyboard_target_system,
+            .reported_target_system = reported_keyboard_target_system,
         };
         jetkvm_control_set_default_keyboard_layout_context(
             &keyboard_layout_context);

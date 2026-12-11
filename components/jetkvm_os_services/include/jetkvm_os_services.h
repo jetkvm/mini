@@ -77,6 +77,8 @@ const char *jetkvm_os_services_set_settings_json(const cJSON *request,
  * videoInputState to object. */
 bool jetkvm_os_services_add_video_state(cJSON *object, void *ctx);
 
+const char *jetkvm_os_services_target_os(void);
+
 /* The browser's guestUpdateStart: installs the newest OS Services release on
  * the connected sender. Returns NULL, or why it cannot start. */
 const char *jetkvm_os_services_update_start(void *ctx);
