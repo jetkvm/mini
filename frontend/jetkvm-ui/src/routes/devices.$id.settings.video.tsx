@@ -11,6 +11,7 @@ import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
 import Fieldset from "@components/Fieldset";
 import notifications from "@/notifications";
+import { useDiagnosisStore } from "@/diagnosis/store";
 import { isLinuxDesktop } from "@/utils";
 import { m } from "@localizations/messages.js";
 
@@ -72,6 +73,7 @@ export default function SettingsVideoRoute() {
   const [disableHostDisplayWhenIdleLoading, setDisableHostDisplayWhenIdleLoading] = useState(true);
   const [force1080p60, setForce1080p60] = useState<boolean | null>(null);
   const [force1080p60Loading, setForce1080p60Loading] = useState(true);
+  const force1080p60Changed = useDiagnosisStore(state => state.force1080p60Changed);
   const [customEdidValue, setCustomEdidValue] = useState<string | null>(null);
   const [edid, setEdid] = useState<string | null>(null);
   const [edidLoading, setEdidLoading] = useState(true);
@@ -236,18 +238,23 @@ export default function SettingsVideoRoute() {
     const previous = force1080p60;
     setForce1080p60(enabled);
     setForce1080p60Loading(true);
-    void send("setForce1080p60Capture", { enabled }, (resp: JsonRpcResponse) => {
+    const fail = (error?: string) => {
       setForce1080p60Loading(false);
+      setForce1080p60(previous);
+      notifications.error(m.video_force_1080p60_failed({ error: error || m.unknown_error() }));
+    };
+    void send("setForce1080p60Capture", { enabled }, (resp: JsonRpcResponse) => {
       if ("error" in resp) {
-        setForce1080p60(previous);
-        notifications.error(
-          m.video_force_1080p60_failed({ error: resp.error.data || m.unknown_error() }),
-        );
+        fail(resp.error.data);
         return;
       }
+      setForce1080p60Loading(false);
       notifications.success(
         enabled ? m.video_force_1080p60_enabled() : m.video_force_1080p60_disabled(),
       );
+      force1080p60Changed();
+    }).then(sent => {
+      if (!sent) fail();
     });
   };
 
