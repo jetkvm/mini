@@ -1375,6 +1375,7 @@ void app_main(void)
     webrtc_transport_set_video_encode_source(jetkvm_video_get_encode_stats);
     webrtc_transport_set_hdmi_receiver_source(
         jetkvm_video_get_hdmi_receiver_stats);
+    webrtc_transport_set_hdmi_setup_handler(jetkvm_video_request_hdmi_setup);
     /* The transport's start also starts the HTTP server, which takes
      * uploads, so the hook is in place before it. */
     if (JETKVM_UPLOAD_PAUSES_VIDEO) {

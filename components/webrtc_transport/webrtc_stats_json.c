@@ -225,9 +225,83 @@ bool webrtc_transport_get_hdmi_receiver(
     return true;
 }
 
+bool webrtc_stats_json_add_hdmi_recovery(
+    cJSON *object, const webrtc_transport_hdmi_receiver_t *receiver)
+{
+    cJSON *recovery = cJSON_AddObjectToObject(object, "recovery");
+    if (!recovery ||
+        !cJSON_AddNumberToObject(recovery, "hpdPulses", receiver->hpd_pulses) ||
+        !cJSON_AddNumberToObject(recovery, "phyResets", receiver->phy_resets) ||
+        !cJSON_AddNumberToObject(recovery, "bridgeSetups", receiver->recovery_setups) ||
+        !cJSON_AddNumberToObject(recovery, "manualSetups", receiver->manual_setups) ||
+        !cJSON_AddNumberToObject(recovery, "i2cFailures", receiver->i2c_failures)) {
+        return false;
+    }
+    cJSON *retry = cJSON_AddObjectToObject(recovery, "retry");
+    if (!retry ||
+        !cJSON_AddBoolToObject(retry, "armed", receiver->retry_armed) ||
+        !cJSON_AddNumberToObject(retry, "pulses", receiver->retry_pulses) ||
+        !cJSON_AddNumberToObject(retry, "steps", receiver->retry_steps) ||
+        !cJSON_AddBoolToObject(retry, "pulsesSpent", receiver->retry_pulses_spent)) {
+        return false;
+    }
+    if (receiver->signal_after == NULL) {
+        if (!cJSON_AddNullToObject(recovery, "signalAfter")) return false;
+    } else {
+        cJSON *after = cJSON_AddObjectToObject(recovery, "signalAfter");
+        if (!after ||
+            !cJSON_AddStringToObject(after, "step", receiver->signal_after) ||
+            !cJSON_AddNumberToObject(after, "pulses", receiver->signal_after_pulses) ||
+            !cJSON_AddNumberToObject(after, "steps", receiver->signal_after_steps) ||
+            !cJSON_AddNumberToObject(after, "uptimeMs",
+                                     (double)receiver->signal_after_uptime_ms)) {
+            return false;
+        }
+    }
+    cJSON *changes = cJSON_AddObjectToObject(object, "statusChanges");
+    if (!changes ||
+        !cJSON_AddNumberToObject(changes, "count", receiver->status_change_count)) {
+        return false;
+    }
+    cJSON *last = cJSON_AddArrayToObject(changes, "last");
+    if (!last) return false;
+    for (uint8_t i = 0; i < receiver->status_change_len; i++) {
+        cJSON *change = cJSON_CreateObject();
+        if (!change || !cJSON_AddItemToArray(last, change)) {
+            cJSON_Delete(change);
+            return false;
+        }
+        if (!cJSON_AddNumberToObject(change, "sysStatus",
+                                     receiver->status_changes[i].sys_status) ||
+            !cJSON_AddNumberToObject(change, "uptimeMs",
+                                     (double)receiver->status_changes[i].uptime_ms)) {
+            return false;
+        }
+    }
+    if (receiver->register_count == 0) {
+        return cJSON_AddNullToObject(object, "registers") != NULL;
+    }
+    cJSON *registers = cJSON_AddObjectToObject(object, "registers");
+    if (!registers ||
+        !cJSON_AddNumberToObject(registers, "ageMs",
+                                 (double)receiver->registers_age_ms)) {
+        return false;
+    }
+    cJSON *values = cJSON_AddObjectToObject(registers, "values");
+    if (!values) return false;
+    for (uint8_t i = 0; i < receiver->register_count; i++) {
+        if (!cJSON_AddNumberToObject(values, receiver->register_names[i],
+                                     receiver->registers[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* "hdmiReceiver": a part that the capture task has not read yet has null as
- * its age and as the values that would come from it. */
-static void add_hdmi_receiver(cJSON *root)
+ * its age and as the values that would come from it. The recovery and the
+ * registers stay out of the compact view, which is polled at 4 Hz. */
+static void add_hdmi_receiver(cJSON *root, bool recovery)
 {
     cJSON *object = s_hdmi_receiver != NULL ? cJSON_CreateObject() : NULL;
     if (object == NULL) {
@@ -257,6 +331,9 @@ static void add_hdmi_receiver(cJSON *root)
     } else {
         cJSON_AddNullToObject(object, "detect");
         cJSON_AddNullToObject(object, "detectAgeMs");
+    }
+    if (recovery) {
+        (void)webrtc_stats_json_add_hdmi_recovery(object, &receiver);
     }
     cJSON_AddItemToObject(root, "hdmiReceiver", object);
 }
@@ -1745,7 +1822,7 @@ static esp_err_t stats_json_create(cJSON **root_out, bool detailed)
     add_cloud_link(root);
     add_guest_video(root);
     add_video_encode(root);
-    add_hdmi_receiver(root);
+    add_hdmi_receiver(root, true);
     add_audio(root);
     *root_out = root;
     return ESP_OK;
@@ -1831,7 +1908,7 @@ esp_err_t webrtc_stats_json_create_bitrate(cJSON **root_out)
         cJSON_AddNumberToObject(tuning, "rateKbps", jetkvm_video_tuning_rate_kbps());
     }
 #endif
-    add_hdmi_receiver(root);
+    add_hdmi_receiver(root, false);
     add_audio(root);
     static const char *const phase_names[WEBRTC_PEER_PHASE_COUNT] = {
         "wait", "control", "media", "mainLoop", "rpc",

@@ -274,6 +274,21 @@ void tc_i2c_init(jetkvm_hdmi_bridge_t *ctx)
     ESP_ERROR_CHECK(i2c_new_master_bus(&i2c_bus_config, &ctx->i2c_bus));
 }
 
+static uint32_t s_i2c_failures;
+
+uint32_t tc_i2c_failures(void)
+{
+    return __atomic_load_n(&s_i2c_failures, __ATOMIC_RELAXED);
+}
+
+static esp_err_t tc_count_i2c(esp_err_t ret)
+{
+    if (ret != ESP_OK) {
+        __atomic_fetch_add(&s_i2c_failures, 1, __ATOMIC_RELAXED);
+    }
+    return ret;
+}
+
 static esp_err_t tc_read_bytes(jetkvm_hdmi_bridge_t *ctx, uint16_t reg, uint8_t *data, size_t len)
 {
     i2c_device_config_t dev_cfg = {
@@ -282,12 +297,13 @@ static esp_err_t tc_read_bytes(jetkvm_hdmi_bridge_t *ctx, uint16_t reg, uint8_t 
         .scl_speed_hz = TC358743_I2C_SPEED_HZ,
     };
     i2c_master_dev_handle_t dev = NULL;
-    ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(ctx->i2c_bus, &dev_cfg, &dev), ctx->log_tag, "add i2c dev failed");
+    ESP_RETURN_ON_ERROR(tc_count_i2c(i2c_master_bus_add_device(ctx->i2c_bus, &dev_cfg, &dev)),
+                        ctx->log_tag, "add i2c dev failed");
 
     uint8_t addr[2] = { (uint8_t)(reg >> 8), (uint8_t)reg };
     esp_err_t ret = i2c_master_transmit_receive(dev, addr, sizeof(addr), data, len, 1000);
     i2c_master_bus_rm_device(dev);
-    return ret;
+    return tc_count_i2c(ret);
 }
 
 static esp_err_t tc_write_bytes(jetkvm_hdmi_bridge_t *ctx, uint16_t reg, const uint8_t *data, size_t len)
@@ -301,7 +317,8 @@ static esp_err_t tc_write_bytes(jetkvm_hdmi_bridge_t *ctx, uint16_t reg, const u
         .scl_speed_hz = TC358743_I2C_SPEED_HZ,
     };
     i2c_master_dev_handle_t dev = NULL;
-    ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(ctx->i2c_bus, &dev_cfg, &dev), ctx->log_tag, "add i2c dev failed");
+    ESP_RETURN_ON_ERROR(tc_count_i2c(i2c_master_bus_add_device(ctx->i2c_bus, &dev_cfg, &dev)),
+                        ctx->log_tag, "add i2c dev failed");
 
     buffer[0] = (uint8_t)(reg >> 8);
     buffer[1] = (uint8_t)reg;
@@ -310,7 +327,7 @@ static esp_err_t tc_write_bytes(jetkvm_hdmi_bridge_t *ctx, uint16_t reg, const u
     }
     esp_err_t ret = i2c_master_transmit(dev, buffer, len + 2, 1000);
     i2c_master_bus_rm_device(dev);
-    return ret;
+    return tc_count_i2c(ret);
 }
 
 static int tc_reg_size(uint16_t reg)
@@ -906,6 +923,37 @@ esp_err_t tc_setup_lost(jetkvm_hdmi_bridge_t *ctx, bool *lost)
         *lost = fifoctl != ctx->fifo_level;
     }
     return ret;
+}
+
+#define TC_DIAG_REGISTER_LIST(X) \
+    X(CHIPID) X(SYSCTL) X(CONFCTL) X(FIFOCTL) X(INTSTATUS) X(INTMASK) \
+    X(PLLCTL0) X(PLLCTL1) X(HDMI_INT1) X(SYS_INT) X(CLK_INT) X(MISC_INT) \
+    X(SYS_INTM) X(CLK_INTM) X(MISC_INTM) X(SYS_STATUS) X(VI_STATUS1) \
+    X(VI_STATUS3) X(PHY_CTL0) X(PHY_CTL1) X(PHY_CTL2) X(PHY_EN) X(PHY_RST) \
+    X(PHY_BIAS) X(PHY_CSQ) X(SYS_FREQ0) X(SYS_FREQ1) X(DDC_CTL) X(HPD_CTL) \
+    X(ANA_CTL) X(AVM_CTL) X(HDMI_DET) X(HDCP_MODE) X(VI_MODE) X(HV_RST) \
+    X(EDID_MODE) X(EDID_LEN1) X(EDID_LEN2) X(FS_SET) X(LOCKDET_REF0) \
+    X(LOCKDET_REF1) X(LOCKDET_REF2) X(NCO_F0_MOD)
+
+#define TC_DIAG_ADDRESS(name) name,
+#define TC_DIAG_NAME(name) #name,
+static const uint16_t s_diag_addresses[] = {TC_DIAG_REGISTER_LIST(TC_DIAG_ADDRESS)};
+const char *const tc_diag_register_names[] = {TC_DIAG_REGISTER_LIST(TC_DIAG_NAME)};
+_Static_assert(sizeof(s_diag_addresses) / sizeof(s_diag_addresses[0]) ==
+                   TC_DIAG_REGISTER_COUNT,
+               "TC_DIAG_REGISTER_COUNT must match the register list");
+
+esp_err_t tc_read_diag_registers(jetkvm_hdmi_bridge_t *ctx,
+                                 uint16_t values[TC_DIAG_REGISTER_COUNT])
+{
+    for (size_t i = 0; i < TC_DIAG_REGISTER_COUNT; i++) {
+        uint32_t value = 0;
+        ESP_RETURN_ON_ERROR(tc_read_auto(ctx, s_diag_addresses[i], &value),
+                            ctx->log_tag, "read %s failed",
+                            tc_diag_register_names[i]);
+        values[i] = (uint16_t)value;
+    }
+    return ESP_OK;
 }
 
 esp_err_t tc_get_sys_status(jetkvm_hdmi_bridge_t *ctx, uint8_t *sys_status)

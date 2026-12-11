@@ -8,6 +8,8 @@ import tempfile
 component = Path(__file__).resolve().parents[1]
 video = (component / "jetkvm_video.c").read_text()
 bridge = (component.parent / "jetkvm_hdmi_bridge/jetkvm_hdmi_bridge.c").read_text()
+bridge_header = (component.parent /
+                 "jetkvm_hdmi_bridge/include/jetkvm_hdmi_bridge.h").read_text()
 
 
 def function(source, signature):
@@ -28,6 +30,10 @@ def between(source, start, end):
 production = "\n".join([
     next(line for line in video.splitlines()
          if line.startswith("#define HDMI_CONNECTION_CHECK_MS")),
+    next(line for line in video.splitlines()
+         if line.startswith("#define HDMI_STATUS_CHANGES")),
+    next(line for line in bridge_header.splitlines()
+         if line.startswith("#define TC_DIAG_REGISTER_COUNT")),
     function(bridge, "esp_err_t tc_get_sys_status("),
     between(video, "static portMUX_TYPE s_hdmi_receiver_mux",
             "static void video_update_hdmi_connection("),
@@ -41,6 +47,7 @@ preamble = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include "tc358743_regs.h"
+#include "hdmi_hpd_retry.h"
 typedef int esp_err_t;
 typedef struct { int unused; } jetkvm_hdmi_bridge_t;
 typedef struct { int unused; } tc358743_timings_t;
@@ -128,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix="video-hdmi-connection-") as directory:
     (path / "test.c").write_text(preamble + production + checks)
     subprocess.run([
         "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
-        "-I", str(component.parent / "jetkvm_hdmi_bridge"),
+        "-I", str(component.parent / "jetkvm_hdmi_bridge"), "-I", str(component),
         str(path / "test.c"), "-o", str(path / "test"),
     ], check=True)
     subprocess.run([str(path / "test")], check=True)

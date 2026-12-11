@@ -8,6 +8,9 @@ import tempfile
 root = Path(__file__).resolve().parents[4]
 source = (root / 'components/webrtc_transport/diagnostics.c').read_text()
 collect = source[source.index('static cJSON *collect(void)'):source.index('static bool send_chunk')]
+renderer = (root / 'components/webrtc_transport/webrtc_stats_json.c').read_text()
+recovery_start = renderer.index('bool webrtc_stats_json_add_hdmi_recovery(')
+recovery = renderer[recovery_start:renderer.index('/* "hdmiReceiver": a part', recovery_start)]
 # Stub only the external provider structures; compile the actual collector.
 video_fields = sorted(set(re.findall(r'video->(\w+)', collect)))
 usb_fields = sorted(set(re.findall(r'usb\.(\w+)', collect)))
@@ -63,17 +66,28 @@ int main(void) {
     cJSON *result = collect(); assert(result);
     assert(cJSON_GetObjectItemCaseSensitive(result, "firmware"));
     char *json = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(result, "hdmiBridge"));
-    assert(strcmp(json, "{\"setups\":1,\"faultResets\":0,\"lastFault\":null}") == 0);
+    assert(strcmp(json, "{\"setups\":1,\"faultResets\":0,\"lastFault\":null,"
+                        "\"recovery\":{\"hpdPulses\":0,\"phyResets\":0,\"bridgeSetups\":0,\"manualSetups\":0,\"i2cFailures\":0,\"retry\":{\"armed\":false,\"pulses\":0,\"steps\":0,\"pulsesSpent\":false},\"signalAfter\":null},\"statusChanges\":{\"count\":0,\"last\":[]},\"registers\":null}") == 0);
     cJSON_free(json); cJSON_Delete(result);
     hdmi_receiver = (webrtc_transport_hdmi_receiver_t) {
         .bridge_setups = 3, .bridge_fault_resets = 6, .bridge_fault_seen = true,
         .bridge_fault_reason = "no answer", .bridge_fault_error = "ESP_ERR_TIMEOUT",
-        .bridge_fault_uptime_ms = 202999, .bridge_fault_age_ms = 28000};
+        .bridge_fault_uptime_ms = 202999, .bridge_fault_age_ms = 28000,
+        .hpd_pulses = 5, .phy_resets = 2, .recovery_setups = 1, .i2c_failures = 4,
+        .retry_armed = true, .retry_pulses = 5, .retry_steps = 3, .retry_pulses_spent = true,
+        .status_change_count = 1, .status_change_len = 1, .status_changes = {{0x09, 12000}},
+        .register_count = 1, .register_names = (const char *const[]){"SYS_STATUS"},
+        .registers = {0x09}, .registers_age_ms = 300};
     allocations = 0; result = collect(); assert(result);
     unsigned count = allocations;
     json = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(result, "hdmiBridge"));
     assert(strcmp(json, "{\"setups\":3,\"faultResets\":6,\"lastFault\":"
-                        "{\"reason\":\"no answer\",\"error\":\"ESP_ERR_TIMEOUT\",\"uptimeSeconds\":202}}") == 0);
+                        "{\"reason\":\"no answer\",\"error\":\"ESP_ERR_TIMEOUT\",\"uptimeSeconds\":202},"
+                        "\"recovery\":{\"hpdPulses\":5,\"phyResets\":2,\"bridgeSetups\":1,"
+                        "\"manualSetups\":0,\"i2cFailures\":4,\"retry\":{\"armed\":true,"
+                        "\"pulses\":5,\"steps\":3,\"pulsesSpent\":true},\"signalAfter\":null},"
+                        "\"statusChanges\":{\"count\":1,\"last\":[{\"sysStatus\":9,\"uptimeMs\":12000}]},"
+                        "\"registers\":{\"ageMs\":300,\"values\":{\"SYS_STATUS\":9}}}") == 0);
     cJSON_free(json); cJSON_Delete(result); assert(!live);
     for (failure = 1; failure <= count; ++failure) {
         allocations = 0; result = collect(); assert(!result); assert(!live);
@@ -87,7 +101,7 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory)
-    (path / 'test.c').write_text(prefix + collect + main)
+    (path / 'test.c').write_text(prefix + recovery + collect + main)
     cjson = root / 'managed_components/espressif__cjson/cJSON'
     subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
                     '-I'+str(cjson), str(path/'test.c'), str(cjson/'cJSON.c'), '-lm', '-o', str(path/'test')], check=True)

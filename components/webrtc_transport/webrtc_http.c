@@ -734,7 +734,7 @@ static esp_err_t register_routes(httpd_handle_t server)
         (err = register_uri(server, "/webrtc/events", HTTP_GET, events_handler)) != ESP_OK ||
         (err = register_uri(server, "/webrtc/signal", HTTP_POST, signal_handler)) != ESP_OK ||
         (err = register_uri(server, "/webrtc/stats", HTTP_GET, stats_handler)) != ESP_OK ||
-        (err = register_uri(server, "/diagnostics", HTTP_GET, diagnostics_handler)) != ESP_OK ||
+        (err = register_uri(server, "/diagnostics*", HTTP_GET, diagnostics_handler)) != ESP_OK ||
         (err = webrtc_websocket_start(server)) != ESP_OK ||
         (err = p4_device_api_register_handlers(server)) != ESP_OK ||
         (err = jetkvm_virtual_media_http_register(server)) != ESP_OK ||

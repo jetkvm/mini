@@ -170,6 +170,17 @@ esp_err_t tc_setup_lost(jetkvm_hdmi_bridge_t *ctx, bool *lost);
 esp_err_t tc_get_detected_timings(jetkvm_hdmi_bridge_t *ctx,
                                   tc358743_timings_t *timings);
 
+/* The registers that decide detection and lock of the HDMI input, read one
+ * by one for the diagnostics; tc_diag_register_names[i] is the name of
+ * values[i] in tc358743_regs.h. Reading clears no interrupt flag. On an I2C
+ * error, values is incomplete. Capture-owner task only. */
+#define TC_DIAG_REGISTER_COUNT 43
+extern const char *const tc_diag_register_names[TC_DIAG_REGISTER_COUNT];
+esp_err_t tc_read_diag_registers(jetkvm_hdmi_bridge_t *ctx,
+                                 uint16_t values[TC_DIAG_REGISTER_COUNT]);
+/* Failed I2C accesses of the bridge since boot. Callable from any task. */
+uint32_t tc_i2c_failures(void);
+
 /* Interrupt polling and diagnostic dumps (log only). */
 void tc_poll_interrupts(jetkvm_hdmi_bridge_t *ctx);
 void tc_log_signal_status(jetkvm_hdmi_bridge_t *ctx);

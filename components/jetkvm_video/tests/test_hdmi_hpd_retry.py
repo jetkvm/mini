@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Run the HDMI recovery pulse schedule against sources that start their
-output after a given HPD rise, sleep, never start, or lose +5 V. The host
+"""Run the HDMI signal recovery against sources that start their output
+after a given HPD rise, sleep, never start, or lose +5 V, and receivers that
+a PHY reset or a bridge setup frees, also during an OTA install. The host
 display policy that raises HPD after a pulse is the production one."""
 
 from pathlib import Path
@@ -92,13 +93,23 @@ checks = r'''
 #define S(n) ((int64_t)(n) * 1000000)
 
 /* The source: +5 V on the cable, and video while HPD is high once it has
- * seen good_rise HPD rises (0: it sends video at once), until it sleeps. */
+ * seen good_rise HPD rises (0: it sends video at once), until it sleeps.
+ * A receiver that stays stuck until good_phy_resets PHY resets or
+ * good_setups bridge setups shows no video before them. */
 static bool cable_5v = true;
 static int good_rise;
+static int good_phy_resets;
+static int good_setups;
 static bool asleep;
+static bool held;
+static int phy_resets;
+static int setups;
+static int64_t phy_reset_at_us[32];
+static int64_t setup_at_us[32];
 static bool source_sends(void)
 {
-    return hpd && cable_5v && !asleep && rises >= good_rise;
+    return hpd && cable_5v && !asleep && rises >= good_rise &&
+           phy_resets >= good_phy_resets && setups >= good_setups;
 }
 
 static app_ctx_t ctx;
@@ -107,11 +118,13 @@ static bool pulse_low;
 static hdmi_hpd_retry_t retry = {.armed = true};
 static int pulses;
 static int64_t pulse_at_us[16];
-static int give_ups;
-static int64_t give_up_at_us;
+static hdmi_hpd_retry_action_t signal_after;
+static int signals_after;
 
 /* The capture loop's passes: the host display policy, then 1 s detection
- * passes while HPD is high, 50 ms passes while it is low. */
+ * passes while HPD is high, 50 ms passes while it is low. A bridge setup
+ * holds HPD low for TC_HPD_LOW_MIN_MS inside the pass, as the EDID write
+ * does. */
 static void run_until(int64_t end_us)
 {
     while (now_us < end_us) {
@@ -125,14 +138,15 @@ static void run_until(int64_t end_us)
         pulse_low = false;
         hdmi_hpd_retry_action_t action = HDMI_HPD_RETRY_IDLE;
         if (source_sends()) {
-            hdmi_hpd_retry_signal(&retry);
+            const hdmi_hpd_retry_action_t after = hdmi_hpd_retry_signal(&retry);
+            if (after != HDMI_HPD_RETRY_IDLE) {
+                signal_after = after;
+                signals_after++;
+            }
         } else {
-            action = hdmi_hpd_retry_due(&retry, now_us, cable_5v);
+            action = hdmi_hpd_retry_due(&retry, now_us, cable_5v, held);
         }
-        if (action == HDMI_HPD_RETRY_GIVE_UP) {
-            give_ups++;
-            give_up_at_us = now_us;
-        } else if (action == HDMI_HPD_RETRY_PULSE) {
+        if (action == HDMI_HPD_RETRY_PULSE) {
             assert(pulses < 16);
             pulse_at_us[pulses++] = now_us;
             assert(tc_set_hpd_output(&ctx.bridge, false) == ESP_OK);
@@ -140,6 +154,17 @@ static void run_until(int64_t end_us)
             advertised = false;
             pulse_low = true;
             now_us += 50000;
+            continue;
+        }
+        if (action == HDMI_HPD_RETRY_PHY_RESET) {
+            assert(phy_resets < 32);
+            phy_reset_at_us[phy_resets++] = now_us;
+        } else if (action == HDMI_HPD_RETRY_BRIDGE_SETUP) {
+            assert(setups < 32);
+            setup_at_us[setups++] = now_us;
+            assert(tc_set_hpd_output(&ctx.bridge, false) == ESP_OK);
+            now_us += (int64_t)TC_HPD_LOW_MIN_MS * 1000;
+            assert(tc_set_hpd_output(&ctx.bridge, true) == ESP_OK);
             continue;
         }
         now_us += 1000000;
@@ -154,10 +179,16 @@ static void reset(int64_t start_us)
     pulse_low = false;
     rises = 0;
     pulses = 0;
-    give_ups = 0;
+    phy_resets = 0;
+    setups = 0;
+    signals_after = 0;
+    signal_after = HDMI_HPD_RETRY_IDLE;
     cable_5v = true;
     asleep = false;
+    held = false;
     good_rise = 0;
+    good_phy_resets = 0;
+    good_setups = 0;
     session_active = false;
     s_host_display_idle_enabled = false;
     hdmi_hpd_retry_arm(&retry);
@@ -174,14 +205,14 @@ int main(void)
 
     /* A source that never starts after the Mini's HPD rise at t0: pulses
      * 10 s, 30 s, 60 s, 60 s and 60 s after each rise, each
-     * TC_HPD_LOW_MIN_MS long. When the wait after the fifth pulse ends
-     * without a signal the retry gives up once, and there is no sixth pulse
-     * however long the source stays without video. */
+     * TC_HPD_LOW_MIN_MS long, and no sixth. A minute after the fifth
+     * pulse's rise the PHY is reset, a minute later the bridge is set up,
+     * and then both again every ten minutes. */
     const int64_t t0 = S(100);
     reset(t0);
     good_rise = 99;
     run_until(t0 + S(3600));
-    assert(pulses == 5 && rises == 5);
+    assert(pulses == 5);
     assert_near(pulse_at_us[0], t0 + HDMI_HPD_RETRY_FIRST_US);
     for (int i = 0; i < 5; i++) {
         assert(rise_at_us[i] - pulse_at_us[i] >= low_us);
@@ -189,99 +220,117 @@ int main(void)
     }
     assert_near(pulse_at_us[1], rise_at_us[0] + HDMI_HPD_RETRY_SECOND_US);
     assert_near(pulse_at_us[2], rise_at_us[1] + HDMI_HPD_RETRY_LATER_US);
-    assert_near(pulse_at_us[3], rise_at_us[2] + HDMI_HPD_RETRY_LATER_US);
     assert_near(pulse_at_us[4], rise_at_us[3] + HDMI_HPD_RETRY_LATER_US);
-    assert(give_ups == 1);
-    assert_near(give_up_at_us, rise_at_us[4] + HDMI_HPD_RETRY_LATER_US);
-    assert(hpd);
+    assert_near(phy_reset_at_us[0], rise_at_us[4] + HDMI_HPD_RETRY_LATER_US);
+    assert_near(setup_at_us[0], phy_reset_at_us[0] + HDMI_HPD_RETRY_STEP_US);
+    for (int i = 1; i < phy_resets; i++) {
+        assert_near(phy_reset_at_us[i],
+                    setup_at_us[i - 1] + low_us + HDMI_HPD_RETRY_REPEAT_US);
+        if (i < setups) {
+            assert_near(setup_at_us[i], phy_reset_at_us[i] + HDMI_HPD_RETRY_STEP_US);
+        }
+    }
+    /* Within the hour: five PHY resets and five bridge setups. */
+    assert(phy_resets == 5 && setups == 5 && rises == 10);
+    assert(signals_after == 0 && hpd);
 
-    /* After the give-up, the next HPD rise of the Mini (here the idle
-     * policy shows the display again for a session) arms the schedule
-     * again: five more pulses from 10 s after that rise, then one more
-     * give-up. */
-    s_host_display_idle_enabled = true;
-    run_until(now_us + S(60));
-    assert(!hpd && pulses == 5);
-    session_active = true;
-    run_until(now_us + S(1));
-    assert(hpd && rises == 6);
-    run_until(now_us + S(3600));
-    assert(pulses == 10 && give_ups == 2);
-    assert_near(pulse_at_us[5], rise_at_us[5] + HDMI_HPD_RETRY_FIRST_US);
-    assert_near(pulse_at_us[6], rise_at_us[6] + HDMI_HPD_RETRY_SECOND_US);
-    assert_near(pulse_at_us[9], rise_at_us[9] + HDMI_HPD_RETRY_LATER_US);
-    assert_near(give_up_at_us, rise_at_us[10] + HDMI_HPD_RETRY_LATER_US);
+    /* A receiver that a PHY reset frees: the signal after it is reported,
+     * and no bridge setup follows. */
+    reset(t0);
+    good_phy_resets = 1;
+    run_until(t0 + S(3600));
+    assert(pulses == 5 && phy_resets == 1 && setups == 0);
+    assert(signals_after == 1 && signal_after == HDMI_HPD_RETRY_PHY_RESET);
 
-    /* A source that starts after the second pulse: no third pulse. */
+    /* One that the first bridge setup frees. */
+    reset(t0);
+    good_setups = 1;
+    run_until(t0 + S(3600));
+    assert(pulses == 5 && phy_resets == 1 && setups == 1);
+    assert(signals_after == 1 && signal_after == HDMI_HPD_RETRY_BRIDGE_SETUP);
+
+    /* One that starts after the second pulse: no third pulse, and the
+     * signal names the pulse. */
     reset(t0);
     good_rise = 2;
-    run_until(t0 + S(600));
-    assert(pulses == 2 && rises == 2);
+    run_until(t0 + S(3600));
+    assert(pulses == 2 && rises == 2 && phy_resets == 0 && setups == 0);
+    assert(signal_after == HDMI_HPD_RETRY_PULSE);
 
-    /* A source that sent video and then sleeps gets no pulse. */
+    /* A source that sent video and then sleeps gets no pulse and no step. */
     reset(t0);
     run_until(t0 + S(5));
     asleep = true;
-    run_until(t0 + S(600));
-    assert(pulses == 0);
+    run_until(t0 + S(3600));
+    assert(pulses == 0 && phy_resets == 0 && setups == 0 && signals_after == 0);
 
-    /* No pulse without +5 V; when it returns the wait starts again with
-     * the first interval, also after pulses. The pulses before the loss of
-     * +5 V count toward the five. */
+    /* The same after the steps: the source comes back after a bridge setup,
+     * then sleeps for hours without another action of the Mini. */
     reset(t0);
     good_rise = 99;
-    run_until(t0 + S(60));
-    assert(pulses == 2);
+    run_until(t0 + S(600));
+    assert(setups == 1);
+    good_rise = 0;
+    run_until(t0 + S(700));
+    assert(signals_after == 1);
+    asleep = true;
+    run_until(t0 + S(4 * 3600));
+    assert(pulses == 5 && phy_resets == 1 && setups == 1);
+
+    /* An OTA install holds the steps, not the pulses. When the hold ends,
+     * the step that was due comes at the next pass. */
+    reset(t0);
+    good_rise = 99;
+    held = true;
+    run_until(t0 + S(3600));
+    assert(pulses == 5 && phy_resets == 0 && setups == 0);
+    held = false;
+    const int64_t released_us = now_us;
+    run_until(released_us + S(2));
+    assert(phy_resets == 1);
+    assert_near(phy_reset_at_us[0], released_us);
+
+    /* No step without +5 V; when it returns the wait starts again. */
+    reset(t0);
+    good_rise = 99;
+    run_until(t0 + S(320));
+    assert(phy_resets == 1 && setups == 0);
     cable_5v = false;
-    run_until(t0 + S(300));
-    assert(pulses == 2);
+    run_until(t0 + S(1800));
+    assert(setups == 0);
     cable_5v = true;
     const int64_t plugged_us = now_us;
-    run_until(plugged_us + S(15));
-    assert(pulses == 3);
-    assert_near(pulse_at_us[2], plugged_us + HDMI_HPD_RETRY_FIRST_US);
-    run_until(plugged_us + S(3600));
-    assert(pulses == 5 && give_ups == 1);
+    run_until(plugged_us + S(70));
+    assert(setups == 1);
+    assert_near(setup_at_us[0], plugged_us + HDMI_HPD_RETRY_STEP_US);
 
     /* The idle policy hides the display and shows it for a session: that
-     * rise arms the retry again from the first interval, after a source
-     * that had video and after earlier pulses. */
+     * rise arms the retry again from the first interval and no step. */
     reset(t0);
-    s_host_display_idle_enabled = true;
-    session_active = true;
-    run_until(t0 + S(5));
-    session_active = false;
-    good_rise = 99;
-    run_until(t0 + S(60));
-    assert(!hpd && pulses == 0);
-    session_active = true;
-    run_until(t0 + S(61));
-    assert(hpd && rises == 1);
-    run_until(rise_at_us[0] + S(15));
-    assert(pulses == 1);
-    assert_near(pulse_at_us[0], rise_at_us[0] + HDMI_HPD_RETRY_FIRST_US);
-    run_until(rise_at_us[1] + S(31));
-    assert(pulses == 2);
-    /* The session ends while HPD is low for the second pulse: HPD rises
-     * within the idle grace and falls when the grace ends. */
-    session_active = false;
-    run_until(now_us + S(10));
-    assert(!hpd && rises == 3);
-    session_active = true;
-    run_until(now_us + S(3));
-    assert(hpd && rises == 4);
-    run_until(rise_at_us[3] + S(15));
-    assert(pulses == 3);
-    assert_near(pulse_at_us[2], rise_at_us[3] + HDMI_HPD_RETRY_FIRST_US);
-
-    /* While the policy keeps the display hidden there is no pulse. */
-    reset(t0);
-    s_host_display_idle_enabled = true;
     good_rise = 99;
     run_until(t0 + S(600));
-    assert(!hpd && pulses == 0);
+    assert(phy_resets == 1);
+    s_host_display_idle_enabled = true;
+    run_until(now_us + S(60));
+    assert(!hpd);
+    session_active = true;
+    run_until(now_us + S(1));
+    assert(hpd);
+    const int64_t shown_us = rise_at_us[rises - 1];
+    run_until(shown_us + S(15));
+    assert(pulses == 6 && phy_resets == 1);
+    assert_near(pulse_at_us[5], shown_us + HDMI_HPD_RETRY_FIRST_US);
 
-    puts("HDMI recovery pulses follow the Mini's HPD rise only, five at most: PASS");
+    /* While the policy keeps the display hidden there is no pulse and no
+     * step. */
+    reset(t0);
+    s_host_display_idle_enabled = true;
+    good_rise = 99;
+    run_until(t0 + S(3600));
+    assert(!hpd && pulses == 0 && phy_resets == 0 && setups == 0);
+
+    puts("HDMI recovery: five pulses after the Mini's HPD rise, then PHY "
+         "resets and bridge setups at a calm interval: PASS");
 }
 '''
 

@@ -18,3 +18,4 @@ with zipfile.ZipFile(sys.argv[1]) as bundle:
 print('ZIP extracted and CRCs verified with Python zipfile: PASS')
 PY
 python3 "$root/components/webrtc_transport/tests/diagnostics/test_collection.py"
+python3 "$root/components/webrtc_transport/tests/diagnostics/test_hdmi_setup.py"

@@ -10,6 +10,7 @@
 #include "jetkvm_memory_policy.h"
 #include "jetkvm_network_settings.h"
 #include "jetkvm_usb_service.h"
+#include "webrtc_stats_json.h"
 #include "webrtc_transport.h"
 #include <string.h>
 
@@ -80,6 +81,7 @@ static cJSON *collect(void)
         STR(last_fault, "error", receiver.bridge_fault_error);
         NUM(last_fault, "uptimeSeconds", receiver.bridge_fault_uptime_ms / 1000);
     } else if (!cJSON_AddNullToObject(hdmiBridge, "lastFault")) goto fail;
+    if (!webrtc_stats_json_add_hdmi_recovery(hdmiBridge, &receiver)) goto fail;
     OBJ(memory);
     NUM(memory, "internalFree", heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     NUM(memory, "internalMinimum", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
@@ -101,7 +103,44 @@ fail:
 static bool send_chunk(const void *data, size_t size, void *ctx)
 { return httpd_resp_send_chunk(ctx, data, size) == ESP_OK; }
 
-esp_err_t diagnostics_handler(httpd_req_t *req)
+static esp_err_t (*s_hdmi_setup)(void);
+
+void webrtc_transport_set_hdmi_setup_handler(esp_err_t (*request)(void))
+{
+    s_hdmi_setup = request;
+}
+
+static esp_err_t send_text(httpd_req_t *req, const char *status, const char *text)
+{
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, text);
+}
+
+static esp_err_t hdmi_handler(httpd_req_t *req)
+{
+    char query[32] = {0}, action[8] = {0};
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
+        httpd_query_key_value(query, "action", action, sizeof(action)) != ESP_OK ||
+        strcmp(action, "setup") != 0) {
+        return send_text(req, "400 Bad Request",
+                         "Nothing changed: add ?action=setup to set the HDMI receiver up again.\n");
+    }
+    const esp_err_t err = s_hdmi_setup ? s_hdmi_setup() : ESP_ERR_NOT_SUPPORTED;
+    if (err == ESP_ERR_INVALID_STATE) {
+        return send_text(req, "409 Conflict",
+                         "Nothing changed: the Mini is installing an update.\n");
+    }
+    if (err != ESP_OK) {
+        return send_text(req, "500 Internal Server Error",
+                         "Nothing changed: this firmware cannot set the HDMI receiver up again.\n");
+    }
+    return send_text(req, "200 OK",
+                     "The Mini sets its HDMI receiver up again now, and /webrtc/stats shows the result under hdmiReceiver in a few seconds.\n");
+}
+
+static esp_err_t diagnostics_download(httpd_req_t *req)
 {
     cJSON *root = collect();
     char *json = root ? cJSON_PrintUnformatted(root) : NULL;
@@ -126,4 +165,17 @@ esp_err_t diagnostics_handler(httpd_req_t *req)
     cJSON_free(json);
     /* A failed transfer must remain incomplete, never become a valid empty ZIP. */
     return sent ? httpd_resp_send_chunk(req, NULL, 0) : ESP_FAIL;
+}
+
+esp_err_t diagnostics_handler(httpd_req_t *req)
+{
+    const size_t path = strcspn(req->uri, "?");
+    if (path == strlen("/diagnostics") && strncmp(req->uri, "/diagnostics", path) == 0) {
+        return diagnostics_download(req);
+    }
+    if (path == strlen("/diagnostics/hdmi") &&
+        strncmp(req->uri, "/diagnostics/hdmi", path) == 0) {
+        return hdmi_handler(req);
+    }
+    return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not found");
 }
