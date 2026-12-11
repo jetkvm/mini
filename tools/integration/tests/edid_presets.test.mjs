@@ -20,6 +20,7 @@ test('the Mini offers exactly its generated EDID presets, uses one of them and t
   const expected = [
     { name: 'JetKVM Default', edid: generated('default') },
     { name: 'DELL D2721H, 1920x1080', edid: generated('dell_d2721h') },
+    { name: 'JetKVM, 1280x720', edid: generated('jetkvm_720p60') },
   ];
   const presets = await mini.rpc('getEDIDPresets');
   assert.deepEqual(presets.map(({ name, edid }) => ({ name, edid: edid.toUpperCase() })), expected, 'the Mini\'s presets');

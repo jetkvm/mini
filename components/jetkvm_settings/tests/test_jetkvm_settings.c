@@ -170,7 +170,7 @@ static void test_core_validation_and_migration(void)
                &settings, JETKVM_VIDEO_EDID_PRESET_DELL_D2721H) == ESP_OK);
     assert(settings.video_edid_preset == JETKVM_VIDEO_EDID_PRESET_DELL_D2721H);
     assert(jetkvm_settings_assign_video_edid_preset(
-               &settings, (jetkvm_video_edid_preset_t)2) ==
+               &settings, (jetkvm_video_edid_preset_t)3) ==
            ESP_ERR_INVALID_ARG);
     assert(settings.video_edid_preset == JETKVM_VIDEO_EDID_PRESET_DELL_D2721H);
     assert(jetkvm_settings_assign_host_display_idle(
@@ -450,7 +450,7 @@ static void test_runtime_corruption_fallback_and_transaction(void)
     assert(jetkvm_settings_get_video_edid_preset(&edid_preset) == ESP_OK);
     assert(edid_preset == JETKVM_VIDEO_EDID_PRESET_DELL_D2721H);
     assert(jetkvm_settings_set_video_edid_preset(
-               (jetkvm_video_edid_preset_t)2) == ESP_ERR_INVALID_ARG);
+               (jetkvm_video_edid_preset_t)3) == ESP_ERR_INVALID_ARG);
 
     bool host_display_idle = true;
     assert(jetkvm_settings_get_host_display_idle(&host_display_idle) == ESP_OK);
