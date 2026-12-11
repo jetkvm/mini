@@ -59,10 +59,10 @@ static webrtc_http_candidate_policy_t *candidate_policy(httpd_req_t *req)
     return &s_candidate_policy;
 }
 
-extern const unsigned char acceptance_page_html_start[]
-    asm("_binary_acceptance_page_html_start");
-extern const unsigned char acceptance_page_html_end[]
-    asm("_binary_acceptance_page_html_end");
+extern const unsigned char acceptance_page_html_gz_start[]
+    asm("_binary_acceptance_page_html_gz_start");
+extern const unsigned char acceptance_page_html_gz_end[]
+    asm("_binary_acceptance_page_html_gz_end");
 
 static void set_common_headers(httpd_req_t *req)
 {
@@ -210,8 +210,9 @@ static esp_err_t page_handler(httpd_req_t *req)
     }
     set_common_headers(req);
     httpd_resp_set_type(req, "text/html; charset=utf-8");
-    size_t size = (size_t)(acceptance_page_html_end - acceptance_page_html_start);
-    return httpd_resp_send(req, (const char *)acceptance_page_html_start, size);
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    size_t size = (size_t)(acceptance_page_html_gz_end - acceptance_page_html_gz_start);
+    return httpd_resp_send(req, (const char *)acceptance_page_html_gz_start, size);
 }
 
 static esp_err_t session_handler(httpd_req_t *req)

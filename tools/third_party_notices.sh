@@ -27,6 +27,7 @@ placeholder=false
 if [[ ! -e "$ui_dir/dist-p4/index.html" ]]; then
     mkdir -p "$ui_dir/dist-p4"
     echo '<!doctype html><title>notices</title>' > "$ui_dir/dist-p4/index.html"
+    gzip -9 -n -k "$ui_dir/dist-p4/index.html"
     placeholder=true
 fi
 
