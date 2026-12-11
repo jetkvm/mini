@@ -1012,7 +1012,6 @@ static void test_target_display_is_captured_without_an_hdmi_source(void)
     osvc_session_hdmi_source(&s_session, false);
     expect_no_message();
 
-    /* open_session() checks that the first session.config names no display. */
     s_fake.now += OSVC_HDMI_ABSENT_MS;
     osvc_session_hdmi_source(&s_session, false);
     expect_capture_display("eDP-1");
