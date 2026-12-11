@@ -23,6 +23,7 @@ export const FIRMWARE_INPUTS = [
   'main',
   'patches',
   'third_party',
+  'tools/keyboard_layouts',
   'tools/web_app',
   'frontend/internal',
   'frontend/jetkvm-ui',

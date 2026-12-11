@@ -18,8 +18,21 @@ typedef struct {
     uint32_t video_edid_preset;
     uint32_t host_display_idle_enabled;
     int32_t video_sleep_after_seconds;
+    uint32_t keyboard_target_system;
     uint32_t crc32;
 } test_record_t;
+
+typedef struct {
+    uint32_t magic;
+    uint32_t schema_version;
+    char keyboard_layout[JETKVM_KEYBOARD_LAYOUT_CAPACITY];
+    uint32_t video_quality_permille;
+    char video_codec_preference[JETKVM_VIDEO_CODEC_PREFERENCE_CAPACITY];
+    uint32_t video_edid_preset;
+    uint32_t host_display_idle_enabled;
+    int32_t video_sleep_after_seconds;
+    uint32_t crc32;
+} test_record_v6_t;
 
 typedef struct {
     uint32_t magic;
@@ -107,6 +120,7 @@ static void assert_default(const jetkvm_settings_t *settings)
     assert(settings->host_display_idle_enabled == 0U);
     assert(settings->video_sleep_after_seconds ==
            JETKVM_DEFAULT_VIDEO_SLEEP_AFTER_SECONDS);
+    assert(settings->keyboard_target_system == 0U);
     assert(jetkvm_settings_validate(settings));
 }
 
@@ -188,6 +202,16 @@ static void test_core_validation_and_migration(void)
     assert(jetkvm_settings_assign_video_sleep_after(
                &settings, -2) == ESP_ERR_INVALID_ARG);
     assert(settings.video_sleep_after_seconds == -1);
+    assert(jetkvm_settings_assign_keyboard_target_system(
+               &settings, 2U) == ESP_OK);
+    assert(settings.keyboard_target_system == 2U);
+    assert(jetkvm_settings_assign_keyboard_target_system(
+               &settings, JETKVM_KEYBOARD_TARGET_SYSTEM_COUNT) ==
+           ESP_ERR_INVALID_ARG);
+    assert(settings.keyboard_target_system == 2U);
+    assert(jetkvm_settings_validate(&settings));
+    settings.keyboard_target_system = JETKVM_KEYBOARD_TARGET_SYSTEM_COUNT;
+    assert(!jetkvm_settings_validate(&settings));
 }
 
 static void test_nvs_records(void)
@@ -210,6 +234,8 @@ static void test_nvs_records(void)
                &settings, true) == ESP_OK);
     assert(jetkvm_settings_assign_video_sleep_after(
                &settings, 90) == ESP_OK);
+    assert(jetkvm_settings_assign_keyboard_target_system(
+               &settings, 1U) == ESP_OK);
     assert(jetkvm_settings_save(&settings) == ESP_OK);
     assert(mock_nvs_committed_size() == sizeof(test_record_t));
 
@@ -223,6 +249,33 @@ static void test_nvs_records(void)
     assert(loaded.video_edid_preset == JETKVM_VIDEO_EDID_PRESET_DELL_D2721H);
     assert(loaded.host_display_idle_enabled == 1U);
     assert(loaded.video_sleep_after_seconds == 90);
+    assert(loaded.keyboard_target_system == 1U);
+
+    test_record_v6_t v6 = {
+        .magic = TEST_RECORD_MAGIC,
+        .schema_version = 6U,
+        .keyboard_layout = "de-CH",
+        .video_quality_permille = 750U,
+        .video_codec_preference = "h264",
+        .video_edid_preset = JETKVM_VIDEO_EDID_PRESET_DELL_D2721H,
+        .host_display_idle_enabled = 1U,
+        .video_sleep_after_seconds = 45,
+    };
+    v6.crc32 = crc32(&v6, offsetof(test_record_v6_t, crc32));
+    mock_nvs_replace_committed(&v6, sizeof(v6));
+    assert(jetkvm_settings_load(&loaded, &migrated) == ESP_OK);
+    assert(migrated);
+    assert(strcmp(loaded.keyboard_layout, "de-CH") == 0);
+    assert(loaded.video_quality_permille == 750U);
+    assert(strcmp(loaded.video_codec_preference, "h264") == 0);
+    assert(loaded.video_edid_preset == JETKVM_VIDEO_EDID_PRESET_DELL_D2721H);
+    assert(loaded.host_display_idle_enabled == 1U);
+    assert(loaded.video_sleep_after_seconds == 45);
+    assert(loaded.keyboard_target_system == 0U);
+    v6.crc32 ^= 1U;
+    mock_nvs_replace_committed(&v6, sizeof(v6));
+    assert(jetkvm_settings_load(&loaded, NULL) == ESP_ERR_INVALID_CRC);
+    assert_default(&loaded);
 
     test_record_v5_t v5 = {
         .magic = TEST_RECORD_MAGIC,
@@ -332,6 +385,13 @@ static void test_nvs_records(void)
     assert_default(&loaded);
 
     record = raw_record("bad_layout");
+    mock_nvs_replace_committed(&record, sizeof(record));
+    assert(jetkvm_settings_load(&loaded, NULL) == ESP_ERR_INVALID_STATE);
+    assert_default(&loaded);
+
+    record = raw_record("fr-FR");
+    record.keyboard_target_system = JETKVM_KEYBOARD_TARGET_SYSTEM_COUNT;
+    record.crc32 = crc32(&record, offsetof(test_record_t, crc32));
     mock_nvs_replace_committed(&record, sizeof(record));
     assert(jetkvm_settings_load(&loaded, NULL) == ESP_ERR_INVALID_STATE);
     assert_default(&loaded);
@@ -479,6 +539,30 @@ static void test_runtime_corruption_fallback_and_transaction(void)
     assert(jetkvm_settings_set_video_sleep_after(-2) == ESP_ERR_INVALID_ARG);
     assert(jetkvm_settings_get_video_sleep_after(&video_sleep_after) == ESP_OK);
     assert(video_sleep_after == 90);
+
+    uint32_t target_system = 7U;
+    assert(jetkvm_settings_get_keyboard_target_system(&target_system) ==
+           ESP_OK);
+    assert(target_system == 0U);
+    commits_before = mock_nvs_commit_count();
+    assert(jetkvm_settings_set_keyboard_target_system(2U) == ESP_OK);
+    assert(mock_nvs_commit_count() == commits_before + 1U);
+    assert(jetkvm_settings_get_keyboard_target_system(&target_system) ==
+           ESP_OK);
+    assert(target_system == 2U);
+    commits_before = mock_nvs_commit_count();
+    assert(jetkvm_settings_set_keyboard_target_system(2U) == ESP_OK);
+    assert(mock_nvs_commit_count() == commits_before);
+    mock_nvs_fail_next_commit();
+    assert(jetkvm_settings_set_keyboard_target_system(1U) == ESP_FAIL);
+    assert(jetkvm_settings_get_keyboard_target_system(&target_system) ==
+           ESP_OK);
+    assert(target_system == 2U);
+    assert(jetkvm_settings_set_keyboard_target_system(3U) ==
+           ESP_ERR_INVALID_ARG);
+    assert(jetkvm_settings_get_keyboard_target_system(&target_system) ==
+           ESP_OK);
+    assert(target_system == 2U);
     commits_before = mock_nvs_commit_count();
     assert(jetkvm_settings_set_host_display_idle(true) == ESP_OK);
     assert(mock_nvs_commit_count() == commits_before);

@@ -615,24 +615,16 @@ static bool tool_type_text(tool_run_t *run)
         return fail(run, "text must have at most %u characters. Send the "
                          "rest in a second call", MCP_MAX_TYPE_TEXT);
     }
-    cJSON *layout_id = NULL;
-    char error[160];
-    if (!call_method(run, "getKeyboardLayout", NULL, false, &layout_id, error,
-                     sizeof(error))) {
-        return fail(run, "%s", error);
-    }
-    char layout_name[JETKVM_CONTROL_KEYBOARD_LAYOUT_CAPACITY] = "en-US";
-    if (cJSON_IsString(layout_id) && layout_id->valuestring[0] != '\0') {
-        snprintf(layout_name, sizeof(layout_name), "%s",
-                 layout_id->valuestring);
-    }
-    cJSON_Delete(layout_id);
+    jetkvm_keyboard_system_t system = JETKVM_KEYBOARD_SYSTEM_WINDOWS;
     const jetkvm_keyboard_layout_t *layout =
-        jetkvm_keyboard_layout_find(layout_name);
+        jetkvm_control_typing_layout(NULL, &system);
     if (!layout) {
-        return fail(run, "the keyboard layout %s of the JetKVM is not known",
-                    layout_name);
+        return fail(run, "the keyboard layout of the JetKVM is unavailable");
     }
+    char layout_name[JETKVM_CONTROL_KEYBOARD_LAYOUT_CAPACITY + 16U];
+    snprintf(layout_name, sizeof(layout_name), "%s layout for %s",
+             jetkvm_keyboard_layout_id(layout),
+             jetkvm_keyboard_system_name(system));
 
     jetkvm_hidrpc_macro_step_t steps[JETKVM_HIDRPC_MACRO_MAX_STEPS];
     for (int pass = 0; pass < 2; ++pass) {
@@ -656,8 +648,8 @@ static bool tool_type_text(tool_run_t *run)
                 jetkvm_keyboard_layout_strokes(layout, character, strokes);
             if (stroke_count == 0) {
                 return fail(run, "the character U+%04X at byte %u of the "
-                                 "text is not on the keyboard layout %s of "
-                                 "the JetKVM. Use paste_text",
+                                 "text is not on the keyboard of the JetKVM "
+                                 "(%s). Use paste_text",
                             (unsigned)character, (unsigned)(offset - read),
                             layout_name);
             }
@@ -691,7 +683,7 @@ static bool tool_type_text(tool_run_t *run)
             return false;
         }
     }
-    return after_action(run, "Typed %u character(s) with the %s layout.",
+    return after_action(run, "Typed %u character(s) with the %s.",
                         (unsigned)characters, layout_name);
 }
 

@@ -447,6 +447,7 @@ static void test_sender_fits_the_event(void)
     view_t *view = s_osvc.view;
     view->connected = view->clipboard = view->sender = true;
     view->terminal = view->file_receive = true;
+    view->os = OSVC_OS_WINDOWS;
     view->source = OSVC_SOURCE_SWITCHING_TO_PHYSICAL;
     /* The device writes these errors itself: nothing to escape. */
     memset(view->video_error, 'e', sizeof(view->video_error) - 1U);
@@ -470,6 +471,30 @@ static void test_sender_fits_the_event(void)
             cJSON_Delete(fields);
         }
     }
+}
+
+static void test_video_state_reports_the_target_os(void)
+{
+    view_t *view = s_osvc.view;
+    memset(view, 0, sizeof(*view));
+    view->connected = true;
+    view->os = OSVC_OS_MACOS;
+    cJSON *fields = cJSON_CreateObject();
+    assert(jetkvm_os_services_add_video_state(fields, NULL));
+    const cJSON *bridge = cJSON_GetObjectItemCaseSensitive(fields, "osServices");
+    const cJSON *os = cJSON_GetObjectItemCaseSensitive(bridge, "os");
+    assert(cJSON_IsString(os) && strcmp(os->valuestring, "macos") == 0);
+    assert(cJSON_GetObjectItemCaseSensitive(fields, "guestClipboard") == NULL);
+    cJSON_Delete(fields);
+    assert(strcmp(jetkvm_os_services_target_os(), "macos") == 0);
+
+    view->os = OSVC_OS_UNKNOWN;
+    fields = cJSON_CreateObject();
+    assert(jetkvm_os_services_add_video_state(fields, NULL));
+    bridge = cJSON_GetObjectItemCaseSensitive(fields, "osServices");
+    assert(cJSON_GetObjectItemCaseSensitive(bridge, "os") == NULL);
+    cJSON_Delete(fields);
+    assert(jetkvm_os_services_target_os() == NULL);
 }
 
 /* A screenshot while OS Services sends the video: what the provider answers
@@ -669,6 +694,7 @@ int main(void)
     test_video_frame_never_overruns_its_slot();
     test_slot_wait_tick_wakeups();
     test_sender_fits_the_event();
+    test_video_state_reports_the_target_os();
     test_guest_screenshot();
     test_screen_elements();
     test_screen_elements_behind_held_output();

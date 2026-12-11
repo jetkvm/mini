@@ -293,6 +293,8 @@ static const rpc_method_t s_rpc_methods[] = {
     { "setKeyboardLayout", rpc_set_keyboard_layout },
     { "getKeyboardLayouts", rpc_get_keyboard_layouts },
     { "getKeyboardLayoutData", rpc_get_keyboard_layout_data },
+    { "getKeyboardTargetSystem", rpc_get_keyboard_target_system },
+    { "setKeyboardTargetSystem", rpc_set_keyboard_target_system },
     { "getKeyboardLedState", rpc_get_keyboard_led_state },
     { "getKeyDownState", rpc_get_key_down_state },
     { "getUSBState", rpc_get_usb_state },

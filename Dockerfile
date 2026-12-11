@@ -39,6 +39,7 @@ COPY components components
 COPY main main
 COPY patches patches
 COPY third_party third_party
+COPY tools/keyboard_layouts tools/keyboard_layouts
 COPY tools/web_app tools/web_app
 COPY frontend/jetkvm-ui/e2e/mini/mock-cloud-ca.pem frontend/jetkvm-ui/e2e/mini/mock-cloud-ca.pem
 COPY --from=ui /src/frontend/jetkvm-ui/dist-p4 frontend/jetkvm-ui/dist-p4

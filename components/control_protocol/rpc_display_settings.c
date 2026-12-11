@@ -372,34 +372,66 @@ bool rpc_get_keyboard_layouts(
     return dispatch->result != NULL;
 }
 
+static jetkvm_keyboard_system_t typing_system(
+    const jetkvm_keyboard_layout_context_t *layout_context)
+{
+    jetkvm_keyboard_system_t system = JETKVM_KEYBOARD_SYSTEM_WINDOWS;
+    if (layout_context->reported_target_system &&
+        layout_context->reported_target_system(&system,
+                                               layout_context->ctx)) {
+        return system;
+    }
+    if (!layout_context->get_target_system ||
+        !layout_context->get_target_system(&system, layout_context->ctx)) {
+        return JETKVM_KEYBOARD_SYSTEM_WINDOWS;
+    }
+    return system;
+}
+
+const jetkvm_keyboard_layout_t *jetkvm_control_typing_layout(
+    const jetkvm_control_context_t *context, jetkvm_keyboard_system_t *system)
+{
+    const jetkvm_keyboard_layout_context_t *layout_context =
+        keyboard_layout_context(context);
+    char current[JETKVM_CONTROL_KEYBOARD_LAYOUT_CAPACITY] = { 0 };
+    if (!layout_context->get ||
+        !layout_context->get(current, sizeof(current), layout_context->ctx) ||
+        !memchr(current, '\0', sizeof(current))) {
+        return NULL;
+    }
+    jetkvm_keyboard_system_t typing = typing_system(layout_context);
+    if (system) {
+        *system = typing;
+    }
+    return jetkvm_keyboard_layout_on_system(
+        jetkvm_keyboard_layout_find_or_en_us(current), typing);
+}
+
 bool rpc_get_keyboard_layout_data(
     const jetkvm_control_context_t *context, const cJSON *params,
     rpc_dispatch_result_t *dispatch)
 {
     const cJSON *id = rpc_param(params, "id");
-    char current[JETKVM_CONTROL_KEYBOARD_LAYOUT_CAPACITY] = { 0 };
     if (id && !cJSON_IsString(id)) {
         dispatch->error_code = -32602;
         dispatch->error_message = "Invalid params";
         dispatch->error_data = "id must be a string";
         return true;
     }
-    if (!id) {
-        const jetkvm_keyboard_layout_context_t *layout_context =
-            keyboard_layout_context(context);
-        if (!layout_context->get ||
-            !layout_context->get(current, sizeof(current),
-                                 layout_context->ctx) ||
-            !memchr(current, '\0', sizeof(current))) {
+    const jetkvm_keyboard_layout_t *layout = NULL;
+    if (id) {
+        layout = jetkvm_keyboard_layout_on_system(
+            jetkvm_keyboard_layout_find(id->valuestring),
+            typing_system(keyboard_layout_context(context)));
+    } else {
+        layout = jetkvm_control_typing_layout(context, NULL);
+        if (!layout) {
             dispatch->error_code = -32603;
             dispatch->error_message = "Internal error";
             dispatch->error_data = "Keyboard layout unavailable";
             return true;
         }
     }
-    const jetkvm_keyboard_layout_t *layout =
-        id ? jetkvm_keyboard_layout_find(id->valuestring) :
-             jetkvm_keyboard_layout_find_or_en_us(current);
     if (!layout) {
         dispatch->error_code = -32602;
         dispatch->error_message = "Invalid params";
@@ -457,6 +489,65 @@ bool rpc_set_keyboard_layout(
         dispatch->error_code = -32603;
         dispatch->error_message = "Internal error";
         dispatch->error_data = "Failed to save keyboard layout";
+        return true;
+    }
+}
+
+bool rpc_get_keyboard_target_system(
+    const jetkvm_control_context_t *context, const cJSON *params,
+    rpc_dispatch_result_t *dispatch)
+{
+    (void)params;
+    const jetkvm_keyboard_layout_context_t *layout_context =
+        keyboard_layout_context(context);
+    jetkvm_keyboard_system_t system = JETKVM_KEYBOARD_SYSTEM_WINDOWS;
+    const char *name = NULL;
+    if (!layout_context->get_target_system ||
+        !layout_context->get_target_system(&system, layout_context->ctx) ||
+        !(name = jetkvm_keyboard_system_name(system))) {
+        dispatch->error_code = -32603;
+        dispatch->error_message = "Internal error";
+        dispatch->error_data = "Keyboard target system unavailable";
+        return true;
+    }
+    dispatch->result = cJSON_CreateString(name);
+    return dispatch->result != NULL;
+}
+
+bool rpc_set_keyboard_target_system(
+    const jetkvm_control_context_t *context, const cJSON *params,
+    rpc_dispatch_result_t *dispatch)
+{
+    const cJSON *name = rpc_param(params, "system");
+    jetkvm_keyboard_system_t system;
+    if (!cJSON_IsString(name) ||
+        !jetkvm_keyboard_system_from_name(name->valuestring, &system)) {
+        dispatch->error_code = -32602;
+        dispatch->error_message = "Invalid params";
+        dispatch->error_data = "system must be windows, linux or macos";
+        return true;
+    }
+    const jetkvm_keyboard_layout_context_t *layout_context =
+        keyboard_layout_context(context);
+    if (!layout_context->set_target_system) {
+        dispatch->error_code = -32603;
+        dispatch->error_message = "Internal error";
+        dispatch->error_data = "Keyboard target system unavailable";
+        return true;
+    }
+    switch (layout_context->set_target_system(system, layout_context->ctx)) {
+    case JETKVM_KEYBOARD_LAYOUT_CHANGE_ACCEPTED:
+        dispatch->result = cJSON_CreateNull();
+        return dispatch->result != NULL;
+    case JETKVM_KEYBOARD_LAYOUT_CHANGE_INVALID:
+        dispatch->error_code = -32602;
+        dispatch->error_message = "Invalid params";
+        dispatch->error_data = "system must be windows, linux or macos";
+        return true;
+    default:
+        dispatch->error_code = -32603;
+        dispatch->error_message = "Internal error";
+        dispatch->error_data = "Failed to save keyboard target system";
         return true;
     }
 }

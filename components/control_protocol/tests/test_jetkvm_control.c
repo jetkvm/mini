@@ -428,6 +428,12 @@ typedef struct {
     unsigned set_calls;
     bool readable;
     bool persist_fails;
+    jetkvm_keyboard_system_t target_system;
+    bool target_system_unreadable;
+    bool target_system_persist_fails;
+    unsigned target_system_set_calls;
+    jetkvm_keyboard_system_t reported_system;
+    bool reported;
 } observed_keyboard_layout_t;
 
 typedef struct {
@@ -454,6 +460,40 @@ static bool get_keyboard_layout(char *output, size_t output_capacity,
         return false;
     }
     memcpy(output, observed->layout, required);
+    return true;
+}
+
+static bool get_keyboard_target_system(jetkvm_keyboard_system_t *system,
+                                       void *ctx)
+{
+    observed_keyboard_layout_t *observed = ctx;
+    if (observed->target_system_unreadable) {
+        return false;
+    }
+    *system = observed->target_system;
+    return true;
+}
+
+static jetkvm_keyboard_layout_change_result_t set_keyboard_target_system(
+    jetkvm_keyboard_system_t system, void *ctx)
+{
+    observed_keyboard_layout_t *observed = ctx;
+    observed->target_system_set_calls++;
+    if (observed->target_system_persist_fails) {
+        return JETKVM_KEYBOARD_LAYOUT_CHANGE_FAILED;
+    }
+    observed->target_system = system;
+    return JETKVM_KEYBOARD_LAYOUT_CHANGE_ACCEPTED;
+}
+
+static bool reported_keyboard_target_system(
+    jetkvm_keyboard_system_t *system, void *ctx)
+{
+    observed_keyboard_layout_t *observed = ctx;
+    if (!observed->reported) {
+        return false;
+    }
+    *system = observed->reported_system;
     return true;
 }
 
@@ -2481,6 +2521,110 @@ static void expect_strokes(const cJSON *layout, const char *character,
     }
 }
 
+static void test_keyboard_target_system_rpc(void)
+{
+    observed_keyboard_layout_t observed = {
+        .layout = "de-DE",
+        .readable = true,
+        .target_system = JETKVM_KEYBOARD_SYSTEM_WINDOWS,
+    };
+    jetkvm_control_context_t context = {
+        .keyboard_layout = {
+            .get = get_keyboard_layout,
+            .set = set_keyboard_layout,
+            .get_target_system = get_keyboard_target_system,
+            .set_target_system = set_keyboard_target_system,
+            .reported_target_system = reported_keyboard_target_system,
+            .ctx = &observed,
+        },
+    };
+
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardTargetSystem\",\"id\":1}",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"windows\"}");
+    cJSON *windows = layout_rpc_result(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLayoutData\",\"id\":2}");
+    expect_strokes(windows, "@", (const char *const[]){ "KeyQ" },
+                   (const char *const[]){ "[\"AltRight\"]" }, 1);
+    const cJSON *dead = cJSON_GetObjectItemCaseSensitive(windows, "dead");
+    const cJSON *equal = cJSON_GetObjectItemCaseSensitive(dead, "Equal");
+    assert(cJSON_GetArraySize(equal) == 2);
+    assert(cJSON_GetArrayItem(equal, 0)->valueint == 0);
+    assert(cJSON_GetArrayItem(equal, 1)->valueint == 1);
+    cJSON_Delete(windows);
+
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardTargetSystem\",\"params\":{\"system\":\"macos\"},\"id\":3}",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":null}");
+    assert(observed.target_system == JETKVM_KEYBOARD_SYSTEM_MACOS);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardTargetSystem\",\"id\":4}",
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":\"macos\"}");
+    cJSON *mac = layout_rpc_result(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLayoutData\",\"id\":5}");
+    assert(strcmp(cJSON_GetObjectItemCaseSensitive(mac, "id")->valuestring,
+                  "de-DE") == 0);
+    expect_strokes(mac, "@", (const char *const[]){ "KeyL" },
+                   (const char *const[]){ "[\"AltRight\"]" }, 1);
+    cJSON_Delete(mac);
+    jetkvm_keyboard_system_t system = JETKVM_KEYBOARD_SYSTEM_WINDOWS;
+    const jetkvm_keyboard_layout_t *typing =
+        jetkvm_control_typing_layout(&context, &system);
+    assert(system == JETKVM_KEYBOARD_SYSTEM_MACOS);
+    assert(typing != jetkvm_keyboard_layout_find("de-DE"));
+    assert(typing == jetkvm_keyboard_layout_on_system(
+                         jetkvm_keyboard_layout_find("de-DE"),
+                         JETKVM_KEYBOARD_SYSTEM_MACOS));
+
+    observed.reported = true;
+    observed.reported_system = JETKVM_KEYBOARD_SYSTEM_WINDOWS;
+    cJSON *reported = layout_rpc_result(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLayoutData\",\"id\":6}");
+    expect_strokes(reported, "@", (const char *const[]){ "KeyQ" },
+                   (const char *const[]){ "[\"AltRight\"]" }, 1);
+    cJSON_Delete(reported);
+    assert(jetkvm_control_typing_layout(&context, &system) ==
+           jetkvm_keyboard_layout_find("de-DE"));
+    assert(system == JETKVM_KEYBOARD_SYSTEM_WINDOWS);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardTargetSystem\",\"id\":7}",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":\"macos\"}");
+    observed.reported = false;
+
+    strcpy(observed.layout, "ja-JP");
+    assert(jetkvm_control_typing_layout(&context, NULL) ==
+           jetkvm_keyboard_layout_find("ja-JP"));
+
+    unsigned calls = observed.target_system_set_calls;
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardTargetSystem\",\"params\":{\"system\":\"amiga\"},\"id\":8}",
+        "{\"jsonrpc\":\"2.0\",\"id\":8,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"system must be windows, linux or macos\"}}");
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardTargetSystem\",\"params\":{\"system\":2},\"id\":9}",
+        "{\"jsonrpc\":\"2.0\",\"id\":9,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"system must be windows, linux or macos\"}}");
+    assert(observed.target_system_set_calls == calls);
+    observed.target_system_persist_fails = true;
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setKeyboardTargetSystem\",\"params\":{\"system\":\"linux\"},\"id\":10}",
+        "{\"jsonrpc\":\"2.0\",\"id\":10,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Failed to save keyboard target system\"}}");
+    assert(observed.target_system == JETKVM_KEYBOARD_SYSTEM_MACOS);
+    observed.target_system_unreadable = true;
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardTargetSystem\",\"id\":11}",
+        "{\"jsonrpc\":\"2.0\",\"id\":11,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Keyboard target system unavailable\"}}");
+}
+
 static void test_keyboard_layout_rpc(void)
 {
     observed_keyboard_layout_t observed = {
@@ -2789,6 +2933,7 @@ int main(void)
     test_wifi_access_point_rpc();
     test_hidrpc();
     test_keyboard_layout_rpc();
+    test_keyboard_target_system_rpc();
     test_tls_contract();
     test_extra_hostnames_contract();
     test_session_timeout_contract();

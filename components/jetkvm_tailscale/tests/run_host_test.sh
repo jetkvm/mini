@@ -4,13 +4,15 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cjson="$root/managed_components/espressif__cjson/cJSON"
 binary="$(mktemp)"
 private_cjson="$(mktemp --suffix=.c)"
-trap 'rm -f "$binary" "$private_cjson"' EXIT
+generated="$(mktemp -d)"
+trap 'rm -f "$binary" "$private_cjson"; rm -r "$generated"' EXIT
+python3 "$root/tools/keyboard_layouts/generate.py" --output "$generated/keyboard_layouts_table.h"
 python3 "$root/third_party/microlink/components/microlink/generate_cjson.py" \
   "$cjson/cJSON.c" "$private_cjson"
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -I"$root/components/jetkvm_tailscale/tests/compat" \
   -I"$root/components/jetkvm_tailscale/include" \
-  -I"$root/components/control_protocol/include" \
+  -I"$root/components/control_protocol/include" -I"$generated" \
   -I"$root/components/jetkvm_virtual_media/include" -I"$cjson" \
   -I"$root/third_party/microlink/components/microlink/include" \
   "$root"/components/control_protocol/*.c \
