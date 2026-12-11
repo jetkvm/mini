@@ -44,6 +44,7 @@ void jetkvm_settings_defaults(jetkvm_settings_t *settings)
     settings->host_display_idle_enabled = 0U;
     settings->video_sleep_after_seconds =
         JETKVM_DEFAULT_VIDEO_SLEEP_AFTER_SECONDS;
+    settings->video_force_1080p60 = 0U;
 }
 
 esp_err_t jetkvm_settings_assign_video_sleep_after(
@@ -53,6 +54,17 @@ esp_err_t jetkvm_settings_assign_video_sleep_after(
         return ESP_ERR_INVALID_ARG;
     }
     settings->video_sleep_after_seconds = duration_seconds;
+    settings->schema_version = JETKVM_SETTINGS_SCHEMA_VERSION;
+    return ESP_OK;
+}
+
+esp_err_t jetkvm_settings_assign_video_force_1080p60(
+    jetkvm_settings_t *settings, bool enabled)
+{
+    if (!settings) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    settings->video_force_1080p60 = enabled ? 1U : 0U;
     settings->schema_version = JETKVM_SETTINGS_SCHEMA_VERSION;
     return ESP_OK;
 }
@@ -180,5 +192,6 @@ bool jetkvm_settings_validate(const jetkvm_settings_t *settings)
             settings->video_edid_preset ==
                 JETKVM_VIDEO_EDID_PRESET_DELL_D2721H) &&
            settings->host_display_idle_enabled <= 1U &&
-           settings->video_sleep_after_seconds >= -1;
+           settings->video_sleep_after_seconds >= -1 &&
+           settings->video_force_1080p60 <= 1U;
 }

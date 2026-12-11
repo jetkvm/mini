@@ -23,8 +23,21 @@ typedef struct {
     uint32_t video_edid_preset;
     uint32_t host_display_idle_enabled;
     int32_t video_sleep_after_seconds;
+    uint32_t video_force_1080p60;
     uint32_t crc32;
 } settings_nvs_record_t;
+
+typedef struct {
+    uint32_t magic;
+    uint32_t schema_version;
+    char keyboard_layout[JETKVM_KEYBOARD_LAYOUT_CAPACITY];
+    uint32_t video_quality_permille;
+    char video_codec_preference[JETKVM_VIDEO_CODEC_PREFERENCE_CAPACITY];
+    uint32_t video_edid_preset;
+    uint32_t host_display_idle_enabled;
+    int32_t video_sleep_after_seconds;
+    uint32_t crc32;
+} settings_nvs_record_v6_t;
 
 typedef struct {
     uint32_t magic;
@@ -152,8 +165,59 @@ static esp_err_t record_to_settings(const settings_nvs_record_t *record,
     if (err != ESP_OK) {
         return ESP_ERR_INVALID_STATE;
     }
-    return jetkvm_settings_assign_video_sleep_after(
+    err = jetkvm_settings_assign_video_sleep_after(
         settings, record->video_sleep_after_seconds);
+    if (err != ESP_OK || record->video_force_1080p60 > 1U) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return jetkvm_settings_assign_video_force_1080p60(
+        settings, record->video_force_1080p60 != 0U);
+}
+
+static esp_err_t record_v6_to_settings(const settings_nvs_record_v6_t *record,
+                                       jetkvm_settings_t *settings,
+                                       bool *migration_required)
+{
+    if (record->magic != SETTINGS_NVS_RECORD_MAGIC ||
+        record->schema_version != 6U) {
+        return ESP_ERR_INVALID_VERSION;
+    }
+    uint32_t expected = record_crc32(
+        record, offsetof(settings_nvs_record_v6_t, crc32));
+    if (record->crc32 != expected) {
+        return ESP_ERR_INVALID_CRC;
+    }
+    esp_err_t err = assign_record_layout(
+        settings, record->keyboard_layout, migration_required);
+    if (err != ESP_OK ||
+        !jetkvm_settings_video_quality_permille_valid(
+            record->video_quality_permille)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    settings->video_quality_permille = record->video_quality_permille;
+    err = jetkvm_settings_assign_video_codec_preference(
+        settings, record->video_codec_preference);
+    if (err != ESP_OK) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    err = jetkvm_settings_assign_video_edid_preset(
+        settings, (jetkvm_video_edid_preset_t)record->video_edid_preset);
+    if (err != ESP_OK || record->host_display_idle_enabled > 1U) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    err = jetkvm_settings_assign_host_display_idle(
+        settings, record->host_display_idle_enabled != 0U);
+    if (err == ESP_OK) {
+        err = jetkvm_settings_assign_video_sleep_after(
+            settings, record->video_sleep_after_seconds);
+    }
+    if (err != ESP_OK) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (migration_required) {
+        *migration_required = true;
+    }
+    return ESP_OK;
 }
 
 static esp_err_t record_v5_to_settings(const settings_nvs_record_v5_t *record,
@@ -347,6 +411,7 @@ esp_err_t jetkvm_settings_load(jetkvm_settings_t *settings,
     }
     union {
         settings_nvs_record_t current;
+        settings_nvs_record_v6_t v6;
         settings_nvs_record_v5_t v5;
         settings_nvs_record_v4_t v4;
         settings_nvs_record_v3_t v3;
@@ -354,6 +419,7 @@ esp_err_t jetkvm_settings_load(jetkvm_settings_t *settings,
         settings_nvs_record_v1_t v1;
     } record;
     if (record_size != sizeof(record.current) &&
+        record_size != sizeof(record.v6) &&
         record_size != sizeof(record.v5) &&
         record_size != sizeof(record.v4) &&
         record_size != sizeof(record.v3) &&
@@ -370,6 +436,9 @@ esp_err_t jetkvm_settings_load(jetkvm_settings_t *settings,
     if (record_size == sizeof(record.current)) {
         err = record_to_settings(&record.current, settings,
                                  migration_required);
+    } else if (record_size == sizeof(record.v6)) {
+        err = record_v6_to_settings(&record.v6, settings,
+                                    migration_required);
     } else if (record_size == sizeof(record.v5)) {
         err = record_v5_to_settings(&record.v5, settings,
                                     migration_required);
@@ -415,6 +484,7 @@ esp_err_t jetkvm_settings_save(const jetkvm_settings_t *settings)
         settings->host_display_idle_enabled;
     record.video_sleep_after_seconds =
         settings->video_sleep_after_seconds;
+    record.video_force_1080p60 = settings->video_force_1080p60;
     record.crc32 = record_crc32(&record,
                                 offsetof(settings_nvs_record_t, crc32));
 

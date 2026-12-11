@@ -72,6 +72,7 @@ int main(void)
     assert(persisted.host_display_idle_enabled == 0U);
     assert(persisted.video_sleep_after_seconds ==
            JETKVM_DEFAULT_VIDEO_SLEEP_AFTER_SECONDS);
+    assert(persisted.video_force_1080p60 == 0U);
 
     puts("JetKVM legacy en_US migration commit: OK");
     return 0;
