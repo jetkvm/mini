@@ -1571,10 +1571,13 @@ static void video_metrics_record_frame(app_ctx_t *ctx,
     video_timing_window_t *window = &ctx->timing_window;
     portENTER_CRITICAL(&s_video_metrics_mux);
     video_metrics_add_encode_time(metrics, encode_time_us);
+    const uint32_t divisor = ctx->capture_frame_divisor > 1U ?
+                             ctx->capture_frame_divisor : 1U;
     if (metrics->last_encoded_capture_sequence &&
         capture_sequence > metrics->last_encoded_capture_sequence + 1) {
         metrics->capture_sequence_gaps +=
-            capture_sequence - metrics->last_encoded_capture_sequence - 1;
+            (capture_sequence - metrics->last_encoded_capture_sequence - 1) /
+            divisor;
     }
     metrics->last_encoded_capture_sequence = capture_sequence;
     metrics->encode_frames++;
