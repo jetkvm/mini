@@ -426,8 +426,22 @@ static bool send_message(osvc_session_t *s, uint16_t service, uint16_t kind,
     return true;
 }
 
+static const char *capture_display(const osvc_session_t *s)
+{
+    const bool own = s->hdmi_absent && s->display_count != 0U &&
+                     s->settings.capture_display[0] == '\0';
+    return own ? s->displays : s->settings.capture_display;
+}
+
 static bool send_session_config(osvc_session_t *s)
 {
+    const char *display = capture_display(s);
+    size_t length = strlen(display);
+    if (length >= sizeof(s->config_display)) {
+        length = sizeof(s->config_display) - 1U;
+    }
+    memcpy(s->config_display, display, length);
+    s->config_display[length] = '\0';
     cJSON *config = cJSON_CreateObject();
     char *text = NULL;
     bool ok = config != NULL &&
@@ -436,7 +450,7 @@ static bool send_session_config(osvc_session_t *s)
               cJSON_AddBoolToObject(config, "files_enabled",
                                     s->settings.files_enabled) != NULL &&
               cJSON_AddStringToObject(config, "capture_display",
-                                      s->settings.capture_display) != NULL &&
+                                      s->config_display) != NULL &&
               /* This KVM presents the same monitor each time to a sender
                * that sets the display's mode (video_display_serial). */
               cJSON_AddBoolToObject(config, "display_mode_by_sender", true) !=
@@ -464,6 +478,14 @@ static bool send_session_config(osvc_session_t *s)
                       (const uint8_t *)text, strlen(text));
     cJSON_free(text);
     return ok;
+}
+
+static void update_capture_display(osvc_session_t *s)
+{
+    if (s->link == OSVC_LINK_OPEN &&
+        strcmp(capture_display(s), s->config_display) != 0) {
+        (void)send_session_config(s);
+    }
 }
 
 static bool send_clipboard_config(osvc_session_t *s)
@@ -748,6 +770,7 @@ static void handle_session_info(osvc_session_t *s, const uint8_t *payload,
     if (changed) {
         notify_state(s);
     }
+    update_capture_display(s);
 }
 
 static void handle_session(osvc_session_t *s, const uint8_t *payload,
@@ -1510,6 +1533,19 @@ void osvc_session_display_status(osvc_session_t *s, bool presented,
         break;
     default:
         break;
+    }
+}
+
+void osvc_session_hdmi_source(osvc_session_t *s, bool present)
+{
+    const int64_t now = now_ms(s);
+    if (present) {
+        s->hdmi_seen_ms = now;
+    }
+    const bool absent = now - s->hdmi_seen_ms >= OSVC_HDMI_ABSENT_MS;
+    if (absent != s->hdmi_absent) {
+        s->hdmi_absent = absent;
+        update_capture_display(s);
     }
 }
 
@@ -2915,6 +2951,7 @@ void osvc_session_init(osvc_session_t *s, const osvc_platform_t *platform,
     s->next_clipboard_request = 1U;
     s->next_terminal_id = 1U;
     s->next_file_id = 1U;
+    s->hdmi_seen_ms = now_ms(s);
     /* A STATUS before the first RESET has a token too. */
     fill_token(s, s->token);
 }
@@ -3096,7 +3133,7 @@ void osvc_session_apply_settings(osvc_session_t *s,
     if (previous.terminal_enabled != settings->terminal_enabled ||
         previous.files_enabled != settings->files_enabled ||
         previous.accessibility_enabled != settings->accessibility_enabled ||
-        strcmp(previous.capture_display, settings->capture_display) != 0) {
+        strcmp(capture_display(s), s->config_display) != 0) {
         if (!send_session_config(s)) {
             return;
         }
