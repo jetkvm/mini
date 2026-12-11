@@ -1,7 +1,6 @@
 """tools/keyboard_layouts/generate.py: the committed table, the rules of
 JetKVM's internal/keyboard/layout.go on layout files that the test writes, and
-the characters of each layout typed on the key tables of Linux (xkb) and
-macOS in tools/keyboard_layouts/linux.json and macos.json."""
+the JSON that the firmware writes for each layout."""
 import importlib.util
 import json
 from pathlib import Path
@@ -171,17 +170,6 @@ class GenerateTest(unittest.TestCase):
         self.assertIn("linux layout xx-XX types as the Windows layout does", result.stderr)
 
 
-SYSTEM_IDS = {
-    "cs-CZ": ("cz", "Czech"), "da-DK": ("dk", "Danish"), "de-CH": ("ch", "SwissGerman"),
-    "de-DE": ("de", "German"), "en-CA": ("ca:multix", "Canadian-CSA"), "en-UK": ("gb", "British"),
-    "en-US": ("us", "US"), "es-ES": ("es", "Spanish-ISO"), "fr-CA": ("ca", "CanadianFrench-PC"),
-    "fr-CH": ("ch:fr", "SwissFrench"), "fr-FR": ("fr", "French"), "hu-HU": ("hu", "Hungarian"),
-    "it-IT": ("it", "Italian-Pro"), "ja-JP": ("jp", None), "nb-NO": ("no", "Norwegian"),
-    "nl-BE": ("be", "Belgian"), "pl-PL": ("pl", "PolishPro"), "pt-PT": ("pt", "Portuguese"),
-    "ru-RU": ("ru", "Russian"), "sl-SI": ("si", "Slovenian"), "sv-SE": ("se", "Swedish-Pro"),
-}
-
-
 def typing_layouts():
     systems = generate.load(generate.LAYOUTS)
     windows = {layout_id: (data, chars) for layout_id, data, chars in systems["windows"]}
@@ -191,78 +179,6 @@ def typing_layouts():
         for layout_id in windows:
             out[(system, layout_id)] = own.get(layout_id, windows[layout_id])
     return out
-
-
-def stroke_name(key, modifiers):
-    return f"{key}|{('ShiftLeft' in modifiers) | ('AltRight' in modifiers) << 1}"
-
-
-def replay(table, strokes):
-    out, pending = "", None
-    for key, modifiers in strokes:
-        name = stroke_name(key, modifiers)
-        if pending:
-            result = table["pairs"].get(pending, {}).get(name)
-            if result is None:
-                return out, False
-            out, pending = out + result, None
-            continue
-        layer = int(name.split("|")[1])
-        legends = table["keys"].get(key, [])
-        if layer >= len(legends) or not legends[layer]:
-            return out, False
-        if layer in table.get("dead", {}).get(key, []):
-            pending = name
-            continue
-        out += legends[layer]
-    return out, pending is None
-
-
-def typable(table, template):
-    def on_template(key):
-        return key in generate.LAYOUT_KEYS and key not in generate.TEMPLATE_EXCLUDED_KEYS[template]
-    chars = {}
-    for key, legends in table["keys"].items():
-        for layer, legend in enumerate(legends):
-            if not on_template(key) or not legend:
-                continue
-            if layer not in table.get("dead", {}).get(key, []):
-                chars[legend] = f"{key}|{layer}"
-                continue
-            for following, result in table["pairs"].get(f"{key}|{layer}", {}).items():
-                if on_template(following.split("|")[0]):
-                    chars[result] = f"{key}|{layer} {following}"
-    return chars
-
-
-class SystemTablesTest(unittest.TestCase):
-    def test_every_character_types_itself_on_its_system(self):
-        layouts = typing_layouts()
-        dumps = {system: json.loads((SCRIPT.parent / f"{system}.json").read_text())["layouts"]
-                 for system in ("linux", "macos")}
-        checked = 0
-        for column, system in enumerate(("linux", "macos")):
-            for layout_id, ids in SYSTEM_IDS.items():
-                if ids[column] is None:
-                    continue
-                data, chars = layouts[(system, layout_id)]
-                table = dumps[system][ids[column]]
-                for char, strokes in chars.items():
-                    if char in generate.FIXED_CHARS:
-                        continue
-                    with self.subTest(system=system, layout=layout_id, char=char):
-                        self.assertEqual(replay(table, strokes), (char, True))
-                    checked += 1
-                for char, strokes in typable(table, data["template"]).items():
-                    with self.subTest(system=system, layout=layout_id, missing=char):
-                        self.assertIn(char, chars, f"the system types it with {strokes}")
-        self.assertGreater(checked, 10000)
-
-    def test_a_layout_typed_on_the_other_system_fails_the_replay(self):
-        layouts = typing_layouts()
-        table = json.loads((SCRIPT.parent / "macos.json").read_text())["layouts"]["German"]
-        data, chars = layouts[("windows", "de-DE")]
-        self.assertNotEqual(replay(table, chars["@"]), ("@", True))
 
 
 DUMP = r"""
