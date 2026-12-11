@@ -35,6 +35,55 @@ esp_err_t jetkvm_ethernet_input(void *netif, void *buffer, size_t len,
 void jetkvm_ethernet_rx_stats_set_task_priority(uint32_t priority);
 void jetkvm_ethernet_rx_stats_snapshot(jetkvm_ethernet_rx_stats_t *stats);
 
+/* Frame lengths without the CRC, as the EMAC driver passes them up: up to
+ * 128, 256, 512, 768 and 1024 bytes, and longer. */
+#define JETKVM_ETHERNET_LENGTH_BUCKETS 6
+/* The MMC's own length ranges, with the CRC: 64, 65-127, 128-255, 256-511,
+ * 512-1023 and 1024 bytes or more, good and bad frames. */
+#define JETKVM_ETHERNET_MMC_LENGTH_BUCKETS 6
+
+typedef struct {
+    bool installed;
+    bool link_up;
+    uint32_t link_speed_mbps;
+    bool link_full_duplex;
+    uint32_t link_ups;
+    uint32_t lengths[JETKVM_ETHERNET_LENGTH_BUCKETS];
+    uint32_t missed_no_descriptor;
+    uint32_t fifo_overflows;
+    uint32_t hw_feature;
+    bool mmc;
+    uint32_t mmc_frames;
+    uint32_t mmc_crc_errors;
+    uint32_t mmc_alignment_errors;
+    uint32_t mmc_runt_frames;
+    uint32_t mmc_jabber_frames;
+    uint32_t mmc_undersize_frames;
+    uint32_t mmc_oversize_frames;
+    uint32_t mmc_length_errors;
+    uint32_t mmc_fifo_overflows;
+    uint32_t mmc_watchdog_errors;
+    uint32_t mmc_receive_errors;
+    uint32_t mmc_lengths[JETKVM_ETHERNET_MMC_LENGTH_BUCKETS];
+    uint32_t error_frames;
+    uint32_t crc_errors;
+    uint32_t receive_errors;
+    uint32_t overflow_errors;
+    uint32_t descriptor_errors;
+    uint32_t watchdog_timeouts;
+    uint32_t late_collisions;
+    uint32_t dribble_errors;
+    uint32_t last_error_status;
+    uint32_t last_error_length;
+    uint32_t no_buffer_drops;
+    uint32_t truncated_frames;
+    uint32_t copy_errors;
+} jetkvm_ethernet_receive_t;
+
+void jetkvm_ethernet_set_installed(void);
+void jetkvm_ethernet_set_link(bool up, uint32_t speed_mbps, bool full_duplex);
+void jetkvm_ethernet_receive_snapshot(jetkvm_ethernet_receive_t *receive);
+
 #ifdef __cplusplus
 }
 #endif

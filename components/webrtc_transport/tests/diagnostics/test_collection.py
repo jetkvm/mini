@@ -7,7 +7,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[4]
 source = (root / 'components/webrtc_transport/diagnostics.c').read_text()
-collect = source[source.index('static cJSON *collect(void)'):source.index('static bool send_chunk')]
+collect = source[source.index('static bool add_numbers('):source.index('static bool send_chunk')]
 # Stub only the external provider structures; compile the actual collector.
 video_fields = sorted(set(re.findall(r'video->(\w+)', collect)))
 usb_fields = sorted(set(re.findall(r'usb\.(\w+)', collect)))
@@ -24,6 +24,7 @@ prefix = r'''
 #include <stdio.h>
 #include <string.h>
 #include "cJSON.h"
+#include "jetkvm_ethernet_stats.h"
 #define ESP_OK 0
 #define JETKVM_DEVICE_ID_CAPACITY 32
 #define MALLOC_CAP_INTERNAL 1
@@ -56,6 +57,11 @@ static int64_t esp_timer_get_time(void) { return 5000000; }
 static int esp_reset_reason(void) { return 1; }
 static size_t heap_caps_get_free_size(int caps) { (void)caps; return 1000; }
 static size_t heap_caps_get_minimum_free_size(int caps) { (void)caps; return 500; }
+static jetkvm_ethernet_receive_t ethernet;
+void jetkvm_ethernet_receive_snapshot(jetkvm_ethernet_receive_t *r) { *r = ethernet; }
+void jetkvm_ethernet_rx_stats_snapshot(jetkvm_ethernet_rx_stats_t *s) {
+    *s = (jetkvm_ethernet_rx_stats_t){.netif_input_calls = 40, .pbuf_allocation_failures = 1, .tcpip_enqueue_failures = 2};
+}
 '''
 main = r'''
 int main(void) {
@@ -64,6 +70,34 @@ int main(void) {
     assert(cJSON_GetObjectItemCaseSensitive(result, "firmware"));
     char *json = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(result, "hdmiBridge"));
     assert(strcmp(json, "{\"setups\":1,\"faultResets\":0,\"lastFault\":null}") == 0);
+    cJSON_free(json);
+    assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(result, "ethernet")));
+    cJSON_Delete(result);
+    ethernet = (jetkvm_ethernet_receive_t) {
+        .installed = true, .link_up = true, .link_speed_mbps = 100, .link_full_duplex = true, .link_ups = 2,
+        .lengths = {30, 1, 2, 3, 4, 5}, .missed_no_descriptor = 6, .fifo_overflows = 7, .hw_feature = 0x800,
+        .mmc = true, .mmc_frames = 50, .mmc_crc_errors = 8, .mmc_alignment_errors = 9, .mmc_runt_frames = 10,
+        .mmc_jabber_frames = 11, .mmc_undersize_frames = 12, .mmc_oversize_frames = 13, .mmc_length_errors = 14,
+        .mmc_fifo_overflows = 15, .mmc_watchdog_errors = 16, .mmc_receive_errors = 17,
+        .mmc_lengths = {18, 19, 20, 21, 22, 23}, .error_frames = 24, .crc_errors = 25, .receive_errors = 26,
+        .overflow_errors = 27, .descriptor_errors = 28, .watchdog_timeouts = 29, .late_collisions = 31,
+        .dribble_errors = 32, .last_error_status = 0x80000302, .last_error_length = 646,
+        .no_buffer_drops = 33, .truncated_frames = 34, .copy_errors = 35};
+    result = collect(); assert(result);
+    json = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(result, "ethernet"));
+    assert(strcmp(json,
+        "{\"link\":{\"up\":true,\"speedMbps\":100,\"fullDuplex\":true,\"ups\":2},"
+        "\"mac\":{\"missedNoDescriptor\":6,\"fifoOverflows\":7,\"hwFeature\":2048,"
+        "\"mmc\":{\"frames\":50,\"crcErrors\":8,\"alignmentErrors\":9,\"runtFrames\":10,\"jabberFrames\":11,"
+        "\"undersizeFrames\":12,\"oversizeFrames\":13,\"lengthErrors\":14,\"fifoOverflows\":15,"
+        "\"watchdogErrors\":16,\"receiveErrors\":17,"
+        "\"lengths\":{\"64\":18,\"127\":19,\"255\":20,\"511\":21,\"1023\":22,\"max\":23}}},"
+        "\"driver\":{\"passedUp\":40,\"errorFrames\":24,\"crcErrors\":25,\"receiveErrors\":26,"
+        "\"overflowErrors\":27,\"descriptorErrors\":28,\"watchdogTimeouts\":29,\"lateCollisions\":31,"
+        "\"dribbleErrors\":32,\"lastErrorStatus\":2147484418,\"lastErrorLength\":646,\"noBuffer\":33,"
+        "\"truncated\":34,\"copyErrors\":35},"
+        "\"stack\":{\"pbufFailures\":1,\"queueFull\":2},"
+        "\"lengths\":{\"128\":30,\"256\":1,\"512\":2,\"768\":3,\"1024\":4,\"max\":5}}") == 0);
     cJSON_free(json); cJSON_Delete(result);
     hdmi_receiver = (webrtc_transport_hdmi_receiver_t) {
         .bridge_setups = 3, .bridge_fault_resets = 6, .bridge_fault_seen = true,
@@ -82,7 +116,7 @@ int main(void) {
     for (provider_error = 1; provider_error <= 4; ++provider_error) {
         result = collect(); assert(!result); assert(!live);
     }
-    puts("Collection hdmiBridge, provider failures and every allocation failure: PASS");
+    puts("Collection hdmiBridge, ethernet, provider failures and every allocation failure: PASS");
 }
 '''
 with tempfile.TemporaryDirectory() as directory:
@@ -90,5 +124,6 @@ with tempfile.TemporaryDirectory() as directory:
     (path / 'test.c').write_text(prefix + collect + main)
     cjson = root / 'managed_components/espressif__cjson/cJSON'
     subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
-                    '-I'+str(cjson), str(path/'test.c'), str(cjson/'cJSON.c'), '-lm', '-o', str(path/'test')], check=True)
+                    '-I'+str(cjson), '-I'+str(root/'components/jetkvm_ethernet_stats/include'),
+                    '-I'+str(root/'components/jetkvm_ethernet_stats/tests/compat'), str(path/'test.c'), str(cjson/'cJSON.c'), '-lm', '-o', str(path/'test')], check=True)
     subprocess.run([str(path/'test')], check=True)

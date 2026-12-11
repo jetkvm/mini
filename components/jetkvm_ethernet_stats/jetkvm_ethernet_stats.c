@@ -5,6 +5,14 @@
 #include "esp_netif.h"
 #include "lwip/esp_netif_net_stack.h"
 #include "lwip/netif.h"
+#include "sdkconfig.h"
+
+#if CONFIG_ETH_USE_ESP32_EMAC
+#include "esp_eth_mac_esp.h"
+#include "freertos/FreeRTOS.h"
+#include "soc/emac_reg.h"
+#include "soc/soc.h"
+#endif
 
 typedef struct {
     atomic_uint_least32_t netif_input_calls;
@@ -14,14 +22,28 @@ typedef struct {
     atomic_uint_least32_t invalid_input_drops;
     atomic_uint_least32_t other_input_errors;
     atomic_uint_least32_t emac_rx_task_priority;
+    atomic_uint_least32_t lengths[JETKVM_ETHERNET_LENGTH_BUCKETS];
 } ethernet_rx_counters_t;
 
 static ethernet_rx_counters_t s_rx;
+
+static size_t length_bucket(size_t len)
+{
+    static const size_t limits[JETKVM_ETHERNET_LENGTH_BUCKETS - 1] = {
+        128, 256, 512, 768, 1024};
+    size_t bucket = 0;
+    while (bucket < JETKVM_ETHERNET_LENGTH_BUCKETS - 1 && len > limits[bucket]) {
+        bucket++;
+    }
+    return bucket;
+}
 
 esp_err_t jetkvm_ethernet_input(void *netif_handle, void *buffer, size_t len,
                                 void *l2_buffer)
 {
     atomic_fetch_add_explicit(&s_rx.netif_input_calls, 1,
+                              memory_order_relaxed);
+    atomic_fetch_add_explicit(&s_rx.lengths[length_bucket(len)], 1,
                               memory_order_relaxed);
 
     const bool invalid = netif_handle == NULL || buffer == NULL;
@@ -82,4 +104,103 @@ void jetkvm_ethernet_rx_stats_snapshot(jetkvm_ethernet_rx_stats_t *stats)
     stats->netif_input_accepted =
         classified_drops <= stats->netif_input_calls ?
             stats->netif_input_calls - classified_drops : 0U;
+}
+
+static struct {
+    atomic_bool installed;
+    atomic_bool up;
+    atomic_uint_least32_t speed_mbps;
+    atomic_bool full_duplex;
+    atomic_uint_least32_t ups;
+} s_link;
+
+void jetkvm_ethernet_set_installed(void)
+{
+    atomic_store_explicit(&s_link.installed, true, memory_order_release);
+}
+
+void jetkvm_ethernet_set_link(bool up, uint32_t speed_mbps, bool full_duplex)
+{
+    if (up) {
+        atomic_store_explicit(&s_link.speed_mbps, speed_mbps, memory_order_relaxed);
+        atomic_store_explicit(&s_link.full_duplex, full_duplex, memory_order_relaxed);
+        atomic_fetch_add_explicit(&s_link.ups, 1, memory_order_relaxed);
+    }
+    atomic_store_explicit(&s_link.up, up, memory_order_relaxed);
+}
+
+#if CONFIG_ETH_USE_ESP32_EMAC
+/* The MMC block of the DWC GMAC; the P4 register headers do not list it, so
+ * it is read only when HWFEATURE says the core has it. */
+#define EMAC_HWFEATURE_MMC (1U << 11)
+#define MMC_REG(offset) REG_READ(DR_REG_EMAC_BASE + (offset))
+
+static void read_emac(jetkvm_ethernet_receive_t *receive)
+{
+    /* Clear on read: the counts live here between reads. Bits 16 and 28 say
+     * that the 16-bit and 11-bit counters wrapped to 0. */
+    static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+    static uint32_t missed, overflows;
+    portENTER_CRITICAL(&lock);
+    const uint32_t value = REG_READ(EMAC_MISSEDFRAMEANDBUFFEROVERFLOWCOUNTER_REG);
+    missed += (value & 0xFFFFU) + ((value >> 16) & 1U) * 0x10000U;
+    overflows += ((value >> 17) & 0x7FFU) + ((value >> 28) & 1U) * 0x800U;
+    receive->missed_no_descriptor = missed;
+    receive->fifo_overflows = overflows;
+    portEXIT_CRITICAL(&lock);
+
+    receive->hw_feature = REG_READ(EMAC_HWFEATURE_REG);
+    receive->mmc = (receive->hw_feature & EMAC_HWFEATURE_MMC) != 0;
+    if (receive->mmc) {
+        receive->mmc_frames = MMC_REG(0x180);
+        receive->mmc_crc_errors = MMC_REG(0x194);
+        receive->mmc_alignment_errors = MMC_REG(0x198);
+        receive->mmc_runt_frames = MMC_REG(0x19C);
+        receive->mmc_jabber_frames = MMC_REG(0x1A0);
+        receive->mmc_undersize_frames = MMC_REG(0x1A4);
+        receive->mmc_oversize_frames = MMC_REG(0x1A8);
+        for (size_t i = 0; i < JETKVM_ETHERNET_MMC_LENGTH_BUCKETS; i++) {
+            receive->mmc_lengths[i] = MMC_REG(0x1AC + 4 * i);
+        }
+        receive->mmc_length_errors = MMC_REG(0x1C8);
+        receive->mmc_fifo_overflows = MMC_REG(0x1D4);
+        receive->mmc_watchdog_errors = MMC_REG(0x1DC);
+        receive->mmc_receive_errors = MMC_REG(0x1E0);
+    }
+
+    eth_esp32_emac_rx_counters_t driver;
+    esp_eth_mac_esp32_get_rx_counters(&driver);
+    receive->error_frames = driver.error_frames;
+    receive->crc_errors = driver.crc_errors;
+    receive->receive_errors = driver.receive_errors;
+    receive->overflow_errors = driver.overflow_errors;
+    receive->descriptor_errors = driver.descriptor_errors;
+    receive->watchdog_timeouts = driver.watchdog_timeouts;
+    receive->late_collisions = driver.late_collisions;
+    receive->dribble_errors = driver.dribble_errors;
+    receive->last_error_status = driver.last_error_status;
+    receive->last_error_length = driver.last_error_length;
+    receive->no_buffer_drops = driver.no_buffer_drops;
+    receive->truncated_frames = driver.truncated_frames;
+    receive->copy_errors = driver.copy_errors;
+}
+#endif
+
+void jetkvm_ethernet_receive_snapshot(jetkvm_ethernet_receive_t *receive)
+{
+    *receive = (jetkvm_ethernet_receive_t){0};
+    receive->installed = atomic_load_explicit(&s_link.installed, memory_order_acquire);
+    receive->link_up = atomic_load_explicit(&s_link.up, memory_order_relaxed);
+    receive->link_speed_mbps = atomic_load_explicit(&s_link.speed_mbps, memory_order_relaxed);
+    receive->link_full_duplex = atomic_load_explicit(&s_link.full_duplex, memory_order_relaxed);
+    receive->link_ups = atomic_load_explicit(&s_link.ups, memory_order_relaxed);
+    for (size_t i = 0; i < JETKVM_ETHERNET_LENGTH_BUCKETS; i++) {
+        receive->lengths[i] = atomic_load_explicit(&s_rx.lengths[i], memory_order_relaxed);
+    }
+#if CONFIG_ETH_USE_ESP32_EMAC
+    /* The driver install enables the EMAC's clock. */
+    if (receive->installed) {
+        read_emac(receive);
+    }
+#endif
 }

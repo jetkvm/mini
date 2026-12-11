@@ -6,12 +6,79 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "jetkvm_device_state.h"
+#include "jetkvm_ethernet_stats.h"
 #include "jetkvm_hid_input.h"
 #include "jetkvm_memory_policy.h"
 #include "jetkvm_network_settings.h"
 #include "jetkvm_usb_service.h"
 #include "webrtc_transport.h"
 #include <string.h>
+
+static bool add_numbers(cJSON *object, const char *const *keys, const uint32_t *values, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        if (!cJSON_AddNumberToObject(object, keys[i], values[i])) return false;
+    }
+    return true;
+}
+
+static bool add_ethernet(cJSON *root)
+{
+    jetkvm_ethernet_receive_t rx;
+    jetkvm_ethernet_receive_snapshot(&rx);
+    if (!rx.installed) return cJSON_AddNullToObject(root, "ethernet") != NULL;
+    jetkvm_ethernet_rx_stats_t stack;
+    jetkvm_ethernet_rx_stats_snapshot(&stack);
+    cJSON *ethernet = cJSON_AddObjectToObject(root, "ethernet");
+    cJSON *link = cJSON_AddObjectToObject(ethernet, "link");
+    cJSON *mac = cJSON_AddObjectToObject(ethernet, "mac");
+    cJSON *driver = cJSON_AddObjectToObject(ethernet, "driver");
+    cJSON *stack_object = cJSON_AddObjectToObject(ethernet, "stack");
+    cJSON *lengths = cJSON_AddObjectToObject(ethernet, "lengths");
+    if (!link || !mac || !driver || !stack_object || !lengths ||
+        !cJSON_AddBoolToObject(link, "up", rx.link_up) ||
+        !cJSON_AddNumberToObject(link, "speedMbps", rx.link_speed_mbps) ||
+        !cJSON_AddBoolToObject(link, "fullDuplex", rx.link_full_duplex) ||
+        !cJSON_AddNumberToObject(link, "ups", rx.link_ups)) return false;
+
+    static const char *const mac_keys[] = {"missedNoDescriptor", "fifoOverflows", "hwFeature"};
+    const uint32_t mac_values[] = {rx.missed_no_descriptor, rx.fifo_overflows, rx.hw_feature};
+    if (!add_numbers(mac, mac_keys, mac_values, 3)) return false;
+    if (!rx.mmc) {
+        if (!cJSON_AddNullToObject(mac, "mmc")) return false;
+    } else {
+        cJSON *mmc = cJSON_AddObjectToObject(mac, "mmc");
+        static const char *const mmc_keys[] = {
+            "frames", "crcErrors", "alignmentErrors", "runtFrames", "jabberFrames", "undersizeFrames",
+            "oversizeFrames", "lengthErrors", "fifoOverflows", "watchdogErrors", "receiveErrors"};
+        const uint32_t mmc_values[] = {
+            rx.mmc_frames, rx.mmc_crc_errors, rx.mmc_alignment_errors, rx.mmc_runt_frames,
+            rx.mmc_jabber_frames, rx.mmc_undersize_frames, rx.mmc_oversize_frames, rx.mmc_length_errors,
+            rx.mmc_fifo_overflows, rx.mmc_watchdog_errors, rx.mmc_receive_errors};
+        static const char *const mmc_length_keys[JETKVM_ETHERNET_MMC_LENGTH_BUCKETS] = {
+            "64", "127", "255", "511", "1023", "max"};
+        cJSON *mmc_lengths = mmc && add_numbers(mmc, mmc_keys, mmc_values, 11) ?
+            cJSON_AddObjectToObject(mmc, "lengths") : NULL;
+        if (!mmc_lengths || !add_numbers(mmc_lengths, mmc_length_keys, rx.mmc_lengths,
+                         JETKVM_ETHERNET_MMC_LENGTH_BUCKETS)) return false;
+    }
+
+    static const char *const driver_keys[] = {
+        "passedUp", "errorFrames", "crcErrors", "receiveErrors", "overflowErrors", "descriptorErrors",
+        "watchdogTimeouts", "lateCollisions", "dribbleErrors", "lastErrorStatus", "lastErrorLength",
+        "noBuffer", "truncated", "copyErrors"};
+    const uint32_t driver_values[] = {
+        stack.netif_input_calls, rx.error_frames, rx.crc_errors, rx.receive_errors, rx.overflow_errors,
+        rx.descriptor_errors, rx.watchdog_timeouts, rx.late_collisions, rx.dribble_errors,
+        rx.last_error_status, rx.last_error_length, rx.no_buffer_drops, rx.truncated_frames, rx.copy_errors};
+    static const char *const stack_keys[] = {"pbufFailures", "queueFull"};
+    const uint32_t stack_values[] = {stack.pbuf_allocation_failures, stack.tcpip_enqueue_failures};
+    static const char *const length_keys[JETKVM_ETHERNET_LENGTH_BUCKETS] = {
+        "128", "256", "512", "768", "1024", "max"};
+    return add_numbers(driver, driver_keys, driver_values, 14) &&
+           add_numbers(stack_object, stack_keys, stack_values, 2) &&
+           add_numbers(lengths, length_keys, rx.lengths, JETKVM_ETHERNET_LENGTH_BUCKETS);
+}
 
 /* Explicit fields only: never dump NVS, configuration blobs, request URLs,
  * raw serial logs, TLS material or cloud credentials into a support bundle. */
@@ -80,6 +147,7 @@ static cJSON *collect(void)
         STR(last_fault, "error", receiver.bridge_fault_error);
         NUM(last_fault, "uptimeSeconds", receiver.bridge_fault_uptime_ms / 1000);
     } else if (!cJSON_AddNullToObject(hdmiBridge, "lastFault")) goto fail;
+    if (!add_ethernet(root)) goto fail;
     OBJ(memory);
     NUM(memory, "internalFree", heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     NUM(memory, "internalMinimum", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
