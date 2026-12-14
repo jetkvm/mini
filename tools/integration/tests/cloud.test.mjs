@@ -81,6 +81,21 @@ test('the Mini opens a new socket within 30 seconds after the cloud drops its so
   assert.equal(cloud.connected(), true);
 });
 
+test('the Mini leaves a cloud whose address refuses each connection', { timeout: 180_000, skip }, async t => {
+  const { mini, adopt } = await miniAtCloud(t);
+  await adopt();
+  const closed = net.createServer();
+  await new Promise(resolve => closed.listen(0, resolve));
+  const { port } = closed.address();
+  await new Promise(resolve => closed.close(resolve));
+  const apiUrl = `https://${new URL(cloud.url).hostname}:${port}`;
+  await mini.rpc('setCloudUrl', { apiUrl, appUrl: cloud.url });
+
+  await mini.rpc('deregisterDevice', {}, 30_000);
+  assert.deepEqual(await mini.rpc('getCloudState'), { connected: false, url: apiUrl, appUrl: cloud.url });
+  await until(() => stats(mini), now => now.cloudConnected === false, 10);
+});
+
 // The cloud's address is one that accepts a TCP connection and never
 // answers. Each connect of the Mini then waits in its TLS handshake for the
 // Mini's network timeout of 10 seconds, and the Mini connects again 5
