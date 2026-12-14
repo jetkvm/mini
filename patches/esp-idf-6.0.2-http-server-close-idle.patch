@@ -1,0 +1,51 @@
+diff -ruN a/components/esp_http_server/include/esp_http_server.h b/components/esp_http_server/include/esp_http_server.h
+--- a/components/esp_http_server/include/esp_http_server.h
++++ b/components/esp_http_server/include/esp_http_server.h
+@@ -1714,6 +1714,8 @@ esp_err_t httpd_sess_update_lru_counter(httpd_handle_t handle, int sockfd);
+  */
+ esp_err_t httpd_get_client_list(httpd_handle_t handle, size_t *fds, int *client_fds);
+ 
++size_t httpd_sess_close_idle(httpd_handle_t handle, bool (*choose)(httpd_handle_t handle, int sockfd));
++
+ /** End of Session
+  * @}
+  */
+diff -ruN a/components/esp_http_server/src/httpd_sess.c b/components/esp_http_server/src/httpd_sess.c
+--- a/components/esp_http_server/src/httpd_sess.c
++++ b/components/esp_http_server/src/httpd_sess.c
+@@ -642,3 +642,35 @@ esp_err_t httpd_sess_close_lru_direct(struct httpd_data *hd)
+     httpd_sess_delete(hd, context.session);
+     return ESP_OK;
+ }
++
++typedef struct {
++    struct httpd_data *hd;
++    bool (*choose)(httpd_handle_t handle, int sockfd);
++    size_t closed;
++} close_idle_t;
++
++static int httpd_sess_close_idle_one(struct sock_db *session, void *context)
++{
++    close_idle_t *close_idle = (close_idle_t *) context;
++    if (session->fd == -1 ||
++#ifdef CONFIG_HTTPD_WS_SUPPORT
++        session->ws_handshake_done ||
++#endif
++        !httpd_sess_idle(close_idle->hd, session) ||
++        !close_idle->choose((httpd_handle_t) close_idle->hd, session->fd)) {
++        return 1;
++    }
++    httpd_sess_delete(close_idle->hd, session);
++    close_idle->closed++;
++    return 1;
++}
++
++size_t httpd_sess_close_idle(httpd_handle_t handle, bool (*choose)(httpd_handle_t handle, int sockfd))
++{
++    close_idle_t close_idle = { .hd = (struct httpd_data *) handle, .choose = choose };
++    if (!handle || !choose) {
++        return 0;
++    }
++    httpd_sess_enum(close_idle.hd, httpd_sess_close_idle_one, &close_idle);
++    return close_idle.closed;
++}

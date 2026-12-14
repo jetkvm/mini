@@ -219,6 +219,37 @@ test('a browser that accepted the certificate warning loads every file of the pa
   }
 });
 
+test('a kept connection of port 443 stays open while it waits, and closes when a page offers its session', { timeout: 180_000 }, async t => {
+  const bench = await portClosed(t);
+  if (!bench) return;
+  const { mini, hostname } = bench;
+  await bench.open();
+  const agent = new https.Agent({ keepAlive: true, maxSockets: 1 });
+  let session = null;
+  try {
+    const socket = await new Promise((resolve, reject) => {
+      const request = https.get({ hostname: hostname.replace(/^\[|\]$/g, ''), port: 443, path: '/', rejectUnauthorized: false, agent, timeout: 10_000 },
+        answer => {
+          const { socket } = answer;
+          answer.resume();
+          answer.on('end', () => resolve(socket));
+        });
+      request.on('timeout', () => request.destroy(new Error('no answer from port 443 in 10 s')));
+      request.on('error', reject);
+    });
+    const closed = once(socket, 'close');
+    await sleep(3000);
+    assert.equal(socket.destroyed, false, 'the page file left its connection open');
+    await mini.leave();
+    session = await mini.session();
+    const outcome = await Promise.race([closed.then(() => 'closed'), sleep(10_000).then(() => 'open')]);
+    assert.equal(outcome, 'closed', 'the Mini closed the kept connection when the session started');
+  } finally {
+    await session?.close();
+    agent.destroy();
+  }
+});
+
 test('the Mini keeps its self-signed certificate when the mode is set again and through a restart', { timeout: 300_000 }, async t => {
   const bench = await portClosed(t);
   if (!bench) return;
