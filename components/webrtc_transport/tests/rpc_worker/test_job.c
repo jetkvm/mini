@@ -313,8 +313,9 @@ int main(void)
     assert(enqueue());
     complete();
     assert(rpc_worker_take_reply(&reply));
-    assert(!reply.publish_deregistration && prepared == 4 && published == 4);
-    assert(deletes == 5);
+    assert(!strcmp(reply.json, "ok") && reply.publish_deregistration);
+    assert(deletes == 5 && prepared == 5 && published == 4);
+    jetkvm_device_state_cloud_finish_deregistration();
     const char reset[] = "{\"id\":1,\"method\":\"factoryReset\"}";
     for (unsigned i = 0; i < 2; ++i) {
         reset_fails = i != 0;
@@ -350,7 +351,7 @@ int main(void)
         complete();
         assert(rpc_worker_take_reply(&reply));
         assert(!strcmp(reply.json, failure ? "err" : "ok"));
-        assert(!reply.publish_deregistration && published == 4);
+        assert(!reply.publish_deregistration && published == 5);
     }
     assert(control_arena_blocks == 0);
     puts("Cloud/USB worker completion, failure and session lifecycle tests passed");

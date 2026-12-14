@@ -189,10 +189,7 @@ static const char *deregister(void *arg)
     if (!jetkvm_cloud_config_is_registered(&job->config)) {
         return "Cloud token or URL is not set";
     }
-    if (jetkvm_cloud_registration_delete_remote(
-            &job->config, job->device_id) != ESP_OK) {
-        return "Cloud deregistration request failed";
-    }
+    (void)jetkvm_cloud_registration_delete_remote(&job->config, job->device_id);
     if (jetkvm_device_state_cloud_prepare_deregistration(
             job->config_generation, job->config.cloud_url) != ESP_OK) {
         return "Cloud configuration changed or could not be saved";
