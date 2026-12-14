@@ -100,8 +100,11 @@ static esp_err_t set_asset_headers(httpd_req_t *req,
 
 static esp_err_t send_asset_body(httpd_req_t *req, const char *body, size_t size)
 {
-    /* Idle asset sockets retain lwIP mailboxes and, for HTTPS, TLS state.
-     * Release both before WebRTC reserves its DTLS connection memory. */
+    if (httpd_sess_get_transport_ctx(req->handle, httpd_req_to_sockfd(req))) {
+        return httpd_resp_send(req, body, size);
+    }
+    /* Idle asset sockets retain lwIP mailboxes. Release them before WebRTC
+     * reserves its DTLS connection memory. */
     esp_err_t err = httpd_resp_set_hdr(req, "Connection", "close");
     if (err == ESP_OK) err = httpd_resp_send(req, body, size);
     /* The response is already sent. Returning an error makes HTTPD close

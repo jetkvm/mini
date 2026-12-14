@@ -904,10 +904,10 @@ static void tls_listener_work(void *argument)
          * A client that waited inside a blocking handshake held the HTTP
          * port too, for 10 s when it sent nothing. */
 #if CONFIG_ESP_TLS_SERVER_SESSION_TICKETS
-        /* The Mini closes the connection of each file of the page, so a
-         * browser makes a connection for each. A full handshake holds the
-         * server task for its key exchange and signature; a resumed one has
-         * neither. The ticket keys belong to this certificate. */
+        /* A browser opens up to six connections at once to load the page's
+         * files. A full handshake holds the server task for its key exchange
+         * and signature; a resumed one has neither. The ticket keys belong
+         * to this certificate. */
         config.session_tickets = true;
 #endif
         config.groups = s_tls_groups;

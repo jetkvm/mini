@@ -121,10 +121,9 @@ test('"self-signed" serves the page and a session on port 443 for under 8 KiB of
     const freeOn = await internalFree(mini);
     t.diagnostic(`free internal RAM beside the HTTP page's session: ${freeBefore} B with the port closed, ${freeOn} B with it open`);
     assert.ok(freeBefore - freeOn < 8192, `the open port takes ${freeBefore - freeOn} B of internal RAM`);
-    // The Mini closes the connection of each file of the page, so a browser
-    // opens one connection for each. Only the first one must need a full
-    // handshake, whose signature holds the server task: the later ones
-    // resume its TLS session.
+    // A browser opens up to six connections at once to load the page. Only
+    // the first one must need a full handshake, whose signature holds the
+    // server task: the later ones resume its TLS session.
     const sessions = new https.Agent({ keepAlive: false });
     try {
       assert.equal((await secureGet(hostname, '/device/status', sessions)).resumed, false);
@@ -183,6 +182,40 @@ test('a client of port 443 that sends nothing does not hold port 80', { timeout:
     assert.equal((await secureGet(hostname, '/device/status')).status, 200);
   } finally {
     silent.destroy();
+  }
+});
+
+test('a browser that accepted the certificate warning loads every file of the page from port 443', { timeout: 240_000 }, async t => {
+  const bench = await portClosed(t);
+  if (!bench) return;
+  const { mini, hostname } = bench;
+  await bench.open();
+  const address = `https://${hostname}/`;
+  const context = await mini.page.context().browser().newContext();
+  try {
+    const warning = await context.newPage();
+    const refused = await warning.goto(address, { timeout: 20_000 }).then(() => null, error => error.message);
+    assert.match(refused ?? '', /ERR_CERT_AUTHORITY_INVALID/, 'the browser shows its certificate warning first');
+    await warning.locator('#details-button').waitFor({ timeout: 10_000 });
+    await warning.bringToFront();
+    await Promise.all([
+      warning.waitForEvent('load', { timeout: 20_000 }),
+      warning.keyboard.type('thisisunsafe'),
+    ]);
+    let previous = warning;
+    for (let load = 0; load < 5; load++) {
+      const page = await context.newPage();
+      await previous.close();
+      previous = page;
+      const failed = [];
+      page.on('requestfailed', request => failed.push(`${new URL(request.url()).pathname}: ${request.failure()?.errorText}`));
+      await page.goto(address, { waitUntil: 'load', timeout: 30_000 });
+      assert.deepEqual(failed, [], `load ${load + 1}: no request failed`);
+      const rules = await page.evaluate(() => [...document.styleSheets].reduce((sum, sheet) => sum + sheet.cssRules.length, 0));
+      assert.ok(rules > 100, `load ${load + 1}: the page has its styles (${rules} rules)`);
+    }
+  } finally {
+    await context.close();
   }
 });
 
