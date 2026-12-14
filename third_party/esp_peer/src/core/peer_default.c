@@ -12,6 +12,7 @@
 #include "rtcp.h"
 #include "utils.h"
 #include "peer_platform.h"
+#include "esp_random.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -90,6 +91,7 @@ typedef struct {
     uint32_t recv_audio_sample_rate;
     bool audio_info_done;
     bool video_info_done;
+    uint64_t sdp_session_id;
 } peer_t;
 typedef struct {
     const char *ufrag;
@@ -307,7 +309,7 @@ LOCAL bool get_default_aud_info(esp_peer_audio_codec_t codec, esp_peer_audio_str
     default: return false;
     }
 }
-_Static_assert(sizeof(peer_t) == 6080, "vendor peer ABI size");
+_Static_assert(sizeof(peer_t) == 6088, "vendor peer ABI size");
 _Static_assert(offsetof(peer_t, codec_fmt_id) == 6064, "vendor format map offset");
 _Static_assert(sizeof(peer_sdp_info_t) == 76, "vendor SDP snapshot size");
 
@@ -1230,6 +1232,7 @@ LOCAL int peer_open(esp_peer_cfg_t *cfg, esp_peer_handle_t *handle)
         return ESP_PEER_ERR_NO_MEM;
     }
     int ret = ESP_PEER_ERR_NO_MEM;
+    pc->sdp_session_id = ((((uint64_t)esp_random() << 32) | esp_random()) >> 2) + 1;
     memcpy(&pc->cfg, cfg, sizeof(esp_peer_cfg_t));
     pc->cfg.server_lists = copy_server_cfg(cfg->server_lists, cfg->server_num);
     if (cfg->server_num && !pc->cfg.server_lists) {
@@ -1406,7 +1409,7 @@ LOCAL int peer_prepare_connection(peer_t *pc, bool update)
         }
         pc->stream_count = mid;
     }
-    sdp_create(local_sdp, pc->stream_count);
+    sdp_create(local_sdp, pc->sdp_session_id, pc->stream_count);
     for (int i = 0; i < pc->stream_count; i++) {
         int ret = 0;
         if (i == pc->aud_mid) {

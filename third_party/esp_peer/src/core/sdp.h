@@ -45,7 +45,7 @@ void sdp_append_datachannel(sdp_t *sdp, int mid, bool active);
 void sdp_append_datachannel_rejected(sdp_t *sdp, int mid);
 void sdp_append_twcc(sdp_t *sdp, int ext_id);
 void sdp_append_transport_cc(sdp_t *sdp, int pt);
-void sdp_create(sdp_t *sdp, int stream_count);
+void sdp_create(sdp_t *sdp, uint64_t session_id, int stream_count);
 _Static_assert(sizeof(sdp_t) == 10244, "vendor SDP size");
 _Static_assert(offsetof(sdp_t, filled) == 10240, "vendor SDP offset");
 _Static_assert(sizeof(sdp_audio_codec_t) == 8, "vendor audio codec size");

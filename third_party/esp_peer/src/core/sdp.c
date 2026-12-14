@@ -22,6 +22,7 @@
  * SOFTWARE.
  */
 
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -349,12 +350,12 @@ void sdp_append_transport_cc(sdp_t *sdp, int pt)
     sdp_append(sdp, "a=rtcp-fb:%d transport-cc", pt);
 }
 
-void sdp_create(sdp_t *sdp, int stream_count)
+void sdp_create(sdp_t *sdp, uint64_t session_id, int stream_count)
 {
     char bundle[64];
     sdp->filled = 0;
     sdp_append(sdp, "v=0");
-    sdp_append(sdp, "o=- 7801614086411001801 2 IN IP4 0.0.0.0");
+    sdp_append(sdp, "o=- %" PRIu64 " 2 IN IP4 0.0.0.0", session_id);
     sdp_append(sdp, "s=-");
     sdp_append(sdp, "t=0 0");
     sdp_append(sdp, "a=msid-semantic: esp-webrtc");

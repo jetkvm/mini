@@ -24,7 +24,7 @@ int main(int argc, char **argv)
 {
     (void)argc;
     const char *reject = argv[1];
-    sdp_create(&sdp, 3);
+    sdp_create(&sdp, 1, 3);
     if (strchr(reject, 'v')) sdp_append_media_rejected(&sdp, "video", 0, 120);
     else sdp_append_h264(&sdp, 0, ESP_PEER_MEDIA_DIR_SEND_ONLY);
     if (strchr(reject, 'a')) sdp_append_media_rejected(&sdp, "audio", 1, 109);

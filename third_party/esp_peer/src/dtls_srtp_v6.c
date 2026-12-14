@@ -60,24 +60,11 @@ static int dtls_srtp_selfsign_cert(dtls_srtp_t *dtls_srtp, bool export_for_cache
 
     mbedtls_x509write_crt_set_version(&crt, MBEDTLS_X509_CRT_VERSION_3);
     mbedtls_x509write_crt_set_md_alg(&crt, MBEDTLS_MD_SHA256);
-    mbedtls_x509write_crt_set_subject_name(&crt, "CN=dtls_srtp");
-    mbedtls_x509write_crt_set_issuer_name(&crt, "CN=dtls_srtp");
-
-#if MBEDTLS_VERSION_MAJOR == 3 && MBEDTLS_VERSION_MINOR >= 4 || MBEDTLS_VERSION_MAJOR >= 4
-    unsigned char *serial = (unsigned char *)"1";
-    size_t serial_len = 1;
-    ret = mbedtls_x509write_crt_set_serial_raw(&crt, serial, serial_len);
-    if (ret < 0) {
-        printf("mbedtls_x509write_crt_set_serial_raw failed\n");
+    ret = dtls_srtp_set_cert_identity(&crt, &dtls_srtp->ctr_drbg);
+    if (ret != 0) {
+        ESP_LOGE(TAG, "dtls_srtp_set_cert_identity failed, ret=%d", ret);
+        goto _exit;
     }
-#else
-    mbedtls_mpi serial;
-    mbedtls_mpi_init(&serial);
-    mbedtls_mpi_fill_random(&serial, 16, mbedtls_ctr_drbg_random, &dtls_srtp->ctr_drbg);
-    mbedtls_x509write_crt_set_serial(&crt, &serial);
-    mbedtls_mpi_free(&serial);
-#endif
-
     mbedtls_x509write_crt_set_validity(&crt, "20230101000000", "20280101000000");
     mbedtls_x509write_crt_set_subject_key(&crt, &dtls_srtp->pkey);
     mbedtls_x509write_crt_set_issuer_key(&crt, &dtls_srtp->pkey);

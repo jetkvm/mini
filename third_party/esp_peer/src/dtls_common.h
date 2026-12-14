@@ -56,6 +56,34 @@ static int dtls_srtp_entropy_func(void *ctx, unsigned char *buf, size_t len)
     return 0;
 }
 
+static int dtls_srtp_set_cert_identity(mbedtls_x509write_cert *crt, mbedtls_ctr_drbg_context *ctr_drbg)
+{
+    static const char hex[] = "0123456789abcdef";
+    unsigned char serial[16];
+    unsigned char id[8];
+    char name[] = "CN=0000000000000000";
+    int ret = mbedtls_ctr_drbg_random(ctr_drbg, serial, sizeof(serial));
+    if (ret == 0) {
+        ret = mbedtls_ctr_drbg_random(ctr_drbg, id, sizeof(id));
+    }
+    if (ret != 0) {
+        return ret;
+    }
+    serial[0] = (serial[0] & 0x7f) | 0x40;
+    for (size_t i = 0; i < sizeof(id); i++) {
+        name[3 + 2 * i] = hex[id[i] >> 4];
+        name[4 + 2 * i] = hex[id[i] & 0x0f];
+    }
+    ret = mbedtls_x509write_crt_set_subject_name(crt, name);
+    if (ret == 0) {
+        ret = mbedtls_x509write_crt_set_issuer_name(crt, name);
+    }
+    if (ret == 0) {
+        ret = mbedtls_x509write_crt_set_serial_raw(crt, serial, sizeof(serial));
+    }
+    return ret;
+}
+
 /* Pin DTLS stack to 1.2 for stable interop across mbedTLS versions. */
 static void dtls_srtp_conf_force_dtls12(mbedtls_ssl_config *conf)
 {
