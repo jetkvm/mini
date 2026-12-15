@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useCapability } from "@hooks/stores";
+import { useCapability, useRTCStore } from "@hooks/stores";
 import { useLoaderData, useNavigate, type LoaderFunction } from "react-router";
 import { ShieldCheckIcon } from "@heroicons/react/24/outline";
 
@@ -64,6 +64,7 @@ export default function SettingsAccessIndexRoute() {
 
   const [isAdopted, setAdopted] = useState(false);
   const adoptionPending = useRef(false);
+  const rpcDataChannel = useRTCStore(state => state.rpcDataChannel);
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [cloudApiUrl, setCloudApiUrl] = useState("");
   const [cloudAppUrl, setCloudAppUrl] = useState("");
@@ -176,6 +177,10 @@ export default function SettingsAccessIndexRoute() {
       return;
     });
   };
+
+  useEffect(() => {
+    adoptionPending.current = false;
+  }, [rpcDataChannel]);
 
   const onCloudAdoptClick = useCallback(
     (cloudApiUrl: string, cloudAppUrl: string) => {

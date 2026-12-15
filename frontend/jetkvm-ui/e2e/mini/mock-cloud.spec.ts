@@ -47,7 +47,6 @@ test.use({ launchOptions: { args: ["--disable-features=WebRtcHideLocalIpsWithMdn
 declare global {
   interface Window {
     __e2eAdoptionSends: string[];
-    __e2eDropAdoptionStart: boolean;
   }
 }
 
@@ -150,15 +149,15 @@ test.afterEach(async ({ page: _page }, testInfo) => {
 test("adoption through the access settings", async ({ page }) => {
   await page.addInitScript(() => {
     window.__e2eAdoptionSends = [];
-    window.__e2eDropAdoptionStart = true;
     const send = RTCDataChannel.prototype.send;
     RTCDataChannel.prototype.send = function (data) {
       if (this.label === "rpc" && typeof data === "string") {
         const { method } = JSON.parse(data);
         window.__e2eAdoptionSends.push(method);
-        if (method === "startCloudAdoption" && window.__e2eDropAdoptionStart) {
-          window.__e2eDropAdoptionStart = false;
-          throw new DOMException("closed", "InvalidStateError");
+        if (method === "startCloudAdoption" && !sessionStorage.getItem("e2eAdoptionDropped")) {
+          sessionStorage.setItem("e2eAdoptionDropped", "1");
+          this.close();
+          return;
         }
       }
       return send.call(this, data as never);
@@ -172,7 +171,12 @@ test("adoption through the access settings", async ({ page }) => {
   await expect(page.getByPlaceholder("https://app.example.com")).toHaveValue(cloud!.url);
   const adopt = page.getByRole("button", { name: "Adopt KVM to Cloud" });
   await adopt.click();
+  await expect
+    .poll(() => page.evaluate(() => window.__e2eAdoptionSends))
+    .toContain("startCloudAdoption");
+  await adopt.click();
   await expect(page.getByText("The connection to the KVM closed. Try again.")).toBeVisible();
+  await openAccessSettings(page);
   const setCloudUrlSends = await adopt.evaluate((button: HTMLButtonElement) => {
     window.__e2eAdoptionSends = [];
     button.click();
