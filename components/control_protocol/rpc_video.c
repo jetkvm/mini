@@ -482,19 +482,23 @@ bool rpc_set_cloud_url(const jetkvm_control_context_t *context,
         dispatch->error_data = "apiUrl and appUrl must be non-empty strings";
         return true;
     }
-    if (strcmp(api_url->valuestring, safe_string(context->cloud_url, "https://api.jetkvm.com")) != 0 &&
-        local_access_refuses_removal(context, REMOTE_WAY_CLOUD, dispatch)) {
-        return true;
-    }
     if (!context->set_cloud_urls) {
         dispatch->error_code = -32603;
         dispatch->error_message = "Internal error";
         dispatch->error_data = "Cloud configuration unavailable";
         return true;
     }
-    switch (context->set_cloud_urls(api_url->valuestring,
-                                    app_url->valuestring,
-                                    context->set_cloud_urls_ctx)) {
+    bool removal = strcmp(api_url->valuestring,
+                          safe_string(context->cloud_url, "https://api.jetkvm.com")) != 0;
+    if (removal && !local_access_begin_removal(context, REMOTE_WAY_CLOUD, dispatch)) {
+        return true;
+    }
+    jetkvm_cloud_config_change_result_t change = context->set_cloud_urls(
+        api_url->valuestring, app_url->valuestring, context->set_cloud_urls_ctx);
+    if (removal) {
+        local_access_end_removal(REMOTE_WAY_CLOUD);
+    }
+    switch (change) {
     case JETKVM_CLOUD_CONFIG_CHANGE_ACCEPTED:
         dispatch->result = cJSON_CreateNull();
         return dispatch->result != NULL;

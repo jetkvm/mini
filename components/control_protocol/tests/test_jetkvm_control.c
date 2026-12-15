@@ -1461,12 +1461,19 @@ static void test_session_timeout_contract(void)
     puts("Session timeout RPCs and local activity: OK");
 }
 
-static bool stored_local_access = true, local_access_storage_fails, cloud_up;
+static bool stored_local_access = true, local_access_storage_fails, cloud_up, lose_cloud_on_store;
+static const jetkvm_control_context_t *turn_off_during_deregister;
+static const char *const local_access_off =
+    "{\"jsonrpc\":\"2.0\",\"method\":\"setLocalAccess\",\"params\":{\"enabled\":false},\"id\":3}";
+static const char *const local_access_no_way =
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Invalid params\","
+    "\"data\":\"Connect Tailscale or JetKVM Cloud first\"}}";
 static bool local_access_get(void *ctx) { assert(ctx == &stored_local_access); return stored_local_access; }
 static const char *local_access_set(bool enabled, void *ctx)
 {
     assert(ctx == &stored_local_access);
     if (local_access_storage_fails) return "The setting could not be stored";
+    if (lose_cloud_on_store && !enabled) cloud_up = false;
     stored_local_access = enabled;
     return NULL;
 }
@@ -1510,6 +1517,8 @@ static const char *local_access_deregister(void *ctx)
 {
     (void)ctx;
     ++local_access_deregisters;
+    if (turn_off_during_deregister)
+        expect_rpc_context(turn_off_during_deregister, local_access_off, local_access_no_way);
     return NULL;
 }
 static jetkvm_cloud_config_change_result_t local_access_set_cloud_urls(
@@ -1530,10 +1539,8 @@ static void test_local_access_contract(void)
 {
     const char *const get = "{\"jsonrpc\":\"2.0\",\"method\":\"getLocalAccess\",\"id\":1}";
     const char *const on = "{\"jsonrpc\":\"2.0\",\"method\":\"setLocalAccess\",\"params\":{\"enabled\":true},\"id\":2}";
-    const char *const off = "{\"jsonrpc\":\"2.0\",\"method\":\"setLocalAccess\",\"params\":{\"enabled\":false},\"id\":3}";
-    const char *const no_way =
-        "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Invalid params\","
-        "\"data\":\"Connect Tailscale or JetKVM Cloud first\"}}";
+    const char *const off = local_access_off;
+    const char *const no_way = local_access_no_way;
     const char *const last = "\"error\":{\"code\":-32602,\"message\":\"Invalid params\","
         "\"data\":\"Turn on local network access first: this is the last remote way in\"}}";
     const char *const passed = "\"result\":null}";
@@ -1651,6 +1658,18 @@ static void test_local_access_contract(void)
     assert(jetkvm_control_handle_rpc((const uint8_t *)on, strlen(on), display, sizeof(display),
                                      &display_length) == JETKVM_CONTROL_RESPONSE_READY);
     assert(stored_local_access);
+
+    tailscale_ipv4 = "";
+    cloud_up = true;
+    turn_off_during_deregister = &cloud;
+    expect_call(&local, "\"deregisterDevice\"", passed);
+    turn_off_during_deregister = NULL;
+    assert(stored_local_access && local_access_deregisters == 3);
+    lose_cloud_on_store = true;
+    expect_rpc_context(&cloud, off, no_way);
+    lose_cloud_on_store = false;
+    assert(stored_local_access && !cloud_up);
+    tailscale_ipv4 = "100.101.102.103";
     jetkvm_control_set_default_tailscale_context(NULL);
     jetkvm_control_set_default_local_access_context(NULL);
     puts("Local network access RPCs and the last remote way: OK");

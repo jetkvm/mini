@@ -1,4 +1,5 @@
 #include "control_protocol_internal.h"
+#include <stdatomic.h>
 #include <stdlib.h>
 
 jetkvm_local_access_context_t s_default_local_access;
@@ -28,14 +29,37 @@ static bool cloud_counts(void)
         s_default_local_access.cloud_connected(s_default_local_access.ctx);
 }
 
-bool local_access_refuses_removal(const jetkvm_control_context_t *context, remote_way_t way,
-                                  rpc_dispatch_result_t *dispatch)
+/* A removal counts itself here before it reads the setting, and turning the
+ * setting off reads these after it stored the setting, so of a removal and
+ * a turn-off that run at once at least one sees the other. */
+static atomic_int s_removing[2];
+
+static bool way_counts(const jetkvm_control_context_t *context, remote_way_t way)
 {
-    if (local_access_on()) return false;
-    bool other = way == REMOTE_WAY_TAILSCALE ? cloud_counts() : tailscale_counts(context);
-    if (other) return false;
-    return set_invalid_hid_params(dispatch,
+    return atomic_load(&s_removing[way]) == 0 &&
+        (way == REMOTE_WAY_TAILSCALE ? tailscale_counts(context) : cloud_counts());
+}
+
+static bool some_way_counts(const jetkvm_control_context_t *context)
+{
+    return way_counts(context, REMOTE_WAY_TAILSCALE) || way_counts(context, REMOTE_WAY_CLOUD);
+}
+
+bool local_access_begin_removal(const jetkvm_control_context_t *context, remote_way_t way,
+                                rpc_dispatch_result_t *dispatch)
+{
+    atomic_fetch_add(&s_removing[way], 1);
+    remote_way_t other = way == REMOTE_WAY_TAILSCALE ? REMOTE_WAY_CLOUD : REMOTE_WAY_TAILSCALE;
+    if (local_access_on() || way_counts(context, other)) return true;
+    local_access_end_removal(way);
+    (void)set_invalid_hid_params(dispatch,
         "Turn on local network access first: this is the last remote way in");
+    return false;
+}
+
+void local_access_end_removal(remote_way_t way)
+{
+    atomic_fetch_sub(&s_removing[way], 1);
 }
 
 static bool missing(rpc_dispatch_result_t *dispatch)
@@ -76,10 +100,14 @@ bool rpc_set_local_access(const jetkvm_control_context_t *context, const cJSON *
         if (!(context && context->session_remote))
             return set_invalid_hid_params(dispatch,
                 "Open the web interface through Tailscale or JetKVM Cloud to turn this off");
-        if (!tailscale_counts(context) && !cloud_counts())
+        if (!some_way_counts(context))
             return set_invalid_hid_params(dispatch, "Connect Tailscale or JetKVM Cloud first");
     }
     const char *error = s_default_local_access.set(cJSON_IsTrue(enabled), s_default_local_access.ctx);
     if (error) return set_hid_unavailable(dispatch, error);
+    if (cJSON_IsFalse(enabled) && !some_way_counts(context)) {
+        (void)s_default_local_access.set(true, s_default_local_access.ctx);
+        return set_invalid_hid_params(dispatch, "Connect Tailscale or JetKVM Cloud first");
+    }
     return result(context, dispatch);
 }

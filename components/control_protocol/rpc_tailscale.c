@@ -124,9 +124,11 @@ bool rpc_set_tailscale_control_url(const jetkvm_control_context_t *context, cons
         !copy_json_string(rpc_param(params, "controlURL"), config.control_url,
             sizeof(config.control_url), true))
         return set_invalid_hid_params(dispatch, "Expected controlURL string");
-    if (!same_control_server(config.control_url, current) &&
-        local_access_refuses_removal(context, REMOTE_WAY_TAILSCALE, dispatch)) return true;
-    return update(ts, &config, dispatch);
+    if (same_control_server(config.control_url, current)) return update(ts, &config, dispatch);
+    if (!local_access_begin_removal(context, REMOTE_WAY_TAILSCALE, dispatch)) return true;
+    bool answered = update(ts, &config, dispatch);
+    local_access_end_removal(REMOTE_WAY_TAILSCALE);
+    return answered;
 }
 
 bool rpc_set_tailscale_config(const jetkvm_control_context_t *context, const cJSON *params,
@@ -143,10 +145,12 @@ bool rpc_set_tailscale_config(const jetkvm_control_context_t *context, const cJS
         return set_invalid_hid_params(dispatch, "Expected enabled boolean and optional authKey string");
     /* Enabling without a key changes nothing for a device that is in its
      * tailnet; a key enrolls it again, possibly into another tailnet. */
-    if ((!cJSON_IsTrue(enabled) || key) &&
-        local_access_refuses_removal(context, REMOTE_WAY_TAILSCALE, dispatch)) return true;
     config.enabled = cJSON_IsTrue(enabled);
-    return update(ts, &config, dispatch);
+    if (cJSON_IsTrue(enabled) && !key) return update(ts, &config, dispatch);
+    if (!local_access_begin_removal(context, REMOTE_WAY_TAILSCALE, dispatch)) return true;
+    bool answered = update(ts, &config, dispatch);
+    local_access_end_removal(REMOTE_WAY_TAILSCALE);
+    return answered;
 }
 
 bool rpc_logout_tailscale(const jetkvm_control_context_t *context, const cJSON *params,
@@ -160,8 +164,9 @@ bool rpc_logout_tailscale(const jetkvm_control_context_t *context, const cJSON *
         return true;
     }
     if (!require_no_rpc_params(params, dispatch)) return true;
-    if (local_access_refuses_removal(context, REMOTE_WAY_TAILSCALE, dispatch)) return true;
+    if (!local_access_begin_removal(context, REMOTE_WAY_TAILSCALE, dispatch)) return true;
     const char *error = ts->logout(ts->ctx);
+    local_access_end_removal(REMOTE_WAY_TAILSCALE);
     if (error) return set_hid_unavailable(dispatch, error);
     dispatch->result = cJSON_CreateNull();
     return dispatch->result != NULL;

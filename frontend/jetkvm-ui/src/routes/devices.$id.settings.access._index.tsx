@@ -96,7 +96,9 @@ export default function SettingsAccessIndexRoute() {
             error: resp.error.data || resp.error.message || m.unknown_error(),
           }),
         );
+        return;
       }
+      setLocalAccess(resp.result as LocalAccess);
     });
     if (!sent) {
       setIsSavingLocalAccess(false);

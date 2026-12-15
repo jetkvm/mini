@@ -47,12 +47,13 @@ bool rpc_deregister_device(const jetkvm_control_context_t *context,
                            const cJSON *params, rpc_dispatch_result_t *dispatch)
 {
     if (!require_no_rpc_params(params, dispatch) ||
-        local_access_refuses_removal(context, REMOTE_WAY_CLOUD, dispatch)) {
+        !local_access_begin_removal(context, REMOTE_WAY_CLOUD, dispatch)) {
         return true;
     }
     const char *error = context->deregister_device ?
         context->deregister_device(context->deregister_device_ctx) :
         "Cloud deregistration unavailable or busy";
+    local_access_end_removal(REMOTE_WAY_CLOUD);
     if (error) {
         dispatch->error_code = -32603;
         dispatch->error_message = "Internal error";
