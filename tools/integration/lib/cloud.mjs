@@ -26,10 +26,8 @@ export function cloudKeysUrl() {
 
 /**
  * Adoption of an unadopted Mini to `cloud`: { register, adopt, leave }.
- * register(state) does what the adopt button and the /adopt page do
- * (startCloudAdoption, then POST /cloud/register with the page closed); a
- * given state replaces the button's code, null sends none. adopt() also
- * waits for the WebSocket; leave() restores.
+ * register() does what the /adopt page does (POST /cloud/register) with the
+ * page closed; adopt() also waits for the WebSocket; leave() restores.
  */
 export async function adoption(mini, cloud) {
   const { version } = (await mini.status()).firmware;
