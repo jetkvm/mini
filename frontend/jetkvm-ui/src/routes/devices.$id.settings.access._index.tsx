@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useCapability } from "@hooks/stores";
 import { useLoaderData, useNavigate, type LoaderFunction } from "react-router";
 import { ShieldCheckIcon } from "@heroicons/react/24/outline";
@@ -63,6 +63,7 @@ export default function SettingsAccessIndexRoute() {
   const { send } = useJsonRpc();
 
   const [isAdopted, setAdopted] = useState(false);
+  const adoptionPending = useRef(false);
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [cloudApiUrl, setCloudApiUrl] = useState("");
   const [cloudAppUrl, setCloudAppUrl] = useState("");
@@ -182,37 +183,53 @@ export default function SettingsAccessIndexRoute() {
         notifications.error(m.access_no_device_id());
         return;
       }
+      if (adoptionPending.current) return;
+      adoptionPending.current = true;
 
-      send("setCloudUrl", { apiUrl: cloudApiUrl, appUrl: cloudAppUrl }, (resp: JsonRpcResponse) => {
-        if ("error" in resp) {
-          notifications.error(
-            m.access_failed_update_cloud_url({ error: resp.error.data || m.unknown_error() }),
-          );
-          return;
-        }
+      const fail = (message: string) => {
+        adoptionPending.current = false;
+        notifications.error(message);
+      };
+      const failUnsent = (sent: Promise<boolean>) => {
+        void sent.then(isSent => {
+          if (!isSent) fail(m.access_adopt_connection_lost());
+        });
+      };
 
-        send("startCloudAdoption", {}, (resp: JsonRpcResponse) => {
-          if ("error" in resp) {
-            notifications.error(
-              m.register_device_error({
-                error: resp.error.data || m.unknown_error(),
+      failUnsent(
+        send(
+          "setCloudUrl",
+          { apiUrl: cloudApiUrl, appUrl: cloudAppUrl },
+          (resp: JsonRpcResponse) => {
+            if ("error" in resp) {
+              fail(
+                m.access_failed_update_cloud_url({ error: resp.error.data || m.unknown_error() }),
+              );
+              return;
+            }
+
+            failUnsent(
+              send("startCloudAdoption", {}, (resp: JsonRpcResponse) => {
+                if ("error" in resp) {
+                  fail(m.register_device_error({ error: resp.error.data || m.unknown_error() }));
+                  return;
+                }
+
+                const returnTo = new URL(window.location.href);
+                returnTo.pathname = "/adopt";
+                returnTo.search = "";
+                returnTo.hash = "";
+                returnTo.searchParams.set("state", resp.result as string);
+                window.location.href =
+                  cloudAppUrl +
+                  "/signup?deviceId=" +
+                  deviceId +
+                  `&returnTo=${encodeURIComponent(returnTo.toString())}`;
               }),
             );
-            return;
-          }
-
-          const returnTo = new URL(window.location.href);
-          returnTo.pathname = "/adopt";
-          returnTo.search = "";
-          returnTo.hash = "";
-          returnTo.searchParams.set("state", resp.result as string);
-          window.location.href =
-            cloudAppUrl +
-            "/signup?deviceId=" +
-            deviceId +
-            `&returnTo=${encodeURIComponent(returnTo.toString())}`;
-        });
-      });
+          },
+        ),
+      );
     },
     [deviceId, send],
   );

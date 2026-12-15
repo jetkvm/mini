@@ -1,5 +1,6 @@
 {
     "$schema": "https://inlang.com/schema/inlang-message-format",
+    "access_adopt_connection_lost": "The connection to the KVM closed. Try again.",
     "access_adopt_kvm": "Adopt KVM to Cloud",
     "access_adopted_message": "Your device is adopted to the Cloud",
     "access_auth_mode_no_password": "Current mode: No password",
