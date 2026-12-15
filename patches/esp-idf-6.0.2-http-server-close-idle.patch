@@ -13,7 +13,7 @@ diff -ruN a/components/esp_http_server/include/esp_http_server.h b/components/es
 diff -ruN a/components/esp_http_server/src/httpd_sess.c b/components/esp_http_server/src/httpd_sess.c
 --- a/components/esp_http_server/src/httpd_sess.c
 +++ b/components/esp_http_server/src/httpd_sess.c
-@@ -642,3 +642,35 @@ esp_err_t httpd_sess_close_lru_direct(struct httpd_data *hd)
+@@ -642,3 +642,36 @@ esp_err_t httpd_sess_close_lru_direct(struct httpd_data *hd)
      httpd_sess_delete(hd, context.session);
      return ESP_OK;
  }
@@ -31,6 +31,7 @@ diff -ruN a/components/esp_http_server/src/httpd_sess.c b/components/esp_http_se
 +#ifdef CONFIG_HTTPD_WS_SUPPORT
 +        session->ws_handshake_done ||
 +#endif
++        !session->answered ||
 +        !httpd_sess_idle(close_idle->hd, session) ||
 +        !close_idle->choose((httpd_handle_t) close_idle->hd, session->fd)) {
 +        return 1;

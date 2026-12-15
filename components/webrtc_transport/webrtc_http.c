@@ -854,6 +854,28 @@ static esp_err_t stop_listener(httpd_handle_t *listener)
     *listener = NULL;
     return ESP_OK;
 }
+static StaticSemaphore_t s_server_lock_storage;
+static SemaphoreHandle_t s_server_lock;
+static StaticSemaphore_t s_idle_closed_storage;
+static SemaphoreHandle_t s_idle_closed;
+static bool tls_session(httpd_handle_t server, int fd)
+{
+    return httpd_sess_get_transport_ctx(server, fd) != NULL;
+}
+static void close_idle_tls(void *server)
+{
+    (void)httpd_sess_close_idle(server, tls_session);
+    xSemaphoreGive(s_idle_closed);
+}
+void webrtc_transport_http_close_idle_tls(uint32_t timeout_ms)
+{
+    if (!s_server_lock) return;
+    xSemaphoreTake(s_server_lock, portMAX_DELAY);
+    while (xSemaphoreTake(s_idle_closed, 0) == pdTRUE) {}
+    bool queued = s_server && httpd_queue_work(s_server, close_idle_tls, s_server) == ESP_OK;
+    xSemaphoreGive(s_server_lock);
+    if (queued) (void)xSemaphoreTake(s_idle_closed, pdMS_TO_TICKS(timeout_ms));
+}
 static void (*s_https_listener)(uint16_t port);
 void webrtc_transport_set_https_listener(void (*listener)(uint16_t port))
 {
@@ -942,6 +964,10 @@ static esp_err_t apply_tls(const jetkvm_tls_config_t *tls)
 esp_err_t webrtc_transport_http_start(void)
 {
     if (s_server) return ESP_OK;
+    if (!s_server_lock) {
+        s_server_lock = xSemaphoreCreateMutexStatic(&s_server_lock_storage);
+        s_idle_closed = xSemaphoreCreateBinaryStatic(&s_idle_closed_storage);
+    }
     esp_err_t err = jetkvm_access_init(webrtc_transport_revoke_local);
 #if CONFIG_WEBRTC_TRANSPORT_HTTPS
     if (err == ESP_OK) err = jetkvm_tls_init(apply_tls);
@@ -985,6 +1011,8 @@ void webrtc_transport_http_stop(void)
     uint16_t port;
     (void)set_tls_listener(NULL, &port);
 #endif
+    if (s_server_lock) xSemaphoreTake(s_server_lock, portMAX_DELAY);
     while (stop_listener(&s_server) != ESP_OK) vTaskDelay(1);
+    if (s_server_lock) xSemaphoreGive(s_server_lock);
     web_app_deinit();
 }

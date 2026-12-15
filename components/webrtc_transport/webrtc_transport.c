@@ -101,6 +101,7 @@ _Static_assert(JETKVM_CONTROL_WOL_BROADCAST_CAPACITY ==
 #define JETKVM_REBOOT_TASK_STACK 3072U
 #define JETKVM_REBOOT_TASK_PRIORITY 1U
 #define JETKVM_MEMORY_RETRY_DELAY_MS 30000U
+#define WEBRTC_IDLE_TLS_CLOSE_WAIT_MS 1000U
 #define WEBRTC_SCREENSHOT_PAUSE_MS 1000U
 _Static_assert(CONFIG_WEBRTC_TRANSPORT_DATA_CHANNEL_RECEIVE_CACHE_BYTES ==
                    JETKVM_MEMORY_SCTP_RECEIVE_MAX_BYTES,
@@ -1840,6 +1841,7 @@ static esp_err_t open_peer(transport_ctx_t *ctx, uint32_t session_id,
      * mode is valid. */
     /* A screenshot of an API token holds up to 2 MiB of PSRAM for a moment;
      * a refusal here keeps the person out for 30 s. */
+    webrtc_transport_http_close_idle_tls(WEBRTC_IDLE_TLS_CLOSE_WAIT_MS);
     (void)jetkvm_video_screenshot_pause(WEBRTC_SCREENSHOT_PAUSE_MS);
     esp_err_t reservation_ret = jetkvm_memory_policy_try_reserve_peer(
         "webrtc-peer", &peer_memory, &peer_memory_reservation);

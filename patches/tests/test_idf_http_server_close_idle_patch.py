@@ -52,7 +52,7 @@ static inline bool httpd_sess_pending(struct httpd_data *hd, struct sock_db *ses
     (void)hd;
     return session->pending_len != 0;
 }
-static struct sock_db table[8];
+static struct sock_db table[9];
 static bool deleted[64];
 static void httpd_sess_delete(struct httpd_data *hd, struct sock_db *session) {
     (void)hd;
@@ -62,13 +62,13 @@ static void httpd_sess_delete(struct httpd_data *hd, struct sock_db *session) {
 typedef int (*httpd_session_enum_function)(struct sock_db *session, void *context);
 static void httpd_sess_enum(struct httpd_data *hd, httpd_session_enum_function f, void *context) {
     (void)hd;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 9; i++) {
         if (!f(&table[i], context)) break;
     }
 }
 static bool tls(httpd_handle_t handle, int fd) {
     (void)handle;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 9; i++) {
         if (table[i].fd == fd) return table[i].tls;
     }
     return false;
@@ -76,7 +76,7 @@ static bool tls(httpd_handle_t handle, int fd) {
 SESSION_FUNCTIONS
 int main(void) {
     struct httpd_data hd;
-    for (int i = 0; i < 8; i++) table[i].fd = -1;
+    for (int i = 0; i < 9; i++) table[i].fd = -1;
     table[0] = (struct sock_db) { .fd = 10, .tls = true, .answered = true };
     table[1] = (struct sock_db) { .fd = 11, .tls = true, .answered = true };
     table[2] = (struct sock_db) { .fd = 12, .answered = true };
@@ -86,11 +86,12 @@ int main(void) {
     table[5] = (struct sock_db) { .fd = 15, .tls = true, .answered = true, .pending_len = 3 };
     table[6] = (struct sock_db) { .fd = 16, .tls = true, .answered = true, .for_async_req = true };
     table[7] = (struct sock_db) { .fd = 17, .tls = true, .accept_tick = now - 5 };
+    table[8] = (struct sock_db) { .fd = 18, .tls = true, .accept_tick = now - 20000 };
     size_t closed = httpd_sess_close_idle(&hd, tls);
     int wrong = 0;
     if (closed != 2) wrong |= 1;
     if (!deleted[10] || !deleted[11]) wrong |= 2;
-    for (int fd = 12; fd <= 17; fd++) {
+    for (int fd = 12; fd <= 18; fd++) {
         if (deleted[fd]) wrong |= 4;
     }
     if (httpd_sess_close_idle(&hd, tls) != 0) wrong |= 8;
@@ -122,4 +123,4 @@ with tempfile.TemporaryDirectory() as directory:
     result = subprocess.run([str(p / 'close_idle')], capture_output=True, text=True)
     assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
 print('httpd_sess_close_idle: closes the idle sessions it is given, never a WebSocket, a session with a request '
-      'unread or unanswered, an async one, or an unused new one: PASS')
+      'unread or unanswered, an async one, or one that never answered a request: PASS')

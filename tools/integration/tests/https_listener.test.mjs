@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import https from 'node:https';
 import net from 'node:net';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { pageRpc } from '../../combined_load/runner/page.mjs';
+import { adoption, cloudKeysUrl, standInCloud } from '../lib/cloud.mjs';
 import { connect, until } from '../lib/mini.mjs';
 
 // The Mini's own HTTPS port (443), which the TLS setting of the access
@@ -219,14 +220,16 @@ test('a browser that accepted the certificate warning loads every file of the pa
   }
 });
 
-test('a kept connection of port 443 stays open while it waits, and closes when a page offers its session', { timeout: 180_000 }, async t => {
+async function keptConnectionCloses(t, start, prepare = async () => null) {
   const bench = await portClosed(t);
   if (!bench) return;
   const { mini, hostname } = bench;
   await bench.open();
   const agent = new https.Agent({ keepAlive: true, maxSockets: 1 });
-  let session = null;
+  let stop = null;
+  let leave = null;
   try {
+    leave = await prepare(mini);
     const socket = await new Promise((resolve, reject) => {
       const request = https.get({ hostname: hostname.replace(/^\[|\]$/g, ''), port: 443, path: '/', rejectUnauthorized: false, agent, timeout: 10_000 },
         answer => {
@@ -241,14 +244,55 @@ test('a kept connection of port 443 stays open while it waits, and closes when a
     await sleep(3000);
     assert.equal(socket.destroyed, false, 'the page file left its connection open');
     await mini.leave();
-    session = await mini.session();
+    stop = await start(mini);
     const outcome = await Promise.race([closed.then(() => 'closed'), sleep(10_000).then(() => 'open')]);
     assert.equal(outcome, 'closed', 'the Mini closed the kept connection when the session started');
   } finally {
-    await session?.close();
-    agent.destroy();
+    try {
+      await stop?.();
+    } finally {
+      agent.destroy();
+      await leave?.();
+    }
   }
-});
+}
+
+test('a kept connection of port 443 stays open while it waits, and closes when a page offers its session', { timeout: 180_000 },
+  t => keptConnectionCloses(t, async mini => {
+    const session = await mini.session();
+    return () => session.close();
+  }));
+
+test('a kept connection of port 443 closes when a session starts through POST /webrtc/session', { timeout: 180_000 },
+  t => keptConnectionCloses(t, async mini => {
+    assert.equal(await mini.http('/webrtc/session', { method: 'POST' }), 200);
+    return null;
+  }));
+
+let cloud = null;
+after(() => cloud?.close());
+test('a kept connection of port 443 closes when the cloud offers a session', {
+  timeout: 240_000,
+  skip: process.env.INTEGRATION_BENCH && !cloudKeysUrl() ? 'the bench file sets no JETKVM_MOCK_CLOUD_JWKS_URL' : false,
+}, t => keptConnectionCloses(t, async mini => {
+    await mini.leave();
+    const sd = await mini.page.evaluate(async () => {
+      const peer = new RTCPeerConnection();
+      peer.addTransceiver('video', { direction: 'recvonly' });
+      peer.createDataChannel('rpc');
+      await peer.setLocalDescription(await peer.createOffer());
+      window.__cloudPeer = peer;
+      return btoa(JSON.stringify(peer.localDescription));
+    });
+    const session = cloud.session(() => undefined);
+    session.offer(sd);
+    return () => session.close();
+  }, async mini => {
+    cloud ??= standInCloud();
+    const visit = await adoption(mini, cloud);
+    await visit.adopt();
+    return () => visit.leave();
+  }));
 
 test('the Mini keeps its self-signed certificate when the mode is set again and through a restart', { timeout: 300_000 }, async t => {
   const bench = await portClosed(t);

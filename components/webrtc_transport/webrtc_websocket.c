@@ -403,11 +403,6 @@ static void log_sdp_candidates(uint32_t session_id, const char *sdp, size_t size
     }
 }
 
-static bool tls_session(httpd_handle_t server, int fd)
-{
-    return httpd_sess_get_transport_ctx(server, fd) != NULL;
-}
-
 static esp_err_t receive_signal(websocket_client_t *client, const uint8_t *wire, size_t size)
 {
     if (size == 4 && memcmp(wire, "ping", 4) == 0) {
@@ -417,7 +412,6 @@ static esp_err_t receive_signal(websocket_client_t *client, const uint8_t *wire,
      * base64 and size/depth limits before any SDP enters the peer task. */
     jetkvm_cloud_signal_offer_t offer = {0};
     if (jetkvm_cloud_signal_parse_offer(wire, size, &offer) == JETKVM_CLOUD_SIGNAL_OK) {
-        (void)httpd_sess_close_idle(client->owner->server, tls_session);
         esp_err_t err = webrtc_transport_websocket_session_create(
             client->access_epoch, &client->session_id, &client->generation);
         if (err == ESP_OK) {

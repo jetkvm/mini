@@ -20,6 +20,12 @@ typedef struct { unsigned stack_size, server_port; } httpd_config_t;
 #define HTTPD_DEFAULT_CONFIG() ((httpd_config_t){0})
 #define CONFIG_WEBRTC_TRANSPORT_HTTP_PORT 80
 static void *s_server;
+typedef void *SemaphoreHandle_t;
+typedef int StaticSemaphore_t;
+static StaticSemaphore_t s_server_lock_storage, s_idle_closed_storage;
+static SemaphoreHandle_t s_server_lock, s_idle_closed;
+static SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage) { return storage; }
+static SemaphoreHandle_t xSemaphoreCreateBinaryStatic(StaticSemaphore_t *storage) { return storage; }
 static int access_error, init_error, http_error, routes_error, tls_error, pack_error;
 static unsigned tls_calls, stops;
 static bool authenticated_routes;
