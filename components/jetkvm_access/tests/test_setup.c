@@ -94,7 +94,7 @@ static jmp_buf restart;
 static void esp_restart(void) { longjmp(restart, 1); }
 static const char *names[] = {"jk_reset", "jk_access", "jk_settings"};
 static struct { uint8_t data[256]; size_t size; } records[3], staged_record;
-static bool fail_save, fail_storage;
+static bool fail_save, fail_storage, fail_erase;
 static unsigned cursor;
 static int nvs_open(const char *name, int mode, int *handle) {
     (void)mode;
@@ -158,7 +158,11 @@ static int nvs_get_u8(int h, const char *key, uint8_t *value) {
     *value = ts_only ? stored_ts_only : stored_local_disabled; return 0;
 }
 static int nvs_erase_key(int h, const char *key) {
-    if (h == 1 && !strcmp(key, "ts_only")) { ts_only_stored = false; return 0; }
+    if (h == 1 && !strcmp(key, "ts_only")) {
+        if (fail_erase) return ESP_FAIL;
+        if (!ts_only_stored) return ESP_ERR_NVS_NOT_FOUND;
+        ts_only_stored = false; return 0;
+    }
     staged_record.size = 0; return 0;
 }
 static int nvs_erase_all(int h) {
@@ -928,6 +932,16 @@ int main(void) {
         reboot_runtime(); start_access();
         assert(jetkvm_access_get_local_access() == !old);
     }
+    local_disabled_stored = false;
+    stored_ts_only = 1; ts_only_stored = true;
+    fail_erase = true;
+    reboot_runtime(); start_access();
+    assert(!jetkvm_access_get_local_access() && ts_only_stored);
+    assert(jetkvm_access_set_local_access(true) && !jetkvm_access_get_local_access());
+    fail_erase = false;
+    assert(!jetkvm_access_set_local_access(true) && !ts_only_stored);
+    reboot_runtime(); start_access();
+    assert(jetkvm_access_get_local_access());
     assert(!jetkvm_access_set_local_access(true));
     host_header = "mini.local";
     memset(socket_ips, 0, sizeof(socket_ips));

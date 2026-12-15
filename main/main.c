@@ -139,9 +139,11 @@ static const char *local_access_set(bool enabled, void *ctx)
 static bool local_access_cloud_connected(void *ctx)
 {
     (void)ctx;
+    jetkvm_device_cloud_public_state_t state;
     jetkvm_cloud_service_stats_t stats;
-    return jetkvm_cloud_service_get_stats(&stats) == ESP_OK && stats.configured &&
-        stats.client.connected;
+    return jetkvm_device_state_cloud_public_snapshot(&state) == ESP_OK && state.registered &&
+        !state.deregistering && jetkvm_cloud_service_get_stats(&stats) == ESP_OK &&
+        stats.configured && stats.client.connected;
 }
 
 _Static_assert(JETKVM_EXTRA_HOSTNAME_CAPACITY == JETKVM_ACCESS_HOST_NAME_CAPACITY &&

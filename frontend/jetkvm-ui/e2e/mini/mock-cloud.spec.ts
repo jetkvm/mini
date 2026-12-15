@@ -227,9 +227,6 @@ test("session through the cloud relay: video and keyboard", async ({ page }) => 
   await cloudSession(page);
 });
 
-// What a new connection to the Mini's local address gets: whether port 80
-// answered a request, and whether port 443 completed a TLS handshake and how
-// many bytes it sent.
 const localHost = () => new URL(process.env.JETKVM_URL!).hostname;
 const answersHttp = (host: string) =>
   new Promise<boolean>(resolve => {

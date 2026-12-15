@@ -1461,7 +1461,8 @@ static void test_session_timeout_contract(void)
     puts("Session timeout RPCs and local activity: OK");
 }
 
-static bool stored_local_access = true, local_access_storage_fails, cloud_up, lose_cloud_on_store;
+static bool stored_local_access = true, local_access_storage_fails, cloud_up, lose_cloud_on_store,
+    turn_on_fails;
 static const jetkvm_control_context_t *turn_off_during_deregister;
 static const char *const local_access_off =
     "{\"jsonrpc\":\"2.0\",\"method\":\"setLocalAccess\",\"params\":{\"enabled\":false},\"id\":3}";
@@ -1472,7 +1473,7 @@ static bool local_access_get(void *ctx) { assert(ctx == &stored_local_access); r
 static const char *local_access_set(bool enabled, void *ctx)
 {
     assert(ctx == &stored_local_access);
-    if (local_access_storage_fails) return "The setting could not be stored";
+    if (local_access_storage_fails || (turn_on_fails && enabled)) return "The setting could not be stored";
     if (lose_cloud_on_store && !enabled) cloud_up = false;
     stored_local_access = enabled;
     return NULL;
@@ -1667,8 +1668,16 @@ static void test_local_access_contract(void)
     assert(stored_local_access && local_access_deregisters == 3);
     lose_cloud_on_store = true;
     expect_rpc_context(&cloud, off, no_way);
-    lose_cloud_on_store = false;
     assert(stored_local_access && !cloud_up);
+    cloud_up = true;
+    turn_on_fails = true;
+    expect_rpc_context(&cloud, off,
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32603,\"message\":\"Internal error\","
+        "\"data\":\"No remote way works, and local network access could not be turned on again\"}}");
+    turn_on_fails = false;
+    lose_cloud_on_store = false;
+    assert(!stored_local_access);
+    stored_local_access = true;
     tailscale_ipv4 = "100.101.102.103";
     jetkvm_control_set_default_tailscale_context(NULL);
     jetkvm_control_set_default_local_access_context(NULL);

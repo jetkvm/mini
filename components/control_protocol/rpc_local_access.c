@@ -106,7 +106,9 @@ bool rpc_set_local_access(const jetkvm_control_context_t *context, const cJSON *
     const char *error = s_default_local_access.set(cJSON_IsTrue(enabled), s_default_local_access.ctx);
     if (error) return set_hid_unavailable(dispatch, error);
     if (cJSON_IsFalse(enabled) && !some_way_counts(context)) {
-        (void)s_default_local_access.set(true, s_default_local_access.ctx);
+        if (s_default_local_access.set(true, s_default_local_access.ctx))
+            return set_hid_unavailable(dispatch,
+                "No remote way works, and local network access could not be turned on again");
         return set_invalid_hid_params(dispatch, "Connect Tailscale or JetKVM Cloud first");
     }
     return result(context, dispatch);

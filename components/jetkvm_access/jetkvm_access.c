@@ -309,6 +309,8 @@ const char *jetkvm_access_set_local_access(bool enabled)
     esp_err_t err = nvs_open("jk_access", NVS_READWRITE, &handle);
     if (err == ESP_OK) {
         err = nvs_set_u8(handle, "local_disabled", enabled ? 0 : 1);
+        if (err == ESP_OK) err = nvs_erase_key(handle, "ts_only");
+        if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
         if (err == ESP_OK) err = nvs_commit(handle);
         nvs_close(handle);
     }

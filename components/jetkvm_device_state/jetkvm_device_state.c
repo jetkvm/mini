@@ -179,6 +179,7 @@ esp_err_t jetkvm_device_state_cloud_public_snapshot(
     xSemaphoreTake(s_state.lock, portMAX_DELAY);
     memset(state, 0, sizeof(*state));
     state->registered = jetkvm_cloud_config_is_registered(&s_state.cloud);
+    state->deregistering = s_state.deregistration_pending;
     state->generation = s_state.cloud_generation;
     memcpy(state->cloud_url, s_state.cloud.cloud_url,
            sizeof(state->cloud_url));
