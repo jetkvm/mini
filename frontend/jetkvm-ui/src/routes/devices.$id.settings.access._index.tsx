@@ -103,6 +103,9 @@ export default function SettingsAccessIndexRoute() {
     if (!sent) {
       setIsSavingLocalAccess(false);
       setConfirmLocalAccessOff(false);
+      notifications.error(
+        m.access_local_access_update_failed({ error: m.advanced_usb_debugging_not_connected() }),
+      );
     }
   };
 

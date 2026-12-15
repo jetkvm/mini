@@ -122,8 +122,6 @@ typedef struct {
     bool usb_debugging_enabled;
     bool usb_debugging_active;
 
-    /* Local network access is off: the Advanced menu shows the entry that
-     * turns it on. */
     bool local_access_off;
 
     char app_version[JETKVM_SCREEN_VERSION_CAPACITY];

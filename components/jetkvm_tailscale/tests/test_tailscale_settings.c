@@ -188,12 +188,14 @@ int main(void)
      * digest of its enrollment. A key given with the new server stays. */
     nvs.has_digest = true;
     jetkvm_tailscale_config_t moved = next;
+    memset(moved.control_url, 0, sizeof(moved.control_url));
     snprintf(moved.control_url, sizeof(moved.control_url), "https://headscale.example.com");
     assert(!tailscale.set_config(&moved, NULL));
     memset(moved.auth_key, 0, sizeof(moved.auth_key));
     assert(!memcmp(&nvs.config, &moved, sizeof(moved)) && !nvs.has_digest);
     expect_reported(&moved);
     jetkvm_tailscale_config_t with_key = next;
+    memset(with_key.control_url, 0, sizeof(with_key.control_url));
     snprintf(with_key.control_url, sizeof(with_key.control_url), "https://other.example.com");
     assert(!tailscale.set_config(&with_key, NULL));
     assert(!memcmp(&nvs.config, &with_key, sizeof(with_key)));
@@ -204,11 +206,18 @@ int main(void)
     assert(!tailscale.set_config(&headscale, NULL));
     nvs.has_digest = true;
     jetkvm_tailscale_config_t back = headscale;
+    memset(back.control_url, 0, sizeof(back.control_url));
     snprintf(back.control_url, sizeof(back.control_url), JETKVM_TAILSCALE_DEFAULT_CONTROL_URL);
     assert(!tailscale.set_config(&back, NULL));
     memset(back.auth_key, 0, sizeof(back.auth_key));
     assert(!memcmp(&nvs.config, &back, sizeof(back)) && !nvs.has_digest);
     expect_reported(&back);
+    jetkvm_tailscale_config_t spaced = back;
+    snprintf(spaced.control_url, sizeof(spaced.control_url), "%s  ", JETKVM_TAILSCALE_DEFAULT_CONTROL_URL);
+    assert(!tailscale.set_config(&spaced, NULL));
+    assert(!memcmp(&nvs.config, &back, sizeof(back)));
+    expect_reported(&back);
+    memset(headscale.control_url, 0, sizeof(headscale.control_url));
     snprintf(headscale.control_url, sizeof(headscale.control_url), JETKVM_TAILSCALE_DEFAULT_CONTROL_URL);
     assert(tailscale.set_config(&headscale, NULL));
     assert(!memcmp(&nvs.config, &back, sizeof(back)));

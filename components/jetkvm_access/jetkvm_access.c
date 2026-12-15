@@ -961,12 +961,14 @@ esp_err_t jetkvm_access_init(void (*revoke_local)(void))
             if (nvs_get_u16(names, "idle_minutes", &minutes) == ESP_OK &&
                 minutes <= JETKVM_ACCESS_MAX_IDLE_MINUTES) atomic_store(&s_idle_minutes, minutes);
             uint8_t off = 0;
-            if (nvs_get_u8(names, "ts_only", &off) == ESP_OK &&
-                nvs_set_u8(names, "local_disabled", off) == ESP_OK &&
-                nvs_erase_key(names, "ts_only") == ESP_OK)
-                (void)nvs_commit(names);
-            if (nvs_get_u8(names, "local_disabled", &off) == ESP_OK)
+            if (nvs_get_u8(names, "ts_only", &off) == ESP_OK) {
                 atomic_store(&s_local_access_off, off == 1);
+                if (nvs_set_u8(names, "local_disabled", off) == ESP_OK &&
+                    nvs_erase_key(names, "ts_only") == ESP_OK)
+                    (void)nvs_commit(names);
+            } else if (nvs_get_u8(names, "local_disabled", &off) == ESP_OK) {
+                atomic_store(&s_local_access_off, off == 1);
+            }
             nvs_close(names);
         }
     } else if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;

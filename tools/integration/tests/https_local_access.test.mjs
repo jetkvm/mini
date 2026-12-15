@@ -118,7 +118,6 @@ test('with local network access off, port 443 ends a connection from the local n
     if ((await mini.rpc('getTLSState')).mode === 'disabled') await mini.rpc('setTLSState', setting('self-signed'), 30_000);
     await until(() => handshake(local), now => now.secure, 30);
     if (routed) {
-      // Both ports answer at the IPv6 address while local network access is on.
       await until(() => answersHttp(routed), Boolean, 20);
       assert.equal((await until(() => handshake(routed), now => now.secure, 20)).secure, true);
     }
@@ -150,7 +149,6 @@ test('with local network access off, port 443 ends a connection from the local n
     assert.equal((await handshake(address)).secure, true, 'port 443 on the Tailscale address completes a handshake');
     assert.deepEqual(await rpc('getLocalAccess'), { enabled: false, remoteSession: true });
 
-    // On again through the HTTPS page: both local ports answer.
     assert.deepEqual(await rpc('setLocalAccess', { enabled: true }), { enabled: true, remoteSession: true });
     await until(() => answersHttp(local), Boolean, 30);
     assert.equal((await handshake(local)).secure, true, 'port 443 on the local address serves again');

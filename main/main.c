@@ -132,7 +132,8 @@ static const char *local_access_set(bool enabled, void *ctx)
     int length = snprintf(event, sizeof(event),
         "{\"jsonrpc\":\"2.0\",\"method\":\"localAccess\",\"params\":"
         "{\"enabled\":%s,\"remoteSession\":%s}}",
-        enabled ? "true" : "false", webrtc_transport_rpc_session_remote() ? "true" : "false");
+        jetkvm_access_get_local_access() ? "true" : "false",
+        webrtc_transport_rpc_session_remote() ? "true" : "false");
     (void)webrtc_transport_send_rpc_notification((const uint8_t *)event, (size_t)length);
     return NULL;
 }
@@ -143,7 +144,7 @@ static bool local_access_cloud_connected(void *ctx)
     jetkvm_cloud_service_stats_t stats;
     return jetkvm_device_state_cloud_public_snapshot(&state) == ESP_OK && state.registered &&
         !state.deregistering && jetkvm_cloud_service_get_stats(&stats) == ESP_OK &&
-        stats.configured && stats.client.connected;
+        stats.configured && stats.config_generation == state.generation && stats.client.connected;
 }
 
 _Static_assert(JETKVM_EXTRA_HOSTNAME_CAPACITY == JETKVM_ACCESS_HOST_NAME_CAPACITY &&
@@ -1464,8 +1465,6 @@ void app_main(void)
     } else {
         ESP_LOGW(TAG, "Tailscale unavailable: %s", esp_err_to_name(ret));
     }
-    /* Also when Tailscale did not start: the screen's entry must be able to
-     * turn local network access on. */
     jetkvm_access_set_tailscale_address(tailscale_address);
     jetkvm_control_set_default_local_access_context(&(jetkvm_local_access_context_t){
         .get = local_access_get, .set = local_access_set,

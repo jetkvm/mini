@@ -1,10 +1,3 @@
-/*
- * Advanced > Local Access: Off on the Mini's screen, with the production
- * screens and the production button code: the entry is on the page only
- * while local network access is off, only the full hold on it asks to turn
- * local network access on, and its text fits beside the button strip at
- * each edge.
- */
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -41,7 +34,6 @@ static void expect(bool condition, const char *what)
 
 static void open_advanced(void)
 {
-    /* Opening the page puts the highlight on its first entry. */
     loadScreen(SCREEN_ID_MENU_SCREEN);
     loadScreen(SCREEN_ID_MENU_ADVANCED_SCREEN);
     lv_obj_update_layout(objects.menu_advanced_screen);
@@ -49,7 +41,6 @@ static void open_advanced(void)
 
 static void set(bool off)
 {
-    /* As apply_state() of jetkvm_screen.c does with each state. */
     if (jetkvm_screen_local_access_apply(!off)) {
         jetkvm_screen_buttons_set_local_access(off);
     }
@@ -70,16 +61,12 @@ int main(void)
     ui_set_rpc_handler(rpc);
     lv_obj_t *entry = jetkvm_screen_local_access_entry();
 
-    /* Local network access on: no entry, and the page starts at Reboot
-     * Device. */
     set(false);
     open_advanced();
     expect(lv_obj_has_flag(entry, LV_OBJ_FLAG_HIDDEN), "the entry is on the page while local network access is on");
     expect(focused(objects.menu_btn_advanced_reboot) && !focused(entry),
            "the page does not start at Reboot Device while local network access is on");
 
-    /* Local network access off while the page is open: the entry appears
-     * first and takes the highlight; one tap down goes to Reboot Device. */
     set(true);
     lv_obj_update_layout(objects.menu_advanced_screen);
     expect(!lv_obj_has_flag(entry, LV_OBJ_FLAG_HIDDEN), "the entry is not on the page while local network access is off");
@@ -93,7 +80,6 @@ int main(void)
     expect(focused(objects.menu_btn_advanced_reboot) && !focused(entry),
            "one tap down from the entry does not reach Reboot Device");
 
-    /* Its text stays inside the entry beside the strip at each edge. */
     static const uint16_t turns[] = {0, 90, 180, 270, 0};
     for (size_t i = 0; i < sizeof(turns) / sizeof(turns[0]); ++i) {
         jetkvm_screen_buttons_set_rotation(turns[i]);
@@ -115,8 +101,6 @@ int main(void)
         }
     }
 
-    /* A hold of the other entries' accept time and a hold just short of the
-     * entry's own time do nothing. */
     open_advanced();
     s_calls = 0;
     host_ui_hold(BUTTON_DOWN, JETKVM_SCREEN_BUTTON_ACCEPT_HOLD_MS + 300U);
@@ -125,7 +109,6 @@ int main(void)
     host_ui_hold(BUTTON_DOWN, JETKVM_SCREEN_BUTTON_LOCAL_ACCESS_HOLD_MS - 200U);
     expect(s_calls == 0, "a hold shorter than the entry's hold called the device");
 
-    /* The full hold on the entry asks to turn local network access on, once. */
     open_advanced();
     expect(focused(entry), "the page does not start at the entry while local network access is off");
     s_calls = 0;
@@ -134,8 +117,6 @@ int main(void)
                strcmp(s_params, "{\"enabled\":true}") == 0,
            "the full hold on the entry did not ask once for setLocalAccess with enabled true");
 
-    /* The next state has local network access on: the entry goes, and the
-     * accept hold is then the hold on Reboot Device. */
     set(false);
     lv_obj_update_layout(objects.menu_advanced_screen);
     expect(lv_obj_has_flag(entry, LV_OBJ_FLAG_HIDDEN), "the entry stays on the page after local network access went on");
@@ -159,7 +140,6 @@ int main(void)
     host_ui_release(BUTTON_DOWN);
     expect(s_calls == 0, "a hold that began on the entry acted on the entry that took its place");
     expect(focused(objects.menu_btn_advanced_reboot), "the release of that hold moved the highlight");
-    /* The same when the entry appears under a hold on Reboot Device. */
     host_ui_press(BUTTON_DOWN);
     host_ui_keep(JETKVM_SCREEN_BUTTON_ACCEPT_HOLD_MS / 2U);
     set(true);

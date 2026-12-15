@@ -26,7 +26,6 @@ const SESSION = 'export XDG_RUNTIME_DIR=/run/user/$(id -u); ' +
   "eval \"$(systemctl --user show-environment | grep -E '^(WAYLAND_DISPLAY|DISPLAY|XAUTHORITY|XDG_SESSION_TYPE)=' | sed 's/^/export /')\"; ";
 
 /**
- * Turns local network access on through the bench's host.
  * address: the Mini's Tailscale IPv4 address. Resolves with the setting as
  * the Mini reports it after the call. Rejects when the bench names no host,
  * or the host has no path to the address, or no Chrome.

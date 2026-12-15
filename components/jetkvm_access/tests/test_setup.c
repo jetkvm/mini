@@ -934,6 +934,10 @@ int main(void) {
     }
     local_disabled_stored = false;
     stored_ts_only = 1; ts_only_stored = true;
+    fail_save = true;
+    reboot_runtime(); start_access();
+    assert(!jetkvm_access_get_local_access() && ts_only_stored && !local_disabled_stored);
+    fail_save = false;
     fail_erase = true;
     reboot_runtime(); start_access();
     assert(!jetkvm_access_get_local_access() && ts_only_stored);

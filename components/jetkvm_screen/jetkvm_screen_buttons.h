@@ -38,8 +38,6 @@ void jetkvm_screen_buttons_set_wifi_setup(bool active, bool stoppable);
  * canvas edge beside the buttons and the screens keep clear of it. */
 void jetkvm_screen_buttons_set_rotation(uint16_t degrees);
 
-/* Advanced > Local Access appeared or went: the buttons step over the
- * entries that are on the page. */
 void jetkvm_screen_buttons_set_local_access(bool shown);
 
 /* Call after each jetkvm_screen_access_point_apply(), which can close the QR
