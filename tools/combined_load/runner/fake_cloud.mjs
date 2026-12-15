@@ -70,7 +70,7 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
   const adoption = () => {
     tempToken = randomBytes(16).toString('hex');
     problem = null;
-    return { token: tempToken, oidcGoogle: login(), clientId: CLIENT_ID };
+    return { token: tempToken, oidcGoogle: login() };
   };
   const sendText = text => {
     const payload = Buffer.from(text);
@@ -117,9 +117,9 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
     } else if (page && pathname === '/signup') {
       const returnTo = searchParams.get('returnTo');
       if (!URL.canParse(returnTo ?? '')) return json(response, 400, { message: 'No returnTo' });
-      const { token, oidcGoogle, clientId } = adoption();
+      const { token, oidcGoogle } = adoption();
       const adopt = new URL(returnTo);
-      adopt.search = new URLSearchParams({ tempToken: token, deviceId: searchParams.get('deviceId') ?? '', oidcGoogle, clientId });
+      adopt.search = new URLSearchParams({ tempToken: token, deviceId: searchParams.get('deviceId') ?? '', oidcGoogle });
       response.writeHead(302, { Location: adopt.toString(), 'Cache-Control': 'no-store' }).end();
     } else if (page) {
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -136,7 +136,7 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
         tempToken = null;
         tokenExchanges++;
         secretToken = randomBytes(20).toString('hex');
-        json(response, 200, { secretToken });
+        json(response, 200, { secretToken, googleClientId: CLIENT_ID });
       });
     } else if (request.method === 'DELETE' && /^\/devices\/[^/]+$/.test(pathname)) {
       if (!secretToken || request.headers.authorization !== `Bearer ${secretToken}`) return json(response, 404, { message: 'Device not found' });

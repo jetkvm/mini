@@ -48,7 +48,6 @@ typedef struct {
     char token[JETKVM_CLOUD_REGISTRATION_TEMP_TOKEN_MAX_LENGTH + 1U];
     char cloud_api[JETKVM_CLOUD_URL_CAPACITY];
     char oidc_google[JETKVM_CLOUD_REGISTRATION_OIDC_TOKEN_MAX_LENGTH + 1U];
-    char client_id[JETKVM_CLOUD_REGISTRATION_CLIENT_ID_MAX_LENGTH + 1U];
 } cloud_register_request_storage_t;
 
 typedef struct {
@@ -350,9 +349,7 @@ static bool parse_cloud_register_request(
                                          sizeof(storage->cloud_api)) &&
                  copy_required_member(root, "oidcGoogle",
                                       storage->oidc_google,
-                                      sizeof(storage->oidc_google)) &&
-                 copy_required_member(root, "clientId", storage->client_id,
-                                      sizeof(storage->client_id));
+                                      sizeof(storage->oidc_google));
     if (root) {
         wipe_json_strings(root);
         cJSON_Delete(root);
@@ -364,7 +361,6 @@ static bool parse_cloud_register_request(
         .token = storage->token,
         .cloud_api = storage->cloud_api,
         .oidc_google = storage->oidc_google,
-        .client_id = storage->client_id,
     };
     return true;
 }

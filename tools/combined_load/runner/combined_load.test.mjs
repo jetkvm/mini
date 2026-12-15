@@ -2687,7 +2687,8 @@ for (const secure of [true, false]) {
         Buffer.from(signature, 'base64url')));
 
       const exchange = () => ask(`${cloud.url}/devices/token`, { method: 'POST', body: JSON.stringify({ tempToken: adoption.token }) });
-      const { secretToken } = JSON.parse((await exchange()).body);
+      const { secretToken, googleClientId } = JSON.parse((await exchange()).body);
+      assert.equal(googleClientId, JSON.parse(Buffer.from(claims, 'base64url')).aud);
       assert.equal((await exchange()).status, 404);
 
       const open = authorization => new Promise(resolve => {
@@ -2838,7 +2839,7 @@ function browserPage({ slowMs = 0 } = {}) {
     const registerUrl = new URL('/cloud/register', address).toString();
     emit('request', { isNavigationRequest: () => false, url: () => registerUrl });
     const registration = await ask(registerUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: query.get('tempToken'), oidcGoogle: query.get('oidcGoogle'), clientId: query.get('clientId') }) });
+      body: JSON.stringify({ token: query.get('tempToken'), oidcGoogle: query.get('oidcGoogle') }) });
     const ok = registration.status >= 200 && registration.status < 300;
     emit('response', { url: () => registerUrl, ok: () => ok, status: () => registration.status, text: async () => registration.body });
     if (!ok) return;

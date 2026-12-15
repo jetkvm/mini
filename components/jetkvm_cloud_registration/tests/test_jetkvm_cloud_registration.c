@@ -24,6 +24,7 @@ typedef struct {
     jetkvm_cloud_config_t persisted;
     char observed_url[600];
     char observed_body[1400];
+    char observed_client_id[600];
 } mock_context_t;
 
 static esp_err_t mock_exchange(
@@ -58,7 +59,8 @@ static jetkvm_cloud_registration_oidc_status_t mock_oidc(
     mock_context_t *context = opaque;
     ++context->oidc_calls;
     assert(strcmp(oidc_google, "header.payload.signature") == 0);
-    assert(strcmp(client_id, "jetkvm-client") == 0);
+    snprintf(context->observed_client_id,
+             sizeof(context->observed_client_id), "%s", client_id);
     if (context->oidc_result == JETKVM_CLOUD_REGISTRATION_OIDC_OK) {
         size_t length = strlen(context->identity);
         assert(length < identity_capacity);
@@ -97,11 +99,11 @@ static void make_fixture(
         .token = "temporary-token",
         .cloud_api = "https://attacker.invalid/ignored",
         .oidc_google = "header.payload.signature",
-        .client_id = "jetkvm-client",
     };
     memset(context, 0, sizeof(*context));
     context->upstream_status = 200;
-    context->response = "{\"secretToken\":\"opaque-permanent-token\"}";
+    context->response = "{\"secretToken\":\"opaque-permanent-token\","
+                        "\"googleClientId\":\"jetkvm-client\"}";
     context->oidc_result = JETKVM_CLOUD_REGISTRATION_OIDC_OK;
     context->identity = "jetkvm-client:user-123";
     context->save_result = ESP_OK;
@@ -139,6 +141,7 @@ static void test_success_exact_request_and_commit(void)
     assert(strcmp(context.observed_body,
                   "{\"tempToken\":\"temporary-token\"}") == 0);
     assert(strstr(context.observed_url, "attacker.invalid") == NULL);
+    assert(strcmp(context.observed_client_id, "jetkvm-client") == 0);
     assert(strcmp(output.cloud_token, "opaque-permanent-token") == 0);
     assert(strcmp(output.google_identity, "jetkvm-client:user-123") == 0);
     assert(memcmp(&output, &context.persisted, sizeof(output)) == 0);
@@ -214,7 +217,8 @@ static void test_empty_secret_token_is_internal_failure(void)
     mock_context_t context;
     jetkvm_cloud_registration_operations_t operations;
     make_fixture(&current, &request, &context, &operations);
-    context.response = "{\"secretToken\":\"\"}";
+    context.response = "{\"secretToken\":\"\","
+                       "\"googleClientId\":\"jetkvm-client\"}";
     jetkvm_cloud_config_t output;
     jetkvm_cloud_registration_result_t result;
 
@@ -227,10 +231,77 @@ static void test_empty_secret_token_is_internal_failure(void)
     assert(memcmp(&output, &current, sizeof(output)) == 0);
 }
 
+static void test_token_response_without_client_id_is_refused(void)
+{
+    char too_long[JETKVM_CLOUD_REGISTRATION_CLIENT_ID_MAX_LENGTH + 80U];
+    int written = snprintf(
+        too_long, sizeof(too_long),
+        "{\"secretToken\":\"opaque-permanent-token\","
+        "\"googleClientId\":\"%0*d\"}",
+        (int)JETKVM_CLOUD_REGISTRATION_CLIENT_ID_MAX_LENGTH + 1, 0);
+    assert(written > 0 && (size_t)written < sizeof(too_long));
+    const char *responses[] = {
+        "{\"secretToken\":\"opaque-permanent-token\"}",
+        "{\"secretToken\":\"opaque-permanent-token\","
+            "\"googleClientId\":\"\"}",
+        "{\"secretToken\":\"opaque-permanent-token\","
+            "\"googleClientId\":12}",
+        "{\"secretToken\":\"opaque-permanent-token\","
+            "\"clientId\":\"jetkvm-client\"}",
+        too_long,
+    };
+    for (size_t i = 0U; i < sizeof(responses) / sizeof(responses[0]); ++i) {
+        jetkvm_cloud_config_t current;
+        jetkvm_cloud_registration_request_t request;
+        mock_context_t context;
+        jetkvm_cloud_registration_operations_t operations;
+        make_fixture(&current, &request, &context, &operations);
+        context.response = responses[i];
+        jetkvm_cloud_config_t output;
+        jetkvm_cloud_registration_result_t result;
+
+        assert(jetkvm_cloud_registration_run_transaction(
+                   &current, &request, &operations, &output, &result) ==
+               JETKVM_CLOUD_REGISTRATION_INVALID_TOKEN_RESPONSE);
+        assert(result.response_http_status == 500);
+        assert(context.exchange_calls == 1);
+        assert(context.oidc_calls == 0);
+        assert(context.save_calls == 0);
+        assert(memcmp(&output, &current, sizeof(output)) == 0);
+        assert(memcmp(&context.persisted, &current, sizeof(current)) == 0);
+    }
+}
+
+static void test_longest_client_id_reaches_the_validator(void)
+{
+    char client_id[JETKVM_CLOUD_REGISTRATION_CLIENT_ID_MAX_LENGTH + 1U];
+    memset(client_id, 'c', sizeof(client_id) - 1U);
+    client_id[sizeof(client_id) - 1U] = '\0';
+    char response[JETKVM_CLOUD_REGISTRATION_CLIENT_ID_MAX_LENGTH + 80U];
+    int written = snprintf(
+        response, sizeof(response),
+        "{\"secretToken\":\"opaque-permanent-token\","
+        "\"googleClientId\":\"%s\"}", client_id);
+    assert(written > 0 && (size_t)written < sizeof(response));
+    jetkvm_cloud_config_t current;
+    jetkvm_cloud_registration_request_t request;
+    mock_context_t context;
+    jetkvm_cloud_registration_operations_t operations;
+    make_fixture(&current, &request, &context, &operations);
+    context.response = response;
+    jetkvm_cloud_config_t output;
+
+    assert(jetkvm_cloud_registration_run_transaction(
+               &current, &request, &operations, &output, NULL) ==
+           JETKVM_CLOUD_REGISTRATION_OK);
+    assert(strcmp(context.observed_client_id, client_id) == 0);
+}
+
 static void test_embedded_nul_cannot_hide_trailing_response_bytes(void)
 {
     static const char response[] =
-        "{\"secretToken\":\"apparently-valid\"}\0trailing";
+        "{\"secretToken\":\"apparently-valid\","
+        "\"googleClientId\":\"jetkvm-client\"}\0trailing";
     jetkvm_cloud_config_t current;
     jetkvm_cloud_registration_request_t request;
     mock_context_t context;
@@ -386,6 +457,8 @@ int main(void)
     test_upstream_status_is_passed_through();
     test_empty_input_token_stops_before_exchange();
     test_empty_secret_token_is_internal_failure();
+    test_token_response_without_client_id_is_refused();
+    test_longest_client_id_reaches_the_validator();
     test_embedded_nul_cannot_hide_trailing_response_bytes();
     test_oidc_rejection_does_not_persist_exchanged_token();
     test_save_failure_has_no_half_registration();
