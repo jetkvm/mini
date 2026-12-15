@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useLocation, useNavigation, useSearchParams } from "react-router";
 
 import { Button, LinkButton } from "@components/Button";
@@ -7,6 +8,7 @@ import Container from "@components/Container";
 import Fieldset from "@components/Fieldset";
 import GridBackground from "@components/GridBackground";
 import StepCounter from "@components/StepCounter";
+import { cloudLoginIsGoogle } from "@/cloudLogin";
 import { CLOUD_API } from "@/ui.config";
 
 interface AuthLayoutProps {
@@ -28,6 +30,11 @@ export default function AuthLayout({
 }: AuthLayoutProps) {
   const [sq] = useSearchParams();
   const location = useLocation();
+  const [isGoogle, setIsGoogle] = useState(true);
+
+  useEffect(() => {
+    cloudLoginIsGoogle(CLOUD_API).then(setIsGoogle);
+  }, []);
 
   const returnTo = sq.get("returnTo") || location.state?.returnTo;
   const deviceId = sq.get("deviceId") || location.state?.deviceId;
@@ -70,7 +77,7 @@ export default function AuthLayout({
                       theme="light"
                       fullWidth
                       text={`${action}`}
-                      LeadingIcon={GoogleIcon}
+                      LeadingIcon={isGoogle ? GoogleIcon : null}
                       textAlign="center"
                       type="submit"
                       loading={
