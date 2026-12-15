@@ -4,9 +4,9 @@
 # - each IPv4 address stays inside its line on the home screen and each IPv6
 #   address on its two lines, without the button strip and with the strip at
 #   each edge (host_renderer/test_home_address_fit.c);
-# - Advanced > Tailscale Only is on the page only while the setting is on, and
-#   a hold on it asks to turn the setting off
-#   (host_renderer/test_tailscale_only_menu.c);
+# - Advanced > Local Access is on the page only while local network access is
+#   off, and a 5 s hold on it asks to turn it on
+#   (host_renderer/test_local_access_menu.c);
 # - Menu > Hotspot Mode on the Wi-Fi board asks for the other state on a hold,
 #   the home screen's row with the access point's password fits beside the
 #   strip at each edge, and the bottom button opens the QR code of the access
@@ -24,9 +24,9 @@ for variant in wifi ethernet; do
     cmake -S "$component_dir/tests/host_renderer" -B "$build_dir" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DJETKVM_BOARD_VARIANT="$variant" >/dev/null
     cmake --build "$build_dir" --target jetkvm_home_address_fit_test \
-        jetkvm_tailscale_only_menu_test jetkvm_access_point_screen_test >/dev/null
+        jetkvm_local_access_menu_test jetkvm_access_point_screen_test >/dev/null
     echo "$variant board:"
     "$build_dir/jetkvm_home_address_fit_test"
-    "$build_dir/jetkvm_tailscale_only_menu_test"
+    "$build_dir/jetkvm_local_access_menu_test"
     "$build_dir/jetkvm_access_point_screen_test"
 done

@@ -890,6 +890,10 @@ void webrtc_transport_keyboard_changed(void *ctx);
 esp_err_t webrtc_transport_send_rpc_notification(const uint8_t *data,
                                                  size_t size);
 
+/* The session of the RPC channel is a JetKVM Cloud session, or its signaling
+ * connection arrived on the device's Tailscale address. */
+bool webrtc_transport_rpc_session_remote(void);
+
 /**
  * Mount a file of the TF card and give the host its drive. This is the
  * function of the RPC mountWithStorage, for a caller without a session, such

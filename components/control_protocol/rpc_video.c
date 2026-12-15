@@ -60,10 +60,7 @@ static bool add_capability(cJSON *list, bool present, const char *name)
  * mount page shows "Download from URL".
  * "display_schedule": the local display takes a dim window and an off window
  * by time of day (getDisplaySchedule, setDisplaySchedule,
- * getDisplayScheduleTimezones), so the UI shows those settings.
- * "tailscale_only": the web server can answer on the Tailscale address only
- * (getTailscaleOnlyAccess, setTailscaleOnlyAccess), so the Tailscale page
- * shows that setting. */
+ * getDisplayScheduleTimezones), so the UI shows those settings. */
 static cJSON *device_capabilities_json(const jetkvm_control_context_t *context)
 {
     cJSON *result = cJSON_CreateArray();
@@ -97,9 +94,7 @@ static cJSON *device_capabilities_json(const jetkvm_control_context_t *context)
         !add_capability(result, s_default_local_display.get_schedule &&
                                     s_default_local_display.set_schedule &&
                                     s_default_local_display.schedule_timezone,
-                        "display_schedule") ||
-        !add_capability(result, s_default_tailscale_only.get && s_default_tailscale_only.set,
-                        "tailscale_only")) {
+                        "display_schedule")) {
         cJSON_Delete(result);
         return NULL;
     }
@@ -485,6 +480,10 @@ bool rpc_set_cloud_url(const jetkvm_control_context_t *context,
         dispatch->error_code = -32602;
         dispatch->error_message = "Invalid params";
         dispatch->error_data = "apiUrl and appUrl must be non-empty strings";
+        return true;
+    }
+    if (strcmp(api_url->valuestring, safe_string(context->cloud_url, "https://api.jetkvm.com")) != 0 &&
+        local_access_refuses_removal(context, REMOTE_WAY_CLOUD, dispatch)) {
         return true;
     }
     if (!context->set_cloud_urls) {

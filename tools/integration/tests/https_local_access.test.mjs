@@ -5,17 +5,18 @@ import tls from 'node:tls';
 import { pageRpc } from '../../combined_load/runner/page.mjs';
 import { connect, until } from '../lib/mini.mjs';
 import { KEY_FILE, NO_KEY, cleanState, join, tailnetAddress, tunnelHttp } from '../lib/tailscale.mjs';
-import { tailscaleOnlyOffThroughHost } from '../lib/tailscale_host.mjs';
+import { localAccessOnThroughHost } from '../lib/tailscale_host.mjs';
 
-// "Web interface through Tailscale only" with the Mini's HTTPS port open.
-// The setting promises that the Mini does not answer on its local address.
+// Local network access off with the Mini's HTTPS port open. The switch
+// promises that the Mini does not answer on its local address.
 // On the HTTPS port an answered TLS handshake is an answer too: the port
 // must end a connection from the local network before its TLS session, as
 // the HTTP port ends one before any HTTP exchange.
 //
 // The test does not restart the Mini, so this machine's tunnel to the Mini is
 // the same from the join to the end. If that tunnel is dead at the end all
-// the same, the cleanup turns the setting off through the bench's host.
+// the same, the cleanup turns local network access on through the bench's
+// host.
 const setting = mode => ({ state: { mode, certificate: '', privateKey: '' } });
 // A router can leave the Mini's router solicitations unanswered; its
 // periodic advertisements came up to 64 s apart on a test network.
@@ -54,7 +55,7 @@ const answersHttp = (host, timeoutMs = 5000) => new Promise(resolve => {
   socket.on('close', () => end(false));
 });
 
-test('with "Tailscale only" on, port 443 ends a connection from the local network before a TLS session, and the page over HTTPS works at the Tailscale address',
+test('with local network access off, port 443 ends a connection from the local network before a TLS session, and the page over HTTPS works at the Tailscale address',
   { timeout: 540_000 }, async t => {
     if (!KEY_FILE) {
       t.skip(NO_KEY);
@@ -75,22 +76,23 @@ test('with "Tailscale only" on, port 443 ends a connection from the local networ
       try {
         await tunnel?.close().catch(() => undefined);
         if (address && !(await answersHttp(local))) {
-          // Any session turns the setting off. First a new page through this
-          // machine's tunnel; if the tunnel is dead, through the bench's host.
+          // Any session turns local network access on. First a new page
+          // through this machine's tunnel; if the tunnel is dead, through the
+          // bench's host.
           const context = await mini.page.context().browser().newContext();
           try {
             const page = await context.newPage();
             await page.goto(`http://${address}/`, { waitUntil: 'domcontentloaded', timeout: 20_000 });
-            await pageRpc(page)('setTailscaleOnlyAccess', { enabled: false }, 30_000);
+            await pageRpc(page)('setLocalAccess', { enabled: true }, 30_000);
           } catch {
-            await tailscaleOnlyOffThroughHost(address);
+            await localAccessOnThroughHost(address);
           } finally {
             await context.close();
           }
           await until(() => answersHttp(local), Boolean, 60);
         }
         await mini.open();
-        await mini.rpc('setTailscaleOnlyAccess', { enabled: false });
+        await mini.rpc('setLocalAccess', { enabled: true });
         if (found !== 'custom') await mini.rpc('setTLSState', setting(found), 30_000);
         await cleanState(mini);
       } finally {
@@ -116,20 +118,22 @@ test('with "Tailscale only" on, port 443 ends a connection from the local networ
     if ((await mini.rpc('getTLSState')).mode === 'disabled') await mini.rpc('setTLSState', setting('self-signed'), 30_000);
     await until(() => handshake(local), now => now.secure, 30);
     if (routed) {
-      // Both ports answer at the IPv6 address while the setting is off.
+      // Both ports answer at the IPv6 address while local network access is on.
       await until(() => answersHttp(routed), Boolean, 20);
       assert.equal((await until(() => handshake(routed), now => now.secure, 20)).secure, true);
     }
     assert.equal(await tunnelHttp(address, 30_000), 200, 'HTTP reaches the Mini through the tunnel');
 
     // The page over HTTPS at the Tailscale address, with a session. Its
-    // connection came through Tailscale, so it may turn the setting on.
+    // connection came through Tailscale, so it may turn local network access
+    // off.
     tunnel = await mini.page.context().browser().newContext({ ignoreHTTPSErrors: true });
     const page = await tunnel.newPage();
     await until(() => page.goto(`https://${address}/`, { waitUntil: 'domcontentloaded', timeout: 15_000 }), () => true, 90);
     const rpc = pageRpc(page);
-    assert.deepEqual(await until(() => rpc('getTailscaleOnlyAccess'), () => true, 90), { enabled: false, throughTailscale: true });
-    assert.deepEqual(await rpc('setTailscaleOnlyAccess', { enabled: true }), { enabled: true, throughTailscale: true });
+    assert.equal((await handshake(local)).secure, true, 'port 443 on the local address serves before the switch goes off');
+    assert.deepEqual(await until(() => rpc('getLocalAccess'), () => true, 90), { enabled: true, remoteSession: true });
+    assert.deepEqual(await rpc('setLocalAccess', { enabled: false }), { enabled: false, remoteSession: true });
 
     // From the local network: no answer on port 80, and on port 443 no
     // handshake and not one byte of a TLS record.
@@ -144,10 +148,10 @@ test('with "Tailscale only" on, port 443 ends a connection from the local networ
     // Through Tailscale the HTTPS port serves: a new handshake, and the
     // session of the HTTPS page is still there.
     assert.equal((await handshake(address)).secure, true, 'port 443 on the Tailscale address completes a handshake');
-    assert.deepEqual(await rpc('getTailscaleOnlyAccess'), { enabled: true, throughTailscale: true });
+    assert.deepEqual(await rpc('getLocalAccess'), { enabled: false, remoteSession: true });
 
-    // Off again through the HTTPS page: both local ports answer.
-    assert.deepEqual(await rpc('setTailscaleOnlyAccess', { enabled: false }), { enabled: false, throughTailscale: true });
+    // On again through the HTTPS page: both local ports answer.
+    assert.deepEqual(await rpc('setLocalAccess', { enabled: true }), { enabled: true, remoteSession: true });
     await until(() => answersHttp(local), Boolean, 30);
     assert.equal((await handshake(local)).secure, true, 'port 443 on the local address serves again');
   });

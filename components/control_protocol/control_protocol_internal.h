@@ -420,9 +420,10 @@ bool rpc_set_tailscale_config(const jetkvm_control_context_t *, const cJSON *, r
 bool rpc_logout_tailscale(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_get_tailscale_control_url(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_set_tailscale_control_url(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
-extern jetkvm_tailscale_only_context_t s_default_tailscale_only;
-bool rpc_get_tailscale_only_access(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
-bool rpc_set_tailscale_only_access(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
+typedef enum { REMOTE_WAY_TAILSCALE, REMOTE_WAY_CLOUD } remote_way_t;
+bool local_access_refuses_removal(const jetkvm_control_context_t *, remote_way_t, rpc_dispatch_result_t *);
+bool rpc_get_local_access(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
+bool rpc_set_local_access(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_get_tls_state(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_set_tls_state(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_get_api_access(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useCapability, useRTCStore } from "@hooks/stores";
+import { type LocalAccess, useCapability, useRTCStore } from "@hooks/stores";
 import { useLoaderData, useNavigate, type LoaderFunction } from "react-router";
 import { ShieldCheckIcon } from "@heroicons/react/24/outline";
 
 import { useDeviceUiNavigation } from "@hooks/useAppNavigation";
-import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
+import { JsonRpcRequest, JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { GridCard } from "@components/Card";
 import { Button, LinkButton } from "@components/Button";
+import { Checkbox } from "@components/Checkbox";
+import { ConfirmDialog } from "@components/ConfirmDialog";
 import { InputFieldWithLabel } from "@components/InputField";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsItem } from "@components/SettingsItem";
@@ -60,7 +62,47 @@ export default function SettingsAccessIndexRoute() {
   const { navigateTo } = useDeviceUiNavigation();
   const navigate = useNavigate();
 
-  const { send } = useJsonRpc();
+  const [localAccess, setLocalAccess] = useState<LocalAccess | null>(null);
+  const [confirmLocalAccessOff, setConfirmLocalAccessOff] = useState(false);
+  const [isSavingLocalAccess, setIsSavingLocalAccess] = useState(false);
+  const localAccessEvents = useRef(0);
+
+  const onEvent = useCallback((event: JsonRpcRequest) => {
+    if (event.method !== "localAccess") return;
+    localAccessEvents.current++;
+    setLocalAccess(event.params as LocalAccess);
+  }, []);
+
+  const { send } = useJsonRpc(onEvent);
+
+  useEffect(() => {
+    setIsSavingLocalAccess(false);
+    setConfirmLocalAccessOff(false);
+    const eventsBefore = localAccessEvents.current;
+    send("getLocalAccess", {}, (resp: JsonRpcResponse) => {
+      if ("error" in resp || localAccessEvents.current !== eventsBefore) return;
+      setLocalAccess(resp.result as LocalAccess);
+    });
+  }, [send]);
+
+  const changeLocalAccess = async (enabled: boolean) => {
+    setIsSavingLocalAccess(true);
+    const sent = await send("setLocalAccess", { enabled }, (resp: JsonRpcResponse) => {
+      setIsSavingLocalAccess(false);
+      setConfirmLocalAccessOff(false);
+      if ("error" in resp) {
+        notifications.error(
+          m.access_local_access_update_failed({
+            error: resp.error.data || resp.error.message || m.unknown_error(),
+          }),
+        );
+      }
+    });
+    if (!sent) {
+      setIsSavingLocalAccess(false);
+      setConfirmLocalAccessOff(false);
+    }
+  };
 
   const [isAdopted, setAdopted] = useState(false);
   const adoptionChannel = useRef<RTCDataChannel | null>(null);
@@ -310,6 +352,27 @@ export default function SettingsAccessIndexRoute() {
   return (
     <div className="space-y-4">
       <SettingsPageHeader title={m.access_title()} description={m.access_description()} />
+
+      {localAccess && (
+        <SettingsItem
+          title={m.access_local_access_title()}
+          description={
+            localAccess.enabled && !localAccess.remoteSession
+              ? m.access_local_access_local_session()
+              : m.access_local_access_description()
+          }
+        >
+          <Checkbox
+            aria-label={m.access_local_access_title()}
+            checked={localAccess.enabled}
+            disabled={isSavingLocalAccess || (localAccess.enabled && !localAccess.remoteSession)}
+            onChange={e => {
+              if (e.target.checked) void changeLocalAccess(true);
+              else setConfirmLocalAccessOff(true);
+            }}
+          />
+        </SettingsItem>
+      )}
 
       {loaderData?.authMode && (
         <>
@@ -594,6 +657,29 @@ export default function SettingsAccessIndexRoute() {
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmLocalAccessOff}
+        onClose={() => setConfirmLocalAccessOff(false)}
+        variant="danger"
+        title={m.access_local_access_dialog_title()}
+        description={m.access_local_access_dialog_description()}
+        confirmText={m.access_local_access_dialog_confirm()}
+        isConfirming={isSavingLocalAccess}
+        onConfirm={() => void changeLocalAccess(false)}
+      >
+        <div className="space-y-1 pt-2 text-sm">
+          <p className="font-semibold text-slate-950 dark:text-white">
+            {m.access_local_access_dialog_way_back()}
+          </p>
+          <p className="text-slate-700 dark:text-slate-300">
+            {m.access_local_access_dialog_way_back_where()}:{" "}
+            <span className="font-medium text-slate-950 dark:text-white">
+              {m.access_local_access_dialog_way_back_path()}
+            </span>
+          </p>
+        </div>
+      </ConfirmDialog>
     </div>
   );
 }

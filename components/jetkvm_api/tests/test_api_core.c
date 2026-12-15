@@ -191,6 +191,8 @@ static void test_method_roles(void)
     assert(refused(JETKVM_API_ROLE_ADMIN, "getApiAccess", &error));
     assert(refused(JETKVM_API_ROLE_ADMIN, "setUsbDebuggingState", &error));
     assert(refused(JETKVM_API_ROLE_ADMIN, "startCloudAdoption", &error));
+    assert(refused(JETKVM_API_ROLE_ADMIN, "getLocalAccess", &error));
+    assert(refused(JETKVM_API_ROLE_ADMIN, "setLocalAccess", &error));
     assert(!refused(JETKVM_API_ROLE_ADMIN, "getUsbDebuggingState", &error));
     assert(refused(JETKVM_API_ROLE_NONE, "ping", &error));
     assert(refused(JETKVM_API_ROLE_WEB_UI, "ping", &error));

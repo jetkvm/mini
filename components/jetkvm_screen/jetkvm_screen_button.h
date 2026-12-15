@@ -17,6 +17,8 @@ extern "C" {
 #define JETKVM_SCREEN_BUTTON_ACCEPT_HOLD_MS 700U
 /* Reset Config needs the hold of the JetKVM reset screen. */
 #define JETKVM_SCREEN_BUTTON_RESET_HOLD_MS 10000U
+/* Local Access: Off needs the hold of the JetKVM local access screen. */
+#define JETKVM_SCREEN_BUTTON_LOCAL_ACCESS_HOLD_MS 5000U
 /* The screen loop samples a pressed button every 10 ms. A longer gap means
  * the task did not run, and the pin was not watched in that time. */
 #define JETKVM_SCREEN_BUTTON_MAX_GAP_MS 50U

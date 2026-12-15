@@ -143,22 +143,26 @@ static int nvs_get_u16(int h, const char *key, uint16_t *value) {
     if (!idle_minutes_stored) return ESP_ERR_NVS_NOT_FOUND;
     *value = stored_idle_minutes; return 0;
 }
-/* "Web interface through Tailscale only" is the one u8 the access namespace holds. */
-static uint8_t stored_tailscale_only;
-static bool tailscale_only_stored;
+static uint8_t stored_local_disabled, stored_ts_only;
+static bool local_disabled_stored, ts_only_stored;
 static int nvs_set_u8(int h, const char *key, uint8_t value) {
-    assert(h == 1 && !strcmp(key, "ts_only"));
+    assert(h == 1 && !strcmp(key, "local_disabled"));
     if (fail_save) return ESP_FAIL;
-    stored_tailscale_only = value; tailscale_only_stored = true; return 0;
+    stored_local_disabled = value; local_disabled_stored = true; return 0;
 }
 static int nvs_get_u8(int h, const char *key, uint8_t *value) {
-    assert(h == 1 && !strcmp(key, "ts_only"));
-    if (!tailscale_only_stored) return ESP_ERR_NVS_NOT_FOUND;
-    *value = stored_tailscale_only; return 0;
+    assert(h == 1);
+    bool ts_only = !strcmp(key, "ts_only");
+    assert(ts_only || !strcmp(key, "local_disabled"));
+    if (!(ts_only ? ts_only_stored : local_disabled_stored)) return ESP_ERR_NVS_NOT_FOUND;
+    *value = ts_only ? stored_ts_only : stored_local_disabled; return 0;
 }
-static int nvs_erase_key(int h, const char *key) { (void)h; (void)key; staged_record.size = 0; return 0; }
+static int nvs_erase_key(int h, const char *key) {
+    if (h == 1 && !strcmp(key, "ts_only")) { ts_only_stored = false; return 0; }
+    staged_record.size = 0; return 0;
+}
 static int nvs_erase_all(int h) {
-    if (h == 1) idle_minutes_stored = tailscale_only_stored = false;
+    if (h == 1) idle_minutes_stored = local_disabled_stored = ts_only_stored = false;
     staged_record.size = 0; return 0;
 }
 static int seek(nvs_iterator_t *p) {
@@ -853,46 +857,31 @@ int main(void) {
     reboot_runtime(); start_access();
     assert(jetkvm_access_get_extra_host_names(names, JETKVM_ACCESS_EXTRA_HOST_NAMES) == 0);
 
-    /* "Web interface through Tailscale only". Off, the default, admits each
-     * connection. On, it admits only a connection that arrived on the Mini's
-     * Tailscale address, closes the other open ones, and answers no request
-     * on a connection that stayed open. */
     enum { REQUEST = 1, LAN, TAILSCALE, LAN_V6, TAILSCALE_MAPPED, OTHER_TAILNET_HOST };
     assert(jetkvm_access_register((void *)1, &device) == ESP_OK);
     jetkvm_access_set_tailscale_address(tailscale_address);
     tailscale_ip = "100.101.102.103";
     socket_ips[LAN] = "192.0.2.10"; socket_ips[TAILSCALE] = "100.101.102.103";
     socket_ips[LAN_V6] = "2001:db8::10"; socket_ips[TAILSCALE_MAPPED] = "::ffff:100.101.102.103";
-    /* An address of the Tailscale range that is not the Mini's own. */
     socket_ips[OTHER_TAILNET_HOST] = "100.101.102.104";
-    assert(!jetkvm_access_get_tailscale_only());
+    assert(jetkvm_access_get_local_access());
     for (int fd = LAN; fd <= OTHER_TAILNET_HOST; ++fd) assert(jetkvm_access_admits_socket(fd));
-    /* Which connection came through Tailscale does not depend on the setting. */
     assert(!jetkvm_access_socket_through_tailscale(LAN) && jetkvm_access_socket_through_tailscale(TAILSCALE) &&
            !jetkvm_access_socket_through_tailscale(LAN_V6) &&
            jetkvm_access_socket_through_tailscale(TAILSCALE_MAPPED) &&
            !jetkvm_access_socket_through_tailscale(OTHER_TAILNET_HOST));
     host_header = "192.0.2.10";
     assert(request("/device", HTTP_GET, "", NULL, NULL) == 200 && !strcmp(response, "{}"));
-    /* A value that is not stored changes nothing. */
     fail_save = true;
-    assert(jetkvm_access_set_tailscale_only(true) && !jetkvm_access_get_tailscale_only());
+    assert(jetkvm_access_set_local_access(false) && jetkvm_access_get_local_access());
     fail_save = false;
-    /* Nor is it turned on while the Mini has no Tailscale address: the
-     * rule would admit no connection at all. */
-    tailscale_ip = NULL;
-    assert(jetkvm_access_set_tailscale_only(true) && !jetkvm_access_get_tailscale_only());
-    tailscale_ip = "100.101.102.103";
     for (int fd = 0; fd < OPEN_SOCKETS; ++fd) assert(!closed_sockets[fd]);
-    assert(!jetkvm_access_set_tailscale_only(true) && jetkvm_access_get_tailscale_only());
+    assert(!jetkvm_access_set_local_access(false) && !jetkvm_access_get_local_access());
     assert(closed_sockets[LAN] && closed_sockets[LAN_V6] && closed_sockets[OTHER_TAILNET_HOST] &&
            !closed_sockets[TAILSCALE] && !closed_sockets[TAILSCALE_MAPPED]);
     assert(!jetkvm_access_admits_socket(LAN) && !jetkvm_access_admits_socket(LAN_V6) &&
            !jetkvm_access_admits_socket(OTHER_TAILNET_HOST) &&
            jetkvm_access_admits_socket(TAILSCALE) && jetkvm_access_admits_socket(TAILSCALE_MAPPED));
-    /* A request on a local connection that stayed open gets no answer, and
-     * its connection is shut down: a request without a body, one with a
-     * body, and the upgrade of the signaling socket. */
     memset(closed_sockets, 0, sizeof(closed_sockets));
     assert(request("/device", HTTP_GET, "", NULL, NULL) == 200 && !response[0] && closed_sockets[REQUEST]);
     closed_sockets[REQUEST] = false;
@@ -903,38 +892,43 @@ int main(void) {
         .method = HTTP_GET, .origin = "http://192.0.2.10"};
     assert(jetkvm_access_check_request(&local_socket, true) != ESP_OK && !response[0] &&
            closed_sockets[REQUEST]);
-    /* The same requests through Tailscale are answered, by address and by name. */
     memset(closed_sockets, 0, sizeof(closed_sockets));
     server_ip = "100.101.102.103"; host_header = "100.101.102.103";
     assert(request("/device", HTTP_GET, "", NULL, NULL) == 200 && !strcmp(response, "{}") &&
            !closed_sockets[REQUEST]);
     host_header = "mini.local";
     assert(request("/device", HTTP_GET, "", NULL, NULL) == 200 && !strcmp(response, "{}"));
-    /* While the Mini has no Tailscale address, no connection is admitted. */
     tailscale_ip = NULL;
     assert(!jetkvm_access_admits_socket(TAILSCALE) && !jetkvm_access_socket_through_tailscale(TAILSCALE));
     assert(request("/device", HTTP_GET, "", NULL, NULL) == 200 && !response[0]);
     tailscale_ip = "100.101.102.103";
-    /* The setting is stored: it is on after a restart. */
     reboot_runtime(); start_access();
     assert(jetkvm_access_register((void *)1, &device) == ESP_OK);
-    assert(jetkvm_access_get_tailscale_only() && !jetkvm_access_admits_socket(LAN) &&
+    assert(!jetkvm_access_get_local_access() && !jetkvm_access_admits_socket(LAN) &&
            jetkvm_access_admits_socket(TAILSCALE));
-    /* Off again: the local address answers, also after a restart. */
     memset(closed_sockets, 0, sizeof(closed_sockets));
-    assert(!jetkvm_access_set_tailscale_only(false) && !jetkvm_access_get_tailscale_only());
+    assert(!jetkvm_access_set_local_access(true) && jetkvm_access_get_local_access());
     for (int fd = 0; fd < OPEN_SOCKETS; ++fd) assert(!closed_sockets[fd]);
     server_ip = "192.0.2.10"; host_header = "192.0.2.10";
     assert(jetkvm_access_admits_socket(LAN));
     assert(request("/device", HTTP_GET, "", NULL, NULL) == 200 && !strcmp(response, "{}"));
     reboot_runtime(); start_access();
-    assert(!jetkvm_access_get_tailscale_only());
-    /* A factory reset turns it off: the way back that needs no menu. */
-    assert(!jetkvm_access_set_tailscale_only(true));
+    assert(jetkvm_access_get_local_access());
+    assert(!jetkvm_access_set_local_access(false));
     reboot_runtime(); start_access();
-    assert(jetkvm_access_get_tailscale_only());
+    assert(!jetkvm_access_get_local_access());
     assert(!jetkvm_factory_reset_request(NULL)); complete_reset();
-    assert(!jetkvm_access_get_tailscale_only() && jetkvm_access_admits_socket(LAN));
+    assert(jetkvm_access_get_local_access() && jetkvm_access_admits_socket(LAN));
+    for (uint8_t old = 0; old < 2; ++old) {
+        stored_local_disabled = !old; local_disabled_stored = true;
+        stored_ts_only = old; ts_only_stored = true;
+        reboot_runtime(); start_access();
+        assert(jetkvm_access_get_local_access() == !old && !ts_only_stored &&
+               local_disabled_stored && stored_local_disabled == old);
+        reboot_runtime(); start_access();
+        assert(jetkvm_access_get_local_access() == !old);
+    }
+    assert(!jetkvm_access_set_local_access(true));
     host_header = "mini.local";
     memset(socket_ips, 0, sizeof(socket_ips));
     puts("Setup/reset integration: HTTP modes, persistence, rejection, login, legacy records, erasure and failed-phase recovery: PASS");

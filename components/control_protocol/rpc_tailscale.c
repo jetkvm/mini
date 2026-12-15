@@ -1,5 +1,8 @@
 #include "control_protocol_internal.h"
+#include <ctype.h>
 #include <string.h>
+
+static const char DEFAULT_CONTROL_URL[] = "https://controlplane.tailscale.com";
 
 const jetkvm_tailscale_context_t *tailscale_context(const jetkvm_control_context_t *context)
 {
@@ -78,21 +81,25 @@ bool rpc_get_tailscale_control_url(const jetkvm_control_context_t *context, cons
     jetkvm_tailscale_config_t config = {0};
     if (!ts->get_config(&config, ts->ctx)) return set_hid_unavailable(dispatch, "Tailscale settings unavailable");
     dispatch->result = cJSON_CreateString(config.control_url[0] ? config.control_url :
-        "https://controlplane.tailscale.com");
+        DEFAULT_CONTROL_URL);
     return dispatch->result != NULL;
 }
 
-/* While "Web interface through Tailscale only" is on, a call that can take
- * the device out of its tailnet would leave the web interface unreachable. */
-static bool only_access_on(void)
+static bool same_control_server(const char *a, const char *b)
 {
-    return s_default_tailscale_only.get && s_default_tailscale_only.get(s_default_tailscale_only.ctx);
-}
-static bool refused_while_only_access(rpc_dispatch_result_t *dispatch)
-{
-    if (!only_access_on()) return false;
-    return set_invalid_hid_params(dispatch,
-        "Turn off \"Web interface through Tailscale only\" first");
+    const char *url[2] = {a, b};
+    size_t length[2];
+    for (size_t i = 0; i < 2; ++i) {
+        while (isspace((unsigned char)*url[i])) ++url[i];
+        length[i] = strlen(url[i]);
+        while (length[i] && (isspace((unsigned char)url[i][length[i] - 1]) || url[i][length[i] - 1] == '/'))
+            --length[i];
+        if (!length[i]) {
+            url[i] = DEFAULT_CONTROL_URL;
+            length[i] = strlen(url[i]);
+        }
+    }
+    return length[0] == length[1] && strncmp(url[0], url[1], length[0]) == 0;
 }
 
 static bool update(const jetkvm_tailscale_context_t *ts,
@@ -111,11 +118,14 @@ bool rpc_set_tailscale_control_url(const jetkvm_control_context_t *context, cons
     if (unavailable(ts, dispatch)) return true;
     jetkvm_tailscale_config_t config = {0};
     if (!ts->get_config(&config, ts->ctx)) return set_hid_unavailable(dispatch, "Tailscale settings unavailable");
+    char current[JETKVM_TAILSCALE_CONTROL_URL_CAPACITY];
+    memcpy(current, config.control_url, sizeof(current));
     if (!cJSON_IsObject(params) || cJSON_GetArraySize(params) != 1 ||
         !copy_json_string(rpc_param(params, "controlURL"), config.control_url,
             sizeof(config.control_url), true))
         return set_invalid_hid_params(dispatch, "Expected controlURL string");
-    if (refused_while_only_access(dispatch)) return true;
+    if (!same_control_server(config.control_url, current) &&
+        local_access_refuses_removal(context, REMOTE_WAY_TAILSCALE, dispatch)) return true;
     return update(ts, &config, dispatch);
 }
 
@@ -133,7 +143,8 @@ bool rpc_set_tailscale_config(const jetkvm_control_context_t *context, const cJS
         return set_invalid_hid_params(dispatch, "Expected enabled boolean and optional authKey string");
     /* Enabling without a key changes nothing for a device that is in its
      * tailnet; a key enrolls it again, possibly into another tailnet. */
-    if ((!cJSON_IsTrue(enabled) || key) && refused_while_only_access(dispatch)) return true;
+    if ((!cJSON_IsTrue(enabled) || key) &&
+        local_access_refuses_removal(context, REMOTE_WAY_TAILSCALE, dispatch)) return true;
     config.enabled = cJSON_IsTrue(enabled);
     return update(ts, &config, dispatch);
 }
@@ -149,68 +160,9 @@ bool rpc_logout_tailscale(const jetkvm_control_context_t *context, const cJSON *
         return true;
     }
     if (!require_no_rpc_params(params, dispatch)) return true;
-    if (refused_while_only_access(dispatch)) return true;
+    if (local_access_refuses_removal(context, REMOTE_WAY_TAILSCALE, dispatch)) return true;
     const char *error = ts->logout(ts->ctx);
     if (error) return set_hid_unavailable(dispatch, error);
     dispatch->result = cJSON_CreateNull();
     return dispatch->result != NULL;
-}
-
-static bool only_access_missing(rpc_dispatch_result_t *dispatch)
-{
-    if (s_default_tailscale_only.get && s_default_tailscale_only.set) return false;
-    dispatch->error_code = -32601;
-    dispatch->error_message = "Method not found";
-    return true;
-}
-
-/* enabled: the stored setting. throughTailscale: this session may turn it on. */
-static bool only_access_result(const jetkvm_control_context_t *context, rpc_dispatch_result_t *dispatch)
-{
-    cJSON *result = cJSON_CreateObject();
-    if (!result ||
-        !cJSON_AddBoolToObject(result, "enabled",
-                               s_default_tailscale_only.get(s_default_tailscale_only.ctx)) ||
-        !cJSON_AddBoolToObject(result, "throughTailscale",
-                               context && context->session_through_tailscale)) {
-        cJSON_Delete(result);
-        return false;
-    }
-    dispatch->result = result;
-    return true;
-}
-
-bool rpc_get_tailscale_only_access(const jetkvm_control_context_t *context, const cJSON *params,
-                                   rpc_dispatch_result_t *dispatch)
-{
-    if (only_access_missing(dispatch) || !require_no_rpc_params(params, dispatch)) return true;
-    return only_access_result(context, dispatch);
-}
-
-bool rpc_set_tailscale_only_access(const jetkvm_control_context_t *context, const cJSON *params,
-                                   rpc_dispatch_result_t *dispatch)
-{
-    if (only_access_missing(dispatch)) return true;
-    const cJSON *enabled = rpc_param(params, "enabled");
-    if (!cJSON_IsObject(params) || cJSON_GetArraySize(params) != 1 || !cJSON_IsBool(enabled))
-        return set_invalid_hid_params(dispatch, "Expected enabled boolean");
-    /* Turning it on needs a Tailscale path that works now: the session that
-     * asks must have come through it. Turning it off is the way back, so
-     * any session may do that. */
-    if (cJSON_IsTrue(enabled)) {
-        if (!(context && context->session_through_tailscale))
-            return set_invalid_hid_params(dispatch,
-                "Open the web interface through Tailscale to turn this on");
-        /* The session came through Tailscale when it opened. A call that
-         * disabled Tailscale since then is in effect at once, before the
-         * tunnel of this session ends. */
-        const jetkvm_tailscale_context_t *ts = tailscale_context(context);
-        jetkvm_tailscale_status_t status = {0};
-        if (!ts->get_status || !ts->get_status(&status, ts->ctx) || !status.enabled ||
-            !status.running || !status.ipv4[0])
-            return set_invalid_hid_params(dispatch, "Tailscale is not connected");
-    }
-    const char *error = s_default_tailscale_only.set(cJSON_IsTrue(enabled), s_default_tailscale_only.ctx);
-    if (error) return set_hid_unavailable(dispatch, error);
-    return only_access_result(context, dispatch);
 }

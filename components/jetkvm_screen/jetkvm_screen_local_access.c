@@ -1,4 +1,4 @@
-#include "jetkvm_screen_tailscale_only.h"
+#include "jetkvm_screen_local_access.h"
 
 #include <stddef.h>
 
@@ -13,12 +13,11 @@ static bool s_shown;
 static void clicked(lv_event_t *event)
 {
     (void)event;
-    ui_call_rpc_handler("setTailscaleOnlyAccess", "{\"enabled\":false}");
+    ui_call_rpc_handler("setLocalAccess", "{\"enabled\":true}");
 }
 
-void jetkvm_screen_tailscale_only_init(void)
+void jetkvm_screen_local_access_init(void)
 {
-    /* A menu entry as the generated ones, first in the Advanced column. */
     s_entry = lv_button_create(lv_obj_get_parent(objects.menu_btn_advanced_reboot));
     lv_obj_set_size(s_entry, LV_PCT(100), 50);
     lv_obj_remove_flag(s_entry, LV_OBJ_FLAG_SNAPPABLE);
@@ -29,18 +28,18 @@ void jetkvm_screen_tailscale_only_init(void)
     /* As "USB Debugging: Off": the generated 20 px face does not fit beside
      * a vertical button strip. */
     lv_obj_set_style_text_font(label, &ui_font_font_book18, LV_PART_MAIN);
-    lv_label_set_text(label, "Tailscale Only: On");
+    lv_label_set_text(label, "Local Access: Off");
     lv_obj_move_to_index(s_entry, 0);
     lv_obj_add_flag(s_entry, LV_OBJ_FLAG_HIDDEN);
 }
 
-bool jetkvm_screen_tailscale_only_apply(bool enabled)
+bool jetkvm_screen_local_access_apply(bool enabled)
 {
-    if (s_entry == NULL || enabled == s_shown) {
+    if (s_entry == NULL || !enabled == s_shown) {
         return false;
     }
-    s_shown = enabled;
-    if (enabled) {
+    s_shown = !enabled;
+    if (s_shown) {
         lv_obj_remove_flag(s_entry, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_entry, LV_OBJ_FLAG_HIDDEN);
@@ -48,7 +47,7 @@ bool jetkvm_screen_tailscale_only_apply(bool enabled)
     return true;
 }
 
-lv_obj_t *jetkvm_screen_tailscale_only_entry(void)
+lv_obj_t *jetkvm_screen_local_access_entry(void)
 {
     return s_entry;
 }

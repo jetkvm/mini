@@ -67,8 +67,7 @@ static void (*s_revoke_local)(void);
 static size_t (*s_host_names)(char (*names)[JETKVM_ACCESS_HOST_NAME_CAPACITY], size_t capacity);
 static EXT_RAM_BSS_ATTR char s_extra_names[JETKVM_ACCESS_EXTRA_HOST_NAMES][JETKVM_ACCESS_HOST_NAME_CAPACITY];
 static size_t s_extra_count;
-/* "Web interface through Tailscale only" (jetkvm_access.h). */
-static atomic_bool s_tailscale_only;
+static atomic_bool s_local_access_off;
 static bool (*s_tailscale_address)(uint8_t ipv4[4]);
 
 /* Use the socket peer, never a caller-supplied forwarding header. Keep active
@@ -281,11 +280,9 @@ bool jetkvm_access_socket_through_tailscale(int fd)
 }
 bool jetkvm_access_admits_socket(int fd)
 {
-    /* The setting first: while it is off, no connection asks for the
-     * Tailscale address. */
-    return !atomic_load(&s_tailscale_only) || jetkvm_access_socket_through_tailscale(fd);
+    return !atomic_load(&s_local_access_off) || jetkvm_access_socket_through_tailscale(fd);
 }
-bool jetkvm_access_get_tailscale_only(void) { return atomic_load(&s_tailscale_only); }
+bool jetkvm_access_get_local_access(void) { return !atomic_load(&s_local_access_off); }
 /* HTTPD's open sockets per listener (configure_http() in webrtc_http.c sets
  * 8); a listener with more is left to the Host check. */
 #define OPEN_SOCKETS_PER_SERVER 16
@@ -304,29 +301,24 @@ static void close_unadmitted(void *arg)
         if (!jetkvm_access_admits_socket(sockets[i])) (void)shutdown(sockets[i], SHUT_RDWR);
     }
 }
-const char *jetkvm_access_set_tailscale_only(bool enabled)
+const char *jetkvm_access_set_local_access(bool enabled)
 {
     if (!s_mutex) return "Access control unavailable";
-    /* Without a Tailscale address the rule admits no connection at all. */
-    uint8_t tailscale[4];
-    if (enabled && !(s_tailscale_address && s_tailscale_address(tailscale)))
-        return "This KVM has no Tailscale address";
     xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
     nvs_handle_t handle;
     esp_err_t err = nvs_open("jk_access", NVS_READWRITE, &handle);
     if (err == ESP_OK) {
-        err = nvs_set_u8(handle, "ts_only", enabled ? 1 : 0);
+        err = nvs_set_u8(handle, "local_disabled", enabled ? 0 : 1);
         if (err == ESP_OK) err = nvs_commit(handle);
         nvs_close(handle);
     }
-    if (err == ESP_OK) atomic_store(&s_tailscale_only, enabled);
+    if (err == ESP_OK) atomic_store(&s_local_access_off, !enabled);
     jetkvm_access_unlock();
     if (err != ESP_OK) return "The setting could not be stored";
-    /* The connections that were open from the local network end now. This
-     * is the quick way only: a connection that stays open for any reason
-     * gets no answer from the Host check, and the signaling socket checks
-     * its own connection again with each frame and each poll. */
-    for (size_t i = 0; enabled && i < 2; ++i) {
+    /* The quick way only: a connection that stays open for any reason gets
+     * no answer from the Host check, and the signaling socket checks its own
+     * connection again with each frame and each poll. */
+    for (size_t i = 0; !enabled && i < 2; ++i) {
         httpd_handle_t server = s_listeners[i].server;
         if (server) (void)httpd_queue_work(server, close_unadmitted, server);
     }
@@ -511,10 +503,10 @@ static void host_refusal(httpd_req_t *req)
 }
 esp_err_t jetkvm_access_check_host(httpd_req_t *req)
 {
-    /* A connection that "Web interface through Tailscale only" does not
-     * admit gets no answer and is closed. The web server refuses such a
-     * connection when it opens; this covers one that was open before the
-     * setting turned on, and a listener whose open hook cannot refuse.
+    /* A connection that local network access off does not admit gets no
+     * answer and is closed. The web server refuses such a connection when it
+     * opens; this covers one that was open before the setting turned off, and
+     * a listener whose open hook cannot refuse.
      * Already on the HTTPD task: shut the socket down now, and HTTPD reads
      * the end of the connection and frees its session. */
     if (!jetkvm_access_admits_socket(httpd_req_to_sockfd(req))) {
@@ -949,7 +941,7 @@ esp_err_t jetkvm_access_init(void (*revoke_local)(void))
     if (psa_crypto_init() != PSA_SUCCESS) return ESP_FAIL;
     jetkvm_password_defaults(&s_password);
     atomic_store(&s_idle_minutes, 0);
-    atomic_store(&s_tailscale_only, false);
+    atomic_store(&s_local_access_off, false);
     bool setup = false;
     nvs_handle_t handle;
     esp_err_t err = nvs_open("jk_access", NVS_READONLY, &handle);
@@ -961,14 +953,18 @@ esp_err_t jetkvm_access_init(void (*revoke_local)(void))
         else if (err == ESP_OK && size != sizeof(s_password)) err = ESP_ERR_INVALID_SIZE;
         else if (err == ESP_OK) setup = true;
         nvs_handle_t names;
-        if (nvs_open("jk_access", NVS_READONLY, &names) == ESP_OK) {
+        if (nvs_open("jk_access", NVS_READWRITE, &names) == ESP_OK) {
             load_extra_host_names(names);
             uint16_t minutes = 0;
             if (nvs_get_u16(names, "idle_minutes", &minutes) == ESP_OK &&
                 minutes <= JETKVM_ACCESS_MAX_IDLE_MINUTES) atomic_store(&s_idle_minutes, minutes);
-            uint8_t tailscale_only = 0;
-            if (nvs_get_u8(names, "ts_only", &tailscale_only) == ESP_OK)
-                atomic_store(&s_tailscale_only, tailscale_only == 1);
+            uint8_t off = 0;
+            if (nvs_get_u8(names, "ts_only", &off) == ESP_OK &&
+                nvs_set_u8(names, "local_disabled", off) == ESP_OK &&
+                nvs_erase_key(names, "ts_only") == ESP_OK)
+                (void)nvs_commit(names);
+            if (nvs_get_u8(names, "local_disabled", &off) == ESP_OK)
+                atomic_store(&s_local_access_off, off == 1);
             nvs_close(names);
         }
     } else if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;

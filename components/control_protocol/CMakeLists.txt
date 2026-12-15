@@ -10,6 +10,7 @@ idf_component_register(
          "rpc_extra_hostnames.c"
          "rpc_session_timeout.c"
          "rpc_tailscale.c"
+         "rpc_local_access.c"
          "rpc_mqtt.c"
          "rpc_macros.c"
          "keyboard_macro_hid.c"

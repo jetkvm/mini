@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""A signaling socket that "Web interface through Tailscale only" does not
-admit ends at its next poll, and a frame on it is not read.
+"""A signaling socket that local network access off does not admit ends at
+its next poll, and a frame on it is not read.
 
 The Host check admits a signaling socket once, at its upgrade. A socket from
-the local network that is open when the setting turns on must not go on: it
+the local network that is open when the setting turns off must not go on: it
 could send a new offer and start a session. Compiles poll_client() and
 websocket_handler() of webrtc_websocket.c against stand-ins.
 """
@@ -107,7 +107,7 @@ int main(void) {
  epoch_valid=false;
  poll_client(&owner);
  assert(revoked==1 && closed==1);
- puts("Signaling socket that Tailscale-only access does not admit: closed at the poll, frame not read: PASS");
+ puts("Signaling socket that local network access off does not admit: closed at the poll, frame not read: PASS");
 }
 '''
 with tempfile.TemporaryDirectory() as directory:

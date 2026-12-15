@@ -759,9 +759,9 @@ static int s_refused_fd = -1;
 static esp_err_t http_session_opened(httpd_handle_t server, int fd)
 {
     (void)server;
-    /* "Web interface through Tailscale only": a connection that did not
-     * arrive on the Tailscale address ends here, before any HTTP exchange
-     * and, on the HTTPS port, before its TLS session is made. */
+    /* With local network access off, a connection that did not arrive on
+     * the Tailscale address ends here, before any HTTP exchange and, on the
+     * HTTPS port, before its TLS session is made. */
     if (!jetkvm_access_admits_socket(fd)) {
         s_refused_fd = fd;
         return ESP_FAIL;
@@ -921,9 +921,8 @@ static void tls_listener_work(void *argument)
     } else {
         httpd_ssl_config_t config = HTTPD_SSL_CONFIG_DEFAULT();
         /* The HTTPS port has the open hook of the HTTP port, and calls it
-         * before it makes a TLS session: with "Web interface through
-         * Tailscale only" on, a connection from the local network gets no
-         * handshake. */
+         * before it makes a TLS session: with local network access off, a
+         * connection from the local network gets no handshake. */
         config.httpd.open_fn = http_session_opened;
         config.servercert = (const uint8_t *)work->tls->certificate;
         config.servercert_len = strlen(work->tls->certificate) + 1;

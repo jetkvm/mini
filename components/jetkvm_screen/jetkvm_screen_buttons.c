@@ -15,7 +15,7 @@
 #include "jetkvm_screen_orientation.h"
 #include "jetkvm_screen_regulatory.h"
 #include "jetkvm_screen_access_point.h"
-#include "jetkvm_screen_tailscale_only.h"
+#include "jetkvm_screen_local_access.h"
 #include "local_display_settings.h"
 #include "ui/actions.h"
 #include "ui/fonts.h"
@@ -146,8 +146,7 @@ static int pressed = -1;
 static unsigned pressed_button;
 static bool press_used;
 static bool s_wifi_setup, s_wifi_setup_stoppable;
-/* Advanced > Tailscale Only is on the page. */
-static bool s_tailscale_only;
+static bool s_local_access;
 static bool s_access_point;
 /* The strip as changed() drew it last: for the QR code or not. */
 static bool s_qr_strip;
@@ -368,8 +367,8 @@ static void changed(lv_event_t *event)
         items[item_count++] = objects.menu_btn_status;
         items[item_count++] = objects.menu_btn_about;
     } else if (screen == objects.menu_advanced_screen) {
-        if (s_tailscale_only) {
-            items[item_count++] = jetkvm_screen_tailscale_only_entry();
+        if (s_local_access) {
+            items[item_count++] = jetkvm_screen_local_access_entry();
         }
         items[item_count++] = objects.menu_btn_advanced_reboot;
         items[item_count++] = objects.menu_btn_advanced_reset_config;
@@ -474,7 +473,7 @@ static void buttons_fit(void)
         jetkvm_screen_access_point_entry(),
 #endif
         objects.menu_btn_network, objects.menu_btn_advanced, objects.menu_btn_about};
-    lv_obj_t *advanced_items[] = {jetkvm_screen_tailscale_only_entry(),
+    lv_obj_t *advanced_items[] = {jetkvm_screen_local_access_entry(),
                                   objects.menu_btn_advanced_reboot,
                                   objects.menu_btn_advanced_reset_config,
                                   objects.menu_btn_advanced_usb_emulation};
@@ -552,8 +551,10 @@ static void back(void)
  * pin cannot produce. */
 static uint32_t hold_ms(void)
 {
-    return item_count && items[selection] == objects.menu_btn_advanced_reset_config
-               ? JETKVM_SCREEN_BUTTON_RESET_HOLD_MS
+    lv_obj_t *target = item_count ? items[selection] : NULL;
+    return target == objects.menu_btn_advanced_reset_config ? JETKVM_SCREEN_BUTTON_RESET_HOLD_MS
+           : target != NULL && target == jetkvm_screen_local_access_entry()
+               ? JETKVM_SCREEN_BUTTON_LOCAL_ACCESS_HOLD_MS
                : JETKVM_SCREEN_BUTTON_ACCEPT_HOLD_MS;
 }
 
@@ -732,12 +733,12 @@ void jetkvm_screen_buttons_set_wifi_setup(bool active, bool stoppable)
     changed(NULL);
 }
 
-void jetkvm_screen_buttons_set_tailscale_only(bool shown)
+void jetkvm_screen_buttons_set_local_access(bool shown)
 {
-    if (shown == s_tailscale_only) {
+    if (shown == s_local_access) {
         return;
     }
-    s_tailscale_only = shown;
+    s_local_access = shown;
     if (strip != NULL) {
         /* The entries moved under a held button. That hold must not act on
          * the entry that took its place, such as Reboot Device, and its

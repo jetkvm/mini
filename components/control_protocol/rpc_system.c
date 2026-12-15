@@ -46,7 +46,8 @@ bool rpc_reboot(const jetkvm_control_context_t *context,
 bool rpc_deregister_device(const jetkvm_control_context_t *context,
                            const cJSON *params, rpc_dispatch_result_t *dispatch)
 {
-    if (!require_no_rpc_params(params, dispatch)) {
+    if (!require_no_rpc_params(params, dispatch) ||
+        local_access_refuses_removal(context, REMOTE_WAY_CLOUD, dispatch)) {
         return true;
     }
     const char *error = context->deregister_device ?
