@@ -1191,11 +1191,12 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
     on: async () => {
       await rpc('setCloudUrl', { apiUrl: fakeCloud.url, appUrl: fakeCloud.url });
       const deviceId = await rpc('getDeviceID');
+      const state = await rpc('startCloudAdoption');
       adoption = null;
       afterAdoption = null;
       returnUrl = new URL(new URL(url).pathname, page.url()).href;
       try {
-        adoption = { ...await adopt(page, fakeCloud.signInPage(deviceId, miniUrl()), fakeCloud.isNamePage), socketAt: null };
+        adoption = { ...await adopt(page, fakeCloud.signInPage(deviceId, miniUrl(), state), fakeCloud.isNamePage), socketAt: null };
       } catch (e) {
         throw new Error(e.message + (fakeCloud.problem() ? ` (${fakeCloud.problem()}; run.sh installs a build for this cloud)` : ''));
       }

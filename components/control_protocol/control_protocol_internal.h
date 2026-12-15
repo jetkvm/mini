@@ -85,6 +85,10 @@ bool rpc_factory_reset(const jetkvm_control_context_t *context,
 bool rpc_deregister_device(const jetkvm_control_context_t *context,
                            const cJSON *params, rpc_dispatch_result_t *dispatch);
 
+bool rpc_start_cloud_adoption(const jetkvm_control_context_t *context,
+                              const cJSON *params,
+                              rpc_dispatch_result_t *dispatch);
+
 /* rpc_video.c */
 bool rpc_ping(const jetkvm_control_context_t *context,
               const cJSON *params, rpc_dispatch_result_t *dispatch);

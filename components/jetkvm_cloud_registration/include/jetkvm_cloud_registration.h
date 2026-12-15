@@ -50,6 +50,7 @@ typedef struct {
     /* Kept for wire compatibility. The configured CloudURL is authoritative. */
     const char *cloud_api;
     const char *oidc_google;
+    const char *state;
 } jetkvm_cloud_registration_request_t;
 
 /**

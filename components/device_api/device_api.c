@@ -18,6 +18,7 @@
 #include "device_contract.h"
 #include "esp_app_desc.h"
 #include "freertos/FreeRTOS.h"
+#include "jetkvm_cloud_adoption.h"
 #include "jetkvm_cloud_registration.h"
 #include "jetkvm_cloud_version.h"
 #include "jetkvm_device_state.h"
@@ -48,6 +49,7 @@ typedef struct {
     char token[JETKVM_CLOUD_REGISTRATION_TEMP_TOKEN_MAX_LENGTH + 1U];
     char cloud_api[JETKVM_CLOUD_URL_CAPACITY];
     char oidc_google[JETKVM_CLOUD_REGISTRATION_OIDC_TOKEN_MAX_LENGTH + 1U];
+    char state[JETKVM_CLOUD_ADOPTION_CODE_LENGTH + 1U];
 } cloud_register_request_storage_t;
 
 typedef struct {
@@ -92,6 +94,7 @@ static esp_err_t send_json_status(httpd_req_t *req, int status,
     char status_line[32];
     const char *reason = status == 200 ? "OK" :
                          status == 400 ? "Bad Request" :
+                         status == 403 ? "Forbidden" :
                          status == 500 ? "Internal Server Error" :
                                          "Upstream Response";
     int written = snprintf(status_line, sizeof(status_line), "%d %s",
@@ -312,11 +315,12 @@ static bool copy_required_member(cJSON *root, const char *name,
     return true;
 }
 
-static bool copy_optional_cloud_api(cJSON *root, char *output,
-                                    size_t capacity)
+static bool copy_optional_member(cJSON *root, const char *name,
+                                 char *output, size_t capacity,
+                                 bool longer_is_empty)
 {
     size_t count;
-    cJSON *item = unique_object_member(root, "cloudApi", &count);
+    cJSON *item = unique_object_member(root, name, &count);
     output[0] = '\0';
     if (count == 0U || cJSON_IsNull(item)) {
         return count <= 1U;
@@ -326,7 +330,7 @@ static bool copy_optional_cloud_api(cJSON *root, char *output,
     }
     size_t length = bounded_string_length(item->valuestring, capacity);
     if (length >= capacity) {
-        return false;
+        return longer_is_empty;
     }
     memcpy(output, item->valuestring, length + 1U);
     return true;
@@ -345,11 +349,13 @@ static bool parse_cloud_register_request(
                  parse_end == body + length &&
                  copy_required_member(root, "token", storage->token,
                                       sizeof(storage->token)) &&
-                 copy_optional_cloud_api(root, storage->cloud_api,
-                                         sizeof(storage->cloud_api)) &&
+                 copy_optional_member(root, "cloudApi", storage->cloud_api,
+                                      sizeof(storage->cloud_api), false) &&
                  copy_required_member(root, "oidcGoogle",
                                       storage->oidc_google,
-                                      sizeof(storage->oidc_google));
+                                      sizeof(storage->oidc_google)) &&
+                 copy_optional_member(root, "state", storage->state,
+                                      sizeof(storage->state), true);
     if (root) {
         wipe_json_strings(root);
         cJSON_Delete(root);
@@ -361,6 +367,7 @@ static bool parse_cloud_register_request(
         .token = storage->token,
         .cloud_api = storage->cloud_api,
         .oidc_google = storage->oidc_google,
+        .state = storage->state,
     };
     return true;
 }
@@ -533,6 +540,15 @@ static esp_err_t cloud_register_handler(httpd_req_t *req)
             req, parsed ? 400 : 500,
             parsed ? "{\"error\":\"Invalid request body\"}"
                    : "{\"error\":\"Cloud registration unavailable\"}");
+    }
+
+    if (!jetkvm_cloud_adoption_consume(parsed->request.state)) {
+        secure_zero(parsed, sizeof(*parsed));
+        cJSON_free(parsed);
+        return send_json_status(
+            req, 403,
+            "{\"error\":\"Cloud adoption was not started from this device, "
+            "or the adoption code expired\"}");
     }
 
     jetkvm_cloud_config_t *current = control_calloc(1U, sizeof(*current));

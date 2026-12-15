@@ -777,6 +777,7 @@ static void rpc_context_build(transport_ctx_t *ctx,
         .set_video_stream_paused = rpc_set_video_stream_paused_adapter,
         .set_video_stream_paused_ctx = ctx,
         .set_cloud_urls = rpc_set_cloud_urls,
+        .start_cloud_adoption = rpc_start_cloud_adoption_adapter,
         .get_keyboard_led_state =
             jetkvm_hid_input_get_keyboard_led_state,
         .get_key_down_state = jetkvm_hid_input_get_key_down_state,

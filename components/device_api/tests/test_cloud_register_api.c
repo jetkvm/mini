@@ -8,8 +8,11 @@
 #include "cJSON.h"
 #include "device_api.h"
 #include "esp_app_desc.h"
+#include "esp_random.h"
+#include "esp_timer.h"
 #include "jetkvm_access.h"
 #include "jetkvm_factory_reset.h"
+#include "jetkvm_cloud_adoption.h"
 #include "jetkvm_cloud_registration.h"
 #include "jetkvm_device_state.h"
 #include "jetkvm_memory_policy.h"
@@ -74,6 +77,36 @@ static unsigned s_memory_reserve_calls;
 static unsigned s_memory_release_calls;
 static unsigned s_memory_reservations_active;
 
+static int64_t s_now_us = 5000000;
+static uint8_t s_random_byte;
+static char s_code[JETKVM_CLOUD_ADOPTION_CODE_LENGTH + 1U];
+static char s_valid_request[512];
+
+void esp_fill_random(void *buffer, size_t length)
+{
+    uint8_t *bytes = buffer;
+    for (size_t i = 0U; i < length; ++i) {
+        bytes[i] = s_random_byte++;
+    }
+}
+
+int64_t esp_timer_get_time(void)
+{
+    return s_now_us;
+}
+
+static void start_adoption(void)
+{
+    assert(jetkvm_cloud_adoption_start(s_code, sizeof(s_code)) == ESP_OK);
+    assert(strlen(s_code) == JETKVM_CLOUD_ADOPTION_CODE_LENGTH);
+    int written = snprintf(s_valid_request, sizeof(s_valid_request),
+                           "{\"token\":\"temporary-token\","
+                           "\"cloudApi\":\"https://ignored.example\","
+                           "\"oidcGoogle\":\"header.payload.signature\","
+                           "\"state\":\"%s\"}", s_code);
+    assert(written > 0 && (size_t)written < sizeof(s_valid_request));
+}
+
 static void copy_checked(char *output, size_t output_capacity,
                          const char *input)
 {
@@ -113,6 +146,7 @@ static void reset_mocks(void)
     memset(s_seen_token, 0, sizeof(s_seen_token));
     memset(s_seen_cloud_api, 0, sizeof(s_seen_cloud_api));
     memset(s_seen_oidc, 0, sizeof(s_seen_oidc));
+    start_adoption();
 }
 
 bool jetkvm_memory_policy_wait_reserve_tls(
@@ -402,11 +436,6 @@ static void expect_status(const request_io_t *io, int status,
     assert(strcmp(io->body, body) == 0);
 }
 
-static const char s_valid_request[] =
-    "{\"token\":\"temporary-token\","
-    "\"cloudApi\":\"https://ignored.example\","
-    "\"oidcGoogle\":\"header.payload.signature\"}";
-
 static void test_memory_admission_failure(httpd_uri_t *handler)
 {
     reset_mocks();
@@ -516,6 +545,142 @@ static void test_invalid_requests(httpd_uri_t *handler)
     assert(io.receive_calls == 16U);
 }
 
+static const char s_refused_adoption[] =
+    "{\"error\":\"Cloud adoption was not started from this device, "
+    "or the adoption code expired\"}";
+
+static void expect_adoption_refused(httpd_uri_t *handler, const char *body)
+{
+    const unsigned before[] = { s_snapshot_calls, s_time_start_calls,
+                                s_memory_reserve_calls, s_registration_calls,
+                                s_cas_calls };
+    request_io_t io = invoke(handler, body, strlen(body), 0U);
+    expect_status(&io, 403, s_refused_adoption);
+    const unsigned after[] = { s_snapshot_calls, s_time_start_calls,
+                               s_memory_reserve_calls, s_registration_calls,
+                               s_cas_calls };
+    assert(memcmp(before, after, sizeof(before)) == 0);
+}
+
+static void expect_adoption_accepted(httpd_uri_t *handler)
+{
+    unsigned registrations = s_registration_calls;
+    request_io_t io = invoke(handler, s_valid_request,
+                             strlen(s_valid_request), 0U);
+    expect_status(&io, 200,
+                  "{\"message\":\"Cloud registration successful\","
+                  "\"cloudUiVersion\":\"0.5.9-dev202610021009-mini\"}");
+    assert(s_registration_calls == registrations + 1U);
+}
+
+static void request_with_state(char *output, size_t capacity,
+                               const char *state)
+{
+    int written = snprintf(output, capacity,
+                           "{\"token\":\"temporary-token\","
+                           "\"oidcGoogle\":\"header.payload.signature\","
+                           "\"state\":%s}", state);
+    assert(written > 0 && (size_t)written < capacity);
+}
+
+static void test_adoption_code_missing_or_wrong(httpd_uri_t *handler)
+{
+    char body[512];
+    char state[JETKVM_CLOUD_ADOPTION_CODE_LENGTH + 8U];
+    reset_mocks();
+
+    expect_adoption_refused(handler,
+        "{\"token\":\"temporary-token\","
+        "\"oidcGoogle\":\"header.payload.signature\"}");
+    request_with_state(body, sizeof(body), "null");
+    expect_adoption_refused(handler, body);
+    request_with_state(body, sizeof(body), "\"\"");
+    expect_adoption_refused(handler, body);
+
+    memset(state, 0, sizeof(state));
+    state[0] = '"';
+    memset(state + 1, '0', JETKVM_CLOUD_ADOPTION_CODE_LENGTH);
+    state[JETKVM_CLOUD_ADOPTION_CODE_LENGTH + 1U] = '"';
+    request_with_state(body, sizeof(body), state);
+    expect_adoption_refused(handler, body);
+
+    snprintf(state, sizeof(state), "\"%.*s\"",
+             (int)JETKVM_CLOUD_ADOPTION_CODE_LENGTH - 1, s_code);
+    request_with_state(body, sizeof(body), state);
+    expect_adoption_refused(handler, body);
+
+    snprintf(state, sizeof(state), "\"%s0\"", s_code);
+    request_with_state(body, sizeof(body), state);
+    expect_adoption_refused(handler, body);
+
+    expect_adoption_accepted(handler);
+}
+
+static void test_adoption_code_works_once(httpd_uri_t *handler)
+{
+    reset_mocks();
+    expect_adoption_accepted(handler);
+    expect_adoption_refused(handler, s_valid_request);
+    assert(s_registration_calls == 1U && s_cas_calls == 1U);
+
+    reset_mocks();
+    s_forced_upstream_status = 429;
+    request_io_t io = invoke(handler, s_valid_request,
+                             strlen(s_valid_request), 0U);
+    expect_status(&io, 429, "{\"error\":\"Failed to exchange token\"}");
+    assert(s_registration_calls == 1U);
+    s_forced_upstream_status = 0;
+    expect_adoption_refused(handler, s_valid_request);
+}
+
+static void test_adoption_code_expires(httpd_uri_t *handler)
+{
+    reset_mocks();
+    s_now_us += JETKVM_CLOUD_ADOPTION_CODE_LIFETIME_US - 1;
+    expect_adoption_accepted(handler);
+
+    reset_mocks();
+    s_now_us += JETKVM_CLOUD_ADOPTION_CODE_LIFETIME_US;
+    expect_adoption_refused(handler, s_valid_request);
+    s_now_us -= JETKVM_CLOUD_ADOPTION_CODE_LIFETIME_US;
+    expect_adoption_refused(handler, s_valid_request);
+}
+
+static void test_new_adoption_code_replaces_the_old(httpd_uri_t *handler)
+{
+    reset_mocks();
+    char first[sizeof(s_valid_request)];
+    memcpy(first, s_valid_request, sizeof(first));
+    start_adoption();
+    assert(strcmp(first, s_valid_request) != 0);
+    expect_adoption_refused(handler, first);
+    expect_adoption_accepted(handler);
+}
+
+static void test_adoption_code_of_another_type(httpd_uri_t *handler)
+{
+    char body[512];
+    const char *states[] = { "12", "true", "[]", "{}" };
+    for (size_t i = 0U; i < ARRAY_SIZE(states); ++i) {
+        reset_mocks();
+        request_with_state(body, sizeof(body), states[i]);
+        request_io_t io = invoke(handler, body, strlen(body), 0U);
+        expect_status(&io, 400, "{\"error\":\"Invalid request body\"}");
+        assert(s_registration_calls == 0U);
+    }
+    reset_mocks();
+    int written = snprintf(body, sizeof(body),
+                           "{\"token\":\"temporary-token\","
+                           "\"oidcGoogle\":\"header.payload.signature\","
+                           "\"state\":\"%s\",\"state\":\"%s\"}",
+                           s_code, s_code);
+    assert(written > 0 && (size_t)written < sizeof(body));
+    request_io_t io = invoke(handler, body, strlen(body), 0U);
+    expect_status(&io, 400, "{\"error\":\"Invalid request body\"}");
+    assert(s_registration_calls == 0U);
+    expect_adoption_accepted(handler);
+}
+
 static void test_time_failures(httpd_uri_t *handler)
 {
     reset_mocks();
@@ -614,6 +779,11 @@ int main(void)
     test_invalid_requests(handler);
     test_time_failures(handler);
     test_status_mapping_and_cas(handler);
+    test_adoption_code_missing_or_wrong(handler);
+    test_adoption_code_works_once(handler);
+    test_adoption_code_expires(handler);
+    test_new_adoption_code_replaces_the_old(handler);
+    test_adoption_code_of_another_type(handler);
 
     assert(p4_device_api_unregister_handlers(server) == ESP_OK);
     assert(s_unregister_calls == 5U);

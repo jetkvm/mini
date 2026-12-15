@@ -26,12 +26,12 @@ const skip = process.env.INTEGRATION_BENCH && !cloudKeysUrl()
 
 // What the Mini's /adopt page sends, from this machine and with the page's
 // session left as it is. Returns { status, body }.
-async function register(mini) {
+async function register(mini, state) {
   const origin = new URL(mini.url).origin;
   const answer = await fetch(`${origin}/cloud/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: origin },
-    body: JSON.stringify(cloud.adoption()),
+    body: JSON.stringify({ ...cloud.adoption(), state }),
     signal: AbortSignal.timeout(30_000),
   });
   return { status: answer.status, body: await answer.json().catch(() => null) };
@@ -171,10 +171,11 @@ test('beside MQTT over TLS and a mounted HTTPS image, a cloud registration durin
   slowBroker = await slowFront(mqtt.broker.host, mqtt.broker.port, HANDSHAKE_MS);
   const holds = answer => answer.memoryBudget.activeTlsReservations > 0 && (owner(answer, 'mqtt-test').reservedDma ?? 1) > 0;
   const firstSockets = cloud.asked().sockets;
+  const firstState = await mini.rpc('startCloudAdoption');
   const testing = mini.rpc('testMqttConnection', { settings: { ...mqtt.settings, port: slowBroker.port } }, 20_000)
     .then(answer => answer, error => ({ error: error.message }));
   await until(() => stats(mini), holds, 2);
-  const during = await register(mini);
+  const during = await register(mini, firstState);
   const still = holds(await stats(mini));
   assert.equal(during.status, 200, `the Mini takes a registration while the MQTT test holds its reservation (${JSON.stringify(during.body)}; ${cloud.problem() ?? 'the cloud saw no problem'})`);
   assert.ok(still, 'the MQTT test still held its reservation when the registration was answered');
@@ -189,6 +190,7 @@ test('beside MQTT over TLS and a mounted HTTPS image, a cloud registration durin
   const sockets = cloud.asked().sockets;
   const watch = watchVideo(mini);
   await sleep(2000);
+  const state = await mini.rpc('startCloudAdoption');
   // The update check goes to the task of the session and holds its
   // reservation for its handshake of about 350 ms. The registration goes to
   // the HTTP server's task 100 ms later, so it asks for its reservation
@@ -198,7 +200,7 @@ test('beside MQTT over TLS and a mounted HTTPS image, a cloud registration durin
     .then(answer => answer, error => ({ error: error.message })).then(answer => ({ answer, at: Date.now() }));
   await sleep(100);
   const registeredAt = Date.now();
-  const registration = await register(mini);
+  const registration = await register(mini, state);
   const { answer: check, at: checkedAt } = await checking;
   await sleep(2000);
   const freeze = watch();
@@ -294,6 +296,9 @@ test('a cloud registration beside the MQTT connect after a restart is taken, 10 
   const rounds = [];
   for (let round = 1; round <= ROUNDS; round++) {
     await restart(mini);
+    await mini.open();
+    const state = await mini.rpc('startCloudAdoption');
+    await mini.page.goto('about:blank');
     // At the first answer in which the Mini holds a TLS reservation
     // (memoryBudget.activeTlsReservations), 40 s after the start at the latest.
     let at = null;
@@ -307,7 +312,7 @@ test('a cloud registration beside the MQTT connect after a restart is taken, 10 
       if (beside || at >= 40_000) break;
       await sleep(20);
     }
-    const answer = await register(mini);
+    const answer = await register(mini, state);
     const after = await stats(mini);
     rounds.push({ round, uptimeMs: at, beside, status: answer.status, refused: owner(after, 'cloud-registration-tls').denied,
       mqtt: { connect: owner(after, 'mqtt-connect').admitted, reconnect: owner(after, 'mqtt-reconnect').admitted },

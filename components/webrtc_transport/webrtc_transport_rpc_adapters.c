@@ -19,6 +19,7 @@
 
 #include "jetkvm_api.h"
 #include "jetkvm_camera.h"
+#include "jetkvm_cloud_adoption.h"
 #include "jetkvm_control.h"
 #include "jetkvm_device_state.h"
 #include "jetkvm_hid_input.h"
@@ -201,6 +202,11 @@ jetkvm_cloud_config_change_result_t rpc_set_cloud_urls(
         return JETKVM_CLOUD_CONFIG_CHANGE_INVALID;
     }
     return JETKVM_CLOUD_CONFIG_CHANGE_FAILED;
+}
+
+bool rpc_start_cloud_adoption_adapter(char *code, size_t code_capacity)
+{
+    return jetkvm_cloud_adoption_start(code, code_capacity) == ESP_OK;
 }
 
 bool rpc_get_usb_configuration(

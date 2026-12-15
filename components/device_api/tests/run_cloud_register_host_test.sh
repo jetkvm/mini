@@ -20,6 +20,8 @@ cc -std=c11 -Wall -Wextra -Werror \
   -I"$repo_root/managed_components/espressif__cjson/cJSON" \
   "$repo_root/components/device_api/device_api.c" \
   "$repo_root/components/device_api/device_contract.c" \
+  "$repo_root/components/jetkvm_cloud_registration/jetkvm_cloud_adoption_core.c" \
+  "$repo_root/components/jetkvm_cloud_registration/jetkvm_cloud_adoption_esp.c" \
   "$repo_root/components/device_api/tests/test_cloud_register_api.c" \
   "$repo_root/managed_components/espressif__cjson/cJSON/cJSON.c" \
   -lm -o "$binary"

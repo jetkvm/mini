@@ -45,7 +45,7 @@ static const char *const s_control_methods[] = {
 static const char *const s_web_ui_methods[] = {
     "setVideoStreamPaused", "getApiAccess", "setApiAccessEnabled",
     "setPersonControl", "createApiToken", "revokeApiToken",
-    "setUsbDebuggingState",
+    "setUsbDebuggingState", "startCloudAdoption",
 };
 
 static bool listed(const char *const *names, size_t count, const char *name)

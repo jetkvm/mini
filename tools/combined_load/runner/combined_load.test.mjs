@@ -2802,7 +2802,7 @@ test('the fake cloud passes a session\'s offer and candidate to the Mini, and th
   }
 });
 
-const startMini = ({ cloudUrl, cloudUiVersion, refuse = false }) => new Promise(resolve => {
+const startMini = ({ cloudUrl, cloudUiVersion, refuse = false, code = 'adoption-code' }) => new Promise(resolve => {
   const server = http.createServer((request, response) => {
     const { pathname } = new URL(request.url, 'http://localhost');
     const json = (status, body) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
@@ -2813,6 +2813,7 @@ const startMini = ({ cloudUrl, cloudUiVersion, refuse = false }) => new Promise(
     request.on('data', chunk => { body += chunk; });
     request.on('end', async () => {
       if (refuse) return json(500, { error: 'Failed to exchange token' });
+      if (JSON.parse(body).state !== code) return json(403, { error: 'Cloud adoption was not started from this device, or the adoption code expired' });
       const exchange = await ask(`${cloudUrl}/devices/token`, { method: 'POST', body: JSON.stringify({ tempToken: JSON.parse(body).token }) });
       if (exchange.status !== 200) return json(exchange.status, { error: 'Failed to exchange token' });
       json(200, { message: 'Cloud registration successful', ...(cloudUiVersion ? { cloudUiVersion } : {}) });
@@ -2839,7 +2840,7 @@ function browserPage({ slowMs = 0 } = {}) {
     const registerUrl = new URL('/cloud/register', address).toString();
     emit('request', { isNavigationRequest: () => false, url: () => registerUrl });
     const registration = await ask(registerUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: query.get('tempToken'), oidcGoogle: query.get('oidcGoogle') }) });
+      body: JSON.stringify({ token: query.get('tempToken'), oidcGoogle: query.get('oidcGoogle'), state: query.get('state') }) });
     const ok = registration.status >= 200 && registration.status < 300;
     emit('response', { url: () => registerUrl, ok: () => ok, status: () => registration.status, text: async () => registration.body });
     if (!ok) return;
@@ -2872,8 +2873,8 @@ for (const cloudUiVersion of ['0.5.11-mini', undefined]) {
     const cloud = startFakeCloud(`http://127.0.0.1:${await freePort()}/oidc/jwks`);
     const mini = await startMini({ cloudUrl: cloud.url, cloudUiVersion });
     try {
-      const signIn = cloud.signInPage('abc123', `${mini.url}/devices/local/settings/access?x=1#y`);
-      assert.equal(signIn, `${cloud.url}/signup?deviceId=abc123&returnTo=${mini.url}/adopt`);
+      const signIn = cloud.signInPage('abc123', `${mini.url}/devices/local/settings/access?x=1#y`, 'adoption-code');
+      assert.equal(signIn, `${cloud.url}/signup?deviceId=abc123&returnTo=${encodeURIComponent(`${mini.url}/adopt?state=adoption-code`)}`);
       const page = browserPage();
       const before = Date.now();
       const times = await adopt(page, signIn, cloud.isNamePage, 5000);
@@ -2895,14 +2896,14 @@ test('an adoption that the Mini refuses fails at once with the Mini\'s answer, a
   const elsewhere = await startMini({ cloudUrl: cloud.url });
   try {
     const started = Date.now();
-    await assert.rejects(adopt(browserPage(), cloud.signInPage('abc123', refusing.url), cloud.isNamePage, 5000),
+    await assert.rejects(adopt(browserPage(), cloud.signInPage('abc123', refusing.url, 'adoption-code'), cloud.isNamePage, 5000),
       { message: 'the Mini did not take the adoption: HTTP 500 {"error":"Failed to exchange token"}' });
     assert.ok(Date.now() - started < 2000);
     const notThere = `the browser did not get from the cloud's sign-in page to its name page; it is at ${cloud.url}/devices/abc123/setup: Timeout `;
-    await assert.rejects(adopt(browserPage(), cloud.signInPage('abc123', elsewhere.url), () => false, 600),
+    await assert.rejects(adopt(browserPage(), cloud.signInPage('abc123', elsewhere.url, 'adoption-code'), () => false, 600),
       error => error.message.startsWith(notThere));
     const slowStarted = Date.now();
-    await assert.rejects(adopt(browserPage({ slowMs: 700 }), cloud.signInPage('abc123', elsewhere.url), () => false, 1000),
+    await assert.rejects(adopt(browserPage({ slowMs: 700 }), cloud.signInPage('abc123', elsewhere.url, 'adoption-code'), () => false, 1000),
       error => /^the browser did not get from the cloud's sign-in page to its name page; it is at .*: Timeout /.test(error.message));
     assert.ok(Date.now() - slowStarted < 1500, `the adoption gave up after ${Date.now() - slowStarted} ms`);
     assert.equal((await ask(`${cloud.url}/signup?deviceId=abc123`)).status, 400);

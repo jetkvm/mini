@@ -119,7 +119,9 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
       if (!URL.canParse(returnTo ?? '')) return json(response, 400, { message: 'No returnTo' });
       const { token, oidcGoogle } = adoption();
       const adopt = new URL(returnTo);
-      adopt.search = new URLSearchParams({ tempToken: token, deviceId: searchParams.get('deviceId') ?? '', oidcGoogle });
+      adopt.searchParams.set('tempToken', token);
+      adopt.searchParams.set('deviceId', searchParams.get('deviceId') ?? '');
+      adopt.searchParams.set('oidcGoogle', oidcGoogle);
       response.writeHead(302, { Location: adopt.toString(), 'Cache-Control': 'no-store' }).end();
     } else if (page) {
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -225,12 +227,13 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
   const url = `${tls ? 'https' : 'http'}://${hostname}:${port}`;
   return {
     url,
-    signInPage(deviceId, miniUrl) {
+    signInPage(deviceId, miniUrl, state) {
       const returnTo = new URL(miniUrl);
       returnTo.pathname = '/adopt';
       returnTo.search = '';
       returnTo.hash = '';
-      return `${url}/signup?deviceId=${deviceId}&returnTo=${returnTo.toString()}`;
+      returnTo.searchParams.set('state', state);
+      return `${url}/signup?deviceId=${deviceId}&returnTo=${encodeURIComponent(returnTo.toString())}`;
     },
     isNamePage: pathname => NAME_PAGE.test(pathname),
     adoption,

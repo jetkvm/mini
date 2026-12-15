@@ -178,7 +178,7 @@ try {
     try {
       const origin = `http://127.0.0.1:${deviceServer.address().port}`;
       await page.goto(
-        `${origin}/adopt?deviceId=${deviceId}&tempToken=test-token&oidcGoogle=test-id-token&clientId=test-client`,
+        `${origin}/adopt?state=test-state&deviceId=${deviceId}&tempToken=test-token&oidcGoogle=test-id-token&clientId=test-client`,
       );
       if (scenario.invalid || scenario.rejected) {
         await page
@@ -209,7 +209,9 @@ try {
         await page.locator("#connected-route").waitFor();
         assert.equal(page.url(), cloudOrigin + finalPath);
       }
-      assert.deepEqual(registrations, [{ token: "test-token", oidcGoogle: "test-id-token" }]);
+      assert.deepEqual(registrations, [
+        { token: "test-token", oidcGoogle: "test-id-token", state: "test-state" },
+      ]);
       console.log(`adoption routing: ${JSON.stringify(scenario)} OK`);
     } finally {
       await context.close();

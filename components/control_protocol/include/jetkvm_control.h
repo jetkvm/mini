@@ -1499,6 +1499,7 @@ typedef struct {
     void *deregister_device_ctx;
     jetkvm_set_cloud_urls_fn set_cloud_urls;
     void *set_cloud_urls_ctx;
+    bool (*start_cloud_adoption)(char *code, size_t code_capacity);
     jetkvm_keyboard_layout_context_t keyboard_layout;
     jetkvm_request_reboot_fn request_reboot;
     void *request_reboot_ctx;

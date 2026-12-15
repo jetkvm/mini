@@ -334,11 +334,9 @@ export async function startMockCloud(host: string, deviceUrl: string): Promise<M
         const returnTo = new URL(path.searchParams.get("returnTo") ?? "");
         deviceId = path.searchParams.get("deviceId");
         tempToken = randomBytes(16).toString("hex");
-        returnTo.search = new URLSearchParams({
-          tempToken,
-          deviceId: deviceId ?? "",
-          oidcGoogle: idToken(),
-        }).toString();
+        returnTo.searchParams.set("tempToken", tempToken);
+        returnTo.searchParams.set("deviceId", deviceId ?? "");
+        returnTo.searchParams.set("oidcGoogle", idToken());
         res.writeHead(302, { Location: returnTo.toString() });
         return res.end();
       }

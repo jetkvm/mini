@@ -67,6 +67,30 @@ test('the Mini registers with a cloud, reports the adoption and opens its socket
   // The Mini opens its socket with the token that it was given.
   await until(() => cloud.connected() && cloud.asked().sockets > before.sockets, Boolean, 30);
   assert.equal(cloud.asked().appVersion, `${systemVersion}-mini`);
+
+  const exchanges = cloud.asked().tokenExchanges;
+  const again = await register(answer.state);
+  assert.equal(again.status, 403, `the code a second time: ${JSON.stringify(again.body)}`);
+  assert.equal(cloud.asked().tokenExchanges, exchanges, 'the Mini asked the cloud for no token');
+});
+
+test('the Mini refuses a registration without the code of its adopt button or with a wrong code, and stays unadopted', { timeout: 180_000, skip }, async t => {
+  const { mini, register } = await miniAtCloud(t);
+  const before = cloud.asked();
+  const refused = { error: 'Cloud adoption was not started from this device, or the adoption code expired' };
+
+  const missing = await register(null);
+  assert.equal(missing.status, 403, `no code: ${JSON.stringify(missing.body)}`);
+  assert.deepEqual(missing.body, refused);
+  assert.equal((await mini.rpc('getCloudState')).connected, false, 'no code: the Mini is not adopted');
+
+  const started = await mini.rpc('startCloudAdoption');
+  const wrong = await register(started.replace(/.$/, last => (last === '0' ? '1' : '0')));
+  assert.equal(wrong.status, 403, `a wrong code: ${JSON.stringify(wrong.body)}`);
+  assert.deepEqual(wrong.body, refused);
+  assert.equal((await mini.rpc('getCloudState')).connected, false, 'a wrong code: the Mini is not adopted');
+
+  assert.equal(cloud.asked().tokenExchanges, before.tokenExchanges, 'the Mini asked the cloud for no token');
 });
 
 test('the Mini opens a new socket within 30 seconds after the cloud drops its socket', { timeout: 180_000, skip }, async t => {

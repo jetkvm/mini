@@ -24,6 +24,7 @@ jetkvm_jiggler_config_change_result_t rpc_set_jiggler_config_adapter(
     const jetkvm_control_jiggler_config_t *config, void *ctx);
 jetkvm_cloud_config_change_result_t rpc_set_cloud_urls(
     const char *cloud_url, const char *cloud_app_url, void *ctx);
+bool rpc_start_cloud_adoption_adapter(char *code, size_t code_capacity);
 bool rpc_get_usb_configuration(
     jetkvm_usb_configuration_snapshot_t *snapshot, void *ctx);
 bool rpc_get_camera_state_adapter(jetkvm_camera_state_t *state);

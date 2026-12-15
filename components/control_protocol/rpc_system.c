@@ -62,6 +62,29 @@ bool rpc_deregister_device(const jetkvm_control_context_t *context,
     return dispatch->result != NULL;
 }
 
+bool rpc_start_cloud_adoption(const jetkvm_control_context_t *context,
+                              const cJSON *params,
+                              rpc_dispatch_result_t *dispatch)
+{
+    if (!require_no_rpc_params(params, dispatch)) {
+        return true;
+    }
+    char code[128];
+    if (!context->start_cloud_adoption ||
+        !context->start_cloud_adoption(code, sizeof(code))) {
+        dispatch->error_code = -32603;
+        dispatch->error_message = "Internal error";
+        dispatch->error_data = "Cloud adoption unavailable";
+        return true;
+    }
+    dispatch->result = cJSON_CreateString(code);
+    volatile char *bytes = code;
+    for (size_t i = 0U; i < sizeof(code); ++i) {
+        bytes[i] = '\0';
+    }
+    return dispatch->result != NULL;
+}
+
 
 bool rpc_factory_reset(const jetkvm_control_context_t *context,
                        const cJSON *params, rpc_dispatch_result_t *dispatch)

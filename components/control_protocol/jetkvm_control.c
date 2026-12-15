@@ -356,6 +356,7 @@ static const rpc_method_t s_rpc_methods[] = {
     { "getStreamQualityFactor", rpc_get_stream_quality },
     { "setStreamQualityFactor", rpc_set_stream_quality },
     { "setCloudUrl", rpc_set_cloud_url },
+    { "startCloudAdoption", rpc_start_cloud_adoption },
     { "getVideoCodecPreference", rpc_get_video_codec },
     { "getSupportedVideoCodecs", rpc_get_supported_video_codecs },
     { "setVideoCodecPreference", rpc_set_video_codec },

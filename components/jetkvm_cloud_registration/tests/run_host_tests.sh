@@ -51,5 +51,14 @@ for mock_cloud in "" -DJETKVM_MOCK_CLOUD=1; do
   "$build_dir/test_deregistration_http$suffix"
 done
 
+cc -std=c11 -Wall -Wextra -Werror -pedantic \
+  -fsanitize=address,undefined -fno-omit-frame-pointer \
+  -I"$repo_root/components/jetkvm_cloud_registration/include" \
+  -I"$repo_root/components/jetkvm_cloud_registration/tests/compat" \
+  "$repo_root/components/jetkvm_cloud_registration/jetkvm_cloud_adoption_core.c" \
+  "$repo_root/components/jetkvm_cloud_registration/tests/test_cloud_adoption.c" \
+  -o "$build_dir/test_cloud_adoption"
+"$build_dir/test_cloud_adoption"
+
 python3 \
   "$repo_root/components/jetkvm_cloud_registration/tests/test_memory_layout_static.py"

@@ -1680,6 +1680,44 @@ static void test_cloud_deregistration(void)
     assert(deregister_calls == 2);
 }
 
+static unsigned adoption_starts;
+static bool adoption_fails;
+static bool start_cloud_adoption(char *code, size_t code_capacity)
+{
+    assert(code_capacity > 64U);
+    ++adoption_starts;
+    if (adoption_fails) {
+        return false;
+    }
+    snprintf(code, code_capacity, "%064u", adoption_starts);
+    return true;
+}
+
+static void test_cloud_adoption_start(void)
+{
+    jetkvm_control_context_t context = {
+        .start_cloud_adoption = start_cloud_adoption,
+    };
+    expect_rpc_context(&context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"startCloudAdoption\",\"params\":{},\"id\":1}",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"0000000000000000000000000000000000000000000000000000000000000001\"}");
+    expect_rpc_context(&context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"startCloudAdoption\",\"id\":2}",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":\"0000000000000000000000000000000000000000000000000000000000000002\"}");
+    expect_rpc_context(&context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"startCloudAdoption\",\"params\":{\"state\":\"x\"},\"id\":3}",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"method does not accept parameters\"}}");
+    assert(adoption_starts == 2U);
+    adoption_fails = true;
+    expect_rpc_context(&context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"startCloudAdoption\",\"id\":4}",
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Cloud adoption unavailable\"}}");
+    const jetkvm_control_context_t without = { 0 };
+    expect_rpc_context(&without,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"startCloudAdoption\",\"id\":5}",
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Cloud adoption unavailable\"}}");
+}
+
 static bool audio_value, audio_fail;
 static bool audio_get(bool *enabled, void *ctx)
 { (void)ctx; *enabled = audio_value; return !audio_fail; }
@@ -2967,6 +3005,7 @@ int main(void)
     test_board_capabilities();
     test_audio_contract();
     test_cloud_deregistration();
+    test_cloud_adoption_start();
     test_usb_debugging();
 
     expect_rpc(
