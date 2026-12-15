@@ -66,6 +66,7 @@ let cloud: MockCloud | undefined;
 let before: CloudState | undefined;
 let deviceId = "";
 let cloudUiVersion = "";
+let restoreTlsDisabled = false;
 
 async function setCloudUrl(page: Page, apiUrl: string, appUrl: string): Promise<void> {
   await callJsonRpc(page, "setCloudUrl", { apiUrl, appUrl });
@@ -126,6 +127,14 @@ test.afterAll(async ({ browser }) => {
   if (!cloud) return;
   try {
     await withRpcPage(browser, async page => {
+      if (restoreTlsDisabled) {
+        await callJsonRpc(
+          page,
+          "setTLSState",
+          { state: { mode: "disabled", certificate: "", privateKey: "" } },
+          30_000,
+        );
+      }
       const state = (await callJsonRpc(page, "getCloudState")) as CloudState;
       if (state.connected) {
         // Deregistration reaches the cloud at the Mini's cloud URL.
@@ -273,6 +282,7 @@ test("a cloud session turns local network access off and on again", async ({ pag
   const checkbox = item.locator('input[type="checkbox"]');
   try {
     if (tlsBefore.mode === "disabled") {
+      restoreTlsDisabled = true;
       await callJsonRpc(
         page,
         "setTLSState",
@@ -293,9 +303,17 @@ test("a cloud session turns local network access off and on again", async ({ pag
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByText("Turn off local network access?")).toBeVisible();
     await expect(dialog.getByText("Menu > Advanced > Local Access")).toBeVisible();
-    await page.screenshot({ path: test.info().outputPath("local-access-dialog.png") });
+    await page.screenshot({
+      path: test.info().outputPath("local-access-dialog.png"),
+      animations: "disabled",
+    });
     await dialog.getByRole("button", { name: "Turn off" }).click();
     await expect(checkbox).not.toBeChecked();
+    await expect(dialog).toBeHidden();
+    await item.screenshot({
+      path: test.info().outputPath("local-access-off.png"),
+      animations: "disabled",
+    });
     expect(await callJsonRpc(page, "getLocalAccess")).toEqual({
       enabled: false,
       remoteSession: true,
@@ -349,13 +367,16 @@ test("a cloud session turns local network access off and on again", async ({ pag
         { timeout: 60_000, message: "local network access on again" },
       )
       .toBe(true);
-    if (tlsBefore.mode === "disabled") {
+    if (restoreTlsDisabled) {
       await callJsonRpc(
         page,
         "setTLSState",
         { state: { mode: "disabled", certificate: "", privateKey: "" } },
         30_000,
-      ).catch(() => undefined);
+      ).then(
+        () => (restoreTlsDisabled = false),
+        () => undefined,
+      );
     }
   }
 });
