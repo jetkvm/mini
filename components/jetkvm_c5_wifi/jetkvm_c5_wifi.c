@@ -305,6 +305,7 @@ static const char *s_ap_error;
 /* True while the connection task scans. ESP-Hosted mismatches replies when
  * a request to the C5 times out, so nothing else queries the C5 then. */
 static bool s_scan_active;
+static bool s_link_details_paused;
 /* The last c5_scan could not list the APs (the scan failed, timed out or
  * stopped, or memory ran out); connection task only. */
 static bool s_scan_failed;
@@ -1455,10 +1456,16 @@ static void c5_wifi_event_handler(void *argument, esp_event_base_t event_base,
     }
 }
 
+void jetkvm_c5_wifi_pause_link_details(bool paused)
+{
+    __atomic_store_n(&s_link_details_paused, paused, __ATOMIC_RELEASE);
+}
+
 static void c5_refresh_link_details(void)
 {
     static uint8_t last_channel;
-    if (__atomic_load_n(&s_scan_active, __ATOMIC_ACQUIRE)) {
+    if (__atomic_load_n(&s_scan_active, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&s_link_details_paused, __ATOMIC_ACQUIRE)) {
         return;
     }
     if (!__atomic_load_n(&s_station_connected, __ATOMIC_ACQUIRE)) {

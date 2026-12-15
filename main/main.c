@@ -730,9 +730,12 @@ static void storage_download_video_pause(bool paused, void *ctx)
 
 /* Called with the virtual media lock held. As for the download, only frame
  * delivery stops, and video resumes with a fresh IDR. */
-static void storage_upload_video_pause(bool paused, void *ctx)
+static void storage_upload_pause(bool paused, void *ctx)
 {
     (void)ctx;
+#if JETKVM_BOARD_WIFI
+    jetkvm_c5_wifi_pause_link_details(paused);
+#endif
     esp_err_t err = webrtc_transport_set_video_paused_by(
         WEBRTC_VIDEO_PAUSE_STORAGE_UPLOAD, paused);
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
@@ -1459,7 +1462,7 @@ void app_main(void)
     /* The transport's start also starts the HTTP server, which takes
      * uploads, so the hook is in place before it. */
     if (JETKVM_UPLOAD_PAUSES_VIDEO) {
-        jetkvm_virtual_media_set_upload_writer_hook(storage_upload_video_pause,
+        jetkvm_virtual_media_set_upload_writer_hook(storage_upload_pause,
                                                     NULL);
     }
     jetkvm_access_set_host_names(access_host_names);

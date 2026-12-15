@@ -9,6 +9,7 @@ esp_err_t jetkvm_c5_wifi_start(void);
 /* Cached state; changing the band reconnects asynchronously after the RPC reply. */
 bool jetkvm_c5_wifi_get_settings(jetkvm_wifi_settings_t *settings, void *ctx);
 const char *jetkvm_c5_wifi_set_band(jetkvm_wifi_band_t band, void *ctx);
+void jetkvm_c5_wifi_pause_link_details(bool paused);
 
 /* Saved networks. These run on the RPC task and never wait for the radio:
  * a scan or a connect-now request runs later on the connection task. */

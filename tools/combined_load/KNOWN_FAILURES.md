@@ -14,7 +14,7 @@ Faults of the Mini that the combined-load walk meets. A section is of one of thr
 
 While a browser uploads a file to the TF card, video and other services slow down, much more on the Wi-Fi Mini.
 
-- **Wi-Fi Mini:** video pauses for the upload ("Video paused" overlay). Without the pause, video ran at 0 to 14 fps with freezes of 3 to 20 s. With it, most `GET /webrtc/stats` requests get no answer within 0.9 s, MQTT status is a few seconds late, and the Mini sometimes refuses the OS Services sender's update-check connection.
+- **Wi-Fi Mini:** video pauses for the upload ("Video paused" overlay). Without the pause, video ran at 0 to 14 fps with freezes of 3 to 20 s. With it, MQTT status is a few seconds late, and the Mini sometimes refuses the OS Services sender's update-check connection.
 - **Ethernet Mini:** one freeze of about 0.3 s at the start, then 27 to 29 fps. Stats requests sometimes wait over 1 s, keys are held up for about 1 s at a time, and the host's sound has gaps.
 
 To reproduce, run `tools/combined_load/run.sh <bench> --list=full` and look at the states with `upload` on.
@@ -22,14 +22,14 @@ To reproduce, run `tools/combined_load/run.sh <bench> --list=full` and look at t
 ### What is known
 
 - On the Wi-Fi board, `JETKVM_UPLOAD_PAUSES_VIDEO` (`main/main.c`) sets the `WEBRTC_VIDEO_PAUSE_STORAGE_UPLOAD` source while an upload writes. With the pause, no packets are lost.
-- The pause does not make the Wi-Fi Mini reachable. Both cores are about half idle and the HTTP server is free. Requests wait in the SDIO path to the radio coprocessor: the upload's receive traffic holds that bus, and the TF card shares the SDMMC controller. The card takes only about 20 % of the upload time.
+- During an upload, each request from the P4 to the ESP32-C5 stops all Wi-Fi traffic until the C5 answers, for 0.4 to 2 s. In that time the C5 gives the P4 about 35 packets, against about 850 in 0.5 s before it. The read of the link details every 2 s (`c5_refresh_link_details()`) made these stops, and stats requests got no answer. An upload now stops that read. The TF card is not the cause: with the card writes skipped, the stops stayed.
 - On the Ethernet Mini, the stats delays came from the access lock, which the upload writer held across each card write. The writer now uses a separate gate (`http_upload_gate.c`). This is not measured again. The lock does not explain the sound gaps or the first freeze.
 - An upload that stops midway keeps video paused until the Mini ends the upload.
 
 ### Next steps
 
 - Measure the Ethernet Mini again with the upload gate.
-- Find what in the Wi-Fi receive path (ESP-Hosted, lwIP, shared SDIO bus) delays other traffic, and whether uploads can be paced.
+- Find why a request to the ESP32-C5 stops its traffic while it receives fast (ESP-Hosted slave or the C5 Wi-Fi driver), and whether uploads can be paced.
 - End an interrupted upload faster on the Wi-Fi Mini.
 
 <a id="kf-268"></a>
