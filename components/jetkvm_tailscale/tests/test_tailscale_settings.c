@@ -153,12 +153,17 @@ int main(void)
     };
     jetkvm_tailscale_config_t next = old;
     snprintf(next.auth_key, sizeof(next.auth_key), "tskey-auth-new-test-key");
-    nvs.config = old;
+    jetkvm_tailscale_config_t stored = old;
+    memset(stored.control_url + strlen(stored.control_url) + 1, 'x', 4);
+    nvs.config = stored;
     nvs.has_config = nvs.has_digest = true;
     memset(nvs.digest, 0xa5, sizeof(nvs.digest));
     assert(jetkvm_tailscale_init() == ESP_OK);
     jetkvm_tailscale_fill_control_context(&tailscale);
     expect_reported(&old);
+    assert(!tailscale.set_config(&old, NULL));
+    assert(!memcmp(&nvs.config, &stored, sizeof(stored)));
+    nvs.config = old;
 
     /* A new key whose digest erasure fails leaves the old settings in NVS
      * and in the device, so a restart applies what the caller was told. */
