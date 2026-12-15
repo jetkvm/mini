@@ -43,7 +43,7 @@ GPIO45 is the card-detect switch, low with a card present. The `tf_detect` task 
 
 - The storage mutex serializes all card access and leases the read-ahead scratch buffer. Starting an upload invalidates and pauses read-ahead.
 - Never expose the whole card to the host. The firmware has FAT mounted, and host writes would corrupt it.
-- On the Wi-Fi board, an upload holds `WEBRTC_VIDEO_PAUSE_STORAGE_UPLOAD` for the life of its writer lease, because video shares the radio link; audio stops with it. The lease also stops the 2 s read of the Wi-Fi signal from the ESP32-C5: during a fast upload each read stops all Wi-Fi traffic until the C5 answers, for 0.4 to 2 s. The hook set by `jetkvm_virtual_media_set_upload_writer_hook()` fires `true` in `jetkvm_virtual_media_claim_upload()` and `false` in `clear_upload_owner_locked()`, the only function that ends a lease. `JETKVM_UPLOAD_PAUSES_VIDEO` in `main/main.c` selects the boards; Ethernet keeps video during uploads.
+- On the Wi-Fi board, an upload holds `WEBRTC_VIDEO_PAUSE_STORAGE_UPLOAD` for the life of its writer lease, because video shares the radio link; audio stops with it. The lease also stops the read of the Wi-Fi link details from the ESP32-C5, which otherwise runs after each join and every 10 s: during a fast upload each read stops all Wi-Fi traffic until the C5 answers, for 0.4 to 2 s. One read runs when the lease ends. The hook set by `jetkvm_virtual_media_set_upload_writer_hook()` fires `true` in `jetkvm_virtual_media_claim_upload()` and `false` in `clear_upload_owner_locked()`, the only function that ends a lease. `JETKVM_UPLOAD_PAUSES_VIDEO` in `main/main.c` selects the boards; Ethernet keeps video during uploads.
 
 ## Hardware
 

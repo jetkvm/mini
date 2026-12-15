@@ -424,8 +424,8 @@ def saved_ssids(settings: dict[str, Any]) -> list[str]:
 
 
 # getWifiSettings takes ssid, channel and rssi from the C5's link details,
-# which refresh every 2 s; right after a join they can still name the
-# previous network (networks[].connected is already right).
+# which refresh after each join and every 10 s; right after a join they can
+# still name the previous network (networks[].connected is already right).
 # The budget also covers a new RPC session to the Mini's new address.
 SSID_REFRESH_S = 120.0
 

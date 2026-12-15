@@ -22,7 +22,7 @@ To reproduce, run `tools/combined_load/run.sh <bench> --list=full` and look at t
 ### What is known
 
 - On the Wi-Fi board, `JETKVM_UPLOAD_PAUSES_VIDEO` (`main/main.c`) sets the `WEBRTC_VIDEO_PAUSE_STORAGE_UPLOAD` source while an upload writes. With the pause, no packets are lost.
-- During an upload, each request from the P4 to the ESP32-C5 stops all Wi-Fi traffic until the C5 answers, for 0.4 to 2 s. In that time the C5 gives the P4 about 35 packets, against about 850 in 0.5 s before it. The read of the link details every 2 s (`c5_refresh_link_details()`) made these stops, and stats requests got no answer. An upload now stops that read. The TF card is not the cause: with the card writes skipped, the stops stayed.
+- During an upload, each request from the P4 to the ESP32-C5 stops all Wi-Fi traffic until the C5 answers, for 0.4 to 2 s. In that time the C5 gives the P4 about 35 packets, against about 850 in 0.5 s before it. The read of the link details (`c5_refresh_link_details()`), then every 2 s, made these stops, and stats requests got no answer. An upload now stops that read, and it runs every 10 s. The TF card is not the cause: with the card writes skipped, the stops stayed.
 - On the Ethernet Mini, the stats delays came from the access lock, which the upload writer held across each card write. The writer now uses a separate gate (`http_upload_gate.c`). This is not measured again. The lock does not explain the sound gaps or the first freeze.
 - An upload that stops midway keeps video paused until the Mini ends the upload.
 

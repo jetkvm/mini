@@ -173,6 +173,8 @@ static void c5_auth_failure_set(const uint8_t *ssid, size_t length, bool failed)
 {
     (void)ssid;(void)length;(void)failed;
 }
+static int link_reads_asked;
+static void c5_refresh_link_details_soon(void) {++link_reads_asked;}
 static void c5_legacy_copy_write(const uint8_t *ssid, size_t ssid_len,
                                  const uint8_t *password, size_t password_len)
 {
@@ -238,6 +240,7 @@ int main(void)
     save("Away", false);
     save("Attic", true);
     size_t n = scan(street, 2, out, &snapshot);
+    assert(link_reads_asked == 1 && !s_scan_active);
     assert(strcmp(asked, "* Attic ") == 0);
     assert(n == 1 && snapshot.items[out[0].index].ssid_len == 5 &&
            memcmp(snapshot.items[out[0].index].ssid, "Attic", 5) == 0);

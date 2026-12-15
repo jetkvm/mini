@@ -21,7 +21,7 @@ got_ip_block = source[
     source.index("event_id == IP_EVENT_STA_GOT_IP") :
     source.index("event_id == IP_EVENT_STA_LOST_IP")
 ]
-assert "c5_start_status_task_if_needed();" in got_ip_block
+assert "c5_start_or_wake_status_task();" in got_ip_block
 ready_block = source[source.index("s_c5_wifi_ready = true;") :]
 assert 'c5_status_task, "c5_wifi_status"' not in ready_block
 

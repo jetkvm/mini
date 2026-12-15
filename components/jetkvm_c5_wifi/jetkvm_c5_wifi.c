@@ -57,7 +57,7 @@
 #define C5_FLASH_BLOCK_SIZE 1024U
 #define C5_PROV_CONNECT_ATTEMPTS 5U
 #define C5_PROV_NAME_CAPACITY 16U
-#define C5_STATUS_UPDATE_MS 2000U
+#define C5_STATUS_UPDATE_MS 10000U
 #define C5_STATUS_TASK_STACK_BYTES (16U * 1024U)
 #define C5_STATUS_TASK_CORE 0
 /* The connection task writes NVS, so its stack must be in internal RAM. */
@@ -514,9 +514,10 @@ bool jetkvm_c5_wifi_get_settings(jetkvm_wifi_settings_t *settings, void *ctx)
     settings->provisioning = __atomic_load_n(&s_provisioning_active, __ATOMIC_ACQUIRE);
     settings->access_point = __atomic_load_n(&s_ap_wanted, __ATOMIC_ACQUIRE);
     if (!settings->connected) {settings->channel = 0; settings->rssi = 0;}
-    /* The link refresh fills ssid every 2 s; right after a join it can still
-     * name the previous network. The connection task knows the network it
-     * joined, and networks[].connected below uses the same name. */
+    /* The link refresh fills ssid once the address arrives; right after a
+     * join it can still name the previous network. The connection task knows
+     * the network it joined, and networks[].connected below uses the same
+     * name. */
     if (settings->connected) {
         memcpy(settings->ssid, current, sizeof(settings->ssid) < sizeof(current) ?
                sizeof(settings->ssid) : sizeof(current));
@@ -645,7 +646,7 @@ static char s_provisioning_name[C5_PROV_NAME_CAPACITY];
 static wifi_sta_config_t s_pending_station_config;
 static bool s_pending_station_config_valid;
 
-static void c5_start_status_task_if_needed(void);
+static void c5_start_or_wake_status_task(void);
 
 
 static esp_err_t c5_prepare_normal_boot(void)
@@ -1431,7 +1432,7 @@ static void c5_wifi_event_handler(void *argument, esp_event_base_t event_base,
             /* Online again, whoever brought the link back. */
             jetkvm_board_network_set_wifi_joining(NULL);
             c5_conn_notify(C5_NOTIFY_GOT_IP);
-            c5_start_status_task_if_needed();
+            c5_start_or_wake_status_task();
             esp_netif_dns_info_t dns = {0};
             const esp_err_t dns_error = esp_netif_get_dns_info(
                 event->esp_netif, ESP_NETIF_DNS_MAIN, &dns);
@@ -1456,9 +1457,20 @@ static void c5_wifi_event_handler(void *argument, esp_event_base_t event_base,
     }
 }
 
+static void c5_refresh_link_details_soon(void)
+{
+    TaskHandle_t task = __atomic_load_n(&s_status_task, __ATOMIC_ACQUIRE);
+    if (task != NULL) {
+        xTaskNotifyGive(task);
+    }
+}
+
 void jetkvm_c5_wifi_pause_link_details(bool paused)
 {
     __atomic_store_n(&s_link_details_paused, paused, __ATOMIC_RELEASE);
+    if (!paused) {
+        c5_refresh_link_details_soon();
+    }
 }
 
 static void c5_refresh_link_details(void)
@@ -1503,16 +1515,16 @@ static void c5_refresh_link_details(void)
 static void c5_status_task(void *argument)
 {
     (void)argument;
-    TickType_t last_wake = xTaskGetTickCount();
     for (;;) {
         c5_refresh_link_details();
-        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(C5_STATUS_UPDATE_MS));
+        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(C5_STATUS_UPDATE_MS));
     }
 }
 
-static void c5_start_status_task_if_needed(void)
+static void c5_start_or_wake_status_task(void)
 {
     if (s_status_task != NULL) {
+        c5_refresh_link_details_soon();
         return;
     }
 
@@ -2179,6 +2191,7 @@ static size_t c5_scan(wifi_network_list_t *snapshot, wifi_network_candidate_t *c
         (void)esp_wifi_clear_ap_list();
     }
     __atomic_store_n(&s_scan_active, false, __ATOMIC_RELEASE);
+    c5_refresh_link_details_soon();
     s_scan_failed = error != ESP_OK;
     if (error != ESP_OK) {
         if (error != ESP_ERR_NOT_FINISHED) {
