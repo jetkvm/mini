@@ -338,7 +338,6 @@ export async function startMockCloud(host: string, deviceUrl: string): Promise<M
           tempToken,
           deviceId: deviceId ?? "",
           oidcGoogle: idToken(),
-          clientId: MOCK_CLIENT_ID,
         }).toString();
         res.writeHead(302, { Location: returnTo.toString() });
         return res.end();
@@ -355,7 +354,7 @@ export async function startMockCloud(host: string, deviceUrl: string): Promise<M
         secretToken = randomBytes(20).toString("hex");
         cloud.tokenExchanges++;
         note("temporary token exchanged");
-        return json(res, 200, { secretToken });
+        return json(res, 200, { secretToken, googleClientId: MOCK_CLIENT_ID });
       }
       if (req.method === "DELETE" && /^\/devices\/[^/]+$/.test(path.pathname)) {
         if (!secretToken || req.headers.authorization !== `Bearer ${secretToken}`) {

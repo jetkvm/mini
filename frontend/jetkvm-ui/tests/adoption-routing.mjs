@@ -209,9 +209,7 @@ try {
         await page.locator("#connected-route").waitFor();
         assert.equal(page.url(), cloudOrigin + finalPath);
       }
-      assert.deepEqual(registrations, [
-        { token: "test-token", oidcGoogle: "test-id-token", clientId: "test-client" },
-      ]);
+      assert.deepEqual(registrations, [{ token: "test-token", oidcGoogle: "test-id-token" }]);
       console.log(`adoption routing: ${JSON.stringify(scenario)} OK`);
     } finally {
       await context.close();

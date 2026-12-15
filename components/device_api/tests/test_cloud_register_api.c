@@ -67,7 +67,6 @@ static char s_cas_identity[JETKVM_CLOUD_IDENTITY_CAPACITY];
 static char s_seen_token[128];
 static char s_seen_cloud_api[128];
 static char s_seen_oidc[128];
-static char s_seen_client_id[128];
 
 static unsigned char s_validator_storage;
 static bool s_memory_reservation_allowed;
@@ -102,7 +101,7 @@ static void reset_mocks(void)
     s_oidc_result = JETKVM_OIDC_OK;
     s_oidc_calls = 0U;
     copy_checked(s_oidc_identity, sizeof(s_oidc_identity),
-                 "client-id:google-subject");
+                 "cloud-client-id:google-subject");
     s_registration_calls = 0U;
     s_forced_upstream_status = 0;
     s_cas_calls = 0U;
@@ -114,7 +113,6 @@ static void reset_mocks(void)
     memset(s_seen_token, 0, sizeof(s_seen_token));
     memset(s_seen_cloud_api, 0, sizeof(s_seen_cloud_api));
     memset(s_seen_oidc, 0, sizeof(s_seen_oidc));
-    memset(s_seen_client_id, 0, sizeof(s_seen_client_id));
 }
 
 bool jetkvm_memory_policy_wait_reserve_tls(
@@ -297,7 +295,7 @@ jetkvm_oidc_status_t jetkvm_oidc_validate_registration(
 {
     assert(validator == (jetkvm_oidc_validator_t *)&s_validator_storage);
     assert(strcmp(id_token, "header.payload.signature") == 0);
-    assert(strcmp(client_id, "client-id") == 0);
+    assert(strcmp(client_id, "cloud-client-id") == 0);
     ++s_oidc_calls;
     if (s_oidc_result == JETKVM_OIDC_OK) {
         copy_checked(identity, identity_capacity, s_oidc_identity);
@@ -321,8 +319,6 @@ jetkvm_cloud_registration_register_snapshot(
     copy_checked(s_seen_cloud_api, sizeof(s_seen_cloud_api),
                  request->cloud_api);
     copy_checked(s_seen_oidc, sizeof(s_seen_oidc), request->oidc_google);
-    copy_checked(s_seen_client_id, sizeof(s_seen_client_id),
-                 request->client_id);
     assert(strcmp(current_config->cloud_url, s_snapshot_url) == 0);
     *registered_config = *current_config;
     if (s_forced_upstream_status != 0) {
@@ -335,7 +331,7 @@ jetkvm_cloud_registration_register_snapshot(
     }
     char identity[JETKVM_CLOUD_IDENTITY_CAPACITY] = { 0 };
     jetkvm_cloud_registration_oidc_status_t oidc = validate_oidc(
-        oidc_context, request->oidc_google, request->client_id,
+        oidc_context, request->oidc_google, "cloud-client-id",
         identity, sizeof(identity));
     if (oidc == JETKVM_CLOUD_REGISTRATION_OIDC_INVALID) {
         result->response_http_status = 400;
@@ -409,8 +405,7 @@ static void expect_status(const request_io_t *io, int status,
 static const char s_valid_request[] =
     "{\"token\":\"temporary-token\","
     "\"cloudApi\":\"https://ignored.example\","
-    "\"oidcGoogle\":\"header.payload.signature\","
-    "\"clientId\":\"client-id\"}";
+    "\"oidcGoogle\":\"header.payload.signature\"}";
 
 static void test_memory_admission_failure(httpd_uri_t *handler)
 {
@@ -442,12 +437,11 @@ static void test_registration_success(httpd_uri_t *handler)
     assert(strcmp(s_seen_token, "temporary-token") == 0);
     assert(strcmp(s_seen_cloud_api, "https://ignored.example") == 0);
     assert(strcmp(s_seen_oidc, "header.payload.signature") == 0);
-    assert(strcmp(s_seen_client_id, "client-id") == 0);
     assert(s_cas_calls == 1U);
     assert(s_cas_generation == 77U);
     assert(strcmp(s_cas_url, "https://trusted.example") == 0);
     assert(strcmp(s_cas_token, "permanent-secret") == 0);
-    assert(strcmp(s_cas_identity, "client-id:google-subject") == 0);
+    assert(strcmp(s_cas_identity, "cloud-client-id:google-subject") == 0);
 }
 
 static void *fail_response_allocation(size_t bytes)
@@ -478,14 +472,12 @@ static void test_invalid_requests(httpd_uri_t *handler)
     const char *invalid[] = {
         "{}",
         "{\"token\":\"a\",\"token\":\"b\","
-            "\"oidcGoogle\":\"header.payload.signature\","
-            "\"clientId\":\"client-id\"}",
-        "{\"token\":\"a\",\"oidcGoogle\":"
-            "\"header.payload.signature\",\"clientId\":12}",
+            "\"oidcGoogle\":\"header.payload.signature\"}",
+        "{\"token\":\"a\",\"oidcGoogle\":12}",
         "{\"token\":\"\\u0000\",\"oidcGoogle\":"
-            "\"header.payload.signature\",\"clientId\":\"client-id\"}",
+            "\"header.payload.signature\"}",
         "{\"token\":\"a\",\"oidcGoogle\":"
-            "\"header.payload.signature\",\"clientId\":\"client-id\","
+            "\"header.payload.signature\","
             "\"x\":[[[[[[[[[]]]]]]]]]}",
     };
     for (size_t i = 0U; i < ARRAY_SIZE(invalid); ++i) {
@@ -507,8 +499,7 @@ static void test_invalid_requests(httpd_uri_t *handler)
     assert(s_registration_calls == 0U);
 
     const char invalid_utf8[] =
-        "{\"token\":\"\xc0\x80\",\"oidcGoogle\":\"x\","
-        "\"clientId\":\"y\"}";
+        "{\"token\":\"\xc0\x80\",\"oidcGoogle\":\"x\"}";
     reset_mocks();
     io = invoke(handler, invalid_utf8, sizeof(invalid_utf8) - 1U, 0U);
     expect_status(&io, 400, "{\"error\":\"Invalid request body\"}");

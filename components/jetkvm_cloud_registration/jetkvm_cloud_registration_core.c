@@ -65,6 +65,7 @@ static void secure_zero(void *value, size_t size)
 typedef struct {
     jetkvm_cloud_config_t staged;
     char secret_token[JETKVM_CLOUD_TOKEN_CAPACITY];
+    char client_id[JETKVM_CLOUD_REGISTRATION_CLIENT_ID_MAX_LENGTH + 1U];
     char identity[JETKVM_CLOUD_IDENTITY_CAPACITY];
 } registration_workspace_t;
 
@@ -137,8 +138,26 @@ static char *make_token_body(const char *temporary_token)
     return body;
 }
 
-static bool parse_secret_token(const char *response, size_t response_length,
-                               char token[JETKVM_CLOUD_TOKEN_CAPACITY])
+static bool copy_response_string(const cJSON *root, const char *name,
+                                 char *output, size_t capacity)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, name);
+    if (!cJSON_IsString(item) || item->valuestring == NULL) {
+        return false;
+    }
+    size_t length = bounded_length(item->valuestring, capacity - 1U);
+    bool valid = length > 0U && length < capacity;
+    if (valid) {
+        memcpy(output, item->valuestring, length + 1U);
+    }
+    secure_zero(item->valuestring, strlen(item->valuestring));
+    return valid;
+}
+
+static bool parse_token_response(
+    const char *response, size_t response_length,
+    char token[JETKVM_CLOUD_TOKEN_CAPACITY],
+    char client_id[JETKVM_CLOUD_REGISTRATION_CLIENT_ID_MAX_LENGTH + 1U])
 {
     if (!response || memchr(response, '\0', response_length) != NULL) {
         return false;
@@ -151,23 +170,13 @@ static bool parse_secret_token(const char *response, size_t response_length,
         cJSON_Delete(root);
         return false;
     }
-    const cJSON *secret = cJSON_GetObjectItemCaseSensitive(
-        root, "secretToken");
-    bool valid = cJSON_IsString(secret) && secret->valuestring != NULL;
-    size_t length = valid ? bounded_length(
-                                secret->valuestring,
-                                JETKVM_CLOUD_TOKEN_CAPACITY - 1U)
-                          : 0U;
-    valid = valid && length > 0U &&
-            length < JETKVM_CLOUD_TOKEN_CAPACITY;
-    if (valid) {
-        memcpy(token, secret->valuestring, length + 1U);
-    }
-    if (cJSON_IsString(secret) && secret->valuestring) {
-        secure_zero(secret->valuestring, strlen(secret->valuestring));
-    }
+    bool token_valid = copy_response_string(
+        root, "secretToken", token, JETKVM_CLOUD_TOKEN_CAPACITY);
+    bool client_id_valid = copy_response_string(
+        root, "googleClientId", client_id,
+        JETKVM_CLOUD_REGISTRATION_CLIENT_ID_MAX_LENGTH + 1U);
     cJSON_Delete(root);
-    return valid;
+    return token_valid && client_id_valid;
 }
 
 jetkvm_cloud_registration_status_t
@@ -191,10 +200,7 @@ jetkvm_cloud_registration_run_transaction(
             JETKVM_CLOUD_REGISTRATION_TEMP_TOKEN_MAX_LENGTH) ||
         !required_bounded_string(
             request->oidc_google,
-            JETKVM_CLOUD_REGISTRATION_OIDC_TOKEN_MAX_LENGTH) ||
-        !required_bounded_string(
-            request->client_id,
-            JETKVM_CLOUD_REGISTRATION_CLIENT_ID_MAX_LENGTH)) {
+            JETKVM_CLOUD_REGISTRATION_OIDC_TOKEN_MAX_LENGTH)) {
         return JETKVM_CLOUD_REGISTRATION_INVALID_ARGUMENT;
     }
 
@@ -274,12 +280,13 @@ jetkvm_cloud_registration_run_transaction(
                     500, upstream_status, ESP_ERR_NO_MEM);
     }
     memset(workspace, 0, sizeof(*workspace));
-    bool token_valid = parse_secret_token(
-        response, response_length, workspace->secret_token);
+    bool response_valid = parse_token_response(
+        response, response_length, workspace->secret_token,
+        workspace->client_id);
     secure_zero(response,
                 JETKVM_CLOUD_REGISTRATION_RESPONSE_MAX_LENGTH + 1U);
     cJSON_free(response);
-    if (!token_valid) {
+    if (!response_valid) {
         release_workspace(workspace);
         return fail(result,
                     JETKVM_CLOUD_REGISTRATION_INVALID_TOKEN_RESPONSE,
@@ -289,7 +296,7 @@ jetkvm_cloud_registration_run_transaction(
     jetkvm_cloud_registration_oidc_status_t oidc_result =
         operations->validate_oidc(
             operations->oidc_context, request->oidc_google,
-            request->client_id, workspace->identity,
+            workspace->client_id, workspace->identity,
             sizeof(workspace->identity));
     if (oidc_result != JETKVM_CLOUD_REGISTRATION_OIDC_OK) {
         release_workspace(workspace);
