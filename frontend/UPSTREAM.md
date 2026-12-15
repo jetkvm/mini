@@ -12,7 +12,7 @@ These have nothing Mini-specific in them:
 - **Upload speed and time left** (`src/utils/uploadEta.ts`, `tests/upload-eta.mjs`, `src/routes/devices.$id.mount.tsx`). The rate is measured over the last 10 s, so it falls during a stall.
 - **Clickable settings rows** (`src/components/SettingsItem.tsx`). Clicking a row's text no longer presses the row's button.
 - **IPv6 information card** (`src/routes/devices.$id.settings.network.tsx`, `src/components/Ipv6NetworkCard.tsx`). The card is hidden while the IPv6 mode is Disabled or the device reports no IPv6 address, and the Gateway field is shown only with a value.
-- **One adoption at a time** (`src/routes/devices.$id.settings.access._index.tsx`, `e2e/mini/mock-cloud.spec.ts`). A second press of the adopt button before the cloud page opens no longer makes a second adoption code, which replaced the first while the page went to the cloud with it. A request that was not sent shows an error and frees the button.
+- **One adoption at a time** (`src/routes/devices.$id.settings.access._index.tsx`, `e2e/mini/mock-cloud.spec.ts`). A second press of the adopt button before the cloud page opens no longer makes a second adoption code, which replaced the first while the page went to the cloud with it. A request that was not sent shows an error, and a closed RPC channel frees the button.
 - **Component options** used by the features below: `SplitButton` sizes, themes and item descriptions, an optional description in `SettingsSectionHeader`, and a `VideoPausedOverlay` that takes its title and text.
 - **Inter instead of Circular** (`src/assets/fonts/`, `src/index.css`, `index.html`, `MetricsChart.tsx`). Inter is under the OFL, so it can ship in an open-source build; Circular is a commercial font.
 
