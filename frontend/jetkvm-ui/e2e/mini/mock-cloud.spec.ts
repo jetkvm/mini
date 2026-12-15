@@ -146,6 +146,12 @@ test.afterEach(async ({ page: _page }, testInfo) => {
   }
 });
 
+async function openAdoptionSettings(page: Page): Promise<void> {
+  await openAccessSettings(page);
+  await expect(page.getByPlaceholder("https://api.example.com")).toHaveValue(cloud!.url);
+  await expect(page.getByPlaceholder("https://app.example.com")).toHaveValue(cloud!.url);
+}
+
 test("adoption through the access settings", async ({ page }) => {
   await page.addInitScript(() => {
     window.__e2eAdoptionSends = [];
@@ -166,9 +172,7 @@ test("adoption through the access settings", async ({ page }) => {
   // The page shows the Mini's cloud URLs once its cloud state arrives, and
   // replaces what was typed before then; so the URLs are set first.
   await onLocalSession(page, () => setCloudUrl(page, cloud!.url, cloud!.url));
-  await openAccessSettings(page);
-  await expect(page.getByPlaceholder("https://api.example.com")).toHaveValue(cloud!.url);
-  await expect(page.getByPlaceholder("https://app.example.com")).toHaveValue(cloud!.url);
+  await openAdoptionSettings(page);
   const adopt = page.getByRole("button", { name: "Adopt KVM to Cloud" });
   await adopt.click();
   await expect
@@ -176,7 +180,7 @@ test("adoption through the access settings", async ({ page }) => {
     .toContain("startCloudAdoption");
   await adopt.click();
   await expect(page.getByText("The connection to the KVM closed. Try again.")).toBeVisible();
-  await openAccessSettings(page);
+  await openAdoptionSettings(page);
   const setCloudUrlSends = await adopt.evaluate((button: HTMLButtonElement) => {
     window.__e2eAdoptionSends = [];
     button.click();
