@@ -290,7 +290,12 @@ test('a kept connection of port 443 closes when the cloud offers a session', {
   }, async mini => {
     cloud ??= standInCloud();
     const visit = await adoption(mini, cloud);
-    await visit.adopt();
+    try {
+      await visit.adopt();
+    } catch (error) {
+      await visit.leave();
+      throw error;
+    }
     return () => visit.leave();
   }));
 

@@ -873,7 +873,7 @@ void webrtc_transport_http_close_idle_tls(uint32_t timeout_ms)
     const TickType_t start = xTaskGetTickCount();
     const TickType_t wait = pdMS_TO_TICKS(timeout_ms);
     bool queued = false;
-    xSemaphoreTake(s_server_lock, portMAX_DELAY);
+    if (xSemaphoreTake(s_server_lock, wait) != pdTRUE) return;
     while (xSemaphoreTake(s_idle_closed, 0) == pdTRUE) {}
     while (s_server && xTaskGetTickCount() - start < wait) {
         queued = httpd_queue_work(s_server, close_idle_tls, s_server) == ESP_OK;

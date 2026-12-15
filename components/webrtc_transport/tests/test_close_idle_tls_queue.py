@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""The close of the kept TLS connections is queued again when the server refuses it, within its time."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -22,13 +21,13 @@ typedef uint32_t TickType_t;
 #define ESP_FAIL -1
 #define pdTRUE 1
 #define pdFALSE 0
-#define portMAX_DELAY UINT32_MAX
 #define pdMS_TO_TICKS(ms) ((TickType_t)(ms) / 10U)
 static int lock_token, closed_token;
 static SemaphoreHandle_t s_server_lock = &lock_token, s_idle_closed = &closed_token;
 static void *s_server = (void *)1;
 static TickType_t now, closed_wait;
 static unsigned refusals, attempts, closes, gives, closed_waits;
+static bool lock_held;
 static bool tls_session(httpd_handle_t server, int fd) { (void)server; (void)fd; return true; }
 static size_t httpd_sess_close_idle(httpd_handle_t server, bool (*choose)(httpd_handle_t, int)) {
     assert(server == s_server && choose == tls_session); ++closes; return 0;
@@ -38,7 +37,10 @@ static int xSemaphoreGive(SemaphoreHandle_t semaphore) {
     return pdTRUE;
 }
 static int xSemaphoreTake(SemaphoreHandle_t semaphore, TickType_t ticks) {
-    if (semaphore == s_server_lock) return pdTRUE;
+    if (semaphore == s_server_lock) {
+        if (!lock_held) return pdTRUE;
+        now += ticks; return pdFALSE;
+    }
     if (ticks == 0 && gives == 0) return pdFALSE;
     if (ticks != 0) { ++closed_waits; closed_wait = ticks; }
     if (gives == 0) { now += ticks; return pdFALSE; }
@@ -64,9 +66,12 @@ int main(void) {
     assert(attempts == 4 && closes == 1 && closed_waits == 1 && closed_wait == 97 && now == 1003);
     reset(1000000); webrtc_transport_http_close_idle_tls(1000);
     assert(attempts == 100 && closes == 0 && closed_waits == 0 && now == 1100);
+    reset(0); lock_held = true; webrtc_transport_http_close_idle_tls(1000);
+    assert(attempts == 0 && closes == 0 && closed_waits == 0 && now == 1100);
+    lock_held = false;
     reset(0); s_server = NULL; webrtc_transport_http_close_idle_tls(1000);
     assert(attempts == 0 && closes == 0 && closed_waits == 0 && now == 1000);
-    puts("close of the kept TLS connections: queued again after a refusal, within its time: OK");
+    puts("close of the kept TLS connections: queued again after a refusal, and all of it within its time: OK");
 }
 """.replace("CLOSE", close)
 with tempfile.TemporaryDirectory() as directory:
