@@ -870,11 +870,19 @@ static void close_idle_tls(void *server)
 void webrtc_transport_http_close_idle_tls(uint32_t timeout_ms)
 {
     if (!s_server_lock) return;
+    const TickType_t start = xTaskGetTickCount();
+    const TickType_t wait = pdMS_TO_TICKS(timeout_ms);
+    bool queued = false;
     xSemaphoreTake(s_server_lock, portMAX_DELAY);
     while (xSemaphoreTake(s_idle_closed, 0) == pdTRUE) {}
-    bool queued = s_server && httpd_queue_work(s_server, close_idle_tls, s_server) == ESP_OK;
+    while (s_server && xTaskGetTickCount() - start < wait) {
+        queued = httpd_queue_work(s_server, close_idle_tls, s_server) == ESP_OK;
+        if (queued) break;
+        vTaskDelay(1);
+    }
     xSemaphoreGive(s_server_lock);
-    if (queued) (void)xSemaphoreTake(s_idle_closed, pdMS_TO_TICKS(timeout_ms));
+    const TickType_t used = xTaskGetTickCount() - start;
+    if (queued) (void)xSemaphoreTake(s_idle_closed, used < wait ? wait - used : 0);
 }
 static void (*s_https_listener)(uint16_t port);
 void webrtc_transport_set_https_listener(void (*listener)(uint16_t port))
