@@ -63,8 +63,7 @@ export default function SettingsAccessIndexRoute() {
   const { send } = useJsonRpc();
 
   const [isAdopted, setAdopted] = useState(false);
-  const adoptionPending = useRef(false);
-  const rpcDataChannel = useRTCStore(state => state.rpcDataChannel);
+  const adoptionChannel = useRef<RTCDataChannel | null>(null);
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [cloudApiUrl, setCloudApiUrl] = useState("");
   const [cloudAppUrl, setCloudAppUrl] = useState("");
@@ -178,21 +177,17 @@ export default function SettingsAccessIndexRoute() {
     });
   };
 
-  useEffect(() => {
-    adoptionPending.current = false;
-  }, [rpcDataChannel]);
-
   const onCloudAdoptClick = useCallback(
     (cloudApiUrl: string, cloudAppUrl: string) => {
       if (!deviceId) {
         notifications.error(m.access_no_device_id());
         return;
       }
-      if (adoptionPending.current) return;
-      adoptionPending.current = true;
+      if (adoptionChannel.current?.readyState === "open") return;
+      adoptionChannel.current = useRTCStore.getState().rpcDataChannel;
 
       const fail = (message: string) => {
-        adoptionPending.current = false;
+        adoptionChannel.current = null;
         notifications.error(message);
       };
       const failUnsent = (sent: Promise<boolean>) => {
