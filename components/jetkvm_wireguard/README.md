@@ -19,4 +19,4 @@ This component connects the Mini to a WireGuard VPN, so that a browser in the VP
 - One task owns the tunnel and its cryptography. Its stack is in PSRAM, so it must not write NVS. `setWireguardSettings` writes the settings on the task of the RPC.
 - The WireGuard code is `third_party/microlink/components/wireguard_lwip`, which the Tailscale client also uses.
 
-Host tests run with `tests/run_host_test.sh` and need `IDF_PATH`. `tools/integration` tests the tunnel on a Mini against a WireGuard server that it starts itself (`tools/wireguard_peer`).
+Host tests run with `tests/run_host_test.sh` and need `IDF_PATH`. `tools/integration` and `tools/combined_load` test the tunnel on a Mini against a WireGuard server that they start themselves (`tools/wireguard_peer`).

@@ -1561,6 +1561,7 @@ test('the wireguard switch moves the page into the VPN after the handshake, and 
       stored = params.settings;
       return null;
     }
+    if (method === 'getWireguardSettings') return stored;
     const up = stored.enabled;
     return { enabled: up, up, peers: up ? [{ publicKey: 'server', ...(handshakeAfter-- <= 0 ? { secondsSinceHandshake: 1 } : {}) }] : [] };
   };
@@ -1570,6 +1571,10 @@ test('the wireguard switch moves the page into the VPN after the handshake, and 
     return { conf: 'the config', address: '10.213.7.2', close: async () => { servers--; } };
   };
   const sw = wireguardSwitch({ page, url: () => 'https://192.0.2.100/', rpc, serve });
+  stored = { enabled: false, addresses: ['10.0.0.2/24'], peers: [peer] };
+  await assert.rejects(sw.prepare(), /a WireGuard config of its own/);
+  stored = { enabled: false, addresses: [], peers: [] };
+  await sw.prepare();
   assert.equal(await sw.isOn(), false);
   await sw.on();
   assert.equal(at, 'https://10.213.7.2/');
@@ -2208,6 +2213,21 @@ test('the rules, known failures and lists in this directory are valid', () => {
     validateKnown(readJsonc(path.join(here, '..', board, 'known-failures.jsonc')), VARIABLES, criteria);
   }
   for (const list of Object.values(readJsonc(path.join(here, '..', 'lists.jsonc')))) validateList(list, VARIABLES);
+});
+
+test('no state change in lists.jsonc moves the page under a load that runs in the page', () => {
+  // Tailscale, WireGuard and HTTPS load the page from another address, which
+  // ends the terminal loads and the mouse of hid without turning them off.
+  const movesPage = ['tailscale', 'wireguard', 'https'];
+  const inPage = ['osTerminal', 'osTerminalLight', 'hid', 'audio', 'microphone', 'camera'];
+  for (const [name, list] of Object.entries(readJsonc(path.join(here, '..', 'lists.jsonc')))) {
+    list.forEach((step, index) => {
+      const before = list[index - 1]?.state ?? {};
+      if (!movesPage.some(variable => Boolean(before[variable]) !== Boolean(step.state[variable]))) return;
+      const kept = inPage.filter(variable => before[variable] && step.state[variable]);
+      assert.deepEqual(kept, [], `${name} state ${index + 1}`);
+    });
+  }
 });
 
 test('lists.jsonc defines short and full, with HTTPS folded into both', () => {

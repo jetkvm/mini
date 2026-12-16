@@ -13,8 +13,14 @@
       "holdSeconds": 10 },
     { "state": { "https": true, "video": true, "tailscale": true, "hid": true, "osServices": true, "osTerminalLight": true, "httpsMountDisk": true, "updateCheck": true },
       "holdSeconds": 15 },
+    // A VPN change loads the page from another address, which ends the loads
+    // that run in the page, so they stop before it.
+    { "state": { "https": true, "video": true },
+      "holdSeconds": 5 },
     { "state": { "https": true, "video": true, "wireguard": true, "hid": true, "osServices": true, "osTerminalLight": true, "httpsMountDisk": true, "updateCheck": true },
       "holdSeconds": 15 },
+    { "state": { "video": true },
+      "holdSeconds": 5 },
     { "state": { "video": true, "hid": true, "audio": true, "microphone": true, "camera": true },
       "holdSeconds": 20 },
     // All off for longer than the 125 s after which a feature's kept memory is judged.

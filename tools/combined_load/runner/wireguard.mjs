@@ -138,6 +138,9 @@ export function wireguardSwitch({ page, url, rpc, serve = startServer }) {
     }
   };
   return {
+    prepare: async () => {
+      if (hasOwnConfig(await rpc('getWireguardSettings'))) throw new Error(`${OWN_CONFIG}; run with --without=wireguard`);
+    },
     on: async () => {
       server ??= await serve({ url: lan() });
       await useConfig(rpc, server.conf);

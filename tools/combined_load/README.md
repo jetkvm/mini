@@ -25,7 +25,7 @@ Requirements: the Mini in no-password mode with a TF card (1.1 GiB free), and wi
 
 `lists.jsonc` defines two lists:
 
-- `short` (default): 7 packed states covering peak contention across HDMI, `osVideo`, cloud, MQTT, OS Services, HID, mounts, audio, packet loss, upload, Tailscale, WireGuard, and HTTPS (no OTA), and a video call (`video`, `hid`, `audio`, `microphone`, `camera`). It ends with everything off for 135 s, so that the memory that each feature keeps is judged.
+- `short` (default): 7 packed states covering peak contention across HDMI, `osVideo`, cloud, MQTT, OS Services, HID, mounts, audio, packet loss, upload, Tailscale, WireGuard, and HTTPS (no OTA), and a video call (`video`, `hid`, `audio`, `microphone`, `camera`). Two short states with only video come before and after the WireGuard state, because a VPN change loads the page from another address and ends the loads that run in the page. It ends with everything off for 135 s, so that the memory that each feature keeps is judged.
 - `full`: pairwise coverage of every two features a user can combine, beside both HDMI and `osVideo`. First half runs over HTTP (including the `tlsReserveMin` update-check series and takeover); second half turns HTTPS (`self-signed` on port 443) on from the Tailscale and WireGuard blocks through the final OTA.
 
 The WireGuard states need Linux, Go and `sudo` without a password on the machine running the tool, which starts a WireGuard server of its own (`tools/wireguard_peer`) on an unused UDP port that the Mini must reach. Without them, the tool leaves these states out. Tailscale and WireGuard are never on at the same time, because the Mini refuses it.
