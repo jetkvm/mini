@@ -1,4 +1,5 @@
 #include "control_protocol_internal.h"
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -11,22 +12,44 @@ static bool missing(rpc_dispatch_result_t *dispatch)
     return true;
 }
 
-const char *wireguard_blocked_by_tailscale(const jetkvm_control_context_t *context)
+/* An enable counts itself before it reads the other VPN's settings: of two
+ * enables at the same time, at least one sees the other. */
+static atomic_uint s_enabling_wireguard, s_enabling_tailscale;
+
+const char *wireguard_begin_enable(const jetkvm_control_context_t *context)
 {
+    atomic_fetch_add(&s_enabling_wireguard, 1);
     const jetkvm_tailscale_context_t *ts = tailscale_context(context);
     jetkvm_tailscale_config_t config = {0};
-    return ts->get_config && (!ts->get_config(&config, ts->ctx) || config.enabled) ?
-        "Turn off Tailscale first" : NULL;
+    if (!atomic_load(&s_enabling_tailscale) &&
+        !(ts->get_config && (!ts->get_config(&config, ts->ctx) || config.enabled))) return NULL;
+    wireguard_end_enable();
+    return "Turn off Tailscale first";
 }
 
-const char *tailscale_blocked_by_wireguard(void)
+void wireguard_end_enable(void)
 {
-    if (!s_default_wireguard.get_settings) return NULL;
-    jetkvm_wireguard_config_t *config = cJSON_malloc(sizeof(*config));
-    bool off = config && s_default_wireguard.get_settings(config, s_default_wireguard.ctx) &&
-        !config->enabled;
-    cJSON_free(config);
-    return off ? NULL : "Turn off WireGuard first";
+    atomic_fetch_sub(&s_enabling_wireguard, 1);
+}
+
+const char *tailscale_begin_enable(void)
+{
+    atomic_fetch_add(&s_enabling_tailscale, 1);
+    bool off = !atomic_load(&s_enabling_wireguard);
+    if (off && s_default_wireguard.get_settings) {
+        jetkvm_wireguard_config_t *config = cJSON_malloc(sizeof(*config));
+        off = config && s_default_wireguard.get_settings(config, s_default_wireguard.ctx) &&
+            !config->enabled;
+        cJSON_free(config);
+    }
+    if (off) return NULL;
+    tailscale_end_enable();
+    return "Turn off WireGuard first";
+}
+
+void tailscale_end_enable(void)
+{
+    atomic_fetch_sub(&s_enabling_tailscale, 1);
 }
 
 static bool refuse(rpc_dispatch_result_t *dispatch, const char *text)
@@ -155,8 +178,10 @@ bool rpc_set_wireguard_settings(const jetkvm_control_context_t *context, const c
     memset(config, 0, sizeof(*config));
     char error[JETKVM_WIREGUARD_ERROR_CAPACITY] = "";
     const char *refused = read_settings(rpc_param(params, "settings"), config);
-    if (!refused && config->enabled) refused = wireguard_blocked_by_tailscale(context);
+    bool enabling = !refused && config->enabled;
+    if (enabling && (refused = wireguard_begin_enable(context))) enabling = false;
     if (!refused && !local_access_begin_removal(context, REMOTE_WAY_WIREGUARD, dispatch)) {
+        if (enabling) wireguard_end_enable();
         memset(config, 0, sizeof(*config));
         cJSON_free(config);
         return true;
@@ -165,6 +190,7 @@ bool rpc_set_wireguard_settings(const jetkvm_control_context_t *context, const c
         if (!s_default_wireguard.set_settings(config, error, s_default_wireguard.ctx)) refused = error;
         local_access_end_removal(REMOTE_WAY_WIREGUARD);
     }
+    if (enabling) wireguard_end_enable();
     memset(config, 0, sizeof(*config));
     cJSON_free(config);
     if (refused) return refuse(dispatch, refused);

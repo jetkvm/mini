@@ -195,11 +195,15 @@ static void dns_answers(const char *text)
 }
 
 static bool tailscale_on;
+static void (*while_tailscale_is_read)(void);
 static bool tailscale_config(jetkvm_tailscale_config_t *config, void *ctx)
 {
     (void)ctx;
     memset(config, 0, sizeof(*config));
     config->enabled = tailscale_on;
+    void (*then)(void) = while_tailscale_is_read;
+    while_tailscale_is_read = NULL;
+    if (then) then();
     return true;
 }
 static bool tailscale_status(jetkvm_tailscale_status_t *status, void *ctx)
@@ -316,6 +320,10 @@ static void test_parse(void)
     assert(cJSON_GetArraySize(cJSON_GetObjectItem(peer, "allowed_ips")) == 2);
     /* A server cannot reach a silent device behind a router. */
     assert(cJSON_GetObjectItem(peer, "persistent_keepalive")->valueint == 25);
+    cJSON_Delete(settings);
+    settings = result("parseWireguardConfig", config_text(CONF "\r\nPersistentKeepalive = off"));
+    peer = cJSON_GetObjectItem(settings, "peers")->child;
+    assert(cJSON_GetObjectItem(peer, "persistent_keepalive")->valueint == 0);
     cJSON_Delete(settings);
 
     static const struct { const char *text, *error; } bad[] = {
@@ -543,6 +551,13 @@ static void test_failures_change_nothing(void)
     assert(!memcmp(before, nvs.blob, sizeof(before)));
 }
 
+static void tailscale_turns_on(void)
+{
+    cJSON *tailscale = cJSON_CreateObject();
+    cJSON_AddBoolToObject(tailscale, "enabled", true);
+    cJSON_Delete(rpc("setTailscaleConfig", tailscale));
+}
+
 static void test_one_vpn_at_a_time(void)
 {
     cJSON *tailscale = cJSON_CreateObject();
@@ -555,6 +570,15 @@ static void test_one_vpn_at_a_time(void)
     cJSON_Delete(result("setWireguardSettings",
                         enabled(result("getWireguardSettings", NULL), true)));
     assert(refused("setTailscaleConfig", tailscale, "Turn off WireGuard first") && !tailscale_on);
+
+    /* Tailscale turns on from another task after the WireGuard enable has
+     * read it as off, and before WireGuard has stored its settings. */
+    turn_off();
+    while_tailscale_is_read = tailscale_turns_on;
+    cJSON_Delete(rpc("setWireguardSettings", enabled(result("getWireguardSettings", NULL), true)));
+    cJSON *stored = result("getWireguardSettings", NULL);
+    assert(!(tailscale_on && cJSON_IsTrue(cJSON_GetObjectItem(stored, "enabled"))));
+    cJSON_Delete(stored);
 }
 
 static void test_removed(void)

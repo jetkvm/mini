@@ -51,6 +51,15 @@ const withSocket = use => new Promise((resolve, reject) => {
  */
 export async function startServer({ url }) {
   const build = fs.mkdtempSync(path.join(os.tmpdir(), 'wireguard-peer-'));
+  try {
+    return await serve(build, url);
+  } catch (error) {
+    fs.rmSync(build, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function serve(build, url) {
   const binary = path.join(build, 'wireguard-peer');
   await run('go', ['build', '-buildvcs=false', '-o', binary, '.'], { cwd: source, timeout: 180_000 });
   const here = (await withSocket((socket, done) => socket.connect(51820, new URL(url).hostname, done))).address;
@@ -105,6 +114,10 @@ export async function startServer({ url }) {
 }
 
 export const NO_CONFIG = { enabled: false, addresses: [], peers: [] };
+// A test stores NO_CONFIG when it ends. A stored key reads back as a mask and
+// cannot be stored again, so a Mini with a config of its own is left alone.
+export const OWN_CONFIG = 'the Mini has a WireGuard config of its own';
+export const hasOwnConfig = settings => settings.peers.length > 0 || settings.addresses.length > 0;
 export const RECENT_HANDSHAKE_SECONDS = 180;
 export const connected = status => Boolean(status?.up) &&
   status.peers.some(peer => peer.secondsSinceHandshake < RECENT_HANDSHAKE_SECONDS);

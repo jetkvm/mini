@@ -199,7 +199,7 @@ static bool interface_option(jetkvm_wireguard_config_t *config, span_t key, span
 }
 
 static bool peer_option(jetkvm_wireguard_peer_t *peer, span_t key, span_t value, unsigned line,
-                        bool *ipv6_left_out, char *error)
+                        bool *ipv6_left_out, bool *keepalive_given, char *error)
 {
     uint32_t number = 0;
     if (equals(key, "publickey"))
@@ -236,6 +236,7 @@ static bool peer_option(jetkvm_wireguard_peer_t *peer, span_t key, span_t value,
         if (!equals(value, "off") && !parse_number(value.text, value.size, UINT16_MAX, &number))
             return fail(error, "line %u: PersistentKeepalive must be a number", line);
         peer->persistent_keepalive = (uint16_t)number;
+        *keepalive_given = true;
         return true;
     }
     return fail(error, "line %u: unknown option %.*s", line, (int)(key.size < 40U ? key.size : 40U),
@@ -246,7 +247,7 @@ bool wireguard_config_parse(const char *text, jetkvm_wireguard_config_t *config,
                             bool *ipv6_left_out, char *error)
 {
     enum { OUTSIDE, INTERFACE, PEER } section = OUTSIDE;
-    bool saw_interface = false;
+    bool saw_interface = false, keepalive_given[JETKVM_WIREGUARD_PEERS_MAX] = {false};
     unsigned line = 0;
     memset(config, 0, sizeof(*config));
     *ipv6_left_out = false;
@@ -290,7 +291,7 @@ bool wireguard_config_parse(const char *text, jetkvm_wireguard_config_t *config,
         bool read = section == INTERFACE ?
             interface_option(config, key, value, line, ipv6_left_out, error) :
             peer_option(&config->peers[config->peer_count - 1U], key, value, line,
-                        ipv6_left_out, error);
+                        ipv6_left_out, &keepalive_given[config->peer_count - 1U], error);
         if (!read) return false;
     }
     if (!saw_interface && !config->peer_count)
@@ -301,7 +302,7 @@ bool wireguard_config_parse(const char *text, jetkvm_wireguard_config_t *config,
      * forgets the way to a tunnel that stays silent. */
     for (size_t i = 0; i < config->peer_count; ++i) {
         jetkvm_wireguard_peer_t *peer = &config->peers[i];
-        if (peer->endpoint[0] && !peer->persistent_keepalive)
+        if (peer->endpoint[0] && !keepalive_given[i])
             peer->persistent_keepalive = WIREGUARD_DEFAULT_KEEPALIVE;
     }
     return true;

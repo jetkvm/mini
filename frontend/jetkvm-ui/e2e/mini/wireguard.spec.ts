@@ -2,7 +2,9 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/test";
 import { callJsonRpc, skipWithoutCapability, waitForWebRTCReady, withRpcPage } from "../helpers";
 import {
+  hasOwnConfig,
   NO_CONFIG,
+  OWN_CONFIG,
   serverRefusal,
   startServer,
 } from "../../../../tools/combined_load/runner/wireguard.mjs";
@@ -35,6 +37,7 @@ test.describe("WireGuard settings page (Mini)", () => {
       await skipWithoutCapability(page, "wireguard");
       const { enabled } = (await callJsonRpc(page, "getTailscaleConfig")) as { enabled: boolean };
       test.skip(enabled, "Tailscale is on");
+      test.skip(hasOwnConfig(await callJsonRpc(page, "getWireguardSettings")), OWN_CONFIG);
       changed = true;
       await removeConfig(page);
     });
