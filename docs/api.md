@@ -46,6 +46,10 @@ curl http://jetkvm.local/api/rpc \
 
 Send one request object for each call. Batch requests are not supported. A request body has a maximum of 64 KiB.
 
+### Keyboard reports (`keyboardReport`)
+
+`keyboardReport` takes a `modifier` byte (`0` to `255`) and a `keys` array of `0` to `6` USB HID keycodes (`0` to `255`). Shorter arrays are zero-padded to 6 key slots; `{"modifier":0,"keys":[]}` releases all held keys and modifiers. Firmware 0.5.25 and earlier required `keys` to contain exactly 6 items (`[0,0,0,0,0,0]`).
+
 ## Take a screenshot
 
 `GET /api/screenshot` returns the screen of the connected computer as a JPEG image. A browser does not have to be connected. The call needs the View role.
@@ -116,6 +120,67 @@ The role of the token sets the tools that the agent gets.
 - `paste_text` and `copy_text` use the clipboard of the connected computer. They need OS Services on that computer, with clipboard sharing on. Without it, the call returns an error that tells the agent to use `type_text` or to read the text from a screenshot. `copy_text` returns the text that is on the clipboard, so the agent selects the text and presses the copy shortcut first.
 - A failed tool call returns a result with `isError` and a message that says what to do.
 
+## Agent quick start
+
+### `curl` (POSIX shell)
+
+```sh
+export JETKVM_HOST=http://jetkvm.local
+export JETKVM_TOKEN=jk_...
+
+# 1. Capture a screenshot
+curl -fsS "$JETKVM_HOST/api/screenshot" \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -o screen.jpg
+
+# 2. Click a point in screenshot coordinates via MCP
+curl -fsS "$JETKVM_HOST/api/mcp" \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"click","arguments":{"x":600,"y":335}}}'
+
+# 3. Type text via MCP
+curl -fsS "$JETKVM_HOST/api/mcp" \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"type_text","arguments":{"text":"uname -a\n"}}}'
+
+# 4. Take a fresh screenshot via MCP
+curl -fsS "$JETKVM_HOST/api/mcp" \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"screenshot","arguments":{}}}'
+
+# 5. Release all held keys via JSON-RPC keyboardReport
+curl -fsS "$JETKVM_HOST/api/rpc" \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":4,"method":"keyboardReport","params":{"modifier":0,"keys":[]}}'
+```
+
+### Windows PowerShell 5
+
+```powershell
+$HostUrl = "http://jetkvm.local"
+$Headers = @{ Authorization = "Bearer jk_..." }
+$JsonType = "application/json; charset=utf-8"
+
+# 1. Capture a screenshot
+Invoke-RestMethod -Uri "$HostUrl/api/screenshot" -Headers $Headers -OutFile screen.jpg
+
+# 2. Click a point in screenshot coordinates via MCP
+$clickBody = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"click","arguments":{"x":600,"y":335}}}'
+Invoke-RestMethod -Method Post -Uri "$HostUrl/api/mcp" -Headers $Headers -ContentType $JsonType -Body $clickBody
+
+# 3. Type text via MCP
+$typeBody = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"type_text","arguments":{"text":"whoami\n"}}}'
+Invoke-RestMethod -Method Post -Uri "$HostUrl/api/mcp" -Headers $Headers -ContentType $JsonType -Body $typeBody
+
+# 4. Take a fresh screenshot via MCP
+$shotBody = '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"screenshot","arguments":{}}}'
+Invoke-RestMethod -Method Post -Uri "$HostUrl/api/mcp" -Headers $Headers -ContentType $JsonType -Body $shotBody
+```
+
 ## Roles
 
 Each token has one role. A role includes the methods of the roles before it.
@@ -176,7 +241,7 @@ The methods are the methods of the web UI. They follow the firmware version, and
 
 ## Differences from the JetKVM
 
-- The Mini has no power control extension, no serial console extension, and no shell of its own. The MCP server has no `serial` and `shell` tools, and `power` has the `wake` action only.
+- The Mini has no power control extension, no serial console extension, and no shell of its own. The MCP server has no `serial` and `shell` tools, and `power` has the `wake` action only. The JetKVM ATX/DC power and serial extension RPC methods are not present on the Mini and return `-32601` (`Method not found`): `getATXState`, `setATXPowerAction`, `getDCPowerState`, `setDCPowerState`, `setDCRestoreState`, `getActiveExtension`, `setActiveExtension`, `getSerialSettings`, and `setSerialSettings`.
 - The Mini runs one API call at a time. While a `terminal` call waits for output, the other calls wait.
 - The Mini limits the rate of the output that `terminal` reads. The JetKVM does not.
 - `list_methods` gives the method names without their parameters.

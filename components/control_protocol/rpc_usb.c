@@ -793,26 +793,26 @@ bool rpc_keyboard_report(const jetkvm_control_context_t *context,
                                 const cJSON *params,
                                 rpc_dispatch_result_t *dispatch)
 {
+    static const char invalid[] =
+        "modifier must be uint8 and keys must contain 0 to 6 uint8 values";
     int64_t modifier = 0;
     const cJSON *keys = rpc_param(params, "keys");
+    const int count = cJSON_IsArray(keys) ? cJSON_GetArraySize(keys) : -1;
     if (!json_integer_in_range(rpc_param(params, "modifier"), 0, UINT8_MAX,
                                &modifier) ||
-        !cJSON_IsArray(keys) ||
-        cJSON_GetArraySize(keys) != JETKVM_HIDRPC_KEY_COUNT) {
-        return set_invalid_hid_params(
-            dispatch, "modifier must be uint8 and keys must contain 6 uint8 values");
+        count < 0 || count > (int)JETKVM_HIDRPC_KEY_COUNT) {
+        return set_invalid_hid_params(dispatch, invalid);
     }
 
     jetkvm_hidrpc_event_t event = {
         .type = JETKVM_HIDRPC_EVENT_KEYBOARD_REPORT,
         .data.keyboard.modifier = (uint8_t)modifier,
     };
-    for (size_t i = 0; i < JETKVM_HIDRPC_KEY_COUNT; ++i) {
+    for (int i = 0; i < count; ++i) {
         int64_t key = 0;
-        if (!json_integer_in_range(cJSON_GetArrayItem(keys, (int)i), 0,
-                                   UINT8_MAX, &key)) {
-            return set_invalid_hid_params(
-                dispatch, "modifier must be uint8 and keys must contain 6 uint8 values");
+        if (!json_integer_in_range(cJSON_GetArrayItem(keys, i), 0, UINT8_MAX,
+                                   &key)) {
+            return set_invalid_hid_params(dispatch, invalid);
         }
         event.data.keyboard.keys[i] = (uint8_t)key;
     }
