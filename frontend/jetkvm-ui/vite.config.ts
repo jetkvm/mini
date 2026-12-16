@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import tailwindcss from "@tailwindcss/vite";
@@ -45,6 +46,17 @@ export default defineConfig(({ mode, command }) => {
     plugins,
     resolve: {
       tsconfigPaths: true,
+      // Both Mini firmware variants need only the Mini image. The cloud UI serves both models.
+      alias: onDevice
+        ? [
+            {
+              find: /^@assets\/jetkvm-(?:device-still|render)\.webp$/,
+              replacement: fileURLToPath(
+                new URL("./src/assets/jetkvm-mini-render.webp", import.meta.url),
+              ),
+            },
+          ]
+        : [],
     },
     oxc: {
       pure: command === "build" ? ["console.debug"] : [],
