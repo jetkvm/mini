@@ -20,11 +20,13 @@ bool rpc_get_tls_state(const jetkvm_control_context_t *context, const cJSON *par
     if (tls_missing(tls, dispatch)) return true;
     char mode[16] = {0};
     char *certificate = cJSON_malloc(8193);
-    bool ok = certificate && tls->get && tls->get(mode, sizeof(mode), certificate, 8193, tls->ctx);
+    bool applied = false;
+    bool ok = certificate && tls->get && tls->get(mode, sizeof(mode), certificate, 8193, &applied, tls->ctx);
     cJSON *result = ok ? cJSON_CreateObject() : NULL;
     ok = result && cJSON_AddStringToObject(result, "mode", mode) &&
         cJSON_AddStringToObject(result, "certificate", certificate) &&
-        cJSON_AddStringToObject(result, "privateKey", "");
+        cJSON_AddStringToObject(result, "privateKey", "") &&
+        cJSON_AddBoolToObject(result, "applied", applied);
     cJSON_free(certificate);
     if (!ok) {
         cJSON_Delete(result);

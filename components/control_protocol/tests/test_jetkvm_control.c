@@ -1285,10 +1285,11 @@ static jetkvm_virtual_media_change_result_t start_storage_upload(
     return JETKVM_VIRTUAL_MEDIA_CHANGE_COMPLETED;
 }
 
-static bool tls_get(char *mode, size_t mode_capacity, char *certificate, size_t capacity, void *ctx)
+static bool tls_get(char *mode, size_t mode_capacity, char *certificate, size_t capacity, bool *applied, void *ctx)
 {
     (void)ctx;
     assert(mode_capacity > 6 && capacity > 4);
+    *applied = true;
     strcpy(mode, "custom"); strcpy(certificate, "CERT");
     return true;
 }
@@ -1331,7 +1332,7 @@ static void test_tls_contract(void)
     expect_rpc_context(&context, "{\"jsonrpc\":\"2.0\",\"method\":\"getDeviceCapabilities\",\"id\":8}",
         "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":[\"tls\"]}");
     expect_rpc_context(&context, "{\"jsonrpc\":\"2.0\",\"method\":\"getTLSState\",\"params\":{},\"id\":1}",
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"mode\":\"custom\",\"certificate\":\"CERT\",\"privateKey\":\"\"}}");
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"mode\":\"custom\",\"certificate\":\"CERT\",\"privateKey\":\"\",\"applied\":true}}");
     expect_rpc_context(&context, "{\"jsonrpc\":\"2.0\",\"method\":\"setTLSState\",\"params\":{\"state\":{\"mode\":\"custom\",\"certificate\":\"CERT\",\"privateKey\":\"KEY\"}},\"id\":2}",
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32603,\"message\":\"TLS configuration failed\",\"data\":\"Invalid certificate pair\"}}");
     expect_rpc_context(&context, "{\"jsonrpc\":\"2.0\",\"method\":\"setTLSState\",\"params\":{\"state\":{\"mode\":\"custom\",\"privateKey\":42}},\"id\":3}",

@@ -16,6 +16,7 @@ import tempfile
 
 component = Path(__file__).resolve().parents[1]
 source = (component / 'jetkvm_tls.c').read_text()
+get_state = source[source.index('static bool get_state('):source.index('static void apply_worker(')]
 set_state = source[source.index('static bool set_state('):source.index('esp_err_t jetkvm_tls_init(')]
 header = (component / 'include/jetkvm_tls.h').read_text()
 record = header[header.index('#define JETKVM_TLS_CERT_MAX'):header.index('/* apply runs')]
@@ -98,12 +99,19 @@ int main(void)
     assert(by_worker() && s_config == in_use && !strcmp(s_config->mode, "disabled") && made == 0 && saved == 0 && !s_pending);
     names_ok = true;
 
+    s_applied = true;
+    char mode[16], certificate[64];
+    bool ready = true;
     /* The first "self-signed" makes, stores and applies a certificate. */
     assert(by_hand("self-signed", "", ""));
     assert(made == 1 && saved == 1 && notified == 1 && s_pending && !strcmp(s_config->certificate, "certificate 1"));
+    assert(get_state(mode, sizeof(mode), certificate, sizeof(certificate), &ready, NULL));
+    assert(!strcmp(mode, "self-signed") && !ready);
     /* A second call while the first is applied is refused. */
     assert(!by_hand("self-signed", "", "") && !strcmp(error, "TLS service busy"));
     applied();
+    assert(get_state(mode, sizeof(mode), certificate, sizeof(certificate), &ready, NULL));
+    assert(!strcmp(mode, "self-signed") && ready);
 
     /* "self-signed" again, by hand or by the worker: the same record, no new
      * certificate, nothing stored, no worker. */
@@ -166,7 +174,7 @@ int main(void)
     puts("TLS setting: a mode in use stays, new names and every change make and store a new record: OK");
     return 0;
 }
-'''.replace('RECORD', record).replace('SET_STATE', set_state)
+'''.replace('RECORD', record).replace('SET_STATE', get_state + set_state)
 with tempfile.TemporaryDirectory() as directory:
     c = Path(directory) / 'set_state.c'
     binary = Path(directory) / 'set_state'

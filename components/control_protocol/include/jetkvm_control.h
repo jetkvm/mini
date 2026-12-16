@@ -1239,7 +1239,7 @@ void jetkvm_control_set_default_usb_debugging_context(const jetkvm_usb_debugging
 
 /* Certificates are public; get never exposes private key material. */
 typedef struct {
-    bool (*get)(char *mode, size_t mode_capacity, char *certificate, size_t capacity, void *ctx);
+    bool (*get)(char *mode, size_t mode_capacity, char *certificate, size_t capacity, bool *applied, void *ctx);
     bool (*set)(const char *mode, const char *certificate, const char *private_key,
                 char *error, size_t capacity, void *ctx);
     void *ctx;
