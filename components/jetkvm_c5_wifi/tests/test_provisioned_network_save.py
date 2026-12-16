@@ -29,7 +29,10 @@ stub = r"""
 typedef int esp_err_t;
 typedef uint32_t TickType_t;
 typedef void *TaskHandle_t;
-typedef enum { WIFI_NETWORK_LIST_OK, WIFI_NETWORK_LIST_FULL } wifi_network_list_result_t;
+typedef enum {
+    WIFI_NETWORK_LIST_OK, WIFI_NETWORK_LIST_FULL, WIFI_NETWORK_LIST_NOT_FOUND, WIFI_NETWORK_LIST_LAST_NETWORK
+} wifi_network_list_result_t;
+typedef struct { char ssid[33]; } wifi_network_list_t;
 typedef enum { NETWORK_PROV_WIFI_CRED_RECV, NETWORK_PROV_WIFI_CRED_SUCCESS } network_prov_cb_event_t;
 typedef struct { uint8_t ssid[32]; uint8_t password[64]; } wifi_sta_config_t;
 #define ESP_OK 0
@@ -38,18 +41,37 @@ typedef struct { uint8_t ssid[32]; uint8_t password[64]; } wifi_sta_config_t;
 #define pdMS_TO_TICKS(ms) (ms)
 #define WIFI_NETWORK_SSID_MAX 32U
 #define eSetBits 0
+#define portENTER_CRITICAL(lock) ((void)0)
+#define portEXIT_CRITICAL(lock) ((void)0)
+#define xSemaphoreTake(lock, ticks) ((void)0)
+#define xSemaphoreGive(lock) ((void)0)
 #define ESP_LOGI(...) ((void)0)
 #define ESP_LOGE(...) ((void)0)
 static const char *esp_err_to_name(int error) {(void)error;return "";}
 static wifi_sta_config_t s_pending_station_config;
 static bool s_pending_station_config_valid;
+static wifi_sta_config_t s_provisioned_config;
+static bool s_provisioned_save_waiting;
+static bool s_c5_wifi_ready = true;
+static char s_current_ssid[33];
+static wifi_network_list_t s_networks;
 static uint32_t s_conn_pending;
 static int handle;
 static TaskHandle_t s_conn_task = &handle;
 static uint32_t notified, now;
 static enum { EVENT_TASK, CONN_TASK } running;
 static int saves;
-static char saved_ssid[33], saved_password[65];
+static char saved_password[65];
+static const char *removal_during_save;
+static const char *c5_remove_network(const char *ssid, bool keep_last);
+static esp_err_t c5_save_networks_locked(const wifi_network_list_t *list) {(void)list; return ESP_OK;}
+static wifi_network_list_result_t wifi_network_list_forget(wifi_network_list_t *list, const uint8_t *ssid, size_t length)
+{
+    if (strlen(list->ssid) != length || memcmp(list->ssid, ssid, length) != 0) return WIFI_NETWORK_LIST_NOT_FOUND;
+    memset(list, 0, sizeof(*list));
+    return WIFI_NETWORK_LIST_OK;
+}
+#define wifi_network_list_remove wifi_network_list_forget
 static void c5_set_current_ssid(const uint8_t *ssid, size_t length) {(void)ssid;(void)length;}
 static void jetkvm_network_settings_set_wifi_network(const char *ssid) {(void)ssid;}
 static void xTaskNotify(TaskHandle_t task, uint32_t bits, int action) {(void)task;(void)action;notified |= bits;}
@@ -65,7 +87,10 @@ static wifi_network_list_result_t c5_store_network(const uint8_t *ssid, size_t s
 {
     assert(running == CONN_TASK);
     assert(joined && replace_oldest);
-    snprintf(saved_ssid, sizeof(saved_ssid), "%.*s", (int)ssid_len, (const char *)ssid);
+    char name[33];
+    snprintf(name, sizeof(name), "%.*s", (int)ssid_len, (const char *)ssid);
+    removal_during_save = c5_remove_network(name, false);
+    memcpy(s_networks.ssid, name, sizeof(name));
     snprintf(saved_password, sizeof(saved_password), "%.*s", (int)password_len, (const char *)password);
     saves++; *error = ESP_OK; return WIFI_NETWORK_LIST_OK;
 }
@@ -84,44 +109,88 @@ static void station_joins(void)
     running = EVENT_TASK;
     c5_provisioning_app_event_handler(NULL, NETWORK_PROV_WIFI_CRED_SUCCESS, NULL);
 }
-int main(void)
+static void setup_reports_failure(void)
 {
-    /* The end of setup arrives together with the join: saved before the wait returns. */
+    running = EVENT_TASK;
+    s_pending_station_config_valid = false;
+}
+static uint32_t connection_task_waits(void)
+{
+    running = CONN_TASK;
+    return c5_conn_wait(C5_NOTIFY_PROV_END, 1000U);
+}
+static bool saved(const char *ssid, const char *password)
+{
+    return !strcmp(s_networks.ssid, ssid) && !strcmp(saved_password, password);
+}
+static void saves_before_the_wait_reports_the_end_of_setup(void)
+{
+    static const wifi_sta_config_t empty;
     phone_sends("Home", "secret-password");
     station_joins();
-    assert(s_pending_station_config_valid);
     c5_conn_notify(C5_NOTIFY_PROV_END);
-    running = CONN_TASK;
-    assert(c5_conn_wait(C5_NOTIFY_PROV_END, 1000U) == C5_NOTIFY_PROV_END);
-    assert(saves == 1 && !strcmp(saved_ssid, "Home") && !strcmp(saved_password, "secret-password"));
-    static const wifi_sta_config_t empty;
-    assert(!s_pending_station_config_valid && !memcmp(&s_pending_station_config, &empty, sizeof(empty)));
+    assert(connection_task_waits() == C5_NOTIFY_PROV_END);
+    assert(saves == 1 && saved("Home", "secret-password"));
+    assert(!memcmp(&s_pending_station_config, &empty, sizeof(empty)));
+    assert(!memcmp(&s_provisioned_config, &empty, sizeof(empty)));
     c5_conn_clear(C5_NOTIFY_PROV_END);
     assert(s_conn_pending == 0U);
-
-    /* Setup has not ended yet: saved at once, and the wait goes on. */
-    uint8_t full_ssid[33], full_password[65];
-    memset(full_ssid, 's', 32); full_ssid[32] = 0;
-    memset(full_password, 'p', 64); full_password[64] = 0;
-    phone_sends((const char *)full_ssid, (const char *)full_password);
+}
+static void saves_the_longest_credentials_while_setup_goes_on(void)
+{
+    char ssid[33], password[65];
+    memset(ssid, 's', 32); ssid[32] = 0;
+    memset(password, 'p', 64); password[64] = 0;
+    phone_sends(ssid, password);
     station_joins();
-    running = CONN_TASK;
-    assert(c5_conn_wait(C5_NOTIFY_PROV_END, 1000U) == 0U);
-    assert(saves == 2 && !strcmp(saved_ssid, (const char *)full_ssid) &&
-           !strcmp(saved_password, (const char *)full_password));
-
-    /* A stop of setup clears its end; the network is saved all the same. */
+    assert(connection_task_waits() == 0U);
+    assert(saves == 2 && saved(ssid, password));
+}
+static void saves_when_the_end_of_setup_is_cleared(void)
+{
     phone_sends("Office", "");
     station_joins();
     c5_conn_notify(C5_NOTIFY_PROV_END);
     running = CONN_TASK;
     c5_conn_clear(C5_NOTIFY_PROV_END);
-    assert(saves == 3 && !strcmp(saved_ssid, "Office") && s_conn_pending == 0U);
-
-    /* A join that no phone asked for saves nothing. */
+    assert(saves == 3 && saved("Office", "") && s_conn_pending == 0U);
+}
+static void ignores_a_join_without_credentials(void)
+{
     station_joins();
-    running = CONN_TASK;
-    assert(c5_conn_wait(C5_NOTIFY_PROV_END, 1000U) == 0U && saves == 3);
+    assert(connection_task_waits() == 0U && saves == 3);
+}
+static void saves_the_joined_network_after_a_disconnect_and_new_credentials(void)
+{
+    phone_sends("Garage", "joined-password");
+    station_joins();
+    setup_reports_failure();
+    phone_sends("Cellar", "untested-password");
+    assert(connection_task_waits() == 0U);
+    assert(saves == 4 && saved("Garage", "joined-password"));
+    assert(s_pending_station_config_valid && !strcmp((const char *)s_pending_station_config.ssid, "Cellar"));
+}
+static void refuses_a_removal_until_the_save_has_ended(void)
+{
+    phone_sends("Garage", "new-password");
+    station_joins();
+    assert(c5_remove_network("Garage", false) != NULL);
+    removal_during_save = NULL;
+    assert(connection_task_waits() == 0U);
+    assert(removal_during_save != NULL);
+    assert(saves == 5 && saved("Garage", "new-password"));
+    assert(c5_remove_network("Garage", false) == NULL);
+    assert(connection_task_waits() == 0U);
+    assert(saves == 5 && s_networks.ssid[0] == 0);
+}
+int main(void)
+{
+    saves_before_the_wait_reports_the_end_of_setup();
+    saves_the_longest_credentials_while_setup_goes_on();
+    saves_when_the_end_of_setup_is_cleared();
+    ignores_a_join_without_credentials();
+    saves_the_joined_network_after_a_disconnect_and_new_credentials();
+    refuses_a_removal_until_the_save_has_ended();
     puts("Provisioned network saved by the connection task: PASS");
 }
 """
@@ -132,6 +201,7 @@ code = stub + defines + '\n' + ''.join(function(signature) for signature in (
     'static void c5_conn_collect(TickType_t ticks)\n',
     'static uint32_t c5_conn_wait(uint32_t wake, uint32_t timeout_ms)\n',
     'static void c5_conn_clear(uint32_t bits)\n',
+    'static const char *c5_remove_network(const char *ssid, bool keep_last)\n{',
 )) + test
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory)

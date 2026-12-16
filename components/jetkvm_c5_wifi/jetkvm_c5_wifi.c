@@ -647,6 +647,12 @@ const char *jetkvm_c5_wifi_set_band(jetkvm_wifi_band_t band, void *ctx)
 static char s_provisioning_name[C5_PROV_NAME_CAPACITY];
 static wifi_sta_config_t s_pending_station_config;
 static bool s_pending_station_config_valid;
+/* The network that setup joined, from CRED_SUCCESS until the connection task
+ * takes it to save it; guarded by s_settings_lock. A CRED_FAIL or new
+ * credentials can follow before that and change s_pending_station_config. */
+static wifi_sta_config_t s_provisioned_config;
+/* True until that save has ended. */
+static bool s_provisioned_save_waiting;
 
 static void c5_start_or_wake_status_task(void);
 
@@ -1032,22 +1038,27 @@ static wifi_network_list_result_t c5_store_network(
  * event task, which reports the join, has 2,816. */
 static void c5_save_provisioned_network(void)
 {
-    if (!__atomic_load_n(&s_pending_station_config_valid, __ATOMIC_ACQUIRE)) return;
-    const wifi_sta_config_t *config = &s_pending_station_config;
+    portENTER_CRITICAL(&s_settings_lock);
+    wifi_sta_config_t config = s_provisioned_config;
+    memset(&s_provisioned_config, 0, sizeof(s_provisioned_config));
+    portEXIT_CRITICAL(&s_settings_lock);
+    if (config.ssid[0] == 0U) return;
     esp_err_t save_error;
     wifi_network_list_result_t result = c5_store_network(
-        config->ssid, strnlen((const char *)config->ssid, sizeof(config->ssid)),
-        config->password,
-        strnlen((const char *)config->password, sizeof(config->password)),
+        config.ssid, strnlen((const char *)config.ssid, sizeof(config.ssid)),
+        config.password,
+        strnlen((const char *)config.password, sizeof(config.password)),
         true, true, &save_error);
+    memset(&config, 0, sizeof(config));
     if (result != WIFI_NETWORK_LIST_OK || save_error != ESP_OK) {
         ESP_LOGE(TAG, "Saving the provisioned Wi-Fi network failed: result=%d %s",
                  (int)result, esp_err_to_name(save_error));
     } else {
         ESP_LOGI(TAG, "Provisioned Wi-Fi network saved in P4 NVS");
     }
-    memset(&s_pending_station_config, 0, sizeof(s_pending_station_config));
-    __atomic_store_n(&s_pending_station_config_valid, false, __ATOMIC_RELEASE);
+    portENTER_CRITICAL(&s_settings_lock);
+    s_provisioned_save_waiting = s_provisioned_config.ssid[0] != 0U;
+    portEXIT_CRITICAL(&s_settings_lock);
 }
 
 /* Record that the station joined `network`: a saved network with this
@@ -1227,6 +1238,12 @@ static void c5_provisioning_app_event_handler(
             ESP_LOGE(TAG, "Provisioning succeeded without pending credentials");
             return;
         }
+        portENTER_CRITICAL(&s_settings_lock);
+        s_provisioned_config = s_pending_station_config;
+        s_provisioned_save_waiting = true;
+        portEXIT_CRITICAL(&s_settings_lock);
+        s_pending_station_config_valid = false;
+        memset(&s_pending_station_config, 0, sizeof(s_pending_station_config));
         c5_conn_notify(C5_NOTIFY_PROV_SAVE);
     }
 }
@@ -3786,6 +3803,11 @@ static const char *c5_remove_network(const char *ssid, bool keep_last)
 {
     if (ssid == NULL) return "Invalid network";
     if (!s_c5_wifi_ready) return "Wi-Fi is not ready";
+    /* The save that waits would bring the network back. */
+    portENTER_CRITICAL(&s_settings_lock);
+    const bool save_waiting = s_provisioned_save_waiting;
+    portEXIT_CRITICAL(&s_settings_lock);
+    if (save_waiting) return "Wait until the device has finished joining a network";
     size_t ssid_len = strnlen(ssid, WIFI_NETWORK_SSID_MAX + 1U);
     wifi_network_list_t list;
     xSemaphoreTake(s_networks_lock, portMAX_DELAY);
