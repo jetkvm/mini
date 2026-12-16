@@ -72,7 +72,7 @@ function wireguardSummary(wireguard: WireguardStatus): Summary {
 }
 
 function useStatus<T>(
-  send: ReturnType<typeof useJsonRpc>["send"],
+  request: ReturnType<typeof useJsonRpc>["request"],
   method: string,
   summarize: (value: T) => Summary,
   supported = true,
@@ -83,36 +83,32 @@ function useStatus<T>(
     if (!supported) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
-    function refresh() {
-      const update = (value: Summary) => {
-        if (cancelled) return;
-        setSummary(value);
-        timer = setTimeout(refresh, 5000);
-      };
-      void send(method, {}, resp => {
-        update(
-          "error" in resp ? { status: m.remote_access_unavailable() } : summarize(resp.result as T),
-        );
-      }).then(sent => {
-        if (!sent) update({ status: m.remote_access_unavailable() });
-      });
+    async function refresh() {
+      const response = await request(method, {});
+      if (cancelled) return;
+      setSummary(
+        typeof response === "string" || "error" in response
+          ? { status: m.remote_access_unavailable() }
+          : summarize(response.result as T),
+      );
+      timer = setTimeout(refresh, 5000);
     }
-    refresh();
+    void refresh();
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [send, method, summarize, supported]);
+  }, [request, method, summarize, supported]);
   return summary;
 }
 
 export default function SettingsRemoteRoute() {
-  const { send } = useJsonRpc();
+  const { request } = useJsonRpc();
   const hasTailscale = useCapability("tailscale");
   const hasWireguard = useCapability("wireguard");
-  const cloud = useStatus(send, "getCloudState", cloudSummary);
-  const tailscale = useStatus(send, "getTailscaleStatus", tailscaleSummary, hasTailscale);
-  const wireguard = useStatus(send, "getWireguardStatus", wireguardSummary, hasWireguard);
+  const cloud = useStatus(request, "getCloudState", cloudSummary);
+  const tailscale = useStatus(request, "getTailscaleStatus", tailscaleSummary, hasTailscale);
+  const wireguard = useStatus(request, "getWireguardStatus", wireguardSummary, hasWireguard);
 
   const providers = [
     {
