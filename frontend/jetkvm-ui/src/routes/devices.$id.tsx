@@ -156,6 +156,7 @@ export default function KvmIdRoute() {
   const isPhone = usePhoneLayout();
   const sidebarFits = useMediaQuery("(min-width: 832px)");
   const statsInSheet = isPhone || !sidebarFits;
+  const [statsFocused, setStatsFocused] = useState(false);
 
   const {
     peerConnection,
@@ -790,7 +791,7 @@ export default function KvmIdRoute() {
             disableVideoFocusTrap ||
             isPhone ||
             terminalType !== "none" ||
-            (statsInSheet && connectionStatsOpen)
+            (statsInSheet && (connectionStatsOpen || statsFocused))
           }
           focusTrapOptions={{
             allowOutsideClick: true,
@@ -824,6 +825,8 @@ export default function KvmIdRoute() {
             )}
             {statsInSheet ? (
               <Sheet
+                triggerId="connection-stats-trigger"
+                onFocusChange={setStatsFocused}
                 open={connectionStatsOpen}
                 onClose={() => setConnectionStatsOpen(false)}
                 label={m.connection_stats_sidebar()}

@@ -34,6 +34,7 @@ import {
   useVideoStore,
 } from "@hooks/stores";
 import { useDeviceUiNavigation } from "@hooks/useAppNavigation";
+import { useLocalKeys } from "@hooks/useLocalKeys";
 import usePhoneLayout from "@hooks/usePhoneLayout";
 import { Button } from "@components/Button";
 import { Menu, type MenuTriggerProps } from "@components/Menu";
@@ -58,6 +59,7 @@ interface Item {
   disabled?: boolean;
   signal?: "on" | "live";
   testId?: string;
+  buttonId?: string;
   children?: Action[];
 }
 
@@ -173,6 +175,7 @@ function ActionButton({
       theme="blank"
       text={label ? action.label : undefined}
       aria-label={label ? undefined : action.label}
+      id={action.buttonId}
       data-testid={action.testId}
       disabled={action.disabled}
       LeadingIcon={action.icon}
@@ -287,6 +290,7 @@ export default function Actionbar({
   const hostMediaSharing = useHostMediaStore(s => !!s.camera || !!s.microphone);
   const speakerSound = useHostMediaStore(s => s.speakerSound);
 
+  const localKeys = useLocalKeys();
   const strip = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLDivElement>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -405,6 +409,7 @@ export default function Actionbar({
   const quiet: Item[] = [
     {
       id: "stats",
+      buttonId: "connection-stats-trigger",
       label: m.action_bar_connection_stats(),
       icon: Pulse2Icon,
       onClick: () => setConnectionStatsOpen(!connectionStatsOpen),
@@ -497,12 +502,7 @@ export default function Actionbar({
           </div>
         )}
         <fieldset disabled={disabled} className="contents">
-          <div
-            ref={strip}
-            onKeyUp={e => e.stopPropagation()}
-            onKeyDown={e => e.stopPropagation()}
-            className="flex min-w-0 flex-1 items-center gap-x-2"
-          >
+          <div ref={strip} {...localKeys} className="flex min-w-0 flex-1 items-center gap-x-2">
             <div aria-hidden inert className="absolute size-0 overflow-hidden">
               <div ref={ruler} className="flex w-max">
                 {left.map(action => (
