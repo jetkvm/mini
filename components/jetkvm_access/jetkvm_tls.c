@@ -199,10 +199,11 @@ static bool self_signed(jetkvm_tls_config_t *config)
     mbedtls_pk_free(&key);
     return err == 0;
 }
-static bool get_state(char *mode, size_t mode_size, char *certificate, size_t size, void *ctx)
+static bool get_state(char *mode, size_t mode_size, char *certificate, size_t size, bool *applied, void *ctx)
 {
     (void)ctx;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
+    *applied = s_applied && !s_pending && !s_stopping;
     bool fits = strlen(s_config->mode) < mode_size && strlen(s_config->certificate) < size;
     if (fits) { strcpy(mode, s_config->mode); strcpy(certificate, s_config->certificate); }
     xSemaphoreGive(s_mutex);
