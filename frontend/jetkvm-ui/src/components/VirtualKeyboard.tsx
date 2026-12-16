@@ -1,4 +1,13 @@
-import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ArrowSquareInIcon } from "@phosphor-icons/react/ArrowSquareIn";
 import { ArrowSquareOutIcon } from "@phosphor-icons/react/ArrowSquareOut";
 import { XIcon } from "@phosphor-icons/react/X";
@@ -9,13 +18,7 @@ import { VolumeLoudIcon } from "@solar-icons/react/linear/volume-loud";
 
 import { cx } from "@/cva.config";
 import { isWindows } from "@/utils";
-import {
-  useHidStore,
-  useKeyWearStore,
-  useSettingsStore,
-  useUiStore,
-  useVideoStore,
-} from "@hooks/stores";
+import { useHidStore, useSettingsStore, useUiStore, useVideoStore } from "@hooks/stores";
 import useKeyboard from "@hooks/useKeyboard";
 import useKeyboardLayout from "@hooks/useKeyboardLayout";
 import { Button, LinkButton } from "@components/Button";
@@ -30,7 +33,7 @@ import {
   navigationBoard,
 } from "@components/virtualKeyboardTemplates";
 import { type KeyboardTheme, keyboardTheme, type KeyTone } from "@components/keyboardThemes";
-import { playKeySound, prepareKeySound } from "@components/keyboardThemes/sound";
+import { prepareKeySound } from "@components/keyboardThemes/sound";
 import PhoneKeyboard from "@components/VirtualKeyboardPhone";
 import usePhoneLayout from "@hooks/usePhoneLayout";
 import { type KeyboardLayout } from "@/keyboardLayouts";
@@ -72,6 +75,7 @@ interface BoardViewProps {
   layer: number;
   capsLock: boolean;
   downKeys: Set<string>;
+  presses?: Record<string, number>;
   onPress?: (code: string) => void;
   onRelease?: (code: string) => void;
   className?: string;
@@ -188,11 +192,11 @@ function BoardView({
   layer,
   capsLock,
   downKeys,
+  presses,
   onPress,
   onRelease,
   className,
 }: BoardViewProps) {
-  const presses = useKeyWearStore(state => state.presses);
   const faces = useMemo(
     () =>
       board.keys.map(slot => {
@@ -223,7 +227,7 @@ function BoardView({
             tone={theme.tone(slot.code, isChar)}
             isChar={isChar}
             down={downKeys.has(slot.code)}
-            shine={theme.printed ? shineOf(presses[slot.code]) : 0}
+            shine={theme.printed ? shineOf(presses?.[slot.code]) : 0}
             onPress={onPress}
             onRelease={onRelease}
           />
@@ -235,7 +239,7 @@ function BoardView({
 
 interface KeyboardCaseProps extends Omit<
   BoardViewProps,
-  "board" | "theme" | "className" | "onRelease"
+  "board" | "theme" | "className" | "onRelease" | "presses"
 > {
   themeId: string;
   sound: boolean;
@@ -255,19 +259,32 @@ export function KeyboardCase({
   const theme = keyboardTheme(themeId);
   const keySound = sound ? theme.sound : undefined;
   const [typedKeys, setTypedKeys] = useState(noKeys);
-  useEffect(() => {
-    if (keySound) prepareKeySound(keySound);
+  const play = useRef<ReturnType<typeof prepareKeySound> | null>(null);
+  useLayoutEffect(() => {
+    if (!keySound) return;
+    const controller = new AbortController();
+    play.current = prepareKeySound(keySound, controller.signal);
+    return () => {
+      controller.abort();
+      play.current = null;
+    };
   }, [keySound]);
+
+  // A shared browser must not retain an operator's key counts.
+  const [presses, setPresses] = useState<Record<string, number>>({});
   const counted = useRef(downKeys);
   useEffect(() => {
     const before = counted.current;
     counted.current = downKeys;
-    try {
-      for (const code of downKeys) if (!before.has(code)) useKeyWearStore.getState().press(code);
-    } catch {
-      return;
-    }
-  }, [downKeys]);
+    if (!theme.printed) return;
+    const added = [...downKeys].filter(code => !before.has(code));
+    if (!added.length) return;
+    setPresses(current => {
+      const next = { ...current };
+      for (const code of added) next[code] = (next[code] ?? 0) + 1;
+      return next;
+    });
+  }, [downKeys, theme.printed]);
   useEffect(() => {
     const typed = new Set<string>();
     const heard = new Set<string>();
@@ -278,7 +295,7 @@ export function KeyboardCase({
       heard.add(code);
       if (!typing) typed.add(code);
       show();
-      if (keySound) playKeySound(keySound, "down", code);
+      play.current?.("down", code);
     };
     const finishControl = (synthetic: boolean) => {
       if (!control) return;
@@ -316,7 +333,7 @@ export function KeyboardCase({
       heard.delete(code);
       typed.delete(code);
       show();
-      if (keySound) playKeySound(keySound, "up", code);
+      play.current?.("up", code);
     };
     const clear = () => {
       finishControl(true);
@@ -334,7 +351,7 @@ export function KeyboardCase({
       window.removeEventListener("blur", clear);
       setTypedKeys(noKeys);
     };
-  }, [keySound]);
+  }, []);
   const shownKeys = useMemo(
     () => (typedKeys.size ? new Set([...downKeys, ...typedKeys]) : downKeys),
     [downKeys, typedKeys],
@@ -342,17 +359,14 @@ export function KeyboardCase({
   const press = useCallback(
     (code: string) => {
       onPress?.(code);
-      if (keySound) playKeySound(keySound, "down", code);
+      play.current?.("down", code);
     },
-    [keySound, onPress],
+    [onPress],
   );
-  const release = useCallback(
-    (code: string) => {
-      if (keySound) playKeySound(keySound, "up", code);
-    },
-    [keySound],
-  );
-  const boardProps = { ...rest, downKeys: shownKeys, onPress: press, onRelease: release };
+  const release = useCallback((code: string) => {
+    play.current?.("up", code);
+  }, []);
+  const boardProps = { ...rest, presses, downKeys: shownKeys, onPress: press, onRelease: release };
   const board = useMemo(
     () => mainBoard(boardProps.layout?.template ?? "ansi"),
     [boardProps.layout],
