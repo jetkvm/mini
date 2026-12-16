@@ -21,6 +21,7 @@ import { serverCertificate, startFakeCloud } from './fake_cloud.mjs';
 import { hidTimes, hostInputAt, hostKeys, hostMoves, keyAnswers, moveHand, parseReport, watchKeyStates } from './hid_times.mjs';
 import { BASE_TOPIC, mqttSwitch } from './mqtt.mjs';
 import { tailscaleSwitch } from './tailscale.mjs';
+import { wireguardSwitch } from './wireguard.mjs';
 import { IMAGE_BLOCK_BYTES, blockChecksums, imageBytes, seededBytes, sha256 } from './content.mjs';
 import { HID_KEYS, PYTHON_CHECK_INPUT, hostFor } from './hosts.mjs';
 import { osServicesParts, startFiles, startTerminal, takeRoundTrips } from './os_services.mjs';
@@ -250,7 +251,7 @@ test('a pause of lost keys reaches as far as the key is judged, and a lost mouse
 test('a key typed while the page moves to another address is not lost on either board, and a key typed after the move is', () => {
   for (const board of ['ethernet', 'wifi']) {
     const criteria = readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
-    for (const [variable, on] of [['https', true], ['https', false], ['tailscale', true], ['tailscale', false]]) {
+    for (const [variable, on] of [['https', true], ['https', false], ['tailscale', true], ['tailscale', false], ['wireguard', true], ['wireguard', false]]) {
       const lostKeys = lostAt => judge([change(variable, on, 10, 1.8),
         ...withHid(recording(30, { hid: true }), { sends: [[0x04, T0 + lostAt * 1000 - 3500]] })], criteria)
         .failures.filter(f => f.measure === 'keysLost').map(f => f.t - T0);
@@ -1529,6 +1530,82 @@ test('a Mini that leaves the tailnet, or a page that is not at its tailnet addre
   assert.equal(judge(rows(second => ({ ...on, running: second === 4 ? null : true })), criteria).result, 'pass');
 });
 
+test('a Mini without a recent handshake, or a page that is not at its address in the VPN, fails in that second, while wireguard is on', () => {
+  const criteria = rules({ while: { wireguard: true }, measure: 'wireguardConnected', min: 1 });
+  const rows = load => recording(10, { video: true, wireguard: true }).map((row, second) =>
+    ({ ...row, loads: { wireguard: load(second) } }));
+  const on = { connected: true, onTunnel: true, secondsSinceHandshake: 12 };
+  assert.equal(judge(rows(() => on), criteria).result, 'pass');
+  assert.deepEqual(judge(rows(second => ({ ...on, connected: second < 5 })), criteria).failures.map(f => f.t), [T0 + 5000]);
+  assert.deepEqual(judge(rows(second => ({ ...on, onTunnel: second !== 3 })), criteria).failures.map(f => f.t), [T0 + 3000]);
+  assert.equal(judge(rows(second => ({ ...on, connected: second === 4 ? null : true })), criteria).result, 'pass');
+  assert.deepEqual(judge(rows(second => (second === 4 ? { connected: null, onTunnel: false } : on)), criteria).failures.map(f => f.t), [T0 + 4000]);
+});
+
+test('the wireguard switch moves the page into the VPN after the handshake, and leaves no config, no server and no page in the VPN', async () => {
+  const peer = { public_key: 'server', allowed_ips: ['0.0.0.0/0'], persistent_keepalive: 25 };
+  let stored = { enabled: false, addresses: [], peers: [] };
+  let handshakeAfter = 2;
+  let unreadable = false;
+  let servers = 0;
+  let at = 'https://192.0.2.100/';
+  const page = { url: () => at, goto: async url => {
+    assert.ok(!url.includes('10.213.7.2') || handshakeAfter <= 0, 'the page moves after the handshake');
+    at = url;
+  } };
+  const rpc = async (method, params) => {
+    if (method === 'parseWireguardConfig') {
+      assert.equal(params.text, 'the config');
+      return { enabled: false, addresses: ['10.213.7.2/24'], peers: [peer], ipv6_left_out: true };
+    }
+    if (method === 'setWireguardSettings') {
+      assert.equal('ipv6_left_out' in params.settings, false);
+      stored = params.settings;
+      return null;
+    }
+    if (method === 'getWireguardSettings') {
+      if (unreadable) throw new Error('RPC timeout');
+      return stored;
+    }
+    const up = stored.enabled;
+    return { enabled: up, up, peers: up ? [{ publicKey: 'server', ...(handshakeAfter-- <= 0 ? { secondsSinceHandshake: 1 } : {}) }] : [] };
+  };
+  const serve = async ({ url }) => {
+    assert.equal(url, 'https://192.0.2.100/');
+    servers++;
+    return { conf: 'the config', address: '10.213.7.2', close: async () => { servers--; } };
+  };
+  const sw = wireguardSwitch({ page, url: () => 'https://192.0.2.100/', rpc, serve });
+  const own = { enabled: true, addresses: ['10.213.0.2/24'], peers: [peer] };
+  stored = own;
+  await assert.rejects(sw.prepare(), /a WireGuard config of its own/);
+  await sw.off();
+  assert.equal(stored, own, 'a run without WireGuard states turns the switch off too');
+  stored = { enabled: false, private_key: '********', addresses: [], peers: [] };
+  await assert.rejects(sw.prepare(), /a WireGuard config of its own/);
+  stored = { enabled: false, addresses: [], peers: [] };
+  await sw.prepare();
+  assert.equal(await sw.isOn(), false);
+  await sw.on();
+  assert.equal(at, 'https://10.213.7.2/');
+  assert.equal(await sw.isOn(), true);
+  assert.deepEqual(await sw.sample(), { connected: true, onTunnel: true, secondsSinceHandshake: 1 });
+  await sw.prepare();
+  unreadable = true;
+  await assert.rejects(sw.off(), /RPC timeout/);
+  assert.equal(servers, 0, 'the server closes when the settings cannot be read');
+  unreadable = false;
+  await sw.off();
+  assert.deepEqual([at, stored, servers], ['https://192.0.2.100/', { enabled: false, addresses: [], peers: [] }, 0]);
+  assert.equal(await sw.isOn(), false);
+  const silent = wireguardSwitch({ page, url: 'http://192.0.2.100/', serve, rpc: () => new Promise(() => {}) });
+  assert.deepEqual(await Promise.race([silent.sample(), new Promise(resolve => setTimeout(resolve, 900, 'too late for the recorder'))]),
+    { connected: null, onTunnel: false, secondsSinceHandshake: null });
+  const old = wireguardSwitch({ page, url: 'http://192.0.2.100/', serve, rpc: async () => { throw new Error('Method not found'); } });
+  await old.off();
+  assert.equal(await old.isOn(), false);
+});
+
 test('the tailscale switch joins with the key of its file, moves the page to the tailnet address, and removes the key when it goes off', async () => {
   const keyFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tailscale-')), 'key');
   fs.writeFileSync(keyFile, 'tskey-auth-test\n');
@@ -2156,6 +2233,21 @@ test('the rules, known failures and lists in this directory are valid', () => {
   for (const list of Object.values(readJsonc(path.join(here, '..', 'lists.jsonc')))) validateList(list, VARIABLES);
 });
 
+test('no state change in lists.jsonc moves the page under a load that runs in the page', () => {
+  // Tailscale, WireGuard and HTTPS load the page from another address, which
+  // ends the terminal loads and the mouse of hid without turning them off.
+  const movesPage = ['tailscale', 'wireguard', 'https'];
+  const inPage = ['osTerminal', 'osTerminalLight', 'hid', 'audio', 'microphone', 'camera'];
+  for (const [name, list] of Object.entries(readJsonc(path.join(here, '..', 'lists.jsonc')))) {
+    list.forEach((step, index) => {
+      const before = list[index - 1]?.state ?? {};
+      if (!movesPage.some(variable => Boolean(before[variable]) !== Boolean(step.state[variable]))) return;
+      const kept = inPage.filter(variable => before[variable] && step.state[variable]);
+      assert.deepEqual(kept, [], `${name} state ${index + 1}`);
+    });
+  }
+});
+
 test('lists.jsonc defines short and full, with HTTPS folded into both', () => {
   const lists = readJsonc(path.join(here, '..', 'lists.jsonc'));
   assert.deepEqual(Object.keys(lists).sort(), ['full', 'short']);
@@ -2171,6 +2263,7 @@ test('lists.jsonc defines short and full, with HTTPS folded into both', () => {
     if (state.audio) assert.deepEqual(on.filter(name => MOUNTS.includes(name) || name === 'ota'), []);
     assert.ok(MOUNTS.filter(name => state[name]).length <= 1, 'one mount at a time');
   }
+  for (const { state } of [...lists.short, ...lists.full]) assert.ok(!state.tailscale || !state.wireguard, 'one VPN at a time');
 
   const firstHttps = lists.full.findIndex(step => step.state.https);
   assert.ok(firstHttps > 0);
@@ -2186,7 +2279,7 @@ test('lists.jsonc defines short and full, with HTTPS folded into both', () => {
   const plain = overHttp(lists.full);
   assert.equal(plain.length, lists.full.length);
   assert.ok(plain.every(step => !step.state.https));
-  assert.ok(plain.every(step => !step.state.tailscale || (!step.state.camera && !step.state.microphone)));
+  assert.ok(plain.every(step => (!step.state.tailscale && !step.state.wireguard) || (!step.state.camera && !step.state.microphone)));
 });
 
 function tlsMini({ mode = 'disabled', capabilities = ['tls'], methods = true } = {}) {
@@ -2352,6 +2445,7 @@ test('full has every two things a user can have at once together, and with each 
   if (!states.some(state => state.ota && state.cloud && [...mounts, 'httpsMountDisk'].some(name => state[name]))) missing.push('ota + cloud + a mount');
   if (!states.some(state => state.audio && Object.keys(state).filter(name => state[name]).length === 2)) missing.push('audio beside video alone');
   for (const other of ['upload', 'osVideo', ...beside]) if (!together('audio', other)) missing.push(`audio + ${other}`);
+  for (const other of VARIABLES) if (other !== 'tailscale' && together('tailscale', other) && !together('wireguard', other)) missing.push(`wireguard + ${other}`);
   assert.deepEqual(missing, []);
   const firstUpload = states.findIndex(state => state.upload);
   const checks = states.findIndex(state => state.httpsMountDisk && state.updateCheck);
@@ -4303,6 +4397,7 @@ test('on both boards a slow round trip of the light terminal is a glitch and one
   const full = readJsonc(path.join(here, '..', 'lists.jsonc')).full.map(step => Object.keys(step.state).filter(name => step.state[name] && name !== 'https').sort());
   const light = full.filter(names => names.includes('osTerminalLight'));
   assert.deepEqual(light, [['hid', 'httpMountDisk', 'osServices', 'osTerminalLight', 'tailscale', 'video'],
+    ['hid', 'httpMountDisk', 'osServices', 'osTerminalLight', 'video', 'wireguard'],
     ['cloud', 'hid', 'mqtt', 'osClipboard', 'osFiles', 'osServices', 'osTerminalLight', 'video'],
     ['cloud', 'hid', 'httpMountDisk', 'mqtt', 'osServices', 'osTerminalLight', 'osVideo', 'video'],
     ['cloud', 'httpsMountDisk', 'mqtt', 'osServices', 'osTerminalLight', 'video'],

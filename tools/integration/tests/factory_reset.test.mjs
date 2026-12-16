@@ -125,6 +125,9 @@ test('a factory reset erases the password and the Tailscale node, and the setup 
   assert.equal(await removePassword(NEW_PASSWORD), 200);
   assert.equal(await open(), true);
   assert.equal((await setup()).isSetup, true);
+  // An interrupt puts 128 bytes on the stack of the task that it stops.
+  const eventTask = (await visitor('/webrtc/stats?details=1')).body.taskStacks.find(task => task.name === 'sys_evt');
+  assert.ok(eventTask.highWatermarkBytes >= 512, `the event task had ${eventTask.highWatermarkBytes} bytes of its stack left at least`);
   // The Mini ends every session when the password changes, and a request on
   // the data channel of an ended session gets no answer.
   await mini.open();

@@ -46,7 +46,6 @@ export function Popover({
     panel.style.maxHeight = `${window.innerHeight - anchor.bottom - GAP * 2}px`;
   }, [triggerRef]);
 
-  // A resize can move the trigger into or out of More during an upload.
   useLayoutEffect(place);
   useLayoutEffect(() => {
     if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
