@@ -76,8 +76,8 @@ void jetkvm_usb_config_defaults(jetkvm_usb_config_t *config)
     config->mass_storage = true;
     config->serial_console = false;
     config->audio = true;
-    config->microphone = false;
-    config->camera = false;
+    config->microphone = true;
+    config->camera = true;
 }
 
 bool jetkvm_usb_config_migrate_default_identity(jetkvm_usb_config_t *config)

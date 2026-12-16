@@ -23,8 +23,8 @@ static void test_defaults_match_safe_p4_contract(void)
     assert(config.mass_storage);
     assert(!config.serial_console);
     assert(config.audio);
-    assert(!config.microphone);
-    assert(!config.camera);
+    assert(config.microphone);
+    assert(config.camera);
     assert(jetkvm_usb_config_validate(&config));
 }
 
@@ -196,10 +196,10 @@ static void test_complete_config_validation(void)
     equivalent.keyboard = !equivalent.keyboard;
     assert(!jetkvm_usb_config_equal(&config, &equivalent));
     equivalent = config;
-    equivalent.microphone = true;
+    equivalent.microphone = !equivalent.microphone;
     assert(!jetkvm_usb_config_equal(&config, &equivalent));
     equivalent = config;
-    equivalent.camera = true;
+    equivalent.camera = !equivalent.camera;
     assert(!jetkvm_usb_config_equal(&config, &equivalent));
 }
 

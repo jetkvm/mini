@@ -32,31 +32,29 @@ export interface UsbDeviceConfig {
   microphone: boolean;
 }
 
-const defaultUsbDeviceConfig: UsbDeviceConfig = {
+export const defaultUsbDeviceConfig: UsbDeviceConfig = {
   keyboard: true,
   absolute_mouse: true,
   relative_mouse: true,
   mass_storage: true,
   serial_console: false,
   audio: true,
-  camera: false,
-  microphone: false,
+  camera: true,
+  microphone: true,
 };
+
+const usbWithoutCameraAndMic = { ...defaultUsbDeviceConfig, camera: false, microphone: false };
 
 const usbPresets = [
   {
-    label: m.usb_device_keyboard_mouse_mass_storage_and_audio(),
+    label: m.usb_config_default(),
     value: "default",
-    config: {
-      keyboard: true,
-      absolute_mouse: true,
-      relative_mouse: true,
-      mass_storage: true,
-      serial_console: false,
-      audio: true,
-      camera: false,
-      microphone: false,
-    },
+    config: defaultUsbDeviceConfig,
+  },
+  {
+    label: m.usb_device_without_camera_and_mic(),
+    value: "without_camera_and_mic",
+    config: usbWithoutCameraAndMic,
   },
   {
     label: m.usb_device_keyboard_only(),
@@ -99,7 +97,7 @@ export function UsbDeviceSetting() {
         );
       } else {
         const usbConfigState = {
-          ...defaultUsbDeviceConfig,
+          ...usbWithoutCameraAndMic,
           ...(resp.result as UsbDeviceConfig),
         };
         setUsbDeviceConfig(usbConfigState);
