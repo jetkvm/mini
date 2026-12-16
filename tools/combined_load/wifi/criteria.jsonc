@@ -14,7 +14,7 @@
     { "measure": "freePsramLowWater", "min": 2097152 },
     { "measure": "tlsReserveMin", "min": 16384 },
     { "measure": ["videoMemoryKeptBytes", "mqttMemoryKeptBytes", "cloudMemoryKeptBytes", "httpsMemoryKeptBytes",
-                  "tailscaleMemoryKeptBytes", "osServicesMemoryKeptBytes", "storageMemoryKeptBytes",
+                  "tailscaleMemoryKeptBytes", "wireguardMemoryKeptBytes", "osServicesMemoryKeptBytes", "storageMemoryKeptBytes",
                   "updateMemoryKeptBytes"], "max": 1023 },
     { "while": { "updateCheck": true }, "measure": "updateChecksFailed", "max": 0 },
     { "measure": ["uploadsCorrupt", "mountReadsCorrupt", "fileTransfersCorrupt", "clipboardCorrupt"], "max": 0 },
@@ -22,6 +22,7 @@
     { "while": { "mqtt": true }, "measure": ["mqttFirstStatusSeconds", "mqttSilentSeconds"], "max": 60 },
     { "while": { "cloud": true }, "measure": "cloudConnected", "min": 1 },
     { "while": { "tailscale": true }, "measure": "tailscaleRunning", "min": 1 },
+    { "while": { "wireguard": true }, "measure": "wireguardConnected", "min": 1 },
     { "while": { "takeover": true }, "measure": "takeoverNewConnections", "max": 0 },
     { "while": { "video": true }, "measure": "framesPerSecond", "min": 1, "failAfterSeconds": 5 },
     { "while": { "video": true }, "measure": "videoStreamReplaced", "max": 0 },
@@ -112,6 +113,8 @@
     { "change": { "takeover": true }, "pauses": ["framesPerSecond", "freezeMs", "audioLevel", "audioToneHz", "audioConcealedMs"] },
     { "change": { "tailscale": true }, "pauses": ["tailscaleRunning", "framesPerSecond", "freezeMs", "keysLost", "keyLatencyP95Ms", "keyLatencyMaxMs", "mouseMovesLost", "mouseGapMs"] },
     { "change": { "tailscale": false }, "pauses": ["framesPerSecond", "freezeMs", "keysLost", "keyLatencyP95Ms", "keyLatencyMaxMs", "mouseMovesLost", "mouseGapMs"] },
+    { "change": { "wireguard": true }, "pauses": ["wireguardConnected", "framesPerSecond", "freezeMs", "keysLost", "keyLatencyP95Ms", "keyLatencyMaxMs", "mouseMovesLost", "mouseGapMs"] },
+    { "change": { "wireguard": false }, "pauses": ["framesPerSecond", "freezeMs", "keysLost", "keyLatencyP95Ms", "keyLatencyMaxMs", "mouseMovesLost", "mouseGapMs"] },
     { "change": { "ota": true }, "finishSeconds": 170, "pauses": ["statsResponsesPerSecond", "deviceRestarts", "cloudConnected", "mqttSilentSeconds", "framesPerSecond", "freezeMs", "mountReadBytesPerSecond", "terminalBytesPerSecond", "fileBytesPerSecond"] }
   ]
 }
