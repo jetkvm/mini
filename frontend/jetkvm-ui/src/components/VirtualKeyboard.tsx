@@ -403,6 +403,7 @@ export function KeyboardThemeArt({ themeId }: { themeId: string }) {
 
 function KeyboardWrapper() {
   const keyboardRef = useRef<HTMLDivElement>(null);
+  const dragHandleRef = useRef<HTMLDivElement>(null);
   const { isAttachedVirtualKeyboardVisible, setAttachedVirtualKeyboardVisibility } = useUiStore();
   const { keyboardLedState, keysDownState, isVirtualKeyboardEnabled, setVirtualKeyboardEnabled } =
     useHidStore();
@@ -471,9 +472,9 @@ function KeyboardWrapper() {
   }, []);
 
   useEffect(() => {
-    if (!detached) return;
+    if (!detached || isPhone || !isVirtualKeyboardEnabled) return;
 
-    const handle = keyboardRef.current;
+    const handle = dragHandleRef.current;
     if (handle) {
       handle.addEventListener("touchstart", startDrag);
       handle.addEventListener("mousedown", startDrag);
@@ -481,6 +482,7 @@ function KeyboardWrapper() {
 
     document.addEventListener("mouseup", endDrag);
     document.addEventListener("touchend", endDrag);
+    document.addEventListener("touchcancel", endDrag);
 
     document.addEventListener("mousemove", onDrag);
     document.addEventListener("touchmove", onDrag);
@@ -493,11 +495,12 @@ function KeyboardWrapper() {
 
       document.removeEventListener("mouseup", endDrag);
       document.removeEventListener("touchend", endDrag);
+      document.removeEventListener("touchcancel", endDrag);
 
       document.removeEventListener("mousemove", onDrag);
       document.removeEventListener("touchmove", onDrag);
     };
-  }, [detached, isVirtualKeyboardEnabled, endDrag, onDrag, startDrag]);
+  }, [detached, isPhone, isVirtualKeyboardEnabled, endDrag, onDrag, startDrag]);
 
   const downKeysRef = useRef(downKeys);
   downKeysRef.current = downKeys;
@@ -539,9 +542,7 @@ function KeyboardWrapper() {
   const keyboard = (
     <div
       className={cx(
-        detached
-          ? "fixed top-0 left-0 z-10 max-h-dvh w-[min(800px,95vw)] overflow-y-auto overscroll-contain select-none"
-          : "relative",
+        detached ? "fixed top-0 left-0 z-10 w-[min(800px,95vw)] select-none" : "relative",
       )}
       ref={keyboardRef}
       style={{
@@ -554,15 +555,17 @@ function KeyboardWrapper() {
     >
       <Panel
         className={cx(
-          "overflow-hidden",
-          !detached && "rounded-none border-t border-line shadow-none",
+          detached
+            ? "max-h-dvh overflow-y-auto overscroll-contain"
+            : "overflow-hidden rounded-none border-t border-line shadow-none",
         )}
       >
         <div className="mx-auto max-w-[796px] px-2 pb-2.5">
           <div
+            ref={dragHandleRef}
             className={cx(
               "flex h-11 items-center justify-between gap-x-3 pl-1",
-              detached && "cursor-grab active:cursor-grabbing",
+              detached && "cursor-grab touch-none active:cursor-grabbing",
             )}
           >
             <h2 className="truncate text-[13px] leading-5 font-medium text-ink select-none">
