@@ -11,7 +11,7 @@ import {
 import { ArrowSquareInIcon } from "@phosphor-icons/react/ArrowSquareIn";
 import { ArrowSquareOutIcon } from "@phosphor-icons/react/ArrowSquareOut";
 import { XIcon } from "@phosphor-icons/react/X";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useIsPresent } from "framer-motion";
 import { KeyboardIcon } from "@solar-icons/react/linear/keyboard";
 import { VolumeCrossIcon } from "@solar-icons/react/linear/volume-cross";
 import { VolumeLoudIcon } from "@solar-icons/react/linear/volume-loud";
@@ -257,7 +257,8 @@ export function KeyboardCase({
   ...rest
 }: KeyboardCaseProps) {
   const theme = keyboardTheme(themeId);
-  const keySound = sound ? theme.sound : undefined;
+  const present = useIsPresent();
+  const keySound = present && sound ? theme.sound : undefined;
   const [typedKeys, setTypedKeys] = useState(noKeys);
   const play = useRef<ReturnType<typeof prepareKeySound> | null>(null);
   useLayoutEffect(() => {
