@@ -1,0 +1,187 @@
+name: Build Wi-Fi firmware
+
+on:
+  push:
+    branches: [test/all-agent-features]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-wifi-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-wifi:
+    name: Build jetkvm-mini-wireless
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.21.1
+          cache: npm
+          cache-dependency-path: frontend/jetkvm-ui/package-lock.json
+
+      - name: Build web UI
+        working-directory: frontend/jetkvm-ui
+        shell: bash
+        env:
+          HUSKY: 0
+        run: |
+          npm ci
+          npm run build:device -- --outDir dist-p4
+
+      - name: Build jetkvm-mini-wireless firmware
+        shell: bash
+        run: |
+          VERSION="0.5.26-dev$(date -u +%Y%m%d%H%M)"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          docker run --rm \
+            -v "$PWD:$PWD" \
+            -w "$PWD" \
+            -e HOME=/tmp \
+            -e GIT_CONFIG_COUNT=1 \
+            -e GIT_CONFIG_KEY_0=safe.directory \
+            -e GIT_CONFIG_VALUE_0='*' \
+            espressif/idf:v6.0.2 \
+            bash -c 'set -euo pipefail; idf.py -B build-wifi -DSDKCONFIG=build-wifi/sdkconfig -DJETKVM_BOARD_VARIANT=wifi -DPROJECT_VER="'"$VERSION"'" -DJETKVM_WIFI_SETUP_LOG_CODE=0 -DJETKVM_MOCK_CLOUD_JWKS_URL= reconfigure || idf.py -B build-wifi -DSDKCONFIG=build-wifi/sdkconfig -DJETKVM_BOARD_VARIANT=wifi -DPROJECT_VER="'"$VERSION"'" -DJETKVM_WIFI_SETUP_LOG_CODE=0 -DJETKVM_MOCK_CLOUD_JWKS_URL= reconfigure; idf.py -B build-wifi -DSDKCONFIG=build-wifi/sdkconfig -DJETKVM_BOARD_VARIANT=wifi -DPROJECT_VER="'"$VERSION"'" -DJETKVM_WIFI_SETUP_LOG_CODE=0 -DJETKVM_MOCK_CLOUD_JWKS_URL= build'
+
+      - name: Package flashable artifact
+        shell: bash
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import hashlib
+          import json
+          import os
+          import shutil
+          from pathlib import Path
+
+          build_dir = Path("build-wifi")
+          out_dir = Path("flash-package")
+          if out_dir.exists():
+              shutil.rmtree(out_dir)
+          out_dir.mkdir(parents=True)
+
+          flasher_path = build_dir / "flasher_args.json"
+          data = json.loads(flasher_path.read_text(encoding="utf-8"))
+          shutil.copy2(flasher_path, out_dir / "flasher_args.json")
+
+          write_args = data.get("write_flash_args", [])
+          flash_files = data.get("flash_files", {})
+          if not flash_files:
+              raise SystemExit("flasher_args.json has no flash_files entries")
+
+          lines = []
+          if write_args:
+              lines.append(" ".join(write_args))
+
+          seen_names = set()
+          sorted_entries = sorted(flash_files.items(), key=lambda kv: int(kv[0], 16))
+          for offset, rel_path in sorted_entries:
+              src = build_dir / rel_path
+              if not src.is_file():
+                  raise SystemExit(f"Missing flash binary: {src}")
+              flat_name = src.name
+              if flat_name in seen_names:
+                  raise SystemExit(f"Duplicate flat filename: {flat_name}")
+              seen_names.add(flat_name)
+              shutil.copy2(src, out_dir / flat_name)
+              lines.append(f"{offset} {flat_name}")
+
+          (out_dir / "flash_args").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+          flash_ps1 = r'''param(
+              [string]$Port = "",
+              [int]$Baud = 460800
+          )
+
+          $ErrorActionPreference = "Stop"
+
+          if ([string]::IsNullOrWhiteSpace($Port)) {
+              $Port = Read-Host "Enter serial COM port (for example COM5)"
+              if ([string]::IsNullOrWhiteSpace($Port)) {
+                  Write-Error "Serial port is required."
+                  exit 1
+              }
+          }
+
+          $pyCmd = $null
+          foreach ($candidate in @("python", "py", "python3")) {
+              if (Get-Command $candidate -ErrorAction SilentlyContinue) {
+                  & $candidate -m esptool version *> $null
+                  if ($LASTEXITCODE -eq 0) {
+                      $pyCmd = $candidate
+                      break
+                  }
+              }
+          }
+
+          if (-not $pyCmd) {
+              Write-Error "esptool was not found. Install it with: pip install esptool"
+              exit 1
+          }
+
+          Push-Location $PSScriptRoot
+          try {
+              Write-Host "Flashing jetkvm-mini-wireless to $Port at $Baud baud (preserving nvs and storage)..."
+              & $pyCmd -m esptool --chip esp32p4 -p $Port -b $Baud --before default-reset --after hard-reset write-flash "@flash_args"
+              if ($LASTEXITCODE -ne 0) {
+                  exit $LASTEXITCODE
+              }
+              Write-Host "Flash completed successfully."
+          } finally {
+              Pop-Location
+          }
+          '''
+          (out_dir / "flash.ps1").write_text(flash_ps1, encoding="utf-8")
+
+          version = os.environ["VERSION"]
+          commit = os.environ["COMMIT_SHA"]
+          ref_name = os.environ.get("REF_NAME", "test/all-agent-features")
+          built_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          build_info = (
+              f"SKU: jetkvm-mini-wireless\n"
+              f"Version: {version}\n"
+              f"Commit: {commit}\n"
+              f"Branch: {ref_name}\n"
+              f"Built: {built_at}\n"
+              f"\n"
+              f"Flash command (preserves nvs and storage):\n"
+              f"  python -m esptool --chip esp32p4 -p COM5 -b 460800 --before default-reset --after hard-reset write-flash @flash_args\n"
+              f"\n"
+              f"PowerShell helper:\n"
+              f"  .\\flash.ps1 -Port COM5\n"
+          )
+          (out_dir / "BUILD_INFO.txt").write_text(build_info, encoding="utf-8")
+
+          checksum_lines = []
+          for p in sorted(out_dir.iterdir()):
+              if p.is_file() and p.name != "SHA256SUMS.txt":
+                  digest = hashlib.sha256(p.read_bytes()).hexdigest()
+                  checksum_lines.append(f"{digest}  {p.name}")
+          (out_dir / "SHA256SUMS.txt").write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")
+
+          print("Packaged files:")
+          for p in sorted(out_dir.iterdir()):
+              print(f"  {p.name} ({p.stat().st_size} bytes)")
+          print("\nflash_args:")
+          print((out_dir / "flash_args").read_text(encoding="utf-8"))
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jetkvm-mini-wireless-firmware
+          path: flash-package/
+          retention-days: 30
+          if-no-files-found: error
