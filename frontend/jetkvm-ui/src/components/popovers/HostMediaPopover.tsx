@@ -40,8 +40,10 @@ export interface SpeakerState {
   sound: boolean;
 }
 
+type MediaInput = "camera" | "microphone";
+
 export interface HostMediaViewProps {
-  share: boolean;
+  switching: MediaInput | "speaker" | null;
   secure: boolean;
   securing: boolean;
   session: boolean;
@@ -64,6 +66,7 @@ export interface HostMediaViewProps {
   usb: { busy: boolean };
   onSecure: () => void;
   onSpeaker: (on: boolean) => void;
+  onTurnOn: (device: MediaInput) => void;
   onShareCamera: (deviceId?: string) => void;
   onStopCamera: () => void;
   onShareMicrophone: (deviceId?: string) => void;
@@ -244,12 +247,12 @@ function ShareButton({
   );
 }
 
-function SpeakerRow({ speaker, speakerTrack, usb, onSpeaker }: HostMediaViewProps) {
+function SpeakerRow({ speaker, speakerTrack, usb, switching, onSpeaker }: HostMediaViewProps) {
   if (!speaker) return null;
   const on = speaker.usb && speaker.sound;
   const status: Status = on
     ? { tone: "live", status: m.host_media_status_on() }
-    : usb.busy
+    : switching === "speaker"
       ? startingStatus()
       : { tone: "off", status: m.host_media_status_off() };
   return (
@@ -264,7 +267,7 @@ function SpeakerRow({ speaker, speakerTrack, usb, onSpeaker }: HostMediaViewProp
           text={on ? m.usb_device_turn_off() : m.usb_device_turn_on()}
           data-testid={on ? "host-media-speaker-turn-off" : "host-media-speaker-turn-on"}
           disabled={usb.busy}
-          loading={usb.busy}
+          loading={switching === "speaker"}
           onClick={() => onSpeaker(!on)}
         />
       }
@@ -280,8 +283,42 @@ function SpeakerRow({ speaker, speakerTrack, usb, onSpeaker }: HostMediaViewProp
   );
 }
 
-function StartingRow({ testId, title }: { testId: string; title: string }) {
-  return <Row testId={testId} title={title} {...startingStatus()} />;
+function InactiveInputRow({
+  device,
+  title,
+  enabled,
+  switching,
+  usb,
+  onTurnOn,
+}: Pick<HostMediaViewProps, "switching" | "usb" | "onTurnOn"> & {
+  device: MediaInput;
+  title: string;
+  enabled: boolean;
+}) {
+  const testId = `host-media-${device}`;
+  if (enabled) {
+    return <Row testId={testId} title={title} {...startingStatus()} />;
+  }
+  const starting = switching === device;
+  return (
+    <Row
+      testId={testId}
+      title={title}
+      tone={starting ? "wait" : "off"}
+      status={starting ? m.host_media_status_starting() : m.host_media_status_off()}
+      action={
+        <Button
+          size="XS"
+          theme="primary"
+          text={m.usb_device_turn_on()}
+          data-testid={`${testId}-turn-on`}
+          disabled={usb.busy}
+          loading={starting}
+          onClick={() => onTurnOn(device)}
+        />
+      }
+    />
+  );
 }
 
 function MicrophoneRow(props: HostMediaViewProps) {
@@ -291,7 +328,9 @@ function MicrophoneRow(props: HostMediaViewProps) {
   const title = m.host_media_microphone();
   if (!state) return null;
   if (!state.active && !shared) {
-    return state.enabled ? <StartingRow testId={testId} title={title} /> : null;
+    return (
+      <InactiveInputRow {...props} device="microphone" title={title} enabled={state.enabled} />
+    );
   }
   if (!props.secure) {
     return (
@@ -341,7 +380,7 @@ function CameraRow(props: HostMediaViewProps) {
   const title = m.host_media_camera();
   if (!state) return null;
   if (!state.active && !camera) {
-    return state.enabled ? <StartingRow testId={testId} title={title} /> : null;
+    return <InactiveInputRow {...props} device="camera" title={title} enabled={state.enabled} />;
   }
   if (!props.secure) {
     return (
@@ -428,10 +467,7 @@ export function HostMediaView(props: HostMediaViewProps) {
   return (
     <GridCard>
       <div className="space-y-4 p-4 py-3" data-testid="host-media-popover">
-        <SettingsPageHeader
-          title={props.share ? m.host_media_title() : m.host_media_audio_title()}
-          description={props.share ? m.host_media_description() : m.host_media_audio_description()}
-        />
+        <SettingsPageHeader title={m.host_media_title()} description={m.host_media_description()} />
         <SpeakerRow {...props} />
         <MicrophoneRow {...props} />
         <CameraRow {...props} />
@@ -537,6 +573,7 @@ export default function HostMediaPopover() {
   const microphoneDevices = useInputDevices("audioinput", media.microphone);
   const [, setTick] = useState(0);
   const soundAfterUsb = useRef(false);
+  const [switching, setSwitching] = useState<HostMediaViewProps["switching"]>(null);
   const [soundBusy, setSoundBusy] = useState(false);
 
   useEffect(() => {
@@ -573,6 +610,7 @@ export default function HostMediaPopover() {
 
   const onSpeaker = useCallback(
     (on: boolean) => {
+      setSwitching("speaker");
       if (!on || speaker?.usb) return setSound(on);
       soundAfterUsb.current = true;
       usb.change({ audio: true });
@@ -580,9 +618,10 @@ export default function HostMediaPopover() {
     [speaker, setSound, usb],
   );
 
+  const busy = usb.busy || soundBusy;
   return (
     <HostMediaView
-      share={media.shareDevices}
+      switching={busy ? switching : null}
       secure={mediaDevicesAvailable()}
       securing={securing}
       session={!!peerConnection}
@@ -602,9 +641,14 @@ export default function HostMediaPopover() {
       microphoneDeviceId={media.microphoneDeviceId}
       microphoneError={media.microphoneError}
       microphoneStarting={media.microphoneStarting}
-      usb={{ ...usb, busy: usb.busy || soundBusy }}
+      usb={{ busy }}
       onSecure={onSecure}
       onSpeaker={onSpeaker}
+      onTurnOn={device => {
+        setSwitching(device);
+        soundAfterUsb.current = false;
+        usb.change({ [device]: true });
+      }}
       onShareCamera={deviceId => {
         if (peerConnection) void media.startCamera(peerConnection, deviceId);
       }}

@@ -43,8 +43,7 @@ extern "C" {
  *
  * The P4 firmware implements the keyboard, the absolute and the relative
  * mouse, mass storage, the USB audio speaker (`audio`), the microphone, and
- * the camera. The keyboard, both mice, mass storage and the speaker default
- * to true; the microphone and the camera default to false. The CDC serial console is represented
+ * the camera. All default to true. The CDC serial console is represented
  * for protocol parity but is not implemented, so it defaults to false and
  * validation rejects attempts to enable it.
  */

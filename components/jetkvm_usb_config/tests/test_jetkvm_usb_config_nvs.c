@@ -128,9 +128,9 @@ static void test_empty_nvs_uses_safe_defaults(void)
     jetkvm_usb_config_t config;
     jetkvm_usb_config_store_state_t state;
     load_empty(&config, &state);
-    jetkvm_usb_config_t defaults;
-    jetkvm_usb_config_defaults(&defaults);
-    assert(jetkvm_usb_config_equal(&config, &defaults));
+    assert(config.keyboard && config.absolute_mouse && config.relative_mouse);
+    assert(config.mass_storage && config.audio && !config.serial_console);
+    assert(config.camera && config.microphone);
     assert(!state.degraded);
     assert(state.slot_a_error == ESP_ERR_NVS_NOT_FOUND);
     assert(state.slot_b_error == ESP_ERR_NVS_NOT_FOUND);
@@ -302,6 +302,8 @@ static void test_crc_valid_invalid_strings_and_flags_are_rejected(void)
     invalid.absolute_mouse = 0U;
     invalid.relative_mouse = 0U;
     invalid.audio = 0U;
+    invalid.camera = 0U;
+    invalid.microphone = 0U;
     replace_record(MOCK_USB_SLOT_A, &invalid);
     assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
     assert(state.defaults_used);
@@ -661,6 +663,15 @@ static void test_microphone_and_camera_round_trip(void)
     assert(jetkvm_usb_config_save(&config, &state) == ESP_OK);
     stored = committed_record(MOCK_USB_SLOT_A);
     assert(stored.microphone == 0U && stored.camera == 0U);
+    const unsigned sets_before = mock_nvs_set_count();
+    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+    assert(jetkvm_usb_config_equal(&loaded, &config));
+    assert(mock_nvs_set_count() == sets_before);
+
+    mock_nvs_reset();
+    load_empty(&loaded, &state);
+    assert(loaded.camera && loaded.microphone);
+    assert(mock_nvs_set_count() == 0U);
 }
 
 static void test_record_from_firmware_before_media_loads_both_off(void)
