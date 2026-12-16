@@ -474,22 +474,6 @@ export interface SettingsState {
   setKeyboardSound: (enabled: boolean) => void;
 }
 
-interface KeyWearState {
-  presses: Record<string, number>;
-  press: (code: string) => void;
-}
-
-export const useKeyWearStore = create(
-  persist<KeyWearState>(
-    set => ({
-      presses: {},
-      press: code =>
-        set(state => ({ presses: { ...state.presses, [code]: (state.presses[code] ?? 0) + 1 } })),
-    }),
-    { name: "keyWear", storage: createJSONStorage(() => localStorage) },
-  ),
-);
-
 export const useSettingsStore = create(
   persist<SettingsState>(
     set => ({
