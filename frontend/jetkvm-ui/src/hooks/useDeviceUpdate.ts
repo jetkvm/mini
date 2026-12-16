@@ -135,10 +135,13 @@ export function useDeviceUpdate(checkOnOpen: boolean, preRelease?: boolean) {
 
   const checkedChannel = useRef(preRelease);
   useEffect(() => {
-    if (checkedChannel.current === preRelease) return;
+    const previous = checkedChannel.current;
     checkedChannel.current = preRelease;
-    if (view === "available" || view === "upToDate" || view === "checking") check();
-  }, [preRelease, view, check]);
+    // The initial read describes the channel the firmware already used.
+    // A pinned version ignores channel changes altogether.
+    if (custom || previous === undefined || previous === preRelease) return;
+    if (view === "available" || view === "upToDate") check();
+  }, [preRelease, view, check, custom]);
 
   useEffect(() => {
     if (!otaState.updating && !otaState.error) return;
