@@ -30,7 +30,9 @@ test("other names for the KVM are stored from the access settings, and an invali
 
     await names.fill("kvm.lab.example\nbad_name");
     await page.getByRole("button", { name: "Save names", exact: true }).click();
-    await expect(page.getByText(/"bad_name" is not a valid name/)).toBeVisible();
+    await expect(
+      page.getByText(/Failed to update names: A name has letters, digits and hyphens/),
+    ).toBeVisible();
     expect(await callJsonRpc(page, "getExtraHostnames")).toEqual(["kvm.lab.example", "rack-3"]);
 
     await page.reload();

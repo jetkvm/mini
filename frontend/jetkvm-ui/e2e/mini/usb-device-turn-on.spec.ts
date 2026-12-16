@@ -165,24 +165,26 @@ test("the USB settings turn each mouse off and on by itself", async ({ page }) =
   await withDevices(page, FULL, async () => {
     await open(page, "/settings/usb");
     const update = page.getByTestId("usb-device-update");
+    const preset = usbPreset(page);
+    await expect(preset).toHaveText("JetKVM default", { timeout: 30_000 });
     for (const [testId, device] of [
       ["usb-device-absolute-mouse", "absolute_mouse"],
       ["usb-device-relative-mouse", "relative_mouse"],
     ]) {
-      const preset = usbPreset(page);
-      await expect(preset).toHaveText("JetKVM default", { timeout: 30_000 });
       await choosePreset(page, "Custom");
       const mouse = page.getByTestId(testId);
-      await expect(async () => {
-        await mouse.uncheck();
-        await update.click();
-        expect(await devices(page)).toEqual({ ...FULL, [device]: false });
-      }).toPass({ timeout: 30_000 });
-      await expect(async () => {
-        await mouse.check();
-        await update.click();
-        expect(await devices(page)).toEqual(FULL);
-      }).toPass({ timeout: 30_000 });
+      await mouse.uncheck();
+      await update.click();
+      await expect
+        .poll(() => devices(page), { timeout: 30_000 })
+        .toEqual({ ...FULL, [device]: false });
+
+      await expect(mouse).toBeEnabled({ timeout: 30_000 });
+      await expect(mouse).not.toBeChecked();
+      await mouse.check();
+      await update.click();
+      await expect.poll(() => devices(page), { timeout: 30_000 }).toEqual(FULL);
+      await expect(preset).toHaveText("JetKVM default", { timeout: 30_000 });
     }
   });
 });
