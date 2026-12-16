@@ -2,7 +2,7 @@ import { Button } from "@components/Button";
 import LoadingSpinner from "@components/LoadingSpinner";
 import { SettingsItem } from "@components/SettingsItem";
 import UpdatingStatusCard from "@components/UpdatingStatusCard";
-import { type UpdateView, useDeviceUpdate } from "@hooks/useDeviceUpdate";
+import type { UpdateView, useDeviceUpdate } from "@hooks/useDeviceUpdate";
 import { m } from "@localizations/messages.js";
 
 const TITLES: Record<UpdateView, () => string> = {
@@ -16,12 +16,10 @@ const TITLES: Record<UpdateView, () => string> = {
 };
 
 export function DeviceUpdate({
-  checkOnOpen = false,
-  preRelease,
+  update,
   channelPending = false,
 }: {
-  checkOnOpen?: boolean;
-  preRelease?: boolean;
+  update: ReturnType<typeof useDeviceUpdate>;
   channelPending?: boolean;
 }) {
   const {
@@ -38,7 +36,7 @@ export function DeviceUpdate({
     offered,
     parts,
     rebooting,
-  } = useDeviceUpdate(checkOnOpen, preRelease);
+  } = update;
   const version = (current: string | null, next: string | undefined) =>
     next ? `${current ?? ""} → ${next}` : (current ?? m.loading());
 
@@ -91,7 +89,7 @@ export function DeviceUpdate({
               theme="light"
               text={view === "failed" ? m.retry() : m.general_check_for_updates()}
               loading={view === "checking"}
-              disabled={view === "checking"}
+              disabled={channelPending || view === "checking"}
               onClick={check}
             />
           )
