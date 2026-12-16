@@ -21,6 +21,7 @@ import { serverCertificate, startFakeCloud } from './fake_cloud.mjs';
 import { hidTimes, hostInputAt, hostKeys, hostMoves, keyAnswers, moveHand, parseReport, watchKeyStates } from './hid_times.mjs';
 import { BASE_TOPIC, mqttSwitch } from './mqtt.mjs';
 import { tailscaleSwitch } from './tailscale.mjs';
+import { wireguardSwitch } from './wireguard.mjs';
 import { IMAGE_BLOCK_BYTES, blockChecksums, imageBytes, seededBytes, sha256 } from './content.mjs';
 import { HID_KEYS, PYTHON_CHECK_INPUT, hostFor } from './hosts.mjs';
 import { osServicesParts, startFiles, startTerminal, takeRoundTrips } from './os_services.mjs';
@@ -250,7 +251,7 @@ test('a pause of lost keys reaches as far as the key is judged, and a lost mouse
 test('a key typed while the page moves to another address is not lost on either board, and a key typed after the move is', () => {
   for (const board of ['ethernet', 'wifi']) {
     const criteria = readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
-    for (const [variable, on] of [['https', true], ['https', false], ['tailscale', true], ['tailscale', false]]) {
+    for (const [variable, on] of [['https', true], ['https', false], ['tailscale', true], ['tailscale', false], ['wireguard', true], ['wireguard', false]]) {
       const lostKeys = lostAt => judge([change(variable, on, 10, 1.8),
         ...withHid(recording(30, { hid: true }), { sends: [[0x04, T0 + lostAt * 1000 - 3500]] })], criteria)
         .failures.filter(f => f.measure === 'keysLost').map(f => f.t - T0);
@@ -1529,6 +1530,59 @@ test('a Mini that leaves the tailnet, or a page that is not at its tailnet addre
   assert.equal(judge(rows(second => ({ ...on, running: second === 4 ? null : true })), criteria).result, 'pass');
 });
 
+test('a Mini without a recent handshake, or a page that is not at its address in the VPN, fails in that second, while wireguard is on', () => {
+  const criteria = rules({ while: { wireguard: true }, measure: 'wireguardConnected', min: 1 });
+  const rows = load => recording(10, { video: true, wireguard: true }).map((row, second) =>
+    ({ ...row, loads: { wireguard: load(second) } }));
+  const on = { connected: true, onTunnel: true, secondsSinceHandshake: 12 };
+  assert.equal(judge(rows(() => on), criteria).result, 'pass');
+  assert.deepEqual(judge(rows(second => ({ ...on, connected: second < 5 })), criteria).failures.map(f => f.t), [T0 + 5000]);
+  assert.deepEqual(judge(rows(second => ({ ...on, onTunnel: second !== 3 })), criteria).failures.map(f => f.t), [T0 + 3000]);
+  assert.equal(judge(rows(second => ({ ...on, connected: second === 4 ? null : true })), criteria).result, 'pass');
+});
+
+test('the wireguard switch moves the page into the VPN after the handshake, and leaves no config, no server and no page in the VPN', async () => {
+  const peer = { public_key: 'server', allowed_ips: ['0.0.0.0/0'], persistent_keepalive: 25 };
+  let stored = { enabled: false, addresses: [], peers: [] };
+  let handshakeAfter = 2;
+  let servers = 0;
+  let at = 'https://192.0.2.100/';
+  const page = { url: () => at, goto: async url => {
+    assert.ok(!url.includes('10.213.7.2') || handshakeAfter <= 0, 'the page moves after the handshake');
+    at = url;
+  } };
+  const rpc = async (method, params) => {
+    if (method === 'parseWireguardConfig') {
+      assert.equal(params.text, 'the config');
+      return { enabled: false, addresses: ['10.213.7.2/24'], peers: [peer], ipv6_left_out: true };
+    }
+    if (method === 'setWireguardSettings') {
+      assert.equal('ipv6_left_out' in params.settings, false);
+      stored = params.settings;
+      return null;
+    }
+    const up = stored.enabled;
+    return { enabled: up, up, peers: up ? [{ publicKey: 'server', ...(handshakeAfter-- <= 0 ? { secondsSinceHandshake: 1 } : {}) }] : [] };
+  };
+  const serve = async ({ url }) => {
+    assert.equal(url, 'https://192.0.2.100/');
+    servers++;
+    return { conf: 'the config', address: '10.213.7.2', close: async () => { servers--; } };
+  };
+  const sw = wireguardSwitch({ page, url: () => 'https://192.0.2.100/', rpc, serve });
+  assert.equal(await sw.isOn(), false);
+  await sw.on();
+  assert.equal(at, 'https://10.213.7.2/');
+  assert.equal(await sw.isOn(), true);
+  assert.deepEqual(await sw.sample(), { connected: true, onTunnel: true, secondsSinceHandshake: 1 });
+  await sw.off();
+  assert.deepEqual([at, stored, servers], ['https://192.0.2.100/', { enabled: false, addresses: [], peers: [] }, 0]);
+  assert.equal(await sw.isOn(), false);
+  const old = wireguardSwitch({ page, url: 'http://192.0.2.100/', serve, rpc: async () => { throw new Error('Method not found'); } });
+  await old.off();
+  assert.equal(await old.isOn(), false);
+});
+
 test('the tailscale switch joins with the key of its file, moves the page to the tailnet address, and removes the key when it goes off', async () => {
   const keyFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tailscale-')), 'key');
   fs.writeFileSync(keyFile, 'tskey-auth-test\n');
@@ -2171,6 +2225,7 @@ test('lists.jsonc defines short and full, with HTTPS folded into both', () => {
     if (state.audio) assert.deepEqual(on.filter(name => MOUNTS.includes(name) || name === 'ota'), []);
     assert.ok(MOUNTS.filter(name => state[name]).length <= 1, 'one mount at a time');
   }
+  for (const { state } of [...lists.short, ...lists.full]) assert.ok(!state.tailscale || !state.wireguard, 'one VPN at a time');
 
   const firstHttps = lists.full.findIndex(step => step.state.https);
   assert.ok(firstHttps > 0);
@@ -2186,7 +2241,7 @@ test('lists.jsonc defines short and full, with HTTPS folded into both', () => {
   const plain = overHttp(lists.full);
   assert.equal(plain.length, lists.full.length);
   assert.ok(plain.every(step => !step.state.https));
-  assert.ok(plain.every(step => !step.state.tailscale || (!step.state.camera && !step.state.microphone)));
+  assert.ok(plain.every(step => (!step.state.tailscale && !step.state.wireguard) || (!step.state.camera && !step.state.microphone)));
 });
 
 function tlsMini({ mode = 'disabled', capabilities = ['tls'], methods = true } = {}) {

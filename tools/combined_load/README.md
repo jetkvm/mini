@@ -1,6 +1,6 @@
 # Combined load
 
-Runs several Mini features at once (video, audio, virtual media, uploads, OS Services, cloud, MQTT, Tailscale, an update, ...) and checks every second that none of them breaks. It also counts how often and for how long the Mini is slow enough for a person to notice.
+Runs several Mini features at once (video, audio, virtual media, uploads, OS Services, cloud, MQTT, Tailscale, WireGuard, an update, ...) and checks every second that none of them breaks. It also counts how often and for how long the Mini is slow enough for a person to notice.
 
 ## Running
 
@@ -17,7 +17,7 @@ With an existing image:
 node tools/combined_load/runner/run.mjs <bench> --image=<file> [--install] [--list=short|full] [--without=<variable>,...] [--out=<dir>] [--plain-cloud]
 ```
 
-`--without=ota` skips the update; `--without=upload,tfMountCdrom,tfMountDisk` suits a Mini without a TF card; `--without=https` runs the HTTPS states over HTTP instead, and without the camera and the microphone where Tailscale is on: the browser shares them only on a secure page, and over HTTP it treats only the Mini's LAN address as one. Set `JETKVM_SENDER_URL` and `JETKVM_SENDER_SHA256` to test your own OS Services sender build.
+`--without=ota` skips the update; `--without=upload,tfMountCdrom,tfMountDisk` suits a Mini without a TF card; `--without=https` runs the HTTPS states over HTTP instead, and without the camera and the microphone where Tailscale or WireGuard is on: the browser shares them only on a secure page, and over HTTP it treats only the Mini's LAN address as one. Set `JETKVM_SENDER_URL` and `JETKVM_SENDER_SHA256` to test your own OS Services sender build.
 
 Requirements: the Mini in no-password mode with a TF card (1.1 GiB free), and with the USB devices microphone and camera on (the lists have them). The tool moves only the absolute mouse, so the absolute mouse must be on and the mouse mode absolute, as they are by default. A host reachable over SSH (`JETKVM_REMOTE_HOST` or `JETKVM_COMBINED_LOAD_HOST`) with a signed-in desktop, `curl`, `python3` and Chrome; on the machine running the tool, Chrome, `frontend/jetkvm-ui/node_modules`, `docker buildx`, OpenSSL 3 and, for HTTPS states, Node.js 22.19+ or 24.5+ (`tls.setDefaultCACertificates`). `runner/hosts.mjs` has the per-OS host details.
 
@@ -25,8 +25,10 @@ Requirements: the Mini in no-password mode with a TF card (1.1 GiB free), and wi
 
 `lists.jsonc` defines two lists:
 
-- `short` (default): 6 packed states covering peak contention across HDMI, `osVideo`, cloud, MQTT, OS Services, HID, mounts, audio, packet loss, upload, Tailscale, and HTTPS (no OTA), and a video call (`video`, `hid`, `audio`, `microphone`, `camera`). It ends with everything off for 135 s, so that the memory that each feature keeps is judged.
-- `full`: pairwise coverage of every two features a user can combine, beside both HDMI and `osVideo`. First half runs over HTTP (including the `tlsReserveMin` update-check series and takeover); second half turns HTTPS (`self-signed` on port 443) on from the Tailscale block through the final OTA.
+- `short` (default): 7 packed states covering peak contention across HDMI, `osVideo`, cloud, MQTT, OS Services, HID, mounts, audio, packet loss, upload, Tailscale, WireGuard, and HTTPS (no OTA), and a video call (`video`, `hid`, `audio`, `microphone`, `camera`). It ends with everything off for 135 s, so that the memory that each feature keeps is judged.
+- `full`: pairwise coverage of every two features a user can combine, beside both HDMI and `osVideo`. First half runs over HTTP (including the `tlsReserveMin` update-check series and takeover); second half turns HTTPS (`self-signed` on port 443) on from the Tailscale and WireGuard blocks through the final OTA.
+
+The WireGuard states need Linux, Go and `sudo` without a password on the machine running the tool, which starts a WireGuard server of its own (`tools/wireguard_peer`) on an unused UDP port that the Mini must reach. Without them, the tool leaves these states out. Tailscale and WireGuard are never on at the same time, because the Mini refuses it.
 
 Give the Mini's HTTP address in `JETKVM_URL` (the lists enable HTTPS themselves). A Mini with a custom certificate is refused; a Mini without the `tls` capability falls back to HTTP. After a run, HTTPS mode is Disabled.
 

@@ -22,8 +22,9 @@ import { signDetached, testReleaseKey } from './release_signature.mjs';
 import { cdromDrive, setDefaults } from './settings.mjs';
 import { SOCKET_EVENTS, firstFrame, peerConnections, signalingSockets, takeoverSwitch } from './takeover.mjs';
 import { tailscaleSwitch } from './tailscale.mjs';
+import { wireguardSwitch } from './wireguard.mjs';
 
-export const VARIABLES = ['https', 'video', 'tailscale', 'mqtt', 'cloud', 'osServices', 'osVideo', 'osTerminal', 'osTerminalLight', 'osFiles', 'osFilesSmall', 'osClipboard', 'hid',
+export const VARIABLES = ['https', 'video', 'tailscale', 'wireguard', 'mqtt', 'cloud', 'osServices', 'osVideo', 'osTerminal', 'osTerminalLight', 'osFiles', 'osFilesSmall', 'osClipboard', 'hid',
   'slowKeys', 'qualityChange', 'audio', 'microphone', 'camera', 'noisePicture', 'httpMountCdrom', 'httpMountDisk', 'httpsMountDisk', 'tfMountCdrom', 'tfMountDisk', 'updateCheck',
   'upload', 'hostModeChange', 'usbEmulation', 'senderRestart', 'packetLoss', 'takeover', 'ota'];
 export const MOUNTS = ['httpMountCdrom', 'httpMountDisk', 'httpsMountDisk', 'tfMountCdrom', 'tfMountDisk'];
@@ -1230,6 +1231,8 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
   switches.mqtt = mqttSwitch({ rpc, stats, address: new URL(image.base).hostname });
 
   switches.tailscale = tailscaleSwitch({ page, url: miniUrl, rpc, keyFile: tailscaleKeyFile });
+
+  switches.wireguard = wireguardSwitch({ page, url: miniUrl, rpc });
 
   switches.https = httpsSwitch({
     withRpc: httpsCalls({

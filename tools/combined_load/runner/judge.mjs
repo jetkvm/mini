@@ -18,6 +18,7 @@ export const MEMORY_FEATURES = {
   cloud: { switches: ['cloud'], tasks: ['jk_cloud', 'jk_cloud_ws', 'jk_cloud_svc', 'jk_cloud_rpc'] },
   https: { switches: ['https'], tasks: ['local_tls', 'local_tls_names'] },
   tailscale: { switches: ['tailscale'], tasks: ['jk_tailscale', 'ml_*'] },
+  wireguard: { switches: ['wireguard'], tasks: ['jk_wireguard'] },
   osServices: { switches: ['osServices'], tasks: ['os_services', 'osvc_update', 'jk_guest_rpc'] },
   storage: { switches: ['upload', 'httpMountDisk', 'httpMountCdrom', 'httpsMountDisk', 'tfMountDisk', 'tfMountCdrom'],
     tasks: ['http_upload', 'tf_upload_write', 'usb_msc_read', 'jk_media_rpc'] },
@@ -95,6 +96,11 @@ const measures = {
     const load = sample.loads?.tailscale;
     if (!load || load.running === null) return undefined;
     return Number(load.running && load.onTailnet);
+  },
+  wireguardConnected: sample => {
+    const load = sample.loads?.wireguard;
+    if (!load || load.connected === null) return undefined;
+    return Number(load.connected && load.onTunnel);
   },
   adoptMs: (sample, previous, lastDevice, last) => {
     const now = sample.loads?.cloud;
