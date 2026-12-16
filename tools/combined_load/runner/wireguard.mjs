@@ -67,7 +67,7 @@ async function serve(build, url) {
   const server = keyPair();
   const mini = keyPair();
   const presharedKey = crypto.randomBytes(32).toString('base64');
-  const network = `10.213.${crypto.randomInt(256)}`;
+  const network = `${SERVER_NETWORK}${crypto.randomInt(256)}`;
   const settings = {
     interface: `jkwg${process.pid % 100000}`, privateKey: server.privateKey, devicePublicKey: mini.publicKey, presharedKey,
     listenPort, address: `${network}.1`, deviceAddress: `${network}.2`, mtu: 1420,
@@ -118,6 +118,9 @@ export const NO_CONFIG = { enabled: false, addresses: [], peers: [] };
 // cannot be stored again, so a Mini with a config of its own is left alone.
 export const OWN_CONFIG = 'the Mini has a WireGuard config of its own';
 export const hasOwnConfig = settings => settings.peers.length > 0 || settings.addresses.length > 0;
+const SERVER_NETWORK = '10.213.';
+const fromServer = settings => settings.addresses.length > 0 &&
+  settings.addresses.every(address => address.startsWith(SERVER_NETWORK));
 export const RECENT_HANDSHAKE_SECONDS = 180;
 export const connected = status => Boolean(status?.up) &&
   status.peers.some(peer => peer.secondsSinceHandshake < RECENT_HANDSHAKE_SECONDS);
@@ -139,7 +142,8 @@ export function wireguardSwitch({ page, url, rpc, serve = startServer }) {
   };
   return {
     prepare: async () => {
-      if (hasOwnConfig(await rpc('getWireguardSettings'))) throw new Error(`${OWN_CONFIG}; run with --without=wireguard`);
+      const settings = await rpc('getWireguardSettings');
+      if (hasOwnConfig(settings) && !fromServer(settings)) throw new Error(`${OWN_CONFIG}; run with --without=wireguard`);
     },
     on: async () => {
       server ??= await serve({ url: lan() });
@@ -155,9 +159,12 @@ export function wireguardSwitch({ page, url, rpc, serve = startServer }) {
     },
     off: async () => {
       if (onTunnel()) await page.goto(lan(), { waitUntil: 'domcontentloaded' });
-      await rpc('setWireguardSettings', { settings: NO_CONFIG }).catch(error => {
-        if (!/not found/i.test(error.message)) throw error;
+      // Each run turns every switch off, also one without WireGuard states.
+      const settings = await rpc('getWireguardSettings').catch(error => {
+        if (/not found/i.test(error.message)) return null;
+        throw error;
       });
+      if (settings && fromServer(settings)) await rpc('setWireguardSettings', { settings: NO_CONFIG });
       await server?.close();
       server = null;
     },

@@ -1571,9 +1571,12 @@ test('the wireguard switch moves the page into the VPN after the handshake, and 
     return { conf: 'the config', address: '10.213.7.2', close: async () => { servers--; } };
   };
   const sw = wireguardSwitch({ page, url: () => 'https://192.0.2.100/', rpc, serve });
-  stored = { enabled: false, addresses: ['10.0.0.2/24'], peers: [peer] };
+  const own = { enabled: true, addresses: ['10.0.0.2/24'], peers: [peer] };
+  stored = own;
   await assert.rejects(sw.prepare(), /a WireGuard config of its own/);
-  stored = { enabled: false, addresses: [], peers: [] };
+  await sw.off();
+  assert.equal(stored, own, 'a run without WireGuard states turns the switch off too');
+  stored = { enabled: false, addresses: ['10.213.9.2/24'], peers: [peer] };
   await sw.prepare();
   assert.equal(await sw.isOn(), false);
   await sw.on();
