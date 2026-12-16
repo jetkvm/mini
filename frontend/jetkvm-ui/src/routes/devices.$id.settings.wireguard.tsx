@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LuCopy, LuTrash2 } from "react-icons/lu";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 
 import { Button } from "@components/Button";
-import { GridCard } from "@components/Card";
+import Card from "@components/Card";
 import { Checkbox } from "@components/Checkbox";
 import { ConfirmDialog } from "@components/ConfirmDialog";
 import LoadingSpinner from "@components/LoadingSpinner";
@@ -36,6 +36,7 @@ const LOAD_RETRY_MS = 3000;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export default function SettingsWireguardRoute() {
+  const navigate = useNavigate();
   const { send } = useJsonRpc();
   const { copy } = useCopyToClipboard();
   const hasTailscale = useCapability("tailscale");
@@ -173,7 +174,11 @@ export default function SettingsWireguardRoute() {
   );
 
   const header = (
-    <SettingsPageHeader title={m.wireguard_title()} description={m.wireguard_description()} />
+    <SettingsPageHeader
+      onBack={() => navigate("../remote")}
+      title={m.wireguard_title()}
+      description={m.wireguard_description()}
+    />
   );
 
   if (settings === null || status === null) {
@@ -210,8 +215,8 @@ export default function SettingsWireguardRoute() {
       <div className="space-y-4">
         {header}
         {blockedNotice}
-        <GridCard>
-          <div className="space-y-3 p-4 text-black dark:text-white">
+        <Card>
+          <div className="space-y-3 p-4 text-ink">
             <input
               ref={fileInput}
               type="file"
@@ -230,9 +235,7 @@ export default function SettingsWireguardRoute() {
             />
             {pasteText === null ? (
               <>
-                <p className="text-sm text-slate-600 dark:text-slate-400">
-                  {m.wireguard_add_file_description()}
-                </p>
+                <p className="text-[13px] text-ink-subtle">{m.wireguard_add_file_description()}</p>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     size="SM"
@@ -300,7 +303,7 @@ export default function SettingsWireguardRoute() {
             )}
             {errorLine}
           </div>
-        </GridCard>
+        </Card>
       </div>
     );
   }
@@ -316,8 +319,8 @@ export default function SettingsWireguardRoute() {
       )}
       {ipv6LeftOut && <Notice text={m.wireguard_ipv6_left_out()} />}
 
-      <GridCard>
-        <div className="space-y-4 p-4 text-black dark:text-white">
+      <Card>
+        <div className="space-y-4 p-4 text-ink">
           <SettingsItem title={m.wireguard_enable_title()}>
             <Checkbox
               aria-label={m.wireguard_enable_title()}
@@ -338,7 +341,7 @@ export default function SettingsWireguardRoute() {
             </p>
           )}
 
-          <div className="divide-y divide-slate-800/10 border-y border-slate-800/10 dark:divide-slate-300/20 dark:border-slate-300/20">
+          <div className="divide-y divide-line border-y border-line">
             {settings.peers.map((peer, index) => (
               <PeerRow
                 key={peer.public_key}
@@ -370,7 +373,7 @@ export default function SettingsWireguardRoute() {
             onClick={() => setConfirmRemove(true)}
           />
         </div>
-      </GridCard>
+      </Card>
 
       <ConfirmDialog
         open={confirmRemove}
@@ -414,7 +417,7 @@ function CopyRow({
   if (!value) return null;
   return (
     <div className="flex items-center justify-between gap-x-4 py-1.5">
-      <span className="shrink-0 text-sm text-slate-600 dark:text-slate-400">{label}</span>
+      <span className="shrink-0 text-[13px] text-ink-subtle">{label}</span>
       <span className="flex min-w-0 items-center gap-x-1">
         <span className="truncate font-mono text-[13px] font-medium select-all">{value}</span>
         <Button
@@ -496,9 +499,7 @@ function PeerRow({
           </span>
         )}
       </div>
-      {badge?.hint && (
-        <p className="text-xs break-all text-slate-600 dark:text-slate-400">{badge.hint}</p>
-      )}
+      {badge?.hint && <p className="text-xs break-all text-ink-subtle">{badge.hint}</p>}
     </div>
   );
 }

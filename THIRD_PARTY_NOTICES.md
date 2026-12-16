@@ -81,70 +81,96 @@ Bundled into the web UI the firmware serves.
 | [@floating-ui/utils](https://github.com/floating-ui/floating-ui) | 0.2.10 | MIT | [36](#license-text-36) |
 | [@headlessui/react](https://github.com/tailwindlabs/headlessui) | 2.2.9 | MIT | [37](#license-text-37) |
 | [@heroicons/react](https://github.com/tailwindlabs/heroicons) | 2.2.0 | MIT | [38](#license-text-38) |
-| [@react-aria/focus](https://github.com/adobe/react-spectrum) | 3.21.2 | Apache-2.0 | [39](#license-text-39) |
-| [@react-aria/interactions](https://github.com/adobe/react-spectrum) | 3.25.6 | Apache-2.0 | [39](#license-text-39) |
-| [@react-aria/utils](https://github.com/adobe/react-spectrum) | 3.31.0 | Apache-2.0 | [39](#license-text-39) |
-| [@react-stately/flags](https://github.com/adobe/react-spectrum) | 3.1.2 | Apache-2.0 | [39](#license-text-39) |
-| [@reduxjs/toolkit](https://github.com/reduxjs/redux-toolkit) | 2.11.1 | MIT | [40](#license-text-40) |
-| [@tanstack/react-virtual](https://github.com/TanStack/virtual) | 3.13.13 | MIT | [41](#license-text-41) |
-| [@tanstack/virtual-core](https://github.com/TanStack/virtual) | 3.13.13 | MIT | [41](#license-text-41) |
-| [@xterm/addon-clipboard](https://github.com/xtermjs/xterm.js/tree/master/addons/addon-clipboard) | 0.1.0 | MIT | [42](#license-text-42) |
-| [@xterm/addon-fit](https://github.com/xtermjs/xterm.js/tree/master/addons/addon-fit) | 0.10.0 | MIT | [43](#license-text-43) |
-| [@xterm/addon-unicode11](https://github.com/xtermjs/xterm.js/tree/master/addons/addon-unicode11) | 0.8.0 | MIT | [43](#license-text-43) |
-| [@xterm/addon-web-links](https://github.com/xtermjs/xterm.js/tree/master/addons/addon-web-links) | 0.11.0 | MIT | [44](#license-text-44) |
-| [@xterm/addon-webgl](https://github.com/xtermjs/xterm.js/tree/master/addons/addon-webgl) | 0.18.0 | MIT | [45](#license-text-45) |
-| [@xterm/xterm](https://github.com/xtermjs/xterm.js) | 5.5.0 | MIT | [46](#license-text-46) |
-| [clsx](https://github.com/lukeed/clsx) | 2.1.1 | MIT | [47](#license-text-47) |
-| [cva](https://github.com/joe-bell/cva) | 1.0.0-beta.4 | Apache-2.0 | [48](#license-text-48) |
-| [d3-array](https://github.com/d3/d3-array) | 3.2.4 | ISC | [49](#license-text-49) |
-| [d3-color](https://github.com/d3/d3-color) | 3.1.0 | ISC | [50](#license-text-50) |
-| [d3-format](https://github.com/d3/d3-format) | 3.1.0 | ISC | [51](#license-text-51) |
-| [d3-interpolate](https://github.com/d3/d3-interpolate) | 3.0.1 | ISC | [51](#license-text-51) |
-| [d3-path](https://github.com/d3/d3-path) | 3.1.0 | ISC | [52](#license-text-52) |
-| [d3-scale](https://github.com/d3/d3-scale) | 4.0.2 | ISC | [51](#license-text-51) |
-| [d3-shape](https://github.com/d3/d3-shape) | 3.2.0 | ISC | [50](#license-text-50) |
-| [d3-time](https://github.com/d3/d3-time) | 3.1.0 | ISC | [50](#license-text-50) |
-| [d3-time-format](https://github.com/d3/d3-time-format) | 4.1.0 | ISC | [51](#license-text-51) |
-| [dayjs](https://github.com/iamkun/dayjs) | 1.11.19 | MIT | [53](#license-text-53) |
-| [decimal.js-light](https://github.com/MikeMcl/decimal.js-light) | 2.5.1 | MIT | [54](#license-text-54) |
-| [es-toolkit](https://github.com/toss/es-toolkit) | 1.42.0 | MIT | [55](#license-text-55) |
-| [eventemitter3](https://github.com/primus/eventemitter3) | 5.0.1 | MIT | [56](#license-text-56) |
-| [focus-trap](https://github.com/focus-trap/focus-trap) | 7.6.6 | MIT | [57](#license-text-57) |
-| [focus-trap-react](https://github.com/focus-trap/focus-trap-react) | 11.0.4 | MIT | [58](#license-text-58) |
-| [framer-motion](https://github.com/motiondivision/motion/) | 12.23.26 | MIT | [59](#license-text-59) |
-| [goober](https://github.com/cristianbote/goober) | 2.1.18 | MIT | [60](#license-text-60) |
-| [immer](https://github.com/immerjs/immer) | 10.2.0 | MIT | [61](#license-text-61) |
-| [internmap](https://github.com/mbostock/internmap) | 2.0.3 | ISC | [62](#license-text-62) |
-| [lodash.debounce](https://github.com/lodash/lodash) | 4.0.8 | MIT | [63](#license-text-63) |
-| [motion-dom](https://github.com/motiondivision/motion) | 12.23.23 | MIT | [64](#license-text-64) |
-| [motion-utils](https://github.com/motiondivision/motion) | 12.23.6 | MIT | [64](#license-text-64) |
-| [react](https://github.com/facebook/react) | 19.2.3 | MIT | [65](#license-text-65) |
-| [react-animate-height](https://github.com/Stanko/react-animate-height) | 3.2.3 | MIT | [66](#license-text-66) |
-| [react-dom](https://github.com/facebook/react) | 19.2.3 | MIT | [65](#license-text-65) |
-| [react-hook-form](https://github.com/react-hook-form/react-hook-form) | 7.68.0 | MIT | [67](#license-text-67) |
-| [react-hot-toast](https://github.com/timolins/react-hot-toast) | 2.6.0 | MIT | [68](#license-text-68) |
-| [react-icons](https://github.com/react-icons/react-icons) | 5.5.0 | MIT | [69](#license-text-69) |
-| [react-redux](https://github.com/reduxjs/react-redux) | 9.2.0 | MIT | [70](#license-text-70) |
-| [react-router](https://github.com/remix-run/react-router) | 7.10.1 | MIT | [71](#license-text-71) |
-| [react-simple-keyboard](https://github.com/hodgef/react-simple-keyboard) | 3.8.141 | MIT | [72](#license-text-72) |
-| [react-use-websocket](https://github.com/robtaussig/react-use-websocket) | 4.13.0 | MIT | [73](#license-text-73) |
-| [react-xtermjs](https://github.com/Qovery/react-xtermjs) | 1.0.10 | ISC | [74](#license-text-74) |
-| [recharts](https://github.com/recharts/recharts) | 3.5.1 | MIT | [75](#license-text-75) |
-| [redux](https://github.com/reduxjs/redux) | 5.0.1 | MIT | [70](#license-text-70) |
-| [redux-thunk](https://github.com/reduxjs/redux-thunk) | 3.1.0 | MIT | [70](#license-text-70) |
-| [regenerator-runtime](https://github.com/facebook/regenerator/tree/main/packages/runtime) | 0.13.11 | MIT | [76](#license-text-76) |
-| [reselect](https://github.com/reduxjs/reselect) | 5.1.1 | MIT | [77](#license-text-77) |
-| [scheduler](https://github.com/facebook/react) | 0.27.0 | MIT | [65](#license-text-65) |
-| [semver](https://github.com/npm/node-semver) | 7.7.3 | ISC | [78](#license-text-78) |
-| [tabbable](https://github.com/focus-trap/tabbable) | 6.3.0 | MIT | [58](#license-text-58) |
-| [tailwind-merge](https://github.com/dcastil/tailwind-merge) | 3.4.0 | MIT | [79](#license-text-79) |
+| [@phosphor-icons/react](https://github.com/phosphor-icons/react) | 2.1.10 | MIT | [39](#license-text-39) |
+| [@radix-ui/react-compose-refs](https://github.com/radix-ui/primitives) | 1.1.7 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-context](https://github.com/radix-ui/primitives) | 1.3.2 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-dialog](https://github.com/radix-ui/primitives) | 1.3.4 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-dismissable-layer](https://github.com/radix-ui/primitives) | 1.2.4 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-focus-guards](https://github.com/radix-ui/primitives) | 1.2.2 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-focus-scope](https://github.com/radix-ui/primitives) | 1.3.4 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-id](https://github.com/radix-ui/primitives) | 1.1.6 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-portal](https://github.com/radix-ui/primitives) | 1.2.3 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-presence](https://github.com/radix-ui/primitives) | 1.1.13 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-primitive](https://github.com/radix-ui/primitives) | 2.2.3 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-slot](https://github.com/radix-ui/primitives) | 1.5.3 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-use-callback-ref](https://github.com/radix-ui/primitives) | 1.1.7 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-use-controllable-state](https://github.com/radix-ui/primitives) | 1.3.3 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-use-effect-event](https://github.com/radix-ui/primitives) | 0.0.7 | MIT | [40](#license-text-40) |
+| [@radix-ui/react-use-layout-effect](https://github.com/radix-ui/primitives) | 1.1.6 | MIT | [40](#license-text-40) |
+| [@radix-ui/utils](https://github.com/radix-ui/primitives) | 0.0.5 | MIT | [40](#license-text-40) |
+| [@react-aria/focus](https://github.com/adobe/react-spectrum) | 3.21.2 | Apache-2.0 | [41](#license-text-41) |
+| [@react-aria/interactions](https://github.com/adobe/react-spectrum) | 3.25.6 | Apache-2.0 | [41](#license-text-41) |
+| [@react-aria/utils](https://github.com/adobe/react-spectrum) | 3.31.0 | Apache-2.0 | [41](#license-text-41) |
+| [@react-stately/flags](https://github.com/adobe/react-spectrum) | 3.1.2 | Apache-2.0 | [41](#license-text-41) |
+| [@reduxjs/toolkit](https://github.com/reduxjs/redux-toolkit) | 2.11.1 | MIT | [42](#license-text-42) |
+| [@solar-icons/react](https://github.com/saoudi-h/solar-icons) | 2.8.0 | MIT | [43](#license-text-43), [44](#license-text-44) |
+| [@tanstack/react-virtual](https://github.com/TanStack/virtual) | 3.13.13 | MIT | [45](#license-text-45) |
+| [@tanstack/virtual-core](https://github.com/TanStack/virtual) | 3.13.13 | MIT | [45](#license-text-45) |
+| [@xterm/addon-clipboard](https://github.com/xtermjs/xterm.js/tree/master/addons/addon-clipboard) | 0.1.0 | MIT | [46](#license-text-46) |
+| [@xterm/addon-fit](https://github.com/xtermjs/xterm.js/tree/master/addons/addon-fit) | 0.10.0 | MIT | [47](#license-text-47) |
+| [@xterm/addon-unicode11](https://github.com/xtermjs/xterm.js/tree/master/addons/addon-unicode11) | 0.8.0 | MIT | [47](#license-text-47) |
+| [@xterm/addon-web-links](https://github.com/xtermjs/xterm.js/tree/master/addons/addon-web-links) | 0.11.0 | MIT | [48](#license-text-48) |
+| [@xterm/addon-webgl](https://github.com/xtermjs/xterm.js/tree/master/addons/addon-webgl) | 0.18.0 | MIT | [49](#license-text-49) |
+| [@xterm/xterm](https://github.com/xtermjs/xterm.js) | 5.5.0 | MIT | [50](#license-text-50) |
+| [clsx](https://github.com/lukeed/clsx) | 2.1.1 | MIT | [51](#license-text-51) |
+| [cva](https://github.com/joe-bell/cva) | 1.0.0-beta.4 | Apache-2.0 | [52](#license-text-52) |
+| [d3-array](https://github.com/d3/d3-array) | 3.2.4 | ISC | [53](#license-text-53) |
+| [d3-color](https://github.com/d3/d3-color) | 3.1.0 | ISC | [54](#license-text-54) |
+| [d3-format](https://github.com/d3/d3-format) | 3.1.0 | ISC | [55](#license-text-55) |
+| [d3-interpolate](https://github.com/d3/d3-interpolate) | 3.0.1 | ISC | [55](#license-text-55) |
+| [d3-path](https://github.com/d3/d3-path) | 3.1.0 | ISC | [56](#license-text-56) |
+| [d3-scale](https://github.com/d3/d3-scale) | 4.0.2 | ISC | [55](#license-text-55) |
+| [d3-shape](https://github.com/d3/d3-shape) | 3.2.0 | ISC | [54](#license-text-54) |
+| [d3-time](https://github.com/d3/d3-time) | 3.1.0 | ISC | [54](#license-text-54) |
+| [d3-time-format](https://github.com/d3/d3-time-format) | 4.1.0 | ISC | [55](#license-text-55) |
+| [dayjs](https://github.com/iamkun/dayjs) | 1.11.19 | MIT | [57](#license-text-57) |
+| [decimal.js-light](https://github.com/MikeMcl/decimal.js-light) | 2.5.1 | MIT | [58](#license-text-58) |
+| [es-toolkit](https://github.com/toss/es-toolkit) | 1.42.0 | MIT | [59](#license-text-59) |
+| [eventemitter3](https://github.com/primus/eventemitter3) | 5.0.1 | MIT | [60](#license-text-60) |
+| [focus-trap](https://github.com/focus-trap/focus-trap) | 7.6.6 | MIT | [61](#license-text-61) |
+| [focus-trap-react](https://github.com/focus-trap/focus-trap-react) | 11.0.4 | MIT | [62](#license-text-62) |
+| [framer-motion](https://github.com/motiondivision/motion/) | 12.23.26 | MIT | [63](#license-text-63) |
+| [get-nonce](https://github.com/theKashey/get-nonce) | 1.0.1 | MIT | [64](#license-text-64) |
+| [goober](https://github.com/cristianbote/goober) | 2.1.18 | MIT | [65](#license-text-65) |
+| [immer](https://github.com/immerjs/immer) | 10.2.0 | MIT | [66](#license-text-66) |
+| [internmap](https://github.com/mbostock/internmap) | 2.0.3 | ISC | [67](#license-text-67) |
+| [lodash.debounce](https://github.com/lodash/lodash) | 4.0.8 | MIT | [68](#license-text-68) |
+| [motion-dom](https://github.com/motiondivision/motion) | 12.23.23 | MIT | [69](#license-text-69) |
+| [motion-utils](https://github.com/motiondivision/motion) | 12.23.6 | MIT | [69](#license-text-69) |
+| [react](https://github.com/facebook/react) | 19.2.3 | MIT | [70](#license-text-70) |
+| [react-animate-height](https://github.com/Stanko/react-animate-height) | 3.2.3 | MIT | [71](#license-text-71) |
+| [react-dom](https://github.com/facebook/react) | 19.2.3 | MIT | [70](#license-text-70) |
+| [react-hook-form](https://github.com/react-hook-form/react-hook-form) | 7.68.0 | MIT | [72](#license-text-72) |
+| [react-hot-toast](https://github.com/timolins/react-hot-toast) | 2.6.0 | MIT | [73](#license-text-73) |
+| [react-icons](https://github.com/react-icons/react-icons) | 5.5.0 | MIT | [74](#license-text-74) |
+| [react-redux](https://github.com/reduxjs/react-redux) | 9.2.0 | MIT | [75](#license-text-75) |
+| [react-remove-scroll](https://github.com/theKashey/react-remove-scroll) | 2.7.2 | MIT | [76](#license-text-76) |
+| [react-remove-scroll-bar](https://github.com/theKashey/react-remove-scroll-bar) | 2.3.8 | MIT | [77](#license-text-77) |
+| [react-router](https://github.com/remix-run/react-router) | 7.18.5 | MIT | [78](#license-text-78) |
+| [react-style-singleton](https://github.com/theKashey/react-style-singleton) | 2.2.3 | MIT | [76](#license-text-76) |
+| [react-use-websocket](https://github.com/robtaussig/react-use-websocket) | 4.13.0 | MIT | [79](#license-text-79) |
+| [react-xtermjs](https://github.com/Qovery/react-xtermjs) | 1.0.10 | ISC | [80](#license-text-80) |
+| [recharts](https://github.com/recharts/recharts) | 3.5.1 | MIT | [81](#license-text-81) |
+| [redux](https://github.com/reduxjs/redux) | 5.0.1 | MIT | [75](#license-text-75) |
+| [redux-thunk](https://github.com/reduxjs/redux-thunk) | 3.1.0 | MIT | [75](#license-text-75) |
+| [regenerator-runtime](https://github.com/facebook/regenerator/tree/main/packages/runtime) | 0.13.11 | MIT | [82](#license-text-82) |
+| [reselect](https://github.com/reduxjs/reselect) | 5.1.1 | MIT | [83](#license-text-83) |
+| [scheduler](https://github.com/facebook/react) | 0.27.0 | MIT | [70](#license-text-70) |
+| [semver](https://github.com/npm/node-semver) | 7.7.3 | ISC | [84](#license-text-84) |
+| [tabbable](https://github.com/focus-trap/tabbable) | 6.3.0 | MIT | [62](#license-text-62) |
+| [tailwind-merge](https://github.com/dcastil/tailwind-merge) | 3.4.0 | MIT | [85](#license-text-85) |
 | [tailwindcss](https://github.com/tailwindlabs/tailwindcss) | 4.1.18 | MIT | [38](#license-text-38) |
-| [tesseract.js](https://github.com/naptha/tesseract.js) | 7.0.0 | Apache-2.0 | [80](#license-text-80) |
-| [tslog](https://github.com/fullstack-build/tslog) | 4.10.2 | MIT | [81](#license-text-81) |
-| [use-sync-external-store](https://github.com/facebook/react) | 1.6.0 | MIT | [65](#license-text-65) |
-| [usehooks-ts](https://github.com/juliencrn/usehooks-ts) | 3.1.1 | MIT | [82](#license-text-82) |
-| [validator](https://github.com/validatorjs/validator.js) | 13.15.23 | MIT | [83](#license-text-83) |
-| [zustand](https://github.com/pmndrs/zustand) | 4.5.7 | MIT | [84](#license-text-84) |
+| [tesseract.js](https://github.com/naptha/tesseract.js) | 7.0.0 | Apache-2.0 | [86](#license-text-86) |
+| [tslib](https://github.com/Microsoft/tslib) | 2.8.1 | 0BSD | [87](#license-text-87) |
+| [tslog](https://github.com/fullstack-build/tslog) | 4.10.2 | MIT | [88](#license-text-88) |
+| [use-callback-ref](https://github.com/theKashey/use-callback-ref/) | 1.3.3 | MIT | [76](#license-text-76) |
+| [use-sidecar](https://github.com/theKashey/use-sidecar) | 1.1.3 | MIT | [76](#license-text-76) |
+| [use-sync-external-store](https://github.com/facebook/react) | 1.6.0 | MIT | [70](#license-text-70) |
+| [usehooks-ts](https://github.com/juliencrn/usehooks-ts) | 3.1.1 | MIT | [89](#license-text-89) |
+| [validator](https://github.com/validatorjs/validator.js) | 13.15.23 | MIT | [90](#license-text-90) |
+| [vaul](https://github.com/emilkowalski/vaul) | 1.1.2 | MIT | [91](#license-text-91) |
+| [victory-vendor](https://github.com/FormidableLabs/victory) | 37.3.6 | MIT AND ISC | [92](#license-text-92) |
+| [zustand](https://github.com/pmndrs/zustand) | 4.5.7 | MIT | [93](#license-text-93) |
 
 ## Fonts
 
@@ -152,8 +178,8 @@ Used by the web UI and the display.
 
 | Component | Version | License | Text |
 | --- | --- | --- | --- |
-| [Inter (display)](https://rsms.me/inter/) |  | OFL-1.1 | [85](#license-text-85) |
-| [Inter (web UI)](https://rsms.me/inter/) |  | OFL-1.1 | [85](#license-text-85) |
+| [Inter (display)](https://rsms.me/inter/) |  | OFL-1.1 | [94](#license-text-94) |
+| [Inter (web UI)](https://rsms.me/inter/) |  | OFL-1.1 | [94](#license-text-94) |
 
 ## License texts
 
@@ -10540,6 +10566,58 @@ SOFTWARE.
 ### License text 39
 
 ```text
+MIT License
+
+Copyright (c) 2020 Phosphor Icons
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### License text 40
+
+```text
+MIT License
+
+Copyright (c) 2022 WorkOS
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### License text 41
+
+```text
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -10743,7 +10821,7 @@ SOFTWARE.
    limitations under the License.
 ```
 
-### License text 40
+### License text 42
 
 ```text
 MIT License
@@ -10769,7 +10847,42 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 41
+### License text 43
+
+```text
+MIT License
+
+Copyright (c) 2024 Hakim Saoudi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+The Software may include icons that are licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0). Commercial use is allowed, but attribution is required for the use of these icons. See LICENSE-THIRD-PARTY for more details.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### License text 44
+
+```text
+THIRD-PARTY LICENSES
+
+This project includes icons that are licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0).
+
+Attribution Requirement:
+You are allowed to use these icons for commercial and non-commercial purposes, but you must give appropriate credit as required by the CC BY 4.0 license.
+
+For more details, please visit: https://creativecommons.org/licenses/by/4.0/
+
+List of Third-Party Elements:
+- **Solar Icons Set** By [480 Design](https://www.figma.com/community/file/1166831539721848736)
+
+Attribution Instructions:
+When using the icons, please attribute the original authors in a visible way according to the terms of the CC BY 4.0 license.
+```
+
+### License text 45
 
 ```text
 MIT License
@@ -10795,7 +10908,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 42
+### License text 46
 
 ```text
 Copyright (c) 2023, The xterm.js authors (https://github.com/xtermjs/xterm.js)
@@ -10819,7 +10932,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### License text 43
+### License text 47
 
 ```text
 Copyright (c) 2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
@@ -10843,7 +10956,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### License text 44
+### License text 48
 
 ```text
 Copyright (c) 2017, The xterm.js authors (https://github.com/xtermjs/xterm.js)
@@ -10867,7 +10980,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### License text 45
+### License text 49
 
 ```text
 Copyright (c) 2018, The xterm.js authors (https://github.com/xtermjs/xterm.js)
@@ -10891,7 +11004,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### License text 46
+### License text 50
 
 ```text
 Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
@@ -10917,7 +11030,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### License text 47
+### License text 51
 
 ```text
 MIT License
@@ -10931,7 +11044,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### License text 48
+### License text 52
 
 ```text
                                  Apache License
@@ -11126,7 +11239,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    limitations under the License.
 ```
 
-### License text 49
+### License text 53
 
 ```text
 Copyright 2010-2023 Mike Bostock
@@ -11144,7 +11257,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### License text 50
+### License text 54
 
 ```text
 Copyright 2010-2022 Mike Bostock
@@ -11162,7 +11275,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### License text 51
+### License text 55
 
 ```text
 Copyright 2010-2021 Mike Bostock
@@ -11180,7 +11293,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### License text 52
+### License text 56
 
 ```text
 Copyright 2015-2022 Mike Bostock
@@ -11198,7 +11311,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### License text 53
+### License text 57
 
 ```text
 MIT License
@@ -11224,7 +11337,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 54
+### License text 58
 
 ```text
 The MIT Expat Licence.
@@ -11251,7 +11364,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### License text 55
+### License text 59
 
 ```text
 MIT License
@@ -11281,7 +11394,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 56
+### License text 60
 
 ```text
 The MIT License (MIT)
@@ -11307,7 +11420,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 57
+### License text 61
 
 ```text
 The MIT License (MIT)
@@ -11333,7 +11446,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 58
+### License text 62
 
 ```text
 The MIT License (MIT)
@@ -11359,7 +11472,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 59
+### License text 63
 
 ```text
 The MIT License (MIT)
@@ -11385,7 +11498,33 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 60
+### License text 64
+
+```text
+MIT License
+
+Copyright (c) 2020 Anton Korzunov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### License text 65
 
 ```text
 MIT License
@@ -11411,7 +11550,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 61
+### License text 66
 
 ```text
 MIT License
@@ -11437,7 +11576,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 62
+### License text 67
 
 ```text
 Copyright 2021 Mike Bostock
@@ -11455,7 +11594,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### License text 63
+### License text 68
 
 ```text
 Copyright jQuery Foundation and other contributors <https://jquery.org/>
@@ -11507,7 +11646,7 @@ licenses; we recommend you read them, as their terms may differ from the
 terms above.
 ```
 
-### License text 64
+### License text 69
 
 ```text
 The MIT License (MIT)
@@ -11533,7 +11672,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 65
+### License text 70
 
 ```text
 MIT License
@@ -11559,7 +11698,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 66
+### License text 71
 
 ```text
 MIT License
@@ -11585,7 +11724,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 67
+### License text 72
 
 ```text
 MIT License
@@ -11611,7 +11750,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 68
+### License text 73
 
 ```text
 MIT License
@@ -11637,7 +11776,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 69
+### License text 74
 
 ```text
 Copyright 2018 kamijin_fanta <kamijin@live.jp>
@@ -11746,7 +11885,7 @@ Icons8 Line Awesome - https://icons8.com/line-awesome
 License: MIT https://github.com/icons8/line-awesome/blob/master/LICENSE.md
 ```
 
-### License text 70
+### License text 75
 
 ```text
 The MIT License (MIT)
@@ -11772,7 +11911,59 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 71
+### License text 76
+
+```text
+MIT License
+
+Copyright (c) 2017 Anton Korzunov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### License text 77
+
+```text
+MIT License
+
+Copyright (c) 2025 Anton Korzunov <thekashey@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### License text 78
 
 ```text
 MIT License
@@ -11800,33 +11991,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 72
-
-```text
-MIT License
-
-Copyright (c) 2019 Francisco Hodge and project contributors.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-### License text 73
+### License text 79
 
 ```text
 MIT License
@@ -11852,7 +12017,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 74
+### License text 80
 
 ```text
                     GNU GENERAL PUBLIC LICENSE
@@ -12531,7 +12696,7 @@ Public License instead of this License.  But first, please read
 <https://www.gnu.org/licenses/why-not-lgpl.html>.
 ```
 
-### License text 75
+### License text 81
 
 ```text
 The MIT License (MIT)
@@ -12557,7 +12722,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 76
+### License text 82
 
 ```text
 MIT License
@@ -12583,7 +12748,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 77
+### License text 83
 
 ```text
 The MIT License (MIT)
@@ -12609,7 +12774,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 78
+### License text 84
 
 ```text
 The ISC License
@@ -12629,7 +12794,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### License text 79
+### License text 85
 
 ```text
 MIT License
@@ -12655,7 +12820,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 80
+### License text 86
 
 ```text
                                  Apache License
@@ -12861,7 +13026,24 @@ SOFTWARE.
    limitations under the License.
 ```
 
-### License text 81
+### License text 87
+
+```text
+Copyright (c) Microsoft Corporation.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+```
+
+### License text 88
 
 ```text
 MIT License
@@ -12887,7 +13069,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 82
+### License text 89
 
 ```text
 The MIT License (MIT)
@@ -12913,7 +13095,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 83
+### License text 90
 
 ```text
 Copyright (c) 2018 Chris O'Hara <cohara87@gmail.com>
@@ -12938,7 +13120,56 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### License text 84
+### License text 91
+
+```text
+MIT License
+
+Copyright (c) 2023 Emil Kowalski
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### License text 92
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2015-2020 Formidable Labs.
+
+Copyright (c) 2016-2020 Alexey Svetliakov <https://github.com/asvetliakov>,
+snerks <https://github.com/snerks>, Krzysztof Cebula <https://github.com
+Havret>, Vitaliy Polyanskiy <https://github.com/alreadyExisted>, James Lismore
+<https://github.com/jlismore>, Stack Builders <https://github.com
+stackbuilders>, Esteban Ibarra <https://github.com/ibarrae>, Dominic Lee
+<https://github.com/dominictwlee>, Dave Vedder <https://github.com
+veddermatic>, Alec Flett <https://github.com/alecf> and potentially other
+DefinitelyTyped contributors.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+```
+
+### License text 93
 
 ```text
 MIT License
@@ -12964,7 +13195,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text 85
+### License text 94
 
 ```text
 Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)

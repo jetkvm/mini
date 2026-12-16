@@ -27,7 +27,7 @@ export default function DhcpLeaseCard({
 
   return (
     <GridCard>
-      <div className="animate-fadeIn p-4 text-black opacity-0 animation-duration-500 dark:text-white">
+      <div className="animate-fadeIn animation-duration-500 p-4 text-black opacity-0 dark:text-white">
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
@@ -162,7 +162,7 @@ export default function DhcpLeaseCard({
                   </span>
                   &nbsp;
                   <span className="text-sm font-medium">
-                    <LifeTimeLabel lifetime={`${networkState?.dhcp_lease?.lease_expiry}`} />
+                    <LifeTimeLabel lifetime={String(networkState?.dhcp_lease?.lease_expiry)} />
                   </span>
                 </div>
               )}

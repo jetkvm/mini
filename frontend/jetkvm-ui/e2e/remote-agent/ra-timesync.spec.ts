@@ -52,7 +52,7 @@ test("a custom NTP server entered in the settings page is stored @network", asyn
   const entries = await servers.all();
   for (const entry of entries) await entry.fill(host);
   const configuredServers = entries.map(() => host);
-  await page.getByRole("button", { name: "Save Settings", exact: true }).first().click();
+  await page.getByRole("button", { name: "Save", exact: true }).first().click();
   // NTP changes save directly; only connectivity changes prompt for confirmation.
   await expect
     .poll(() => callJsonRpc(page, "getNetworkSettings"))

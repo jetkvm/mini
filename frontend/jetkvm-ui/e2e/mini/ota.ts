@@ -887,7 +887,7 @@ export async function openUpdatePage(page: Page, query = ""): Promise<void> {
   // must also be the connected one. Click through until both hold.
   const useHere = page.getByRole("button", { name: "Use Here" });
   const dialog = page.getByText(
-    /Checking for updates|System is up to date|Update Error|Update Now|Rebooting to complete/,
+    /Checking for updates|Up to date|The update failed|Update now|Rebooting to complete/,
   );
   const connected = () =>
     page
@@ -920,7 +920,7 @@ export async function openUpdatePage(page: Page, query = ""): Promise<void> {
 
 /**
  * Navigate to the update page, dismiss a cached error (Retry button) if present,
- * and click "Update Now".
+ * and click "Update now".
  */
 export async function triggerUpdate(page: Page): Promise<void> {
   await openUpdatePage(page);
@@ -930,7 +930,7 @@ export async function triggerUpdate(page: Page): Promise<void> {
     await retryButton.click();
   }
 
-  const updateButton = page.getByRole("button", { name: "Update Now" });
+  const updateButton = page.getByTestId("update-now-button");
   await expect(updateButton).toBeVisible({ timeout: 30000 });
   await updateButton.click();
 }

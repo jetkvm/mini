@@ -40,6 +40,7 @@ const bundle = await rolldown({
           return `
         import { createElement } from "react";
         export default function Wrapper({ children }) { return children; }
+        export const FlowPage = Wrapper;
         export function InputFieldWithLabel({ label, error, ...props }) {
           return createElement("label", {}, label, createElement("input", props), error);
         }

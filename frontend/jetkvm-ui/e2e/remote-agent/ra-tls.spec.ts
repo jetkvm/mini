@@ -50,15 +50,15 @@ test.describe("Remote Host Agent: TLS", () => {
     // sharedPage was never navigated during this test, so its WebRTC connection is still alive.
     try {
       await callJsonRpc(sharedPage, "setTLSState", {
-        state: { mode: "", certificate: "", privateKey: "" },
+        state: { mode: "disabled", certificate: "", privateKey: "" },
       });
     } catch {
       // WebRTC dropped; restore via UI and re-establish
       await sharedPage.goto("/settings/access");
       await sharedPage.waitForLoadState("networkidle");
-      const tlsDropdown = sharedPage.locator("select").filter({
-        has: sharedPage.locator('option[value="self-signed"]'),
-      });
+      const tlsDropdown = sharedPage
+        .locator("select")
+        .filter({ has: sharedPage.locator('option[value="self-signed"]') });
       await expect(tlsDropdown).toBeVisible({ timeout: 5000 });
       await tlsDropdown.selectOption("disabled");
       await sharedPage.waitForTimeout(500);

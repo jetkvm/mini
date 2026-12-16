@@ -8,7 +8,7 @@ import { SettingsItem } from "@components/SettingsItem";
 import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import InputField from "@components/InputField";
-import { Checkbox } from "@components/Checkbox";
+import Switch from "@components/Switch";
 import Fieldset from "@components/Fieldset";
 import { Button } from "@components/Button";
 import LoadingSpinner from "@components/LoadingSpinner";
@@ -304,9 +304,9 @@ export default function SettingsMqttRoute() {
 
       {/* A save sends the settings as they were at the click, so no field
           changes until the device has answered. */}
-      <Fieldset disabled={savePhase !== "idle"} className="space-y-4">
+      <Fieldset disabled={savePhase !== "idle"} className="space-y-4 rounded-xl bg-surface p-4">
         <SettingsItem title={m.mqtt_enable_title()} description={m.mqtt_enable_description()}>
-          <Checkbox
+          <Switch
             checked={settings.enabled}
             onChange={e => updateField("enabled", e.target.checked)}
           />
@@ -353,7 +353,7 @@ export default function SettingsMqttRoute() {
             )}
 
             <SettingsItem title={m.mqtt_use_tls_title()} description={m.mqtt_use_tls_description()}>
-              <Checkbox
+              <Switch
                 checked={settings.use_tls}
                 onChange={e => updateField("use_tls", e.target.checked)}
               />
@@ -365,7 +365,7 @@ export default function SettingsMqttRoute() {
                   title={m.mqtt_tls_insecure_title()}
                   description={m.mqtt_tls_insecure_description()}
                 >
-                  <Checkbox
+                  <Switch
                     checked={settings.tls_insecure}
                     onChange={e => updateField("tls_insecure", e.target.checked)}
                   />
@@ -377,7 +377,7 @@ export default function SettingsMqttRoute() {
               title={m.mqtt_remote_control_title()}
               description={m.mqtt_remote_control_description()}
             >
-              <Checkbox
+              <Switch
                 checked={settings.enable_actions}
                 onChange={e => updateField("enable_actions", e.target.checked)}
               />
@@ -387,7 +387,7 @@ export default function SettingsMqttRoute() {
               title={m.mqtt_keyboard_macros_title()}
               description={m.mqtt_keyboard_macros_description()}
             >
-              <Checkbox
+              <Switch
                 checked={settings.enable_keyboard_macros}
                 onChange={e => updateField("enable_keyboard_macros", e.target.checked)}
               />
@@ -437,7 +437,7 @@ export default function SettingsMqttRoute() {
                 title={m.mqtt_ha_discovery_title()}
                 description={m.mqtt_ha_discovery_description()}
               >
-                <Checkbox
+                <Switch
                   checked={settings.enable_ha_discovery}
                   onChange={e => updateField("enable_ha_discovery", e.target.checked)}
                 />

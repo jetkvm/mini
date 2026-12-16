@@ -9,9 +9,9 @@ export function SettingsSectionHeader({
 }) {
   return (
     <div className="select-none">
-      <h2 className="text-lg font-bold text-black dark:text-white">{title}</h2>
+      <h2 className="text-[15px] font-semibold text-ink md:text-sm">{title}</h2>
       {description && (
-        <div className="text-sm text-slate-700 dark:text-slate-300">{description}</div>
+        <div className="text-[13px] text-ink-subtle md:text-[12.5px]">{description}</div>
       )}
     </div>
   );

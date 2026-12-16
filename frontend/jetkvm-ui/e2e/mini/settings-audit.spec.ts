@@ -29,17 +29,19 @@ const REQUIRED_RPCS: Record<string, string[]> = {
   // The first page also covers what the device session asks for when it
   // loads (video, keyboard and macro state).
   "/settings/general": [
+    "getApiAccess",
     "getAutoUpdateState",
     "getAudioConfig",
+    "getDevChannelState",
     "getKeyDownState",
+    "getKeyboardLayoutData",
     "getKeyboardLedState",
     "getKeyboardMacros",
     "getNetworkSettings",
     "getUsbDevices",
     "getVideoState",
   ],
-  "/settings/mouse": ["getJigglerState"],
-  "/settings/keyboard": ["getKeyboardLayouts"],
+  "/settings/input": ["getJigglerState", "getKeyboardLayouts", "getKeyboardTargetSystem"],
   "/settings/video": [
     "getEDID",
     "getEDIDPresets",
@@ -51,12 +53,9 @@ const REQUIRED_RPCS: Record<string, string[]> = {
   ],
   "/settings/hardware": [
     "getBacklightSettings",
-    "getDeviceID",
     "getDisplayRotation",
     "getDisplaySchedule",
     "getDisplayScheduleTimezones",
-    "getUsbConfig",
-    "getUsbDevices",
     "getVideoSleepMode",
   ],
   "/settings/access": ["getLocalAccess", "getLocalAuthSessionTimeout"],
@@ -69,7 +68,7 @@ const REQUIRED_RPCS: Record<string, string[]> = {
   ],
   "/settings/agents": ["getApiAccess", "getNetworkSettings", "getNetworkState"],
   "/settings/mqtt": ["getMqttSettings", "getMqttStatus"],
-  "/settings/advanced": ["getDevChannelState", "getUsbEmulationState"],
+  "/settings/usb": ["getDeviceID", "getUsbConfig", "getUsbDevices", "getUsbEmulationState"],
 };
 // Only a device that reports os_services lists the OS Services page.
 const OS_SERVICES_RPCS: Record<string, string[]> = {
@@ -163,16 +162,21 @@ test("every settings page loads without browser, request or RPC errors", async (
       ...(capabilities.includes("tailscale") ? ["getTailscaleStatus"] : []),
       ...(capabilities.includes("wireguard") ? ["getWireguardStatus"] : []),
     ],
-    // Only a device that reports usb_debugging shows the USB Debugging switch.
-    ...(capabilities.includes("usb_debugging")
-      ? {
-          "/settings/advanced": [...REQUIRED_RPCS["/settings/advanced"], "getUsbDebuggingState"],
-        }
-      : {}),
-    // Only a device that reports tls shows the HTTPS mode on the Access page.
-    ...(capabilities.includes("tls")
-      ? { "/settings/access": [...REQUIRED_RPCS["/settings/access"], "getTLSState"] }
-      : {}),
+    "/settings/agents": [
+      ...REQUIRED_RPCS["/settings/agents"],
+      ...(capabilities.includes("tailscale") ? ["getTailscaleStatus"] : []),
+    ],
+    "/settings/developer": [
+      ...(capabilities.includes("usb_debugging") ? ["getUsbDebuggingState"] : []),
+      ...(capabilities.includes("shell") ? ["getDevModeState"] : []),
+      ...(capabilities.includes("local_loopback") ? ["getLocalLoopbackOnly"] : []),
+      ...(capabilities.includes("log_level") ? ["getDefaultLogLevel"] : []),
+    ],
+    "/settings/access": [
+      ...REQUIRED_RPCS["/settings/access"],
+      ...(capabilities.includes("tls") ? ["getTLSState"] : []),
+      ...(capabilities.includes("extra_hostnames") ? ["getExtraHostnames"] : []),
+    ],
   };
   // The deviceCapabilities event can arrive after WebRTC is ready.
   let routes: string[] = [];
@@ -180,7 +184,9 @@ test("every settings page loads without browser, request or RPC errors", async (
     .poll(
       async () => {
         routes = await page.evaluate(() => {
-          const paths = [...document.querySelectorAll<HTMLAnchorElement>("a[href]")]
+          const paths = [
+            ...document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Settings"] a[href]'),
+          ]
             .filter(anchor => anchor.getClientRects().length > 0)
             .map(anchor => new URL(anchor.href).pathname.replace(/\/$/, ""))
             .filter(path => /\/settings\/[^/]+$/.test(path));
@@ -212,9 +218,9 @@ test("every settings page loads without browser, request or RPC errors", async (
       }
       // Getter-free routes prove their mount with their matching content title.
       // Other routes prove it with their successful getters below.
-      const heading = ERROR_ONLY_ROUTES.includes(path)
-        ? page.getByRole("heading", { level: 2, name: title, exact: true })
-        : page.getByRole("heading", { level: 2 }).first();
+      const heading = !getters[path]?.length
+        ? page.getByRole("heading", { level: 1, name: title, exact: true })
+        : page.getByRole("heading", { level: 1 }).first();
       await expect(heading).toBeVisible();
 
       // Wait for the route's getters before measuring settled traffic: a lazy
@@ -240,8 +246,8 @@ test("every settings page loads without browser, request or RPC errors", async (
         });
 
       const log = await rpcLog(page);
-      // The Mouse page asks for the schedule only when the jiggler is on.
-      if (path === "/settings/mouse" && log.answeredTrue("getJigglerState", mark))
+      // The Input page asks for the schedule only when the jiggler is on.
+      if (path === "/settings/input" && log.answeredTrue("getJigglerState", mark))
         required.push("getJigglerConfig");
       // The Network page shows the Wi-Fi cards only on a board that reports wifi.
       if (path === "/settings/network" && capabilities.includes("wifi"))

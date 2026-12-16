@@ -118,24 +118,16 @@ test.describe("Remote Host Agent: display", () => {
     }
   });
 
-  // ═══════════════════════════════════════════
-  // PANEL VISIBILITY: HIDE HEADER BAR / STATUS BAR
-  // ═══════════════════════════════════════════
-
-  test("panel-visibility: hide and show header and status bars via appearance settings", async () => {
-    const checkboxFor = (label: string) => sharedPage.getByRole("checkbox", { name: label });
-
-    const headerBar = sharedPage.locator('img[alt=""]').first();
+  test("panel-visibility: hide and show the status bar via appearance settings", async () => {
+    const hideStatusBar = sharedPage.getByRole("switch", { name: "Hide status bar" });
+    const statusBar = sharedPage.getByText("Caps Lock").first();
 
     await sharedPage.evaluate(() => {
       const stored = localStorage.getItem("settings");
       if (stored) {
         const parsed = JSON.parse(stored);
         if (parsed.state) {
-          delete parsed.state.hideHeaderBar;
           delete parsed.state.hideStatusBar;
-          delete parsed.state.showHeaderBar;
-          delete parsed.state.showStatusBar;
           localStorage.setItem("settings", JSON.stringify(parsed));
         }
       }
@@ -143,30 +135,21 @@ test.describe("Remote Host Agent: display", () => {
 
     await sharedPage.goto("/", { waitUntil: "networkidle" });
     await waitForWebRTCReady(sharedPage);
-    await expect(headerBar).toBeVisible({ timeout: 5000 });
+    await expect(statusBar).toBeVisible({ timeout: 5000 });
 
     await sharedPage.goto("/settings/appearance", { waitUntil: "networkidle" });
-    await checkboxFor("Hide header bar").check();
+    await hideStatusBar.check();
 
     await sharedPage.goto("/", { waitUntil: "networkidle" });
     await waitForWebRTCReady(sharedPage);
-    await expect(headerBar).not.toBeVisible({ timeout: 5000 });
+    await expect(statusBar).not.toBeVisible({ timeout: 5000 });
 
     await sharedPage.goto("/settings/appearance", { waitUntil: "networkidle" });
-    await checkboxFor("Hide status bar").check();
+    await hideStatusBar.uncheck();
 
     await sharedPage.goto("/", { waitUntil: "networkidle" });
     await waitForWebRTCReady(sharedPage);
-    await expect(headerBar).not.toBeVisible({ timeout: 5000 });
-    await expect(sharedPage.getByText("Caps Lock").first()).not.toBeVisible({ timeout: 5000 });
-
-    await sharedPage.goto("/settings/appearance", { waitUntil: "networkidle" });
-    await checkboxFor("Hide header bar").uncheck();
-    await checkboxFor("Hide status bar").uncheck();
-
-    await sharedPage.goto("/", { waitUntil: "networkidle" });
-    await waitForWebRTCReady(sharedPage);
-    await expect(headerBar).toBeVisible({ timeout: 5000 });
+    await expect(statusBar).toBeVisible({ timeout: 5000 });
   });
 
   // ═══════════════════════════════════════════

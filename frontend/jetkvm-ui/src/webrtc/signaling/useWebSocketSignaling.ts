@@ -16,7 +16,7 @@ import type { SignalingHook } from "./types";
 // React Router matches the route with a trailing slash and in any case.
 const isOtherSessionPath = (path: string) => /\/other-session\/?$/i.test(path);
 
-const useWebSocket = pkg.default ?? pkg;
+const useWebSocket = (pkg as { default?: typeof pkg }).default ?? pkg;
 
 /**
  * Removes H.265 from each video transceiver's preferred codec list so the
@@ -162,7 +162,7 @@ export const useWebSocketSignaling: SignalingHook = ({
   // The signaling socket of useWebSocket below, for a retry that closes it:
   // the device then sends its metadata on a new socket, and the next offer
   // meets a fresh session there.
-  const getSignalingSocketRef = useRef<(() => WebSocket | null) | null>(null);
+  const getSignalingSocketRef = useRef<(() => WebSocket | EventSource | null) | null>(null);
   const retryConnection = useCallback(
     function retryConnection(reason: string) {
       if (sessionSupersededRef.current) return;

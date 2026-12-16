@@ -1,8 +1,9 @@
+import { SettingsSection } from "@components/SettingsSection";
 import { useCallback, useEffect, useState } from "react";
 
 import { useCapability, useSettingsStore, VideoScaling } from "@hooks/stores";
 import { Button } from "@components/Button";
-import { Checkbox } from "@components/Checkbox";
+import Switch from "@components/Switch";
 import { TextAreaWithLabel } from "@components/TextArea";
 import { JsonRpcResponse, useJsonRpc } from "@/hooks/useJsonRpc";
 import { SettingsItem } from "@components/SettingsItem";
@@ -308,7 +309,7 @@ export default function SettingsVideoRoute() {
         <SettingsPageHeader title={m.video_title()} description={m.video_description()} />
 
         <div className="space-y-4">
-          <div className="space-y-4">
+          <SettingsSection>
             <SettingsItem
               title={m.video_stream_quality_title()}
               description={m.video_stream_quality_description()}
@@ -353,7 +354,7 @@ export default function SettingsVideoRoute() {
               description={m.video_idle_display_description()}
               loading={disableHostDisplayWhenIdleLoading}
             >
-              <Checkbox
+              <Switch
                 checked={disableHostDisplayWhenIdle}
                 disabled={disableHostDisplayWhenIdleLoading}
                 onChange={e => handleDisableHostDisplayWhenIdleChange(e.target.checked)}
@@ -367,7 +368,7 @@ export default function SettingsVideoRoute() {
                 description={m.video_force_1080p60_description()}
                 loading={force1080p60Loading}
               >
-                <Checkbox
+                <Switch
                   data-testid="force-1080p60"
                   checked={force1080p60 ?? false}
                   disabled={force1080p60Loading}
@@ -518,10 +519,10 @@ export default function SettingsVideoRoute() {
                 </>
               )}
             </Fieldset>
-          </div>
+          </SettingsSection>
 
           {debugMode && (
-            <div className="space-y-4">
+            <SettingsSection>
               <SettingsItem
                 title={m.video_debugging_info_title()}
                 description={m.video_debugging_info_description()}
@@ -542,7 +543,7 @@ export default function SettingsVideoRoute() {
                   <pre className="whitespace-pre-wrap">{debugInfo}</pre>
                 </div>
               )}
-            </div>
+            </SettingsSection>
           )}
         </div>
       </div>

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { LuChevronRight, LuCloud, LuShield, LuWaypoints } from "react-icons/lu";
+import { CaretRightIcon } from "@phosphor-icons/react/CaretRight";
+import { ShieldNetworkIcon } from "@solar-icons/react/linear/shield-network";
 import { Link } from "react-router";
 
-import Card from "@components/Card";
+import { JetKVMMarkIcon, TailscaleIcon } from "@components/Icons";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
-import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
+import { SettingsSection } from "@components/SettingsSection";
 import { type TailscaleStatus, useCapability } from "@hooks/stores";
 import { useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages.js";
@@ -118,14 +119,14 @@ export default function SettingsRemoteRoute() {
     {
       id: "cloud",
       title: m.access_provider_jetkvm(),
-      icon: LuCloud,
+      icon: JetKVMMarkIcon,
       description: m.welcome_remote_cloud(),
       summary: cloud,
     },
     {
       id: "tailscale",
       title: m.tailscale_title(),
-      icon: LuWaypoints,
+      icon: TailscaleIcon,
       description: m.tailscale_page_description(),
       summary: tailscale,
       supported: hasTailscale,
@@ -133,7 +134,7 @@ export default function SettingsRemoteRoute() {
     {
       id: "wireguard",
       title: m.wireguard_title(),
-      icon: LuShield,
+      icon: ShieldNetworkIcon,
       description: m.wireguard_description(),
       summary: wireguard,
       supported: hasWireguard,
@@ -144,46 +145,46 @@ export default function SettingsRemoteRoute() {
     const rows = providers.filter(provider => !!provider.summary?.setup === setup);
     if (!rows.length) return null;
     return (
-      <section className="space-y-2">
-        <SettingsSectionHeader
-          title={setup ? m.remote_access_available() : m.remote_access_connections()}
-        />
-        <Card className="divide-y divide-slate-200 dark:divide-slate-700">
-          {rows.map(({ id, title, icon: Icon, description, summary }) => (
-            <Link
-              key={id}
-              to={`../${id}`}
-              aria-label={title}
-              aria-describedby={`${id}-detail`}
-              className="flex items-center gap-3 p-4 text-sm hover:bg-slate-50 dark:hover:bg-slate-700"
-            >
-              <Icon className="size-5 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold">{title}</div>
-                <div
-                  id={`${id}-detail`}
-                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-300"
-                >
-                  <span className="wrap-anywhere">{summary?.detail || description}</span>
-                  <span className="inline-flex items-center gap-1.5 font-medium">
-                    {!setup && (
-                      <span
-                        className={`size-2 rounded-full ${summary?.connected ? "bg-green-500" : "bg-slate-400"}`}
-                      />
-                    )}
-                    {summary?.status ?? m.loading()}
-                  </span>
-                </div>
+      <SettingsSection
+        title={setup ? m.remote_access_available() : m.remote_access_connections()}
+        className="overflow-hidden"
+      >
+        {rows.map(({ id, title, icon: Icon, description, summary }) => (
+          <Link
+            key={id}
+            to={`../${id}`}
+            aria-label={title}
+            aria-describedby={`${id}-detail`}
+            className="flex items-center gap-3 text-sm transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          >
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-strong text-ink">
+              <Icon className="size-5" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="text-sm font-medium md:text-[13px]">{title}</div>
+              <div
+                id={`${id}-detail`}
+                className="flex flex-col gap-y-1 text-[13px] text-ink-subtle md:flex-row md:items-center md:justify-between md:gap-x-3 md:text-[12.5px]"
+              >
+                <span className="wrap-anywhere">{summary?.detail || description}</span>
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-ink-muted">
+                  {!setup && (
+                    <span
+                      className={`size-2 rounded-full ${summary?.connected ? "bg-green-500" : "bg-slate-400"}`}
+                    />
+                  )}
+                  {summary?.status ?? m.loading()}
+                </span>
               </div>
-              <LuChevronRight className="size-4 shrink-0" />
-            </Link>
-          ))}
-        </Card>
-      </section>
+            </div>
+            <CaretRightIcon className="size-4 shrink-0 text-ink-subtle" />
+          </Link>
+        ))}
+      </SettingsSection>
     );
   }
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <SettingsPageHeader
         title={m.remote_access_title()}
         description={m.remote_access_description()}

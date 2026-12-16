@@ -1,8 +1,9 @@
+import { SettingsSection } from "@components/SettingsSection";
 import { useEffect, useState } from "react";
 
 import { BacklightSettings, useCapability, useSettingsStore } from "@hooks/stores";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import { Checkbox } from "@components/Checkbox";
+import Switch from "@components/Switch";
 import {
   DisplayRuleGroup,
   DisplayScheduleTimezone,
@@ -14,8 +15,6 @@ import { SettingsItem } from "@components/SettingsItem";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
 import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
 import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
-import { UsbDeviceSetting } from "@components/UsbDeviceSetting";
-import { UsbInfoSetting } from "@components/UsbInfoSetting";
 import notifications from "@/notifications";
 import { m } from "@localizations/messages.js";
 
@@ -40,8 +39,7 @@ export default function SettingsHardwareRoute() {
   // A stored quarter turn also selects the four-entry menu, so a reload shows
   // it before the device's capabilities arrive.
   const displayQuarterTurns =
-    useCapability("display_quarter_turns") ||
-    !["270", "90"].includes(settings.displayRotation);
+    useCapability("display_quarter_turns") || !["270", "90"].includes(settings.displayRotation);
 
   const handleDisplayRotationChange = (rotation: string) => {
     setDisplayRotation(rotation);
@@ -189,7 +187,7 @@ export default function SettingsHardwareRoute() {
   return (
     <div className="space-y-4">
       <SettingsPageHeader title={m.hardware_title()} description={m.hardware_page_description()} />
-      <div className="space-y-4">
+      <SettingsSection>
         <SettingsItem
           title={m.hardware_display_orientation_title()}
           description={m.hardware_display_orientation_description()}
@@ -279,17 +277,16 @@ export default function SettingsHardwareRoute() {
               </SettingsItem>
             </NestedSettingsGroup>
           ))}
-        <p className="text-xs text-slate-600 dark:text-slate-400">
+        <p className="text-xs text-ink-subtle">
           {displaySchedule
             ? m.hardware_display_schedule_note()
             : displayButtons
               ? m.hardware_display_wake_up_note_buttons()
               : m.hardware_display_wake_up_note()}
         </p>
-      </div>
+      </SettingsSection>
 
-      <div className="space-y-4">
-        <div className="h-px w-full bg-slate-800/10 dark:bg-slate-300/20" />
+      <SettingsSection>
         <SettingsSectionHeader
           title={m.hardware_power_saving_title()}
           description={m.hardware_power_saving_description()}
@@ -299,16 +296,12 @@ export default function SettingsHardwareRoute() {
           title={m.hardware_power_saving_hdmi_sleep_title()}
           description={m.hardware_power_saving_hdmi_sleep_description()}
         >
-          <Checkbox
+          <Switch
             checked={powerSavingEnabled}
             onChange={e => handlePowerSavingChange(e.target.checked)}
           />
         </SettingsItem>
-      </div>
-
-      <UsbDeviceSetting />
-
-      <UsbInfoSetting />
+      </SettingsSection>
     </div>
   );
 }

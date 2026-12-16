@@ -79,16 +79,15 @@ test.describe("OS Services terminal and file drop with the sender on the remote 
   });
 
   test("the UI's terminal panel that ends without a closing line leaves a notice", async () => {
-    // The first terminal the session offers is on the button, the others in
-    // its menu, the guest terminal last.
-    const guest = page.getByRole("button", { name: "Terminal", exact: true });
-    const first = page.getByRole("button", { name: /^(KVM Terminal|USB Serial Console)$/ });
-    await expect(guest.or(first), "the terminal button").toBeVisible();
+    const guest = page.getByRole("button", { name: "Computer terminal", exact: true });
+    const menu = page.getByRole("button", { name: "Terminal", exact: true });
+    const more = page.getByRole("button", { name: "More", exact: true });
+    await expect(guest.or(menu).or(more).first()).toBeVisible();
     if (await guest.isVisible()) {
       await guest.click();
     } else {
-      await first.locator("xpath=following-sibling::div[1]/button").click();
-      await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+      await ((await menu.isVisible()) ? menu : more).click();
+      await page.getByRole("menuitem", { name: "Computer terminal", exact: true }).click();
     }
     const panel = page.getByRole("heading", { name: "Terminal", exact: true });
     await expect(panel, "the panel opens").toBeVisible({ timeout: 20_000 });

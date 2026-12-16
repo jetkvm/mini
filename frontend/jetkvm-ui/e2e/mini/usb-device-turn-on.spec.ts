@@ -73,8 +73,11 @@ async function monitorCapture(page: Page) {
     );
 }
 
-const usbPreset = (page: Page) =>
-  page.locator("select").filter({ has: page.locator('option[value="keyboard_only"]') });
+const usbPreset = (page: Page) => page.getByTestId("usb-device-preset");
+async function choosePreset(page: Page, name: string) {
+  await usbPreset(page).click();
+  await page.getByRole("option", { name, exact: true }).click();
+}
 
 test("the popover enables each USB input without sharing or changing other devices", async ({
   page,
@@ -85,7 +88,7 @@ test("the popover enables each USB input without sharing or changing other devic
   await withDevices(page, set, async () => {
     await open(page, "/");
     const button = page.getByTestId("action-bar-host-media");
-    await expect(button).toHaveText("Audio & Camera");
+    await expect(button).toHaveAccessibleName(/Audio & camera/i);
     await button.click();
     await expect(page.getByTestId("host-media-speaker")).toBeVisible();
     const microphone = page.getByTestId("host-media-microphone-turn-on");
@@ -111,7 +114,7 @@ test("the USB settings turn the camera on in the largest set", async ({ page }) 
   test.setTimeout(120_000);
   const set = { ...FULL, camera: false };
   await withDevices(page, set, async () => {
-    await open(page, "/settings/hardware");
+    await open(page, "/settings/usb");
     await page.getByTestId("usb-device-camera").check();
     await page.getByTestId("usb-device-update").click();
     await expect.poll(() => devices(page), { timeout: 30_000 }).toEqual(FULL);
@@ -133,7 +136,7 @@ test("a microphone share stops when the USB microphone turns off", async ({ page
     expect(await captured()).toEqual(["live"]);
 
     await page.getByRole("button", { name: "Settings" }).click();
-    await page.getByRole("link", { name: "Hardware" }).click();
+    await page.getByRole("link", { name: "USB", exact: true }).click();
     await page.getByTestId("usb-device-microphone").uncheck();
     await page.getByTestId("usb-device-update").click();
     await expect
@@ -160,15 +163,15 @@ test("the speaker popover turns USB audio on", async ({ page }) => {
 test("the USB settings turn each mouse off and on by itself", async ({ page }) => {
   test.setTimeout(180_000);
   await withDevices(page, FULL, async () => {
-    await open(page, "/settings/hardware");
+    await open(page, "/settings/usb");
     const update = page.getByTestId("usb-device-update");
     for (const [testId, device] of [
       ["usb-device-absolute-mouse", "absolute_mouse"],
       ["usb-device-relative-mouse", "relative_mouse"],
     ]) {
       const preset = usbPreset(page);
-      await expect(preset).toHaveValue("default", { timeout: 30_000 });
-      await preset.selectOption("custom");
+      await expect(preset).toHaveText("JetKVM default", { timeout: 30_000 });
+      await choosePreset(page, "Custom");
       const mouse = page.getByTestId(testId);
       await expect(async () => {
         await mouse.uncheck();
@@ -185,7 +188,7 @@ test("the USB settings turn each mouse off and on by itself", async ({ page }) =
 });
 
 const modeShown = (page: Page, mode: "absolute" | "relative") =>
-  expect(page.getByTestId(`mouse-mode-${mode}`).locator("svg")).toHaveClass(/opacity-100/);
+  expect(page.getByTestId(`mouse-mode-${mode}`)).toBeChecked();
 
 test("the mouse settings turn on the USB mouse of the chosen mode when it is off", async ({
   page,
@@ -194,7 +197,7 @@ test("the mouse settings turn on the USB mouse of the chosen mode when it is off
   const set = { ...FULL, relative_mouse: false };
   await withDevices(page, set, async () => {
     await storeMouseMode(page, "relative");
-    await open(page, "/settings/mouse");
+    await open(page, "/settings/input");
     await modeShown(page, "absolute");
 
     await page.getByTestId("mouse-mode-relative").click();
@@ -207,14 +210,14 @@ test("the default USB preset enables both mice, camera and microphone", async ({
   test.setTimeout(120_000);
   const set = { ...FULL, absolute_mouse: false };
   await withDevices(page, set, async () => {
-    await open(page, "/settings/hardware");
+    await open(page, "/settings/usb");
     const preset = usbPreset(page);
-    await expect(preset).toHaveValue("custom");
+    await expect(preset).toHaveText("Custom");
 
     await page.getByTestId("usb-device-restore-default").click();
     await expect.poll(() => devices(page), { timeout: 30_000 }).toEqual(FULL);
-    await expect(preset).toHaveValue("default", { timeout: 30_000 });
-    await preset.selectOption("without_camera_and_mic");
+    await expect(preset).toHaveText("JetKVM default", { timeout: 30_000 });
+    await choosePreset(page, "Without camera and microphone");
     await expect
       .poll(() => devices(page), { timeout: 30_000 })
       .toEqual({ ...FULL, camera: false, microphone: false });

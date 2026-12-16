@@ -189,7 +189,7 @@ test("adoption through the remote access settings", async ({ page }) => {
   // replaces what was typed before then; so the URLs are set first.
   await onLocalSession(page, () => setCloudUrl(page, cloud!.url, cloud!.url));
   await openAdoptionSettings(page);
-  const adopt = page.getByRole("button", { name: "Adopt KVM to Cloud" });
+  const adopt = page.getByRole("button", { name: "Add to JetKVM Cloud" });
   await adopt.click();
   await expect
     .poll(() => page.evaluate(() => window.__e2eAdoptionSends))

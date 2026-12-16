@@ -10,7 +10,7 @@ import { ConfirmDialog } from "@components/ConfirmDialog";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsItem } from "@components/SettingsItem";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
-import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
+import { SettingsSection } from "@components/SettingsSection";
 import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
 import { TextAreaWithLabel } from "@components/TextArea";
 import api from "@/api";
@@ -226,119 +226,114 @@ export default function SettingsAccessIndexRoute() {
   }, [getTLSState, tls, getExtraHostnames, extraHostnames]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <SettingsPageHeader title={m.access_title()} description={m.access_description()} />
 
-      {localAccess && (
-        <SettingsItem
-          title={m.access_local_access_title()}
-          description={
-            localAccess.enabled && !localAccess.remoteSession
-              ? m.access_local_access_local_session()
-              : m.access_local_access_description()
-          }
-        >
-          <Checkbox
-            aria-label={m.access_local_access_title()}
-            checked={localAccess.enabled}
-            disabled={isSavingLocalAccess || (localAccess.enabled && !localAccess.remoteSession)}
-            onChange={e => {
-              if (e.target.checked) void changeLocalAccess(true);
-              else setConfirmLocalAccessOff(true);
-            }}
-          />
-        </SettingsItem>
-      )}
-
-      {loaderData?.authMode && (
-        <>
-          <div className="space-y-4">
-            <SettingsSectionHeader
-              title={m.access_local_title()}
-              description={m.access_local_description()}
+      <SettingsSection>
+        {localAccess && (
+          <SettingsItem
+            title={m.access_local_access_title()}
+            description={
+              localAccess.enabled && !localAccess.remoteSession
+                ? m.access_local_access_local_session()
+                : m.access_local_access_description()
+            }
+          >
+            <Checkbox
+              aria-label={m.access_local_access_title()}
+              checked={localAccess.enabled}
+              disabled={isSavingLocalAccess || (localAccess.enabled && !localAccess.remoteSession)}
+              onChange={e => {
+                if (e.target.checked) void changeLocalAccess(true);
+                else setConfirmLocalAccessOff(true);
+              }}
             />
-            <>
-              {tls && (
-                <SettingsItem
-                  title={m.access_https_mode_title()}
-                  badge="Experimental"
-                  description={m.access_https_description()}
-                >
-                  <SelectMenuBasic
-                    size="SM"
-                    value={tlsMode}
-                    onChange={e => handleTlsModeChange(e.target.value)}
-                    disabled={tlsMode === "unknown"}
-                    options={[
-                      { value: "disabled", label: m.access_tls_disabled() },
-                      { value: "self-signed", label: m.access_tls_self_signed() },
-                      { value: "custom", label: m.access_tls_custom() },
-                    ]}
-                  />
-                </SettingsItem>
-              )}
+          </SettingsItem>
+        )}
 
-              {tls && tlsMode === "custom" && (
-                <NestedSettingsGroup className="mt-4">
-                  <SettingsItem
-                    title={m.access_tls_certificate_title()}
-                    description={m.access_tls_certificate_description()}
-                  />
-                  <TextAreaWithLabel
-                    label={m.access_certificate_label()}
-                    rows={3}
-                    placeholder={"-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"}
-                    value={tlsCert}
-                    onChange={e => handleTlsCertChange(e.target.value)}
-                  />
-                  <TextAreaWithLabel
-                    label={m.access_private_key_label()}
-                    description={m.access_private_key_description()}
-                    rows={3}
-                    placeholder={"-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"}
-                    value={tlsKey}
-                    onChange={e => handleTlsKeyChange(e.target.value)}
-                  />
-                  <div className="flex items-center gap-x-2">
-                    <Button
-                      size="SM"
-                      theme="primary"
-                      text={m.access_update_tls_settings()}
-                      onClick={handleCustomTlsUpdate}
-                    />
-                  </div>
-                </NestedSettingsGroup>
-              )}
-
+        {loaderData?.authMode && (
+          <>
+            {tls && (
               <SettingsItem
-                title={m.access_authentication_mode_title()}
-                description={
-                  loaderData.authMode === "password"
-                    ? m.access_auth_mode_password()
-                    : m.access_auth_mode_no_password()
-                }
+                title={m.access_https_mode_title()}
+                badge="Experimental"
+                description={m.access_https_description()}
               >
-                {loaderData.authMode === "password" ? (
-                  <Button
-                    size="SM"
-                    theme="light"
-                    text={m.access_disable_protection()}
-                    onClick={() => {
-                      navigateTo("./local-auth", { state: { init: "deletePassword" } });
-                    }}
-                  />
-                ) : (
-                  <Button
-                    size="SM"
-                    theme="light"
-                    text={m.access_enable_password()}
-                    onClick={() => {
-                      navigateTo("./local-auth", { state: { init: "createPassword" } });
-                    }}
-                  />
-                )}
+                <SelectMenuBasic
+                  size="SM"
+                  name="tls-mode-select"
+                  value={tlsMode}
+                  onChange={e => handleTlsModeChange(e.target.value)}
+                  disabled={tlsMode === "unknown"}
+                  options={[
+                    { value: "disabled", label: m.access_tls_disabled() },
+                    { value: "self-signed", label: m.access_tls_self_signed() },
+                    { value: "custom", label: m.access_tls_custom() },
+                  ]}
+                />
               </SettingsItem>
-            </>
+            )}
+
+            {tls && tlsMode === "custom" && (
+              <NestedSettingsGroup className="mt-4">
+                <SettingsItem
+                  title={m.access_tls_certificate_title()}
+                  description={m.access_tls_certificate_description()}
+                />
+                <TextAreaWithLabel
+                  label={m.access_certificate_label()}
+                  rows={3}
+                  placeholder={"-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"}
+                  value={tlsCert}
+                  onChange={e => handleTlsCertChange(e.target.value)}
+                />
+                <TextAreaWithLabel
+                  label={m.access_private_key_label()}
+                  description={m.access_private_key_description()}
+                  rows={3}
+                  placeholder={"-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"}
+                  value={tlsKey}
+                  onChange={e => handleTlsKeyChange(e.target.value)}
+                />
+                <div className="flex items-center gap-x-2">
+                  <Button
+                    size="SM"
+                    theme="primary"
+                    text={m.access_update_tls_settings()}
+                    onClick={handleCustomTlsUpdate}
+                  />
+                </div>
+              </NestedSettingsGroup>
+            )}
+
+            <SettingsItem
+              title={m.access_authentication_mode_title()}
+              description={
+                loaderData.authMode === "password"
+                  ? m.access_auth_mode_password()
+                  : m.access_auth_mode_no_password()
+              }
+            >
+              {loaderData.authMode === "password" ? (
+                <Button
+                  size="SM"
+                  theme="light"
+                  text={m.access_disable_protection()}
+                  onClick={() => {
+                    navigateTo("./local-auth", { state: { init: "deletePassword" } });
+                  }}
+                />
+              ) : (
+                <Button
+                  size="SM"
+                  theme="light"
+                  text={m.access_enable_password()}
+                  onClick={() => {
+                    navigateTo("./local-auth", { state: { init: "createPassword" } });
+                  }}
+                />
+              )}
+            </SettingsItem>
 
             {loaderData.authMode === "password" && (
               <SettingsItem
@@ -376,7 +371,7 @@ export default function SettingsAccessIndexRoute() {
             )}
 
             {extraHostnames && (
-              <>
+              <div className="space-y-3">
                 <SettingsItem
                   title={m.access_extra_hostnames_title()}
                   description={m.access_extra_hostnames_description()}
@@ -396,11 +391,11 @@ export default function SettingsAccessIndexRoute() {
                     onClick={saveExtraHostnames}
                   />
                 </div>
-              </>
+              </div>
             )}
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </SettingsSection>
 
       <ConfirmDialog
         open={confirmLocalAccessOff}
@@ -413,12 +408,10 @@ export default function SettingsAccessIndexRoute() {
         onConfirm={() => void changeLocalAccess(false)}
       >
         <div className="space-y-1 pt-2 text-sm">
-          <p className="font-semibold text-slate-950 dark:text-white">
-            {m.access_local_access_dialog_way_back()}
-          </p>
-          <p className="text-slate-700 dark:text-slate-300">
+          <p className="font-semibold text-ink">{m.access_local_access_dialog_way_back()}</p>
+          <p className="text-ink-muted">
             {m.access_local_access_dialog_way_back_where()}:{" "}
-            <span className="font-medium text-slate-950 dark:text-white">
+            <span className="font-medium text-ink">
               {m.access_local_access_dialog_way_back_path()}
             </span>
           </p>

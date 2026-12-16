@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 import { ShieldCheckIcon } from "@heroicons/react/24/outline";
 
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import { GridCard } from "@components/Card";
+import Card from "@components/Card";
 import { Button, LinkButton } from "@components/Button";
 import { InputFieldWithLabel } from "@components/InputField";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
@@ -145,13 +145,14 @@ export default function SettingsCloudRoute() {
   return (
     <div className="space-y-4">
       <SettingsPageHeader
+        onBack={() => navigate("../remote")}
         title={m.access_provider_jetkvm()}
         description={m.access_remote_description()}
       />
 
       <div className="space-y-4">
         {!isAdopted && (
-          <>
+          <Card className="space-y-3 p-4">
             <SettingsItem
               title={m.access_cloud_provider_title()}
               description={m.access_cloud_provider_description()}
@@ -189,20 +190,20 @@ export default function SettingsCloudRoute() {
                 </div>
               </NestedSettingsGroup>
             )}
-          </>
+          </Card>
         )}
 
         {selectedProvider === "jetkvm" && (
-          <GridCard>
+          <Card>
             <div className="flex items-start gap-x-4 p-4">
-              <ShieldCheckIcon className="mt-1 h-8 w-8 shrink-0 text-blue-600 dark:text-blue-500" />
+              <ShieldCheckIcon className="size-6 shrink-0 text-accent-ink" />
               <div className="space-y-3">
                 <div className="space-y-2">
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  <h3 className="text-sm font-semibold text-ink">
                     {m.access_cloud_security_title()}
                   </h3>
                   <div>
-                    <ul className="list-disc space-y-1 pl-5 text-xs text-slate-700 dark:text-slate-300">
+                    <ul className="list-disc space-y-1 pl-5 text-xs text-ink-muted">
                       <li>{m.access_security_encryption()}</li>
                       <li>{m.access_security_zero_trust()}</li>
                       <li>{m.access_security_oidc()}</li>
@@ -210,7 +211,7 @@ export default function SettingsCloudRoute() {
                     </ul>
                   </div>
 
-                  <div className="text-xs text-slate-700 dark:text-slate-300">
+                  <div className="text-xs text-ink-muted">
                     {m.access_security_open_source()}{" "}
                     <a
                       href="https://github.com/jetkvm"
@@ -223,7 +224,7 @@ export default function SettingsCloudRoute() {
                     .
                   </div>
                 </div>
-                <hr className="block w-full border-slate-800/20 dark:border-slate-300/20" />
+                <hr className="block w-full border-line" />
 
                 <div>
                   <LinkButton
@@ -235,7 +236,7 @@ export default function SettingsCloudRoute() {
                 </div>
               </div>
             </div>
-          </GridCard>
+          </Card>
         )}
 
         {!isAdopted ? (
@@ -248,11 +249,9 @@ export default function SettingsCloudRoute() {
             />
           </div>
         ) : (
-          <div>
+          <Card className="p-4">
             <div className="space-y-2">
-              <p className="text-sm text-slate-600 dark:text-slate-300">
-                {m.access_adopted_message()}
-              </p>
+              <p className="text-[13px] text-ink-subtle">{m.access_adopted_message()}</p>
               <div>
                 <Button
                   size="SM"
@@ -271,7 +270,7 @@ export default function SettingsCloudRoute() {
                 />
               </div>
             </div>
-          </div>
+          </Card>
         )}
       </div>
     </div>

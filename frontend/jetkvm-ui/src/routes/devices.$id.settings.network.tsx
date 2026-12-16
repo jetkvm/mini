@@ -79,7 +79,7 @@ export function LifeTimeLabel({ lifetime }: Readonly<{ lifetime: string }>) {
   return (
     <>
       <span className="text-sm font-medium">{remaining && <> {remaining}</>}</span>
-      <span className="text-xs text-slate-700 dark:text-slate-300">
+      <span className="text-xs text-ink-muted">
         &nbsp;({dayjs(lifetime).format("YYYY-MM-DD HH:mm")})
       </span>
     </>
@@ -429,7 +429,7 @@ export default function SettingsNetworkRoute() {
                 description={m.network_mac_address_description()}
               />
               <div className="flex items-center">
-                <GridCard cardClassName="rounded-r-none">
+                <GridCard className="rounded-r-none">
                   <div className="flex h-[34px] items-center px-3 font-mono text-xs text-black select-all dark:text-white">
                     {networkState?.mac_address}{" "}
                   </div>
@@ -743,7 +743,7 @@ export default function SettingsNetworkRoute() {
         description={
           <div className="space-y-4">
             <div>
-              <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+              <p className="text-sm leading-relaxed text-ink-muted">
                 {m.network_save_settings_confirm_description()}
               </p>
             </div>
@@ -758,7 +758,7 @@ export default function SettingsNetworkRoute() {
                     key={idx + c.label}
                     className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-slate-800/10 bg-slate-100/50 px-3 py-2 dark:border-slate-300/20 dark:bg-slate-800/50"
                   >
-                    <span className="text-xs text-slate-600 dark:text-slate-400">{c.label}</span>
+                    <span className="text-xs text-ink-subtle">{c.label}</span>
                     <div className="flex items-center gap-2.5">
                       <code className="rounded border border-slate-800/20 bg-slate-50 px-1.5 py-1 font-mono text-xs text-black dark:border-slate-300/20 dark:bg-slate-800 dark:text-slate-100">
                         {c.from || "—"}

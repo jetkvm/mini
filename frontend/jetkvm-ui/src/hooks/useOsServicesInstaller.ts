@@ -134,7 +134,7 @@ export function useOsServicesInstaller() {
           const lost = (): JsonRpcResponse => ({
             jsonrpc: "2.0",
             error: { code: -32000, message: m.os_services_install_connection_lost() },
-            id: null,
+            id: -1,
           });
           if (useRTCStore.getState().rpcDataChannel?.readyState !== "open") {
             resolve(lost());

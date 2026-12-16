@@ -1,7 +1,7 @@
 import React, { JSX } from "react";
 import clsx from "clsx";
 
-import Card from "@components/Card";
+import { controlShell } from "@components/Select";
 import FieldLabel from "@components/FieldLabel";
 import { cva } from "@/cva.config";
 
@@ -61,43 +61,26 @@ export const SelectMenuBasic = React.forwardRef<HTMLSelectElement, SelectMenuPro
         )}
       >
         {label && <FieldLabel label={label} id={id} />}
-        <Card className="w-auto border! border-solid border-slate-800/30! shadow-xs outline-0 dark:border-slate-300/30!">
-          <select
-            ref={ref}
-            name={name}
-            disabled={disabled}
-            className={clsx(
-              classes,
+        <select
+          ref={ref}
+          name={name}
+          disabled={disabled}
+          className={clsx(
+            classes,
 
-              // General styling
-              "block w-full cursor-pointer rounded-sm border-none py-0 font-medium shadow-none outline-0 transition duration-300",
-
-              // Hover
-              "hover:bg-blue-50/80 active:bg-blue-100/60 disabled:hover:bg-white",
-
-              // Dark mode
-              "dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 dark:active:bg-slate-800/60 dark:disabled:hover:bg-slate-800",
-
-              // Invalid
-              "invalid:ring-2 invalid:ring-red-600 invalid:ring-offset-2",
-
-              // Focus
-              "focus:ring-2 focus:ring-blue-700 focus:ring-offset-2 focus:outline-blue-600 dark:focus:ring-blue-500 dark:focus:outline-blue-500",
-
-              // Disabled
-              "disabled:pointer-events-none disabled:bg-slate-50 disabled:text-slate-500/80 disabled:select-none dark:disabled:bg-slate-800 dark:disabled:text-slate-400/80",
-            )}
-            value={value}
-            id={id}
-            onChange={onChange}
-          >
-            {options.map(x => (
-              <option key={x.value} value={x.value} disabled={x.disabled}>
-                {x.label}
-              </option>
-            ))}
-          </select>
-        </Card>
+            controlShell,
+            "block w-full cursor-pointer rounded-lg border-none py-0 focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default disabled:opacity-50",
+          )}
+          value={value}
+          id={id}
+          onChange={onChange}
+        >
+          {options.map(x => (
+            <option key={x.value} value={x.value} disabled={x.disabled}>
+              {x.label}
+            </option>
+          ))}
+        </select>
       </div>
     );
   },

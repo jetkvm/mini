@@ -2,7 +2,7 @@ import { LuCopy, LuExternalLink } from "react-icons/lu";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button, LinkButton } from "@components/Button";
-import { GridCard } from "@components/Card";
+import Card from "@components/Card";
 import LoadingSpinner from "@components/LoadingSpinner";
 import { Checkbox } from "@components/Checkbox";
 import { ConfirmDialog } from "@components/ConfirmDialog";
@@ -159,12 +159,10 @@ export default function TailscaleCard() {
 
   return (
     <div className="space-y-4">
-      <GridCard>
-        <div className="space-y-4 p-4 text-black dark:text-white">
+      <Card>
+        <div className="space-y-4 p-4 text-ink">
           <div className="flex items-center gap-x-2">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              {m.tailscale_status()}
-            </h3>
+            <h3 className="text-sm font-semibold text-ink">{m.tailscale_status()}</h3>
             <StatusBadge status={status} />
           </div>
 
@@ -175,9 +173,7 @@ export default function TailscaleCard() {
               {loginOpened ? (
                 <Waiting text={m.tailscale_login_waiting()} />
               ) : (
-                <p className="text-sm text-slate-600 dark:text-slate-400">
-                  {m.tailscale_login_prompt()}
-                </p>
+                <p className="text-[13px] text-ink-subtle">{m.tailscale_login_prompt()}</p>
               )}
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -203,9 +199,7 @@ export default function TailscaleCard() {
             </div>
           ) : needsAuthKey ? (
             <div className="space-y-3">
-              <p className="text-sm text-slate-600 dark:text-slate-400">
-                {m.tailscale_needs_auth_key()}
-              </p>
+              <p className="text-[13px] text-ink-subtle">{m.tailscale_needs_auth_key()}</p>
               <AuthKeyForm disabled={isSaving} onConnect={connectWithAuthKey} />
               {!loggedIn && (
                 <Button
@@ -233,12 +227,10 @@ export default function TailscaleCard() {
               )}
             </div>
           ) : loggedIn ? (
-            <p className="text-sm text-slate-600 dark:text-slate-400">{m.tailscale_off()}</p>
+            <p className="text-[13px] text-ink-subtle">{m.tailscale_off()}</p>
           ) : (
             <div className="space-y-3">
-              <p className="text-sm text-slate-600 dark:text-slate-400">
-                {m.tailscale_login_description()}
-              </p>
+              <p className="text-[13px] text-ink-subtle">{m.tailscale_login_description()}</p>
               <Button
                 size="SM"
                 theme="primary"
@@ -263,7 +255,7 @@ export default function TailscaleCard() {
           )}
 
           {loggedIn && (
-            <div className="space-y-4 border-t border-slate-800/10 pt-4 dark:border-slate-300/20">
+            <div className="space-y-4 border-t border-line pt-4">
               <SettingsItem
                 title={m.tailscale_enable()}
                 description={m.tailscale_enabled_description()}
@@ -291,7 +283,7 @@ export default function TailscaleCard() {
             </div>
           )}
         </div>
-      </GridCard>
+      </Card>
 
       <Fold title={m.tailscale_advanced()}>
         <div className="space-y-4">
@@ -405,7 +397,7 @@ function Waiting({ text }: { text: string }) {
   return (
     <div role="status" className="flex items-center gap-x-2">
       <LoadingSpinner className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
-      <p className="text-sm text-slate-700 dark:text-slate-300">{text}</p>
+      <p className="text-sm text-ink-muted">{text}</p>
     </div>
   );
 }
@@ -435,10 +427,10 @@ function ConnectedDetails({ self }: { self: NonNullable<TailscaleStatus["self"]>
 
   return (
     <div className="space-y-3">
-      <div className="divide-y divide-slate-800/10 dark:divide-slate-300/20">
+      <div className="divide-y divide-line">
         {rows.map(row => (
           <div key={row.label} className="flex items-center justify-between gap-x-2 py-1.5">
-            <span className="text-sm text-slate-600 dark:text-slate-400">{row.label}</span>
+            <span className="text-[13px] text-ink-subtle">{row.label}</span>
             <span className="flex min-w-0 items-center gap-x-1">
               <span className="truncate font-mono text-[13px] font-medium select-all">
                 {row.value}

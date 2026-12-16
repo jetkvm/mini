@@ -88,7 +88,7 @@ test.describe("Agents and API access", () => {
         await dismissSessionTakeoverDialog(page);
         const allow = page
           .locator("label", { hasText: "Allow agents and API access" })
-          .getByRole("checkbox");
+          .getByRole("switch");
         await allow.click();
         await expect(allow).toBeChecked();
         await page.getByRole("button", { name: "Create API token" }).first().click();
@@ -167,7 +167,8 @@ test.describe("Agents and API access", () => {
       const auth = { Authorization: `Bearer ${created.token}` };
 
       const shot = await request.get("/api/screenshot", { headers: auth });
-      const refusal = shot.status() === 503 ? ((await shot.json()) as ApiReply["body"]).error?.message : "";
+      const refusal =
+        shot.status() === 503 ? ((await shot.json()) as ApiReply["body"]).error?.message : "";
       test.skip(shot.status() === 503, `No screenshot: ${refusal}`);
       expect(shot.status()).toBe(200);
       expect(shot.headers()["content-type"]).toBe("image/jpeg");

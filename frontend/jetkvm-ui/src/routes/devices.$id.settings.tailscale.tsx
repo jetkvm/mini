@@ -1,4 +1,4 @@
-import { Navigate } from "react-router";
+import { Navigate, useNavigate } from "react-router";
 
 import { LuTriangleAlert } from "react-icons/lu";
 
@@ -11,12 +11,14 @@ import { m } from "@localizations/messages.js";
 // Only a device with Tailscale has this page; on any other the page sends its
 // visitor to the general settings.
 export default function SettingsTailscaleRoute() {
+  const navigate = useNavigate();
   const tailscale = useCapability("tailscale");
   const reported = useDeviceStore(state => state.capabilities !== null);
   if (reported && !tailscale) return <Navigate to="../general" replace />;
   return (
     <div className="space-y-4">
       <SettingsPageHeader
+        onBack={() => navigate("../remote")}
         title={m.tailscale_title()}
         description={m.tailscale_page_description()}
       />

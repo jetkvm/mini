@@ -40,11 +40,11 @@ test.describe("OTA update check (Mini)", () => {
     try {
       await configureDeviceUpdateUrl(mock.url, { browser });
       await openUpdatePage(page);
-      const outcome = page.getByText(/System is up to date|Update Error/);
+      const outcome = page.getByText(/^(Up to date|The update failed)$/);
       await expect(outcome).toBeVisible({ timeout: 60000 });
       expect(mock.releasesRequests().length, "device must have asked the mock").toBeGreaterThan(0);
       await expect(
-        page.getByText("Update Error"),
+        page.getByText("The update failed"),
         "a failed check is not 'up to date'",
       ).toBeVisible();
     } finally {
@@ -61,7 +61,7 @@ test.describe("OTA update check (Mini)", () => {
     try {
       await configureDeviceUpdateUrl(mock.url, { browser });
       await openUpdatePage(page, "custom_system_version=0.0.1&reset_config=false");
-      await expect(page.getByText("Update Error")).toBeVisible({ timeout: 60000 });
+      await expect(page.getByText("The update failed")).toBeVisible({ timeout: 60000 });
     } finally {
       await restoreDeviceUpdateUrl({ browser });
       await mock.close();
