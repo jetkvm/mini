@@ -371,6 +371,8 @@ export default function MountPopover() {
   const [saveAs, setSaveAs] = useState<string | null>(null);
   const [download, setDownload] = useState<StorageDownload | null>(null);
   const [downloadSpeed, setDownloadSpeed] = useState<number | null>(null);
+  // A state event can arrive before an older RPC snapshot.
+  const downloadRevision = useRef(0);
   const downloadSample = useRef<{ received: number; time: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const resuming = useRef<string | null>(null);
@@ -496,6 +498,7 @@ export default function MountPopover() {
     useCallback(
       (payload: JsonRpcRequest) => {
         if (payload.method === "storageDownloadState") {
+          downloadRevision.current++;
           applyDownload(payload.params as StorageDownload);
         }
       },
@@ -505,10 +508,11 @@ export default function MountPopover() {
 
   useEffect(() => {
     if (!storageDownload) return;
-    sendWithEvents("getStorageDownloadState", {}, (resp: JsonRpcResponse) => {
-      if ("error" in resp) return;
+    const revision = ++downloadRevision.current;
+    void sendWithEvents("getStorageDownloadState", {}, (resp: JsonRpcResponse) => {
+      if ("error" in resp || revision !== downloadRevision.current) return;
       const state = resp.result as StorageDownload;
-      if (state.status === "downloading") applyDownload(state);
+      if (state.status === "downloading" || downloadSample.current) applyDownload(state);
     });
   }, [applyDownload, sendWithEvents, storageDownload]);
 
@@ -587,6 +591,7 @@ export default function MountPopover() {
     if (!parsedUrl || !saveAs || !isImageName(saveAs)) return;
     setError(null);
     setBusy("download");
+    const revision = ++downloadRevision.current;
     sendWithEvents(
       "startStorageDownload",
       { url: url.trim(), filename: saveAs },
@@ -598,7 +603,7 @@ export default function MountPopover() {
         }
         setUrl("");
         setSaveAs(null);
-        applyDownload(resp.result as StorageDownload);
+        if (revision === downloadRevision.current) applyDownload(resp.result as StorageDownload);
       },
     ).then(sent => {
       if (!sent) setBusy(null);
