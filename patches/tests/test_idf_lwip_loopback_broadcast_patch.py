@@ -76,7 +76,6 @@ with tempfile.TemporaryDirectory() as directory:
     if subprocess.run(["git", "apply", "--reverse", "--check", str(PATCH)], cwd=tmp,
                       capture_output=True).returncode == 0:
         subprocess.run(["git", "apply", "--reverse", str(PATCH)], cwd=tmp, check=True)
-    # Loopback socket: LAN broadcast, own packet. LAN sockets: the broadcasts.
     for patched, expected in ((False, "111110"), (True, "011110")):
         if patched:
             subprocess.run(["git", "apply", str(PATCH)], cwd=tmp, check=True)
