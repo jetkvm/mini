@@ -428,7 +428,7 @@ function Terminal({
             </div>
           </div>
 
-          {isPhone && isTerminalTypeEnabled && instance && (
+          {isPhone && instance && (
             <TerminalKeyBar instance={instance} mods={mods} setMods={setMods} />
           )}
           <div className="min-h-0 flex-1 overflow-hidden px-4 py-3">
