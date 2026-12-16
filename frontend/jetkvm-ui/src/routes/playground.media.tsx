@@ -291,6 +291,16 @@ function mockDevice() {
   const lab = useLab.getState;
   const methods: Record<string, (params: never) => unknown> = {
     getUsbDevices: () => lab().device.usb,
+    setUsbDeviceState: ({
+      device,
+      enabled,
+    }: {
+      device: "camera" | "microphone" | "audio";
+      enabled: boolean;
+    }) => {
+      lab().setUsb({ [device]: enabled });
+      return null;
+    },
     setUsbDevices: ({ devices }: { devices: UsbDeviceConfig }) => {
       lab().setUsb(devices);
       return null;
