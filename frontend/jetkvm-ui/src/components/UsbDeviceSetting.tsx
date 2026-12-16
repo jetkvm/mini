@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import { useCapability, useUiStore } from "@hooks/stores";
+import { useCapability, useRTCStore, useUiStore } from "@hooks/stores";
 import { parseUsbDevices, syncUsbDevices, useUsbDevices } from "@hooks/useUsbDevices";
 import { m } from "@localizations/messages.js";
 import { SettingsItem } from "@components/SettingsItem";
@@ -78,56 +78,67 @@ const usbPresets = [
 const samePreset = (a: UsbDeviceConfig, b: UsbDeviceConfig) =>
   (Object.keys(a) as (keyof UsbDeviceConfig)[]).every(key => a[key] === b[key]);
 
+interface UsbDraft {
+  channel: RTCDataChannel | null;
+  revision: number;
+  devices: UsbDeviceConfig;
+}
+
 export function UsbDeviceSetting() {
   const usbSerial = useCapability("usb_serial");
   const { send } = useJsonRpc();
   const { setUsbSerialConsoleEnabled } = useUiStore();
-  const [usbDeviceConfig, setUsbDeviceConfig] = useState<UsbDeviceConfig | null>();
+  const channel = useRTCStore(state => state.rpcDataChannel);
+  const [draft, setDraft] = useState<UsbDraft | null>();
   const [selectedPreset, setSelectedPreset] = useState("custom");
-  const [revision, setRevision] = useState(0);
-
-  const reload = useCallback(() => setRevision(value => value + 1), []);
+  const [attempt, setAttempt] = useState(0);
+  const reload = useCallback(() => setAttempt(value => value + 1), []);
 
   const [settling, setSettling] = useState(false);
   const onApplied = useCallback(() => {
-    setUsbDeviceConfig(undefined);
+    setDraft(undefined);
     setSettling(true);
     notifications.success(m.usb_device_updated());
   }, []);
-  const { apply, busy } = useUsbDevices(onApplied);
+  const { apply, busy, revision } = useUsbDevices(onApplied);
 
+  const usbDeviceConfig =
+    draft && draft.channel === channel && draft.revision === revision ? draft.devices : undefined;
+  const loaded = !!usbDeviceConfig;
   useEffect(() => {
-    if (busy) return;
+    if (busy || loaded) return;
     if (settling) {
       const timer = window.setTimeout(() => setSettling(false), 2000);
       return () => window.clearTimeout(timer);
     }
     let active = true;
-    setUsbDeviceConfig(undefined);
+    setDraft(undefined);
     void send("getUsbDevices", {}, (resp: JsonRpcResponse) => {
       if (!active) return;
       const config = "error" in resp ? null : parseUsbDevices(resp.result);
-      setUsbDeviceConfig(config);
       if (!config) {
+        setDraft(null);
         const error = "error" in resp ? resp.error.data || resp.error.message : m.unknown_error();
         notifications.error(m.usb_device_failed_load({ error: String(error) }));
         return;
       }
+      setDraft({ channel, revision, devices: config });
       syncUsbDevices(config);
       setUsbSerialConsoleEnabled(config.serial_console);
       const preset = usbPresets.find(item => item.config && samePreset(item.config, config));
       setSelectedPreset(preset?.value ?? "custom");
     }).then(sent => {
-      if (active && !sent) setUsbDeviceConfig(null);
+      if (active && !sent) setDraft(null);
     });
     return () => {
       active = false;
     };
-  }, [send, setUsbSerialConsoleEnabled, revision, busy, settling]);
+  }, [send, setUsbSerialConsoleEnabled, channel, revision, attempt, busy, settling, loaded]);
 
   const onUsbConfigItemChange = useCallback(
     (key: keyof UsbDeviceConfig) => (e: React.ChangeEvent<HTMLInputElement>) => {
-      setUsbDeviceConfig(prev => prev && { ...prev, [key]: e.target.checked });
+      const checked = e.target.checked;
+      setDraft(prev => prev && { ...prev, devices: { ...prev.devices, [key]: checked } });
     },
     [],
   );
@@ -144,8 +155,8 @@ export function UsbDeviceSetting() {
 
   if (!usbDeviceConfig) {
     return (
-      <SettingsItem title={m.usb_device_classes_title()} loading={usbDeviceConfig === undefined}>
-        {usbDeviceConfig === null && (
+      <SettingsItem title={m.usb_device_classes_title()} loading={draft !== null}>
+        {draft === null && (
           <Button
             size="SM"
             theme="light"
