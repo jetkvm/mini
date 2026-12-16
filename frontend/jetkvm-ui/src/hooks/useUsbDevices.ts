@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { useMouseStore } from "@hooks/stores";
@@ -6,6 +6,23 @@ import { useHostMediaStore } from "@hooks/useHostMedia";
 import { m } from "@localizations/messages.js";
 import type { UsbDeviceConfig } from "@components/UsbDeviceSetting";
 import notifications from "@/notifications";
+
+export function parseUsbDevices(value: unknown): UsbDeviceConfig | null {
+  if (!value || typeof value !== "object") return null;
+  // Firmware before camera and microphone support omits both fields.
+  const devices = { camera: false, microphone: false, ...value } as UsbDeviceConfig;
+  const fields: (keyof UsbDeviceConfig)[] = [
+    "keyboard",
+    "absolute_mouse",
+    "relative_mouse",
+    "mass_storage",
+    "serial_console",
+    "audio",
+    "camera",
+    "microphone",
+  ];
+  return fields.every(key => typeof devices[key] === "boolean") ? devices : null;
+}
 
 export function syncUsbDevices(
   devices: Pick<UsbDeviceConfig, "absolute_mouse" | "relative_mouse" | "camera" | "microphone">,
@@ -21,6 +38,7 @@ export function syncUsbDevices(
 export function useUsbDevices(onApplied?: (set: UsbDeviceConfig) => void) {
   const { send } = useJsonRpc();
   const [busy, setBusy] = useState(false);
+  useEffect(() => setBusy(false), [send]);
 
   const fail = useCallback((resp: JsonRpcResponse) => {
     setBusy(false);
@@ -60,7 +78,12 @@ export function useUsbDevices(onApplied?: (set: UsbDeviceConfig) => void) {
       setBusy(true);
       void send("getUsbDevices", {}, (resp: JsonRpcResponse) => {
         if ("error" in resp) return fail(resp);
-        const current = resp.result as UsbDeviceConfig;
+        const current = parseUsbDevices(resp.result);
+        if (!current) {
+          setBusy(false);
+          notifications.error(m.usb_device_failed_load({ error: m.unknown_error() }));
+          return;
+        }
         const keys = Object.keys(change) as (keyof UsbDeviceConfig)[];
         if (keys.every(key => current[key] === change[key])) return done(current);
         apply({ ...current, ...change });
