@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
+import { useJsonRpc } from "@hooks/useJsonRpc";
 import { useCapability, useRTCStore, useUiStore } from "@hooks/stores";
-import { parseUsbDevices, syncUsbDevices, useUsbDevices } from "@hooks/useUsbDevices";
+import {
+  parseUsbDevices,
+  sameUsbDevices,
+  syncUsbDevices,
+  useUsbDevices,
+} from "@hooks/useUsbDevices";
 import { m } from "@localizations/messages.js";
 import { SettingsItem } from "@components/SettingsItem";
 import Checkbox from "@components/Checkbox";
@@ -75,18 +80,16 @@ const usbPresets = [
   },
 ];
 
-const samePreset = (a: UsbDeviceConfig, b: UsbDeviceConfig) =>
-  (Object.keys(a) as (keyof UsbDeviceConfig)[]).every(key => a[key] === b[key]);
-
 interface UsbDraft {
   channel: RTCDataChannel | null;
   revision: number;
+  saved: UsbDeviceConfig;
   devices: UsbDeviceConfig;
 }
 
 export function UsbDeviceSetting() {
   const usbSerial = useCapability("usb_serial");
-  const { send } = useJsonRpc();
+  const { request } = useJsonRpc();
   const { setUsbSerialConsoleEnabled } = useUiStore();
   const channel = useRTCStore(state => state.rpcDataChannel);
   const [draft, setDraft] = useState<UsbDraft | null>();
@@ -100,7 +103,11 @@ export function UsbDeviceSetting() {
     setSettling(true);
     notifications.success(m.usb_device_updated());
   }, []);
-  const { apply, busy, revision } = useUsbDevices(onApplied);
+  const { apply: write, busy, revision } = useUsbDevices(onApplied);
+  const apply = useCallback(
+    (devices: UsbDeviceConfig) => write(devices, draft?.saved),
+    [write, draft?.saved],
+  );
 
   const usbDeviceConfig =
     draft && draft.channel === channel && draft.revision === revision ? draft.devices : undefined;
@@ -113,8 +120,9 @@ export function UsbDeviceSetting() {
     }
     let active = true;
     setDraft(undefined);
-    void send("getUsbDevices", {}, (resp: JsonRpcResponse) => {
+    void request("getUsbDevices", {}).then(resp => {
       if (!active) return;
+      if (typeof resp === "string") return setDraft(null);
       const config = "error" in resp ? null : parseUsbDevices(resp.result);
       if (!config) {
         setDraft(null);
@@ -122,18 +130,16 @@ export function UsbDeviceSetting() {
         notifications.error(m.usb_device_failed_load({ error: String(error) }));
         return;
       }
-      setDraft({ channel, revision, devices: config });
+      setDraft({ channel, revision, saved: config, devices: config });
       syncUsbDevices(config);
       setUsbSerialConsoleEnabled(config.serial_console);
-      const preset = usbPresets.find(item => item.config && samePreset(item.config, config));
+      const preset = usbPresets.find(item => item.config && sameUsbDevices(item.config, config));
       setSelectedPreset(preset?.value ?? "custom");
-    }).then(sent => {
-      if (active && !sent) setDraft(null);
     });
     return () => {
       active = false;
     };
-  }, [send, setUsbSerialConsoleEnabled, channel, revision, attempt, busy, settling, loaded]);
+  }, [request, setUsbSerialConsoleEnabled, channel, revision, attempt, busy, settling, loaded]);
 
   const onUsbConfigItemChange = useCallback(
     (key: keyof UsbDeviceConfig) => (e: React.ChangeEvent<HTMLInputElement>) => {

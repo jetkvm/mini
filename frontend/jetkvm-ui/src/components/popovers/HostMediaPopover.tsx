@@ -562,7 +562,8 @@ function useSecureSwitch() {
 }
 
 export default function HostMediaPopover() {
-  const { send } = useJsonRpc();
+  const { request } = useJsonRpc();
+  const channel = useRTCStore(s => s.rpcDataChannel);
   const { camera: cameraState, microphone: microphoneState, poll } = useDevicePoll();
   const { speaker, reload } = useSpeaker();
   const { securing, onSecure } = useSecureSwitch();
@@ -574,7 +575,7 @@ export default function HostMediaPopover() {
   const [, setTick] = useState(0);
   const soundAfterUsb = useRef(false);
   const [switching, setSwitching] = useState<HostMediaViewProps["switching"]>(null);
-  const [soundBusy, setSoundBusy] = useState(false);
+  const [soundChannel, setSoundChannel] = useState<RTCDataChannel | null>(null);
 
   useEffect(() => {
     if (!media.camera) return;
@@ -583,20 +584,20 @@ export default function HostMediaPopover() {
   }, [media.camera]);
 
   const setSound = useCallback(
-    (enabled: boolean) => {
-      setSoundBusy(true);
-      void send("setAudioConfig", { params: { enabled } }, (resp: JsonRpcResponse) => {
-        setSoundBusy(false);
-        if ("error" in resp) {
-          notifications.error(resp.error.data || m.unknown_error());
-          return;
-        }
-        reload();
-      }).then(sent => {
-        if (!sent) setSoundBusy(false);
-      });
+    async (enabled: boolean) => {
+      if (!channel || channel !== useRTCStore.getState().rpcDataChannel) return;
+      setSoundChannel(channel);
+      const resp = await request("setAudioConfig", { params: { enabled } });
+      setSoundChannel(active => (active === channel ? null : active));
+      if (channel !== useRTCStore.getState().rpcDataChannel) return;
+      if (resp === "unsent") return;
+      if (resp !== "timeout" && "error" in resp) {
+        notifications.error(resp.error.data || m.unknown_error());
+        return;
+      }
+      reload();
     },
-    [send, reload],
+    [channel, request, reload],
   );
 
   const onUsbApplied = useCallback(() => {
@@ -613,12 +614,12 @@ export default function HostMediaPopover() {
       setSwitching("speaker");
       if (!on || speaker?.usb) return setSound(on);
       soundAfterUsb.current = true;
-      usb.change({ audio: true });
+      usb.enable("audio");
     },
     [speaker, setSound, usb],
   );
 
-  const busy = usb.busy || soundBusy;
+  const busy = usb.busy || (channel !== null && channel === soundChannel);
   return (
     <HostMediaView
       switching={busy ? switching : null}
@@ -647,7 +648,7 @@ export default function HostMediaPopover() {
       onTurnOn={device => {
         setSwitching(device);
         soundAfterUsb.current = false;
-        usb.change({ [device]: true });
+        usb.enable(device);
       }}
       onShareCamera={deviceId => {
         if (peerConnection) void media.startCamera(peerConnection, deviceId);
