@@ -4836,6 +4836,35 @@ int main(void)
     assert(observed_hid.keyboard.modifier == 2U);
     assert(observed_hid.keyboard.keys[0] == 4U);
     assert(observed_hid.keyboard.keys[1] == 5U);
+    assert(observed_hid.keyboard.keys[2] == 0U &&
+           observed_hid.keyboard.keys[5] == 0U);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"keyboardReport\",\"params\":{\"modifier\":0,\"keys\":[]},\"id\":721}",
+        "{\"jsonrpc\":\"2.0\",\"id\":721,\"result\":null}");
+    assert(observed_hid.type == JETKVM_HIDRPC_EVENT_KEYBOARD_REPORT);
+    assert(observed_hid.keyboard.modifier == 0U);
+    for (size_t i = 0U; i < JETKVM_HIDRPC_KEY_COUNT; ++i) {
+        assert(observed_hid.keyboard.keys[i] == 0U);
+    }
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"keyboardReport\",\"params\":{\"modifier\":1,\"keys\":[4]},\"id\":722}",
+        "{\"jsonrpc\":\"2.0\",\"id\":722,\"result\":null}");
+    assert(observed_hid.type == JETKVM_HIDRPC_EVENT_KEYBOARD_REPORT);
+    assert(observed_hid.keyboard.modifier == 1U);
+    assert(observed_hid.keyboard.keys[0] == 4U &&
+           observed_hid.keyboard.keys[1] == 0U &&
+           observed_hid.keyboard.keys[5] == 0U);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"keyboardReport\",\"params\":{\"modifier\":0,\"keys\":[4,5,6,7,8]},\"id\":723}",
+        "{\"jsonrpc\":\"2.0\",\"id\":723,\"result\":null}");
+    assert(observed_hid.type == JETKVM_HIDRPC_EVENT_KEYBOARD_REPORT);
+    assert(observed_hid.keyboard.modifier == 0U);
+    assert(observed_hid.keyboard.keys[0] == 4U &&
+           observed_hid.keyboard.keys[4] == 8U &&
+           observed_hid.keyboard.keys[5] == 0U);
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"keypressReport\",\"params\":{\"key\":225,\"press\":true},\"id\":73}",
@@ -4882,15 +4911,19 @@ int main(void)
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"keyboardReport\",\"params\":{\"modifier\":256,\"keys\":[4,0,0,0,0,0]},\"id\":80}",
-        "{\"jsonrpc\":\"2.0\",\"id\":80,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"modifier must be uint8 and keys must contain 6 uint8 values\"}}");
+        "{\"jsonrpc\":\"2.0\",\"id\":80,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"modifier must be uint8 and keys must contain 0 to 6 uint8 values\"}}");
     expect_rpc_context(
         &context,
-        "{\"jsonrpc\":\"2.0\",\"method\":\"keyboardReport\",\"params\":{\"modifier\":0,\"keys\":[4,0,0,0,0]},\"id\":81}",
-        "{\"jsonrpc\":\"2.0\",\"id\":81,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"modifier must be uint8 and keys must contain 6 uint8 values\"}}");
+        "{\"jsonrpc\":\"2.0\",\"method\":\"keyboardReport\",\"params\":{\"modifier\":0,\"keys\":[4,5,6,7,8,9,10]},\"id\":81}",
+        "{\"jsonrpc\":\"2.0\",\"id\":81,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"modifier must be uint8 and keys must contain 0 to 6 uint8 values\"}}");
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"keyboardReport\",\"params\":{\"modifier\":0,\"keys\":\"not-an-array\"},\"id\":811}",
+        "{\"jsonrpc\":\"2.0\",\"id\":811,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"modifier must be uint8 and keys must contain 0 to 6 uint8 values\"}}");
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"keyboardReport\",\"params\":{\"modifier\":0,\"keys\":[4,0,0,0,0,300]},\"id\":82}",
-        "{\"jsonrpc\":\"2.0\",\"id\":82,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"modifier must be uint8 and keys must contain 6 uint8 values\"}}");
+        "{\"jsonrpc\":\"2.0\",\"id\":82,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"modifier must be uint8 and keys must contain 0 to 6 uint8 values\"}}");
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"keypressReport\",\"params\":{\"key\":4,\"press\":1},\"id\":83}",
@@ -4915,7 +4948,7 @@ int main(void)
         "{\"jsonrpc\":\"2.0\",\"id\":91,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Video codec preference unavailable\"}}");
     expect_rpc(
         "{\"jsonrpc\":\"2.0\",\"method\":\"keyboardReport\",\"id\":10}",
-        "{\"jsonrpc\":\"2.0\",\"id\":10,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"modifier must be uint8 and keys must contain 6 uint8 values\"}}");
+        "{\"jsonrpc\":\"2.0\",\"id\":10,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"modifier must be uint8 and keys must contain 0 to 6 uint8 values\"}}");
     expect_rpc(
         "{\"jsonrpc\":\"2.0\",\"method\":\"getKeyboardLedState\",\"id\":11}",
         "{\"jsonrpc\":\"2.0\",\"id\":11,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Keyboard LED state unavailable\"}}");
