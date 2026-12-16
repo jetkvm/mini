@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router";
 
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
+import { useDeviceUpdate } from "@hooks/useDeviceUpdate";
 import { useDeviceUiNavigation } from "@hooks/useAppNavigation";
 import { useCapability, useFailsafeModeStore } from "@hooks/stores";
 import { Button } from "@components/Button";
@@ -24,7 +25,7 @@ export default function SettingsGeneralRoute({
   checkForUpdates?: boolean;
   confirmReboot?: boolean;
 }) {
-  const { send } = useJsonRpc();
+  const { send, request } = useJsonRpc();
   const { navigateTo } = useDeviceUiNavigation();
   const navigate = useNavigate();
   const { setFailsafeMode } = useFailsafeModeStore();
@@ -43,7 +44,8 @@ export default function SettingsGeneralRoute({
     navigateTo("/");
   };
   const [autoUpdate, setAutoUpdate] = useState(true);
-  const [devChannel, setDevChannel] = useState(false);
+  const [devChannel, setDevChannel] = useState<boolean>();
+  const update = useDeviceUpdate(checkForUpdates, devChannel);
   const [devChannelPending, setDevChannelPending] = useState(false);
   // Auto-update also updates OS Services on the connected computer.
   const osServices = useCapability("os_services");
@@ -55,12 +57,18 @@ export default function SettingsGeneralRoute({
       setAutoUpdate(resp.result as boolean);
     });
 
-    send("getDevChannelState", {}, (resp: JsonRpcResponse) => {
+    let active = true;
+    void request("getDevChannelState", {}).then(resp => {
+      if (!active) return;
       setDevChannelPending(false);
-      if ("error" in resp) return;
-      setDevChannel(resp.result as boolean);
+      if (typeof resp === "object" && "result" in resp && typeof resp.result === "boolean") {
+        setDevChannel(resp.result);
+      }
     });
-  }, [send]);
+    return () => {
+      active = false;
+    };
+  }, [send, request]);
 
   const handleAutoUpdateChange = (enabled: boolean) => {
     send("setAutoUpdateState", { enabled }, (resp: JsonRpcResponse) => {
@@ -76,17 +84,16 @@ export default function SettingsGeneralRoute({
 
   const handleDevChannelChange = (enabled: boolean) => {
     setDevChannelPending(true);
-    void send("setDevChannelState", { enabled }, (resp: JsonRpcResponse) => {
+    void request("setDevChannelState", { enabled }).then(resp => {
       setDevChannelPending(false);
-      if ("error" in resp) {
+      if (typeof resp === "string" || "error" in resp) {
+        const error = typeof resp === "string" ? m.access_adopt_connection_lost() : resp.error.data;
         notifications.error(
-          m.advanced_error_set_dev_channel({ error: resp.error.data || m.unknown_error() }),
+          m.advanced_error_set_dev_channel({ error: error || m.unknown_error() }),
         );
         return;
       }
       setDevChannel(enabled);
-    }).then(sent => {
-      if (!sent) setDevChannelPending(false);
     });
   };
 
@@ -110,11 +117,7 @@ export default function SettingsGeneralRoute({
       />
 
       <SettingsSection>
-        <DeviceUpdate
-          checkOnOpen={checkForUpdates}
-          preRelease={devChannel}
-          channelPending={devChannelPending}
-        />
+        <DeviceUpdate update={update} channelPending={devChannelPending} />
         <SettingsItem
           title={m.general_auto_update_title()}
           description={
@@ -135,7 +138,13 @@ export default function SettingsGeneralRoute({
           description={m.advanced_dev_channel_description()}
         >
           <Switch
-            checked={devChannel}
+            checked={devChannel ?? false}
+            disabled={
+              devChannel === undefined ||
+              devChannelPending ||
+              update.view === "checking" ||
+              update.view === "updating"
+            }
             onChange={e => {
               handleDevChannelChange(e.target.checked);
             }}
