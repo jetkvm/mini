@@ -279,7 +279,7 @@ function Terminal({
     });
 
     const onResizeHandler = instance.onResize(({ rows, cols }) => {
-      if ((type !== "guest" && type !== "kvm") || dataChannel.readyState !== "open") return;
+      if (type !== "guest" || dataChannel.readyState !== "open") return;
       dataChannel.send(JSON.stringify({ rows, cols }));
     });
 
