@@ -1596,6 +1596,9 @@ test('the wireguard switch moves the page into the VPN after the handshake, and 
   await sw.off();
   assert.deepEqual([at, stored, servers], ['https://192.0.2.100/', { enabled: false, addresses: [], peers: [] }, 0]);
   assert.equal(await sw.isOn(), false);
+  const silent = wireguardSwitch({ page, url: 'http://192.0.2.100/', serve, rpc: () => new Promise(() => {}) });
+  assert.deepEqual(await Promise.race([silent.sample(), new Promise(resolve => setTimeout(resolve, 900, 'too late for the recorder'))]),
+    { connected: null, onTunnel: false, secondsSinceHandshake: null });
   const old = wireguardSwitch({ page, url: 'http://192.0.2.100/', serve, rpc: async () => { throw new Error('Method not found'); } });
   await old.off();
   assert.equal(await old.isOn(), false);

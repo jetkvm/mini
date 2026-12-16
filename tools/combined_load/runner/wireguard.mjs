@@ -172,7 +172,8 @@ export function wireguardSwitch({ page, url, rpc, serve = startServer }) {
     },
     isOn: async () => connected(await rpc('getWireguardStatus').catch(() => null)) && onTunnel(),
     sample: async () => {
-      const status = await rpc('getWireguardStatus', {}, 2000).catch(() => null);
+      // The recorder drops a sample after 900 ms, and with it where the page is.
+      const status = await Promise.race([rpc('getWireguardStatus', {}, 2000).catch(() => null), sleep(800).then(() => null)]);
       return { connected: status ? connected(status) : null, onTunnel: onTunnel(),
         secondsSinceHandshake: status?.peers[0]?.secondsSinceHandshake ?? null };
     },
