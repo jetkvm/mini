@@ -504,38 +504,63 @@ export function WelcomeHttpsRoute() {
   const [error, setError] = useState<string | null>(null);
 
   const supportsTls = useDeviceStore(state => state.capabilities?.has("tls"));
-  const request = useRef(0);
+  const cancel = useRef<() => void>(() => {});
   const call = useCallback(
     (mode: TLSState["mode"] | null, done?: () => void) => {
-      const id = ++request.current;
+      cancel.current();
       setSaving(mode);
       setError(null);
-      void send(mode ? "setTLSState" : "getTLSState", mode ? { state: { mode } } : {}, resp => {
-        if (request.current !== id) return;
+      let active = true;
+      let retry: number | undefined;
+      const failed = m.access_failed_update_tls({ error: m.unknown_error() });
+      const stop = (message?: string) => {
+        if (!active) return;
+        cancel.current();
         setSaving(null);
-        if ("error" in resp) {
-          setError(errorText(resp));
-          return;
-        }
-        if (!mode) setTls(resp.result as TLSState);
-        done?.();
-      }).then(sent => {
-        if (sent || request.current !== id) return;
-        setSaving(null);
-        setError(m.access_adopt_connection_lost());
-      });
+        if (message) setError(message);
+      };
+      const deadline = window.setTimeout(() => stop(failed), 15000);
+      cancel.current = () => {
+        active = false;
+        window.clearTimeout(deadline);
+        window.clearTimeout(retry);
+      };
+      const checkSent = (sent: boolean) => {
+        if (!sent) stop(m.access_adopt_connection_lost());
+      };
+      const readState = () => {
+        void send("getTLSState", {}, resp => {
+          if (!active) return;
+          if ("error" in resp) return stop(errorText(resp) ?? failed);
+          const state = resp.result as TLSState;
+          if (state.applied === false) {
+            retry = window.setTimeout(readState, 400);
+            return;
+          }
+          setTls(state);
+          if (mode && state.mode !== mode) return stop(failed);
+          stop();
+          done?.();
+        }).then(checkSent);
+      };
+      if (!mode) return readState();
+      void send("setTLSState", { state: { mode } }, resp => {
+        if (!active) return;
+        if ("error" in resp) return stop(errorText(resp) ?? failed);
+        // Mini waits one second after the reply before changing the listener.
+        // Older firmware only reports the configured mode.
+        retry = window.setTimeout(readState, 1500);
+      }).then(checkSent);
     },
     [send],
   );
 
   const read = useCallback(() => call(null), [call]);
   useEffect(() => {
-    const requests = request;
+    const pending = cancel;
     setTls(null);
     if (link === "open" && supportsTls) read();
-    return () => {
-      requests.current++;
-    };
+    return () => pending.current();
   }, [read, link, supportsTls]);
 
   if (link === "open" && supportsTls === false) return <Navigate to="/" replace />;
@@ -612,7 +637,7 @@ export function WelcomeHttpsRoute() {
                 theme="subtle"
                 text={m.welcome_https_turn_off()}
                 loading={saving !== null}
-                onClick={() => call("disabled", read)}
+                onClick={() => call("disabled")}
               />
             )}
           </div>

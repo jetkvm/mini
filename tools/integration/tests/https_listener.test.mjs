@@ -141,7 +141,9 @@ test('"self-signed" serves the page and a session on port 443 for under 8 KiB of
       await until(() => page.goto(`https://${hostname}/`, { waitUntil: 'domcontentloaded', timeout: 20_000 }), () => true, 60);
       const rpc = pageRpc(page);
       assert.equal(typeof await until(() => rpc('getDeviceID'), () => true, 60), 'string');
-      assert.equal((await rpc('getTLSState')).mode, 'self-signed');
+      const tls = await rpc('getTLSState');
+      assert.equal(tls.mode, 'self-signed');
+      assert.equal(tls.applied, true);
       const now = await stats(mini);
       assert.equal(now.peerConnected, true);
       assert.deepEqual(Object.fromEntries(now.memoryBudget.tlsAdmissions.filter(one => one.denied > 0).map(one => [one.owner, one.denied])), {},

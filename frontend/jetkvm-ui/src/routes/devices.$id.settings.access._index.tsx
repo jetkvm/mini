@@ -23,6 +23,7 @@ import { LocalDevice } from "./devices.$id";
 
 export interface TLSState {
   mode: "self-signed" | "custom" | "disabled";
+  applied?: boolean;
   certificate?: string;
   privateKey?: string;
 }
