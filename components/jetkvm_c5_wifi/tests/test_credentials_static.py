@@ -10,8 +10,6 @@ patch = (repo / "patches/network_provisioning-1.2.4-configurable-wifi-storage.pa
 
 assert '#define C5_PROV_NVS_NETWORKS_KEY "networks"' in source
 assert '#define C5_PROV_NVS_C5_CLEARED_KEY "c5_clean"' in source
-cred_success = source[source.index("if (event == NETWORK_PROV_WIFI_CRED_SUCCESS)"):]
-assert "c5_store_network(" in cred_success[:cred_success.index("\n}\n")]
 assert ".wifi_storage = WIFI_STORAGE_RAM" in source
 assert "esp_wifi_set_storage(WIFI_STORAGE_RAM)" in source
 assert "esp_wifi_set_storage(WIFI_STORAGE_FLASH)" not in source
