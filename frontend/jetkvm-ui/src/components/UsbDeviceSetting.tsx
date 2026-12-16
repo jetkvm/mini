@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { useCapability, useUiStore } from "@hooks/stores";
-import { syncUsbDevices, useUsbDevices } from "@hooks/useUsbDevices";
+import { parseUsbDevices, syncUsbDevices, useUsbDevices } from "@hooks/useUsbDevices";
 import { m } from "@localizations/messages.js";
 import { SettingsItem } from "@components/SettingsItem";
 import Checkbox from "@components/Checkbox";
@@ -82,60 +82,47 @@ const samePreset = (a: UsbDeviceConfig, b: UsbDeviceConfig) =>
 export function UsbDeviceSetting() {
   const usbSerial = useCapability("usb_serial");
   const { send } = useJsonRpc();
-  const [loading, setLoading] = useState(false);
   const { setUsbSerialConsoleEnabled } = useUiStore();
+  const [usbDeviceConfig, setUsbDeviceConfig] = useState<UsbDeviceConfig | null>();
+  const [selectedPreset, setSelectedPreset] = useState("custom");
+  const [revision, setRevision] = useState(0);
 
-  const [usbDeviceConfig, setUsbDeviceConfig] = useState<UsbDeviceConfig>(defaultUsbDeviceConfig);
-  const [selectedPreset, setSelectedPreset] = useState<string>("default");
+  const reload = useCallback(() => setRevision(value => value + 1), []);
 
-  const syncUsbDeviceConfig = useCallback(() => {
-    send("getUsbDevices", {}, (resp: JsonRpcResponse) => {
-      if ("error" in resp) {
-        console.error("Failed to load USB devices:", resp.error);
-        notifications.error(
-          m.usb_device_failed_load({ error: String(resp.error.data || m.unknown_error()) }),
-        );
-      } else {
-        const usbConfigState = {
-          ...usbWithoutCameraAndMic,
-          ...(resp.result as UsbDeviceConfig),
-        };
-        setUsbDeviceConfig(usbConfigState);
-        syncUsbDevices(usbConfigState);
-        setUsbSerialConsoleEnabled(usbConfigState.serial_console);
-
-        // Set the appropriate preset based on current config
-        const matchingPreset = usbPresets.find(
-          preset => preset.config && samePreset(preset.config, usbConfigState),
-        );
-
-        setSelectedPreset(matchingPreset ? matchingPreset.value : "custom");
+  useEffect(() => {
+    let active = true;
+    setUsbDeviceConfig(undefined);
+    void send("getUsbDevices", {}, (resp: JsonRpcResponse) => {
+      if (!active) return;
+      const config = "error" in resp ? null : parseUsbDevices(resp.result);
+      setUsbDeviceConfig(config);
+      if (!config) {
+        const error = "error" in resp ? resp.error.data || resp.error.message : m.unknown_error();
+        notifications.error(m.usb_device_failed_load({ error: String(error) }));
+        return;
       }
+      syncUsbDevices(config);
+      setUsbSerialConsoleEnabled(config.serial_console);
+      const preset = usbPresets.find(item => item.config && samePreset(item.config, config));
+      setSelectedPreset(preset?.value ?? "custom");
+    }).then(sent => {
+      if (active && !sent) setUsbDeviceConfig(null);
     });
-  }, [send, setUsbSerialConsoleEnabled]);
+    return () => {
+      active = false;
+    };
+  }, [send, setUsbSerialConsoleEnabled, revision]);
 
   const onApplied = useCallback(() => {
-    setLoading(true);
-    void sleep(2000).then(() => {
-      setLoading(false);
-      syncUsbDeviceConfig();
-      notifications.success(m.usb_device_updated());
-    });
-  }, [syncUsbDeviceConfig]);
-  const usb = useUsbDevices(onApplied);
-  const { apply } = usb;
-
-  const handleUsbConfigChange = useCallback(
-    (devices: UsbDeviceConfig) => {
-      setUsbDeviceConfig(devices);
-      apply(devices);
-    },
-    [apply],
-  );
+    setUsbDeviceConfig(undefined);
+    notifications.success(m.usb_device_updated());
+    void sleep(2000).then(reload);
+  }, [reload]);
+  const { apply, busy } = useUsbDevices(onApplied);
 
   const onUsbConfigItemChange = useCallback(
     (key: keyof UsbDeviceConfig) => (e: React.ChangeEvent<HTMLInputElement>) => {
-      setUsbDeviceConfig(prev => ({ ...prev, [key]: e.target.checked }));
+      setUsbDeviceConfig(prev => prev && { ...prev, [key]: e.target.checked });
     },
     [],
   );
@@ -143,25 +130,31 @@ export function UsbDeviceSetting() {
   const handlePresetChange = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
       const newPreset = e.target.value;
-      setSelectedPreset(newPreset);
-
-      if (newPreset !== "custom") {
-        const presetConfig = usbPresets.find(preset => preset.value === newPreset)?.config;
-
-        if (presetConfig) {
-          handleUsbConfigChange(presetConfig);
-        }
-      }
+      const config = usbPresets.find(item => item.value === newPreset)?.config;
+      if (config) apply(config);
+      else setSelectedPreset("custom");
     },
-    [handleUsbConfigChange],
+    [apply],
   );
 
-  useEffect(() => {
-    syncUsbDeviceConfig();
-  }, [syncUsbDeviceConfig]);
+  if (!usbDeviceConfig) {
+    return (
+      <SettingsItem title={m.usb_device_classes_title()} loading={usbDeviceConfig === undefined}>
+        {usbDeviceConfig === null && (
+          <Button
+            size="SM"
+            theme="light"
+            text={m.retry()}
+            data-testid="usb-device-retry"
+            onClick={reload}
+          />
+        )}
+      </SettingsItem>
+    );
+  }
 
   return (
-    <Fieldset disabled={loading || usb.busy} className="space-y-4">
+    <Fieldset disabled={busy} className="space-y-4">
       <div className="h-px w-full bg-slate-800/10 dark:bg-slate-300/20" />
 
       <SettingsSectionHeader
@@ -170,7 +163,7 @@ export function UsbDeviceSetting() {
       />
 
       <SettingsItem
-        loading={loading}
+        loading={busy}
         title={m.usb_device_classes_title()}
         description={m.usb_device_classes_description()}
       >
@@ -280,18 +273,18 @@ export function UsbDeviceSetting() {
           <div className="mt-6 flex gap-x-2">
             <Button
               size="SM"
-              loading={loading || usb.busy}
+              loading={busy}
               theme="primary"
               text={m.usb_device_update_classes()}
               data-testid="usb-device-update"
-              onClick={() => handleUsbConfigChange(usbDeviceConfig)}
+              onClick={() => apply(usbDeviceConfig)}
             />
             <Button
               size="SM"
               theme="light"
               text={m.usb_device_restore_default()}
               data-testid="usb-device-restore-default"
-              onClick={() => handleUsbConfigChange(defaultUsbDeviceConfig)}
+              onClick={() => apply(defaultUsbDeviceConfig)}
             />
           </div>
         </div>
