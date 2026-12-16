@@ -46,6 +46,8 @@ _Static_assert(JETKVM_VIDEO_SCREENSHOT_FULL_MAX_WIDTH ==
                    JETKVM_VIDEO_SCREENSHOT_FULL_MAX_HEIGHT ==
                        VIDEO_SCREENSHOT_FULL_MAX_HEIGHT,
                "the largest full screenshot of both sources");
+_Static_assert(JETKVM_VIDEO_SCREENSHOT_SIG_BYTES == VIDEO_SCREENSHOT_SIG_CELLS,
+               "screenshot luma signature size");
 
 static const char *TAG = "screenshot";
 
@@ -434,6 +436,10 @@ static jetkvm_video_screenshot_result_t screenshot_finish(
     if (request->fingerprint_only) {
         screenshot->fingerprint = video_screenshot_fingerprint(
             picture, plan->width, plan->height, plan->encode_width);
+        video_screenshot_luma_signature(picture, plan->width, plan->height,
+                                        plan->encode_width,
+                                        screenshot->signature);
+        screenshot->has_signature = true;
         if (!request->jpeg_if_unchanged ||
             screenshot->fingerprint != request->unchanged_fingerprint) {
             return JETKVM_VIDEO_SCREENSHOT_OK;
@@ -643,4 +649,11 @@ void jetkvm_video_screenshot_free(jetkvm_video_screenshot_t *screenshot)
     heap_caps_free(screenshot->jpeg);
     screenshot->jpeg = NULL;
     screenshot->jpeg_size = 0;
+}
+
+uint32_t jetkvm_video_screenshot_signature_diff_permille(
+    const uint8_t a[JETKVM_VIDEO_SCREENSHOT_SIG_BYTES],
+    const uint8_t b[JETKVM_VIDEO_SCREENSHOT_SIG_BYTES])
+{
+    return video_screenshot_luma_diff_permille(a, b);
 }

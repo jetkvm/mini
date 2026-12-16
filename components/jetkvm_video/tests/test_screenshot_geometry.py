@@ -277,14 +277,128 @@ static void test_jpeg_set_size(void)
     assert(video_screenshot_jpeg_set_size(no_soi, sizeof(no_soi), 2, 2) == 0);
 }
 
+static void fill_oyuv(uint8_t *pixels, uint32_t w, uint32_t h, uint32_t ew,
+                      uint32_t eh, uint8_t y, uint8_t c)
+{
+    const size_t line = (size_t)ew * 3U / 2U;
+    memset(pixels, 0xaa, line * eh);
+    for (uint32_t row = 0; row < h; row++) {
+        uint8_t *dst = pixels + (size_t)row * line;
+        for (uint32_t p = 0; p < w / 2U; p++) {
+            dst[3U * p] = c;
+            dst[3U * p + 1U] = y;
+            dst[3U * p + 2U] = y;
+        }
+    }
+}
+
+static void test_luma_signature(void)
+{
+    uint8_t sig_a[VIDEO_SCREENSHOT_SIG_CELLS];
+    uint8_t sig_b[VIDEO_SCREENSHOT_SIG_CELLS];
+
+    /* 1200x670 frame with 1200x672 encode dimensions (1080p default view). */
+    enum { W = 1200, H = 670, EW = 1200, EH = 672, LINE = EW * 3 / 2 };
+    uint8_t *frame_a = malloc((size_t)LINE * EH);
+    uint8_t *frame_b = malloc((size_t)LINE * EH);
+    assert(frame_a && frame_b);
+
+    fill_oyuv(frame_a, W, H, EW, EH, 100, 128);
+    memcpy(frame_b, frame_a, (size_t)LINE * EH);
+    video_screenshot_luma_signature(frame_a, W, H, EW, sig_a);
+    video_screenshot_luma_signature(frame_b, W, H, EW, sig_b);
+    assert(sig_a[0] == 100 && sig_a[VIDEO_SCREENSHOT_SIG_CELLS - 1] == 100);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 0);
+
+    /* +/-2 luma noise is below per-cell delta threshold. */
+    for (uint32_t row = 0; row < H; row++) {
+        uint8_t *dst = frame_b + (size_t)row * LINE;
+        for (uint32_t p = 0; p < W / 2U; p++) {
+            dst[3U * p + 1U] = (uint8_t)(100 + ((row + p) % 2 ? 2 : -2));
+            dst[3U * p + 2U] = (uint8_t)(100 + ((row + p) % 2 ? -2 : 2));
+        }
+    }
+    video_screenshot_luma_signature(frame_b, W, H, EW, sig_b);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 0);
+
+    /* Padding rows past height and padding bytes past width are ignored. */
+    memcpy(frame_b, frame_a, (size_t)LINE * EH);
+    memset(frame_b + (size_t)H * LINE, 0xff, (size_t)(EH - H) * LINE);
+    video_screenshot_luma_signature(frame_b, W, H, EW, sig_b);
+    assert(memcmp(sig_a, sig_b, sizeof(sig_a)) == 0);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 0);
+
+    /* Partial UI change in top-left quadrant (~25% of cells). */
+    memcpy(frame_b, frame_a, (size_t)LINE * EH);
+    for (uint32_t row = 0; row < H / 2U; row++) {
+        uint8_t *dst = frame_b + (size_t)row * LINE;
+        for (uint32_t p = 0; p < W / 4U; p++) {
+            dst[3U * p + 1U] = 220;
+            dst[3U * p + 2U] = 220;
+        }
+    }
+    video_screenshot_luma_signature(frame_b, W, H, EW, sig_b);
+    const uint32_t quad_diff = video_screenshot_luma_diff_permille(sig_a, sig_b);
+    assert(quad_diff >= 200 && quad_diff <= 300);
+
+    /* Single-cell change reports at least 1 permille. */
+    memcpy(sig_b, sig_a, sizeof(sig_a));
+    sig_b[0] = (uint8_t)(sig_a[0] + VIDEO_SCREENSHOT_SIG_CELL_DELTA);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) >= 1);
+    sig_b[0] = (uint8_t)(sig_a[0] + VIDEO_SCREENSHOT_SIG_CELL_DELTA - 1U);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 0);
+
+    /* Full inversion reports 1000 permille. */
+    fill_oyuv(frame_a, W, H, EW, EH, 0, 128);
+    fill_oyuv(frame_b, W, H, EW, EH, 255, 128);
+    video_screenshot_luma_signature(frame_a, W, H, EW, sig_a);
+    video_screenshot_luma_signature(frame_b, W, H, EW, sig_b);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 1000);
+
+    free(frame_a);
+    free(frame_b);
+
+    /* Tiny frames (2x2 and 6x4) with horizontal and vertical padding. */
+    enum { TEW = 16, TEH = 16, TLINE = TEW * 3 / 2 };
+    uint8_t tiny_a[TLINE * TEH];
+    uint8_t tiny_b[TLINE * TEH];
+
+    fill_oyuv(tiny_a, 2, 2, TEW, TEH, 40, 10);
+    fill_oyuv(tiny_b, 2, 2, TEW, TEH, 40, 240);
+    for (uint32_t row = 0; row < TEH; row++) {
+        for (uint32_t x = 3; x < TLINE; x++) {
+            tiny_b[row * TLINE + x] = 0xff;
+        }
+    }
+    video_screenshot_luma_signature(tiny_a, 2, 2, TEW, sig_a);
+    video_screenshot_luma_signature(tiny_b, 2, 2, TEW, sig_b);
+    assert(sig_a[0] == 40 && sig_a[VIDEO_SCREENSHOT_SIG_CELLS - 1] == 40);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 0);
+
+    fill_oyuv(tiny_b, 2, 2, TEW, TEH, 200, 128);
+    video_screenshot_luma_signature(tiny_b, 2, 2, TEW, sig_b);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 1000);
+
+    fill_oyuv(tiny_a, 6, 4, TEW, TEH, 80, 128);
+    memcpy(tiny_b, tiny_a, sizeof(tiny_a));
+    tiny_b[0 * TLINE + 1] = 240;
+    tiny_b[0 * TLINE + 2] = 240;
+    video_screenshot_luma_signature(tiny_a, 6, 4, TEW, sig_a);
+    video_screenshot_luma_signature(tiny_b, 6, 4, TEW, sig_b);
+    const uint32_t small_diff =
+        video_screenshot_luma_diff_permille(sig_a, sig_b);
+    assert(small_diff > 0 && small_diff < 1000);
+}
+
 int main(void)
 {
     test_plan();
     test_pad();
     test_fingerprint();
     test_jpeg_set_size();
+    test_luma_signature();
     puts("screenshot: fit to 1280x720 in eighths, even crops, MCU encode "
-         "size, edge padding, fingerprint, SOF0 size: PASS");
+         "size, edge padding, fingerprint, SOF0 size, luma signature: PASS");
 }
 '''
 

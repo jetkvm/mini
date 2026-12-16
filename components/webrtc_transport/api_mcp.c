@@ -140,6 +140,72 @@ static bool arg_number_or(tool_run_t *run, const char *name, int fallback,
     return arg_number(run, name, value);
 }
 
+static bool arg_uint_range_or(tool_run_t *run, const char *name,
+                              uint32_t min_value, uint32_t max_value,
+                              uint32_t fallback, uint32_t *value)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(run->args, name);
+    if (item == NULL) {
+        *value = fallback;
+        return true;
+    }
+    if (!cJSON_IsNumber(item) ||
+        !(item->valuedouble >= (double)min_value &&
+          item->valuedouble <= (double)max_value) ||
+        (double)(uint32_t)item->valuedouble != item->valuedouble) {
+        return fail(run, "%s must be an integer from %u to %u", name,
+                    (unsigned)min_value, (unsigned)max_value);
+    }
+    *value = (uint32_t)item->valuedouble;
+    return true;
+}
+
+typedef struct {
+    bool take_screenshot;
+    bool has_wait;
+    jetkvm_api_wait_mode_t wait_mode;
+    uint32_t timeout_ms;
+    uint32_t stable_ms;
+} action_screenshot_opts_t;
+
+static bool parse_action_screenshot_opts(tool_run_t *run,
+                                         action_screenshot_opts_t *opts)
+{
+    *opts = (action_screenshot_opts_t) {
+        .take_screenshot = true,
+        .has_wait = false,
+        .wait_mode = JETKVM_API_WAIT_NONE,
+        .timeout_ms = JETKVM_API_WAIT_TIMEOUT_DEFAULT_MS,
+        .stable_ms = JETKVM_API_WAIT_STABLE_DEFAULT_MS,
+    };
+    const cJSON *shot_item =
+        cJSON_GetObjectItemCaseSensitive(run->args, "screenshot");
+    if (shot_item != NULL) {
+        if (!cJSON_IsBool(shot_item)) {
+            return fail(run, "screenshot must be a boolean");
+        }
+        opts->take_screenshot = cJSON_IsTrue(shot_item);
+    }
+    const cJSON *wait_item =
+        cJSON_GetObjectItemCaseSensitive(run->args, "wait");
+    if (wait_item != NULL) {
+        if (!cJSON_IsString(wait_item) || wait_item->valuestring[0] == '\0' ||
+            !jetkvm_api_wait_mode_parse(wait_item->valuestring, true,
+                                        &opts->wait_mode)) {
+            return fail(run, "wait must be none, change or stable");
+        }
+        opts->has_wait = true;
+    }
+    return arg_uint_range_or(run, "timeout_ms", 0U,
+                             JETKVM_API_WAIT_TIMEOUT_MAX_MS,
+                             JETKVM_API_WAIT_TIMEOUT_DEFAULT_MS,
+                             &opts->timeout_ms) &&
+           arg_uint_range_or(run, "stable_ms", 0U,
+                             JETKVM_API_WAIT_TIMEOUT_MAX_MS,
+                             JETKVM_API_WAIT_STABLE_DEFAULT_MS,
+                             &opts->stable_ms);
+}
+
 static const char *arg_text(const tool_run_t *run, const char *name,
                             const char *fallback)
 {
@@ -292,19 +358,81 @@ static const char *settled_screenshot(jetkvm_video_screenshot_t *screenshot)
     return api_screenshot(&whole, screenshot);
 }
 
-static bool after_action(tool_run_t *run, const char *format, ...)
+static bool after_action_v(tool_run_t *run,
+                           const action_screenshot_opts_t *opts,
+                           const char *format, va_list arguments)
 {
     char text[sizeof(run->result->text)];
+    vsnprintf(text, sizeof(text), format, arguments);
+    if (opts == NULL || (opts->take_screenshot && !opts->has_wait)) {
+        const char *reason = settled_screenshot(&run->result->screenshot);
+        if (reason) {
+            return done(run, "%s No screenshot: %s.", text, reason);
+        }
+        add_screen_elements(run);
+        return done(run, "%s", text);
+    }
+    if (!opts->take_screenshot &&
+        (!opts->has_wait || opts->wait_mode == JETKVM_API_WAIT_NONE)) {
+        return done(run, "%s", text);
+    }
+    if (opts->take_screenshot && opts->wait_mode == JETKVM_API_WAIT_NONE) {
+        const jetkvm_video_screenshot_request_t whole = { 0 };
+        const char *reason = api_screenshot(&whole, &run->result->screenshot);
+        if (reason) {
+            return done(run, "%s No screenshot: %s.", text, reason);
+        }
+        add_screen_elements(run);
+        return done(run, "%s", text);
+    }
+    const api_wait_options_t wait_options = {
+        .mode = opts->wait_mode,
+        .timeout_ms = opts->timeout_ms,
+        .stable_ms = opts->stable_ms,
+        .threshold_permille = JETKVM_API_WAIT_THRESHOLD_DEFAULT_PERMILLE,
+        .no_jpeg = !opts->take_screenshot,
+    };
+    jetkvm_api_error_t auth_error = { 0 };
+    const char *reason = NULL;
+    const api_wait_outcome_t outcome = api_wait_for_screen(
+        run->call, &wait_options, &run->result->screenshot, NULL, &auth_error,
+        &reason);
+    if (outcome == API_WAIT_AUTH_ERROR) {
+        return fail(run, "%s", auth_error.message);
+    }
+    if (outcome == API_WAIT_TIMEOUT) {
+        return done(run, "%s Screen wait timed out after %u ms.", text,
+                    (unsigned)opts->timeout_ms);
+    }
+    if (outcome == API_WAIT_SCREENSHOT_ERROR) {
+        return done(run, "%s No screenshot: %s.", text,
+                    reason ? reason :
+                             "the JetKVM could not make the screenshot");
+    }
+    if (opts->take_screenshot) {
+        add_screen_elements(run);
+    }
+    return done(run, "%s", text);
+}
+
+static bool after_action_with(tool_run_t *run,
+                              const action_screenshot_opts_t *opts,
+                              const char *format, ...)
+{
     va_list arguments;
     va_start(arguments, format);
-    vsnprintf(text, sizeof(text), format, arguments);
+    bool ok = after_action_v(run, opts, format, arguments);
     va_end(arguments);
-    const char *reason = settled_screenshot(&run->result->screenshot);
-    if (reason) {
-        return done(run, "%s No screenshot: %s.", text, reason);
-    }
-    add_screen_elements(run);
-    return done(run, "%s", text);
+    return ok;
+}
+
+static bool after_action(tool_run_t *run, const char *format, ...)
+{
+    va_list arguments;
+    va_start(arguments, format);
+    bool ok = after_action_v(run, NULL, format, arguments);
+    va_end(arguments);
+    return ok;
 }
 
 static bool input_allowed(tool_run_t *run)
@@ -407,6 +535,10 @@ static bool tool_click(tool_run_t *run)
     if (!arg_number_or(run, "count", 1, &count) || count < 1 || count > 3) {
         return fail(run, "count must be 1, 2 or 3");
     }
+    action_screenshot_opts_t opts;
+    if (!parse_action_screenshot_opts(run, &opts)) {
+        return false;
+    }
     char action[96];
     if (count > 1) {
         snprintf(action, sizeof(action), "%s %d times at %d, %d",
@@ -437,16 +569,19 @@ static bool tool_click(tool_run_t *run)
             return send_failed(run);
         }
     }
-    return after_action(run, "Clicked the %s button %d time(s) at %d,%d.",
-                        name, count, at.x, at.y);
+    return after_action_with(run, &opts,
+                             "Clicked the %s button %d time(s) at %d,%d.",
+                             name, count, at.x, at.y);
 }
 
 static bool tool_move(tool_run_t *run)
 {
     jetkvm_api_screen_t screen;
     tool_point_t at;
+    action_screenshot_opts_t opts;
     if (!screen_view(run, &screen) ||
-        !arg_point(run, &screen, "x", "y", &at)) {
+        !arg_point(run, &screen, "x", "y", &at) ||
+        !parse_action_screenshot_opts(run, &opts)) {
         return false;
     }
     char action[64];
@@ -456,7 +591,8 @@ static bool tool_move(tool_run_t *run)
     if (!pointer(run, at.at.hid_x, at.at.hid_y)) {
         return false;
     }
-    return after_action(run, "Moved the pointer to %d,%d.", at.x, at.y);
+    return after_action_with(run, &opts, "Moved the pointer to %d,%d.", at.x,
+                             at.y);
 }
 
 static bool tool_drag(tool_run_t *run)
@@ -464,9 +600,11 @@ static bool tool_drag(tool_run_t *run)
     jetkvm_api_screen_t screen;
     tool_point_t from;
     tool_point_t to;
+    action_screenshot_opts_t opts;
     if (!screen_view(run, &screen) ||
         !arg_point(run, &screen, "from_x", "from_y", &from) ||
-        !arg_point(run, &screen, "to_x", "to_y", &to)) {
+        !arg_point(run, &screen, "to_x", "to_y", &to) ||
+        !parse_action_screenshot_opts(run, &opts)) {
         return false;
     }
     char action[64];
@@ -508,8 +646,8 @@ static bool tool_drag(tool_run_t *run)
     snprintf(action, sizeof(action), "Dragged to %d, %d", to.at.screen_x,
              to.at.screen_y);
     api_report_activity(run->call, action, &to.at, true, &from.at);
-    return after_action(run, "Dragged from %d,%d to %d,%d.", from.x, from.y,
-                        to.x, to.y);
+    return after_action_with(run, &opts, "Dragged from %d,%d to %d,%d.",
+                             from.x, from.y, to.x, to.y);
 }
 
 static bool tool_scroll(tool_run_t *run)
@@ -540,6 +678,10 @@ static bool tool_scroll(tool_run_t *run)
     } else {
         return fail(run, "direction must be up, down, left or right");
     }
+    action_screenshot_opts_t opts;
+    if (!parse_action_screenshot_opts(run, &opts)) {
+        return false;
+    }
     char action[32];
     snprintf(action, sizeof(action), "Scrolled %s", direction);
     api_report_activity(run->call, action, &at.at, false, NULL);
@@ -553,8 +695,8 @@ static bool tool_scroll(tool_run_t *run)
         }
         api_delay_ms(15);
     }
-    return after_action(
-        run,
+    return after_action_with(
+        run, &opts,
         "Turned the wheel %s %d step(s) at %d,%d. If the content moved the "
         "wrong way or did not move, the computer has natural scrolling: use "
         "the opposite direction.",
@@ -614,6 +756,10 @@ static bool tool_type_text(tool_run_t *run)
     if (characters > MCP_MAX_TYPE_TEXT) {
         return fail(run, "text must have at most %u characters. Send the "
                          "rest in a second call", MCP_MAX_TYPE_TEXT);
+    }
+    action_screenshot_opts_t opts;
+    if (!parse_action_screenshot_opts(run, &opts)) {
+        return false;
     }
     jetkvm_keyboard_system_t system = JETKVM_KEYBOARD_SYSTEM_WINDOWS;
     const jetkvm_keyboard_layout_t *layout =
@@ -683,8 +829,8 @@ static bool tool_type_text(tool_run_t *run)
             return false;
         }
     }
-    return after_action(run, "Typed %u character(s) with the %s.",
-                        (unsigned)characters, layout_name);
+    return after_action_with(run, &opts, "Typed %u character(s) with the %s.",
+                             (unsigned)characters, layout_name);
 }
 
 static bool key_steps(tool_run_t *run, const char *combination,
@@ -714,6 +860,10 @@ static bool tool_press_key(tool_run_t *run)
         repeat > MCP_MAX_KEY_REPEAT) {
         return fail(run, "repeat must be 1 to %d", MCP_MAX_KEY_REPEAT);
     }
+    action_screenshot_opts_t opts;
+    if (!parse_action_screenshot_opts(run, &opts)) {
+        return false;
+    }
     char shown[96];
     char action[128];
     jetkvm_api_action_text(combination, shown, sizeof(shown));
@@ -731,7 +881,8 @@ static bool tool_press_key(tool_run_t *run)
     if (!run_keys(run, steps, 2U * (size_t)repeat)) {
         return false;
     }
-    return after_action(run, "Pressed %s %d time(s).", shown, repeat);
+    return after_action_with(run, &opts, "Pressed %s %d time(s).", shown,
+                             repeat);
 }
 
 static bool clipboard_fail(tool_run_t *run, const char *error,
@@ -788,6 +939,10 @@ static bool tool_paste_text(tool_run_t *run)
     const char *text = arg_text(run, "text", "");
     if (text[0] == '\0') {
         return fail(run, "text must not be empty");
+    }
+    action_screenshot_opts_t opts;
+    if (!parse_action_screenshot_opts(run, &opts)) {
+        return false;
     }
     cJSON *params = cJSON_CreateObject();
     if (!params || !cJSON_AddStringToObject(params, "text", text)) {
@@ -851,8 +1006,8 @@ static bool tool_paste_text(tool_run_t *run)
                          "connected computer, and %s was not pressed",
                     reason, keys);
     }
-    return after_action(
-        run,
+    return after_action_with(
+        run, &opts,
         "Pasted %u character(s) with %s. If the text is not in the "
         "screenshot, the program has a different paste shortcut, for example "
         "ctrl+shift+v in a terminal. The text is still on the clipboard.",
@@ -1039,6 +1194,151 @@ static bool tool_zoom(tool_run_t *run)
                 view.x, view.y, view.width, view.height);
 }
 
+static bool tool_wait_for_screen(tool_run_t *run)
+{
+    jetkvm_api_wait_mode_t mode = JETKVM_API_WAIT_CHANGE;
+    const cJSON *mode_item = cJSON_GetObjectItemCaseSensitive(run->args, "mode");
+    if (mode_item != NULL) {
+        if (!cJSON_IsString(mode_item) || mode_item->valuestring[0] == '\0' ||
+            !jetkvm_api_wait_mode_parse(mode_item->valuestring, false, &mode)) {
+            return fail(run, "mode must be change or stable");
+        }
+    }
+    uint32_t timeout_ms = JETKVM_API_WAIT_TIMEOUT_DEFAULT_MS;
+    uint32_t stable_ms = JETKVM_API_WAIT_STABLE_DEFAULT_MS;
+    if (!arg_uint_range_or(run, "timeout_ms", 0U, JETKVM_API_WAIT_TIMEOUT_MAX_MS,
+                           JETKVM_API_WAIT_TIMEOUT_DEFAULT_MS, &timeout_ms) ||
+        !arg_uint_range_or(run, "stable_ms", 0U, JETKVM_API_WAIT_TIMEOUT_MAX_MS,
+                           JETKVM_API_WAIT_STABLE_DEFAULT_MS, &stable_ms)) {
+        return false;
+    }
+    uint16_t threshold_permille = JETKVM_API_WAIT_THRESHOLD_DEFAULT_PERMILLE;
+    const cJSON *threshold_item =
+        cJSON_GetObjectItemCaseSensitive(run->args, "threshold");
+    if (threshold_item != NULL) {
+        if (!cJSON_IsNumber(threshold_item) ||
+            !jetkvm_api_threshold_from_double(threshold_item->valuedouble,
+                                              &threshold_permille)) {
+            return fail(run, "threshold must be a number from 0 to 100");
+        }
+    }
+    const cJSON *size_item = cJSON_GetObjectItemCaseSensitive(run->args, "size");
+    bool full_size = false;
+    if (size_item != NULL) {
+        if (!cJSON_IsString(size_item) ||
+            strcmp(size_item->valuestring, "full") != 0) {
+            return fail(run, "size must be full, or left out");
+        }
+        full_size = true;
+    }
+    uint32_t quality = 0U;
+    if (cJSON_GetObjectItemCaseSensitive(run->args, "quality") != NULL &&
+        !arg_uint_range_or(run, "quality", 1U, 100U, 0U, &quality)) {
+        return false;
+    }
+    bool has_region = false;
+    jetkvm_api_screen_t screen = { 0 };
+    jetkvm_api_region_t view = { 0 };
+    jetkvm_api_region_t source = { 0 };
+    const cJSON *region_item =
+        cJSON_GetObjectItemCaseSensitive(run->args, "region");
+    if (region_item != NULL) {
+        if (!cJSON_IsString(region_item) ||
+            !jetkvm_api_region_parse(region_item->valuestring, &view)) {
+            return fail(run, "region must be x,y,width,height");
+        }
+        if (!screen_view(run, &screen)) {
+            return false;
+        }
+        if (!jetkvm_api_screen_region(&screen, &view, &source)) {
+            return fail(run, "the region must be inside the %dx%d screenshot",
+                        screen.view_width, screen.view_height);
+        }
+        has_region = true;
+    }
+    api_wait_options_t options = {
+        .mode = mode,
+        .timeout_ms = timeout_ms,
+        .stable_ms = stable_ms,
+        .threshold_permille = threshold_permille,
+        .shot = {
+            .jpeg_quality = (uint8_t)quality,
+        },
+    };
+    if (full_size) {
+        options.shot.max_width = JETKVM_VIDEO_SCREENSHOT_FULL_MAX_WIDTH;
+        options.shot.max_height = JETKVM_VIDEO_SCREENSHOT_FULL_MAX_HEIGHT;
+    }
+    if (has_region) {
+        options.shot.crop_x = (uint16_t)source.x;
+        options.shot.crop_y = (uint16_t)source.y;
+        options.shot.crop_width = (uint16_t)source.width;
+        options.shot.crop_height = (uint16_t)source.height;
+    }
+    uint32_t elapsed_ms = 0U;
+    jetkvm_api_error_t auth_error = { 0 };
+    const char *reason = NULL;
+    jetkvm_video_screenshot_t *shot = &run->result->screenshot;
+    const api_wait_outcome_t outcome = api_wait_for_screen(
+        run->call, &options, shot, &elapsed_ms, &auth_error, &reason);
+    if (outcome == API_WAIT_AUTH_ERROR) {
+        return fail(run, "%s", auth_error.message);
+    }
+    if (outcome == API_WAIT_SCREENSHOT_ERROR) {
+        return fail(run, "%s",
+                    reason ? reason :
+                             "the JetKVM could not make the screenshot");
+    }
+    if (outcome == API_WAIT_TIMEOUT) {
+        return done(run, "{\"changed\":false,\"timed_out\":true}");
+    }
+    if (has_region &&
+        (shot->source_width != screen.source_width ||
+         shot->source_height != screen.source_height)) {
+        jetkvm_video_screenshot_free(shot);
+        return fail(run, "the screen changed its size. Take a new screenshot");
+    }
+    activity(run, "Took a screenshot");
+    const char *event = mode == JETKVM_API_WAIT_STABLE ? "stabilized" :
+                                                         "changed";
+    if (has_region) {
+        jetkvm_api_region_t shown;
+        jetkvm_api_screen_view_area(&screen, &source, &shown);
+        const uint16_t area[4] = {
+            (uint16_t)shown.x, (uint16_t)shown.y,
+            (uint16_t)shown.width, (uint16_t)shown.height,
+        };
+        add_elements(run, screen.view_width, screen.view_height, area);
+        return done(run,
+                    "Screen %s after %u ms. The region %d,%d %dx%d is %ux%u "
+                    "(screen %ux%u). Do not take coordinates from this image.",
+                    event, (unsigned)elapsed_ms, view.x, view.y, view.width,
+                    view.height, (unsigned)shot->jpeg_width,
+                    (unsigned)shot->jpeg_height, (unsigned)shot->source_width,
+                    (unsigned)shot->source_height);
+    }
+    add_screen_elements(run);
+    if (full_size &&
+        (shot->jpeg_width != shot->width ||
+         shot->jpeg_height != shot->height)) {
+        return done(run,
+                    "Screen %s after %u ms. The screen is %ux%u and this "
+                    "image is %ux%u. Give coordinates for click, move_mouse, "
+                    "drag, scroll and zoom as pixels in the %ux%u default "
+                    "screenshot.",
+                    event, (unsigned)elapsed_ms, (unsigned)shot->source_width,
+                    (unsigned)shot->source_height, (unsigned)shot->jpeg_width,
+                    (unsigned)shot->jpeg_height, (unsigned)shot->width,
+                    (unsigned)shot->height);
+    }
+    return done(run,
+                "Screen %s after %u ms. The screen is %ux%u and this image is "
+                "%ux%u. Give coordinates as pixels in this image.",
+                event, (unsigned)elapsed_ms, (unsigned)shot->source_width,
+                (unsigned)shot->source_height, (unsigned)shot->width,
+                (unsigned)shot->height);
+}
+
 static int compare_names(const void *left, const void *right)
 {
     return strcmp(*(const char *const *)left, *(const char *const *)right);
@@ -1120,13 +1420,29 @@ typedef struct {
     jetkvm_api_role_t role;
     bool input;
     tool_fn run;
-    tool_property_t properties[4];
+    tool_property_t properties[8];
 } tool_t;
 
 #define X_PROPERTY { "x", "integer", "X in screenshot pixels.", NULL, true }
 #define Y_PROPERTY { "y", "integer", "Y in screenshot pixels.", NULL, true }
+#define ACTION_SCREENSHOT_PROPERTIES                                         \
+    { "screenshot", "boolean",                                               \
+      "Include a screenshot after the action. Default: true.", NULL, false }, \
+    { "wait", "string",                                                      \
+      "Screen wait after the action: none, change, or stable. Leave out "    \
+      "for the default short settle.",                                       \
+      ACTION_WAIT_MODES, false },                                            \
+    { "timeout_ms", "integer",                                               \
+      "Wait timeout in ms (0 to 30000). Default: 5000.", NULL, false },      \
+    { "stable_ms", "integer",                                                \
+      "Quiet time for wait=\"stable\" in ms (0 to 30000). Default: 300.",    \
+      NULL, false }
 
 static const char *const SCREENSHOT_SIZES[] = { "full", NULL };
+static const char *const WAIT_MODES[] = { "change", "stable", NULL };
+static const char *const ACTION_WAIT_MODES[] = {
+    "none", "change", "stable", NULL,
+};
 static const char *const BUTTONS[] = { "left", "right", "middle", NULL };
 static const char *const DIRECTIONS[] = { "up", "down", "left", "right", NULL };
 static const char *const POWER_ACTIONS[] = { "wake", NULL };
@@ -1142,6 +1458,38 @@ static const tool_t TOOLS[] = {
             { "size", "string",
               "Image size. Leave out for the default screenshot (up to "
               "1280x720). Use \"full\" for full resolution (up to 1920x1920).",
+              SCREENSHOT_SIZES, false },
+            { "quality", "integer",
+              "JPEG quality from 1 to 100. Default: 80.", NULL, false },
+        },
+    },
+    {
+        .name = "wait_for_screen", .role = JETKVM_API_ROLE_VIEW,
+        .run = tool_wait_for_screen,
+        .description = "Wait for the screen (or a region) to change or "
+            "stabilize, then return a screenshot. Returns "
+            "{\"changed\":false,\"timed_out\":true} without an image on "
+            "timeout.",
+        .properties = {
+            { "mode", "string",
+              "change: return when the screen changes; stable: return once "
+              "it stays unchanged for stable_ms. Default: change.",
+              WAIT_MODES, false },
+            { "timeout_ms", "integer",
+              "Maximum wait time in ms (0 to 30000). Default: 5000.", NULL,
+              false },
+            { "stable_ms", "integer",
+              "Required quiet time for mode=\"stable\" in ms (0 to 30000). "
+              "Default: 300.", NULL, false },
+            { "threshold", "number",
+              "Minimum percentage of screen cells that must differ (0 to "
+              "100). Default: 1.", NULL, false },
+            { "region", "string",
+              "Region as \"x,y,width,height\" in default screenshot pixels.",
+              NULL, false },
+            { "size", "string",
+              "Image size. Leave out for default (up to 1280x720). Use "
+              "\"full\" for full resolution (up to 1920x1920).",
               SCREENSHOT_SIZES, false },
             { "quality", "integer",
               "JPEG quality from 1 to 100. Default: 80.", NULL, false },
@@ -1171,6 +1519,7 @@ static const tool_t TOOLS[] = {
             { "count", "integer",
               "Number of clicks: 2 for a double click. Default: 1.", NULL,
               false },
+            ACTION_SCREENSHOT_PROPERTIES,
         },
     },
     {
@@ -1178,7 +1527,10 @@ static const tool_t TOOLS[] = {
         .run = tool_move,
         .description = "Move the pointer to a point without a click, for "
             "example to show a tooltip. Returns a new screenshot.",
-        .properties = { X_PROPERTY, Y_PROPERTY },
+        .properties = {
+            X_PROPERTY, Y_PROPERTY,
+            ACTION_SCREENSHOT_PROPERTIES,
+        },
     },
     {
         .name = "drag", .role = JETKVM_API_ROLE_CONTROL, .input = true,
@@ -1192,6 +1544,7 @@ static const tool_t TOOLS[] = {
               true },
             { "to_x", "integer", "End X in screenshot pixels.", NULL, true },
             { "to_y", "integer", "End Y in screenshot pixels.", NULL, true },
+            ACTION_SCREENSHOT_PROPERTIES,
         },
     },
     {
@@ -1206,6 +1559,7 @@ static const tool_t TOOLS[] = {
             X_PROPERTY, Y_PROPERTY,
             { "direction", "string", "Scroll direction.", DIRECTIONS, true },
             { "amount", "integer", "Wheel steps. Default: 3.", NULL, false },
+            ACTION_SCREENSHOT_PROPERTIES,
         },
     },
     {
@@ -1218,6 +1572,7 @@ static const tool_t TOOLS[] = {
             "new screenshot.",
         .properties = {
             { "text", "string", "The text to type.", NULL, true },
+            ACTION_SCREENSHOT_PROPERTIES,
         },
     },
     {
@@ -1230,6 +1585,7 @@ static const tool_t TOOLS[] = {
             "clipboard content. Returns a new screenshot.",
         .properties = {
             { "text", "string", "The text to paste.", NULL, true },
+            ACTION_SCREENSHOT_PROPERTIES,
         },
     },
     {
@@ -1253,6 +1609,7 @@ static const tool_t TOOLS[] = {
               "meta. cmd and win are other names for meta.", NULL, true },
             { "repeat", "integer", "Number of presses. Default: 1.", NULL,
               false },
+            ACTION_SCREENSHOT_PROPERTIES,
         },
     },
     {

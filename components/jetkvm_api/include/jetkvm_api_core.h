@@ -207,6 +207,25 @@ bool jetkvm_api_region_parse(const char *text, jetkvm_api_region_t *region);
 bool jetkvm_api_screenshot_size_parse(const char *value, bool *full);
 bool jetkvm_api_screenshot_quality_parse(const char *value, uint8_t *quality);
 
+typedef enum {
+    JETKVM_API_WAIT_NONE = 0,
+    JETKVM_API_WAIT_CHANGE,
+    JETKVM_API_WAIT_STABLE,
+} jetkvm_api_wait_mode_t;
+
+#define JETKVM_API_WAIT_TIMEOUT_DEFAULT_MS 5000U
+#define JETKVM_API_WAIT_TIMEOUT_MAX_MS 30000U
+#define JETKVM_API_WAIT_STABLE_DEFAULT_MS 300U
+#define JETKVM_API_WAIT_THRESHOLD_DEFAULT_PERMILLE 10U
+
+bool jetkvm_api_wait_mode_parse(const char *value, bool allow_none,
+                                jetkvm_api_wait_mode_t *mode);
+bool jetkvm_api_uint_range_parse(const char *value, uint32_t min_value,
+                                 uint32_t max_value, uint32_t fallback,
+                                 uint32_t *out);
+bool jetkvm_api_threshold_parse(const char *value, uint16_t *permille);
+bool jetkvm_api_threshold_from_double(double value, uint16_t *permille);
+
 /* A key combination such as "ctrl+alt+delete" as a modifier byte and up to
  * six keys. key_usage gives the USB usage of a web key code name such as
  * "KeyA". false, with the reason as a sentence, when it names no such

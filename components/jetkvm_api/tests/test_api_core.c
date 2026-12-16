@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -383,6 +384,101 @@ static void test_screenshot_params(void)
     assert(!jetkvm_api_screenshot_quality_parse("abc", &quality));
     assert(!jetkvm_api_screenshot_quality_parse("999999999999999999999",
                                                 &quality));
+}
+
+static void test_wait_params(void)
+{
+    jetkvm_api_wait_mode_t mode = JETKVM_API_WAIT_CHANGE;
+    assert(jetkvm_api_wait_mode_parse(NULL, false, &mode) &&
+           mode == JETKVM_API_WAIT_NONE);
+    mode = JETKVM_API_WAIT_STABLE;
+    assert(jetkvm_api_wait_mode_parse("", false, &mode) &&
+           mode == JETKVM_API_WAIT_NONE);
+    assert(jetkvm_api_wait_mode_parse("change", false, &mode) &&
+           mode == JETKVM_API_WAIT_CHANGE);
+    assert(jetkvm_api_wait_mode_parse("stable", false, &mode) &&
+           mode == JETKVM_API_WAIT_STABLE);
+    assert(!jetkvm_api_wait_mode_parse("none", false, &mode));
+    assert(jetkvm_api_wait_mode_parse("none", true, &mode) &&
+           mode == JETKVM_API_WAIT_NONE);
+    assert(!jetkvm_api_wait_mode_parse("Change", true, &mode));
+    assert(!jetkvm_api_wait_mode_parse("STABLE", true, &mode));
+    assert(!jetkvm_api_wait_mode_parse(" change", true, &mode));
+    assert(!jetkvm_api_wait_mode_parse("change ", true, &mode));
+    assert(!jetkvm_api_wait_mode_parse("other", true, &mode));
+
+    uint32_t value = 0U;
+    assert(jetkvm_api_uint_range_parse(NULL, 0U, 30000U, 5000U, &value) &&
+           value == 5000U);
+    assert(jetkvm_api_uint_range_parse("", 0U, 30000U, 300U, &value) &&
+           value == 300U);
+    assert(jetkvm_api_uint_range_parse("0", 0U, 30000U, 5000U, &value) &&
+           value == 0U);
+    assert(jetkvm_api_uint_range_parse("30000", 0U, 30000U, 5000U, &value) &&
+           value == 30000U);
+    assert(jetkvm_api_uint_range_parse("1234", 10U, 30000U, 5000U, &value) &&
+           value == 1234U);
+    assert(!jetkvm_api_uint_range_parse("9", 10U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("30001", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("-1", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("+10", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse(" 10", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("10 ", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("10ms", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("10.0", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("999999999999999999999", 0U, 30000U,
+                                        5000U, &value));
+
+    uint16_t permille = 0U;
+    assert(jetkvm_api_threshold_parse(NULL, &permille) &&
+           permille == JETKVM_API_WAIT_THRESHOLD_DEFAULT_PERMILLE);
+    assert(jetkvm_api_threshold_parse("", &permille) &&
+           permille == JETKVM_API_WAIT_THRESHOLD_DEFAULT_PERMILLE);
+    assert(jetkvm_api_threshold_parse("0", &permille) && permille == 0U);
+    assert(jetkvm_api_threshold_parse("0.0", &permille) && permille == 0U);
+    assert(jetkvm_api_threshold_parse("0.04", &permille) && permille == 0U);
+    assert(jetkvm_api_threshold_parse("0.05", &permille) && permille == 1U);
+    assert(jetkvm_api_threshold_parse("0.5", &permille) && permille == 5U);
+    assert(jetkvm_api_threshold_parse("1", &permille) && permille == 10U);
+    assert(jetkvm_api_threshold_parse("1.0", &permille) && permille == 10U);
+    assert(jetkvm_api_threshold_parse("2.5", &permille) && permille == 25U);
+    assert(jetkvm_api_threshold_parse("12.34", &permille) && permille == 123U);
+    assert(jetkvm_api_threshold_parse("12.35", &permille) && permille == 124U);
+    assert(jetkvm_api_threshold_parse("99.95", &permille) &&
+           permille == 1000U);
+    assert(jetkvm_api_threshold_parse("100", &permille) && permille == 1000U);
+    assert(jetkvm_api_threshold_parse("100.000", &permille) &&
+           permille == 1000U);
+    assert(!jetkvm_api_threshold_parse("100.01", &permille));
+    assert(!jetkvm_api_threshold_parse("100.1", &permille));
+    assert(!jetkvm_api_threshold_parse("101", &permille));
+    assert(!jetkvm_api_threshold_parse("-1", &permille));
+    assert(!jetkvm_api_threshold_parse("+1", &permille));
+    assert(!jetkvm_api_threshold_parse(".5", &permille));
+    assert(!jetkvm_api_threshold_parse("1.", &permille));
+    assert(!jetkvm_api_threshold_parse("1..0", &permille));
+    assert(!jetkvm_api_threshold_parse(" 1", &permille));
+    assert(!jetkvm_api_threshold_parse("1 ", &permille));
+    assert(!jetkvm_api_threshold_parse("NaN", &permille));
+    assert(!jetkvm_api_threshold_parse("inf", &permille));
+    assert(!jetkvm_api_threshold_parse("1e2", &permille));
+    assert(!jetkvm_api_threshold_parse("abc", &permille));
+    assert(!jetkvm_api_threshold_parse("999999999999999999999", &permille));
+
+    assert(jetkvm_api_threshold_from_double(0.0, &permille) && permille == 0U);
+    assert(jetkvm_api_threshold_from_double(0.05, &permille) && permille == 1U);
+    assert(jetkvm_api_threshold_from_double(0.5, &permille) && permille == 5U);
+    assert(jetkvm_api_threshold_from_double(1.0, &permille) && permille == 10U);
+    assert(jetkvm_api_threshold_from_double(2.5, &permille) && permille == 25U);
+    assert(jetkvm_api_threshold_from_double(100.0, &permille) &&
+           permille == 1000U);
+    assert(!jetkvm_api_threshold_from_double(-0.01, &permille));
+    assert(!jetkvm_api_threshold_from_double(-1.0, &permille));
+    assert(!jetkvm_api_threshold_from_double(100.01, &permille));
+    assert(!jetkvm_api_threshold_from_double(101.0, &permille));
+    assert(!jetkvm_api_threshold_from_double((double)NAN, &permille));
+    assert(!jetkvm_api_threshold_from_double((double)INFINITY, &permille));
+    assert(!jetkvm_api_threshold_from_double(-(double)INFINITY, &permille));
 }
 
 static bool key_usage(const char *name, uint8_t *usage)
@@ -791,6 +887,7 @@ int main(void)
     test_screen_view_area();
     test_region_text();
     test_screenshot_params();
+    test_wait_params();
     test_key_combinations();
     test_action_text();
     test_terminal_text();

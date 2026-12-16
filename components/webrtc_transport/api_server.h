@@ -79,6 +79,29 @@ bool api_rpc_run(api_call_t *call, const char *request, size_t size,
 const char *api_screenshot(const jetkvm_video_screenshot_request_t *request,
                            jetkvm_video_screenshot_t *screenshot);
 
+typedef struct {
+    jetkvm_api_wait_mode_t mode;
+    uint32_t timeout_ms;
+    uint32_t stable_ms;
+    uint16_t threshold_permille;
+    bool no_jpeg;
+    jetkvm_video_screenshot_request_t shot;
+} api_wait_options_t;
+
+typedef enum {
+    API_WAIT_OK = 0,
+    API_WAIT_TIMEOUT,
+    API_WAIT_AUTH_ERROR,
+    API_WAIT_SCREENSHOT_ERROR,
+} api_wait_outcome_t;
+
+api_wait_outcome_t api_wait_for_screen(const api_call_t *call,
+                                       const api_wait_options_t *options,
+                                       jetkvm_video_screenshot_t *screenshot,
+                                       uint32_t *elapsed_ms,
+                                       jetkvm_api_error_t *auth_error,
+                                       const char **reason);
+
 /* The line that the web UI shows while a token works. pointer and drag_from
  * may be NULL. */
 void api_report_activity(const api_call_t *call, const char *action,

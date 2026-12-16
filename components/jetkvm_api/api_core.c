@@ -572,6 +572,121 @@ bool jetkvm_api_screenshot_quality_parse(const char *value, uint8_t *quality)
     return true;
 }
 
+bool jetkvm_api_wait_mode_parse(const char *value, bool allow_none,
+                                jetkvm_api_wait_mode_t *mode)
+{
+    if (value == NULL || value[0] == '\0') {
+        *mode = JETKVM_API_WAIT_NONE;
+        return true;
+    }
+    if (strcmp(value, "change") == 0) {
+        *mode = JETKVM_API_WAIT_CHANGE;
+        return true;
+    }
+    if (strcmp(value, "stable") == 0) {
+        *mode = JETKVM_API_WAIT_STABLE;
+        return true;
+    }
+    if (allow_none && strcmp(value, "none") == 0) {
+        *mode = JETKVM_API_WAIT_NONE;
+        return true;
+    }
+    return false;
+}
+
+bool jetkvm_api_uint_range_parse(const char *value, uint32_t min_value,
+                                 uint32_t max_value, uint32_t fallback,
+                                 uint32_t *out)
+{
+    if (value == NULL || value[0] == '\0') {
+        *out = fallback;
+        return true;
+    }
+    uint64_t parsed = 0U;
+    for (const char *cursor = value; *cursor != '\0'; ++cursor) {
+        if (*cursor < '0' || *cursor > '9') {
+            return false;
+        }
+        parsed = parsed * 10U + (uint64_t)(*cursor - '0');
+        if (parsed > max_value) {
+            return false;
+        }
+    }
+    if (parsed < min_value) {
+        return false;
+    }
+    *out = (uint32_t)parsed;
+    return true;
+}
+
+bool jetkvm_api_threshold_parse(const char *value, uint16_t *permille)
+{
+    if (value == NULL || value[0] == '\0') {
+        *permille = JETKVM_API_WAIT_THRESHOLD_DEFAULT_PERMILLE;
+        return true;
+    }
+    const char *cursor = value;
+    if (*cursor < '0' || *cursor > '9') {
+        return false;
+    }
+    uint32_t whole = 0U;
+    while (*cursor >= '0' && *cursor <= '9') {
+        whole = whole * 10U + (uint32_t)(*cursor - '0');
+        if (whole > 100U) {
+            return false;
+        }
+        cursor++;
+    }
+    uint32_t tenths = 0U;
+    bool round_up = false;
+    if (*cursor == '.') {
+        cursor++;
+        if (*cursor < '0' || *cursor > '9') {
+            return false;
+        }
+        size_t frac_index = 0U;
+        bool nonzero_frac = false;
+        while (*cursor >= '0' && *cursor <= '9') {
+            const uint32_t digit = (uint32_t)(*cursor - '0');
+            if (digit != 0U) {
+                nonzero_frac = true;
+            }
+            if (frac_index == 0U) {
+                tenths = digit;
+            } else if (frac_index == 1U) {
+                round_up = digit >= 5U;
+            }
+            frac_index++;
+            cursor++;
+        }
+        if (whole == 100U && nonzero_frac) {
+            return false;
+        }
+    }
+    if (*cursor != '\0') {
+        return false;
+    }
+    uint32_t result = whole * 10U + tenths + (round_up ? 1U : 0U);
+    if (result > 1000U) {
+        result = 1000U;
+    }
+    *permille = (uint16_t)result;
+    return true;
+}
+
+bool jetkvm_api_threshold_from_double(double value, uint16_t *permille)
+{
+    if (!(value >= 0.0 && value <= 100.0)) {
+        return false;
+    }
+    uint32_t scaled = (uint32_t)(value * 10.0 + 0.5);
+    if (scaled > 1000U) {
+        scaled = 1000U;
+    }
+    *permille = (uint16_t)scaled;
+    return true;
+}
+
 static const struct {
     const char *name;
     uint8_t mask;

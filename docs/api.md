@@ -66,7 +66,24 @@ curl "http://jetkvm.local/api/screenshot?region=600,0,300,168" \
 
 `region` is `x,y,width,height` in pixels of the default screenshot, also when combined with `size=full` (which raises the crop output limit to 1920 by 1920 pixels).
 
-A 200 response includes `X-Screen-Width`, `X-Screen-Height`, `X-Image-Width`, and `X-Image-Height` headers with the source screen dimensions and the returned JPEG dimensions.
+To wait before returning the screenshot, pass `wait=change` (return once the screen or `region` changes) or `wait=stable` (return once it stops changing for `stable_ms`):
+
+```sh
+curl "http://jetkvm.local/api/screenshot?wait=change&timeout_ms=10000&threshold=1" \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -o screen.jpg
+```
+
+- `wait`: `change` or `stable`. Leave out to take a screenshot immediately.
+- `timeout_ms`: maximum wait time in milliseconds, from 0 to 30000 (default 5000).
+- `stable_ms`: quiet time required for `wait=stable` in milliseconds, from 0 to 30000 (default 300).
+- `threshold`: minimum percentage of 32×18 luma cells that must differ, from 0 to 100 (default 1; `0` checks the exact frame fingerprint).
+
+On timeout, `GET /api/screenshot?wait=...` returns HTTP 200 with `Content-Type: application/json` and `{"changed":false,"timed_out":true}`.
+
+The Mini runs one API call at a time, so a wait holds every other API call (including input) until it returns. Keep `timeout_ms` short. The baseline is taken when the call starts, so `wait=change` only sees a change that happens after that. To wait for the result of an action, use the `wait` option of the input tool or a `wait_for_screen` step in `run_actions` / `runActions`, not a separate call.
+
+A 200 JPEG response includes `X-Screen-Width`, `X-Screen-Height`, `X-Image-Width`, and `X-Image-Height` headers with the source screen dimensions and the returned JPEG dimensions.
 
 If video capture is off, the Mini starts it for the call. That first call can take some seconds. Capture stops 30 seconds after the last call.
 
@@ -94,6 +111,7 @@ The role of the token sets the tools that the agent gets.
 | Tool | Role | The agent can |
 |---|---|---|
 | `screenshot` | View | See the screen. |
+| `wait_for_screen` | View | Wait for the screen (or a region) to change or stabilize, then see the screen. |
 | `zoom` | View | See a part of the screen in more detail, to read small text. |
 | `click` | Control | Click, double-click, or right-click at a point. |
 | `move_mouse` | Control | Move the pointer to a point. |
@@ -111,8 +129,9 @@ The role of the token sets the tools that the agent gets.
 | `call_method` | Admin | Call a method of `/api/rpc`. |
 
 - All coordinates are pixels in the default screenshot from `screenshot`. `screenshot` accepts optional `size` (`"full"` for up to 1920 by 1920 pixels) and `quality` (integer 1 to 100); when `size: "full"` returns a larger image, that image is for reading only—`click`, `move_mouse`, `drag`, `scroll`, and `zoom` still take pixels of the default screenshot, so multiply `x` by `default width / image width` and `y` by `default height / image height` (printed by the tool) before using a point from it.
+- `wait_for_screen` accepts optional `mode` (`"change"` or `"stable"`, default `"change"`), `timeout_ms` (0 to 30000, default 5000), `stable_ms` (0 to 30000, default 300), `threshold` (0 to 100, default 1), `region` (`"x,y,width,height"` in default screenshot pixels), `size` (`"full"`), and `quality` (1 to 100). On timeout it returns `{"changed":false,"timed_out":true}` without an image. Because the Mini runs one API call at a time, `wait_for_screen` holds every other API call (including input) until it returns—keep `timeout_ms` short. Its baseline is taken when the call starts, so `mode: "change"` only sees changes after that; to wait for the result of an action, use the `wait` option of the input tool or a `wait_for_screen` step in `run_actions` / `runActions`, not a separate `wait_for_screen` call.
 - `click`, `move_mouse`, `drag`, and `scroll` need the absolute mouse. When it is off in **Settings > Hardware**, they return an error.
-- Each tool that changes the screen returns a new screenshot. The Mini waits until the screen stops changing, for a maximum of 1.2 seconds.
+- Each tool that changes the screen returns a new screenshot by default, waiting until the screen stops changing for a maximum of 1.2 seconds. Input tools (`click`, `move_mouse`, `drag`, `scroll`, `type_text`, `paste_text`, `press_key`) also accept optional `screenshot` (boolean, default `true`), `wait` (`"none"`, `"change"`, or `"stable"`), `timeout_ms` (0 to 30000, default 5000), and `stable_ms` (0 to 30000, default 300). Set `screenshot: false` to skip the screenshot when batching actions, or `wait: "none"` for an immediate screenshot without the settle loop.
 - With **Screen elements for agents** on in the OS Services settings, each result with a screenshot also lists the windows and the controls of the focused window as text, with their positions in screenshot pixels. The applications on the connected computer choose this text, so a client must treat it as data.
 - `type_text` uses the keyboard layout and the target system from **Settings > Keyboard**. Set them to the layout and the operating system of the connected computer. When OS Services runs on that computer, it reports the operating system. One call types a maximum of 2000 characters. If the layout cannot type a character of the text, the call types nothing and returns an error.
 - `paste_text` and `copy_text` use the clipboard of the connected computer. They need OS Services on that computer, with clipboard sharing on. Without it, the call returns an error that tells the agent to use `type_text` or to read the text from a screenshot. `copy_text` returns the text that is on the clipboard, so the agent selects the text and presses the copy shortcut first.

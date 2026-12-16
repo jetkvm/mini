@@ -20,6 +20,13 @@
 #define VIDEO_SCREENSHOT_MCU 16U
 #define VIDEO_SCREENSHOT_PICTURE_MAX_BYTES \
     ((size_t)VIDEO_SCREENSHOT_MAX_WIDTH * VIDEO_SCREENSHOT_MAX_HEIGHT * 3U / 2U)
+#define VIDEO_SCREENSHOT_SIG_COLS 32U
+#define VIDEO_SCREENSHOT_SIG_ROWS 18U
+#define VIDEO_SCREENSHOT_SIG_CELLS \
+    (VIDEO_SCREENSHOT_SIG_COLS * VIDEO_SCREENSHOT_SIG_ROWS)
+/* Per-cell mean luma delta that ignores 1-2 LSB HDMI/YUV jitter while
+ * detecting real UI changes. */
+#define VIDEO_SCREENSHOT_SIG_CELL_DELTA 6U
 
 _Static_assert(VIDEO_SCREENSHOT_MAX_WIDTH % VIDEO_SCREENSHOT_MCU == 0 &&
                VIDEO_SCREENSHOT_MAX_HEIGHT % VIDEO_SCREENSHOT_MCU == 0,
@@ -227,6 +234,84 @@ static inline uint32_t video_screenshot_fingerprint(const uint8_t *pixels,
     hash *= 0xc2b2ae35U;
     hash ^= hash >> 16;
     return hash;
+}
+
+static inline void video_screenshot_luma_signature(
+    const uint8_t *pixels, uint32_t width, uint32_t height,
+    uint32_t encode_width, uint8_t out[VIDEO_SCREENSHOT_SIG_CELLS])
+{
+    if (width == 0U || height == 0U) {
+        memset(out, 0, VIDEO_SCREENSHOT_SIG_CELLS);
+        return;
+    }
+    const size_t line = (size_t)encode_width * 3U / 2U;
+    uint32_t col_start[VIDEO_SCREENSHOT_SIG_COLS];
+    uint32_t col_end[VIDEO_SCREENSHOT_SIG_COLS];
+    for (uint32_t c = 0U; c < VIDEO_SCREENSHOT_SIG_COLS; c++) {
+        uint32_t x0 = (c * width) / VIDEO_SCREENSHOT_SIG_COLS;
+        uint32_t x1 = ((c + 1U) * width) / VIDEO_SCREENSHOT_SIG_COLS;
+        if (x1 <= x0) {
+            x1 = x0 + 1U;
+        }
+        col_start[c] = x0;
+        col_end[c] = x1;
+    }
+    for (uint32_t r = 0U; r < VIDEO_SCREENSHOT_SIG_ROWS; r++) {
+        uint32_t y0 = (r * height) / VIDEO_SCREENSHOT_SIG_ROWS;
+        uint32_t y1 = ((r + 1U) * height) / VIDEO_SCREENSHOT_SIG_ROWS;
+        if (y1 <= y0) {
+            y1 = y0 + 1U;
+        }
+        uint32_t sums[VIDEO_SCREENSHOT_SIG_COLS] = { 0 };
+        for (uint32_t y = y0; y < y1; y++) {
+            const uint8_t *bytes = pixels + (size_t)y * line;
+            for (uint32_t c = 0U; c < VIDEO_SCREENSHOT_SIG_COLS; c++) {
+                uint32_t sum = sums[c];
+                uint32_t x = col_start[c];
+                const uint32_t end = col_end[c];
+                if ((x & 1U) != 0U && x < end) {
+                    sum += bytes[(size_t)(x >> 1) * 3U + 2U];
+                    x++;
+                }
+                while (x + 2U <= end) {
+                    const size_t at = (size_t)(x >> 1) * 3U;
+                    sum += (uint32_t)bytes[at + 1U] + bytes[at + 2U];
+                    x += 2U;
+                }
+                if (x < end) {
+                    sum += bytes[(size_t)(x >> 1) * 3U + 1U];
+                }
+                sums[c] = sum;
+            }
+        }
+        const uint32_t rows = y1 - y0;
+        uint8_t *row_out = out + (size_t)r * VIDEO_SCREENSHOT_SIG_COLS;
+        for (uint32_t c = 0U; c < VIDEO_SCREENSHOT_SIG_COLS; c++) {
+            const uint32_t count = rows * (col_end[c] - col_start[c]);
+            row_out[c] = (uint8_t)((sums[c] + count / 2U) / count);
+        }
+    }
+}
+
+static inline uint32_t video_screenshot_luma_diff_permille(
+    const uint8_t a[VIDEO_SCREENSHOT_SIG_CELLS],
+    const uint8_t b[VIDEO_SCREENSHOT_SIG_CELLS])
+{
+    uint32_t changed = 0U;
+    for (size_t i = 0U; i < VIDEO_SCREENSHOT_SIG_CELLS; i++) {
+        const uint32_t diff = a[i] >= b[i] ?
+            (uint32_t)(a[i] - b[i]) : (uint32_t)(b[i] - a[i]);
+        if (diff >= VIDEO_SCREENSHOT_SIG_CELL_DELTA) {
+            changed++;
+        }
+    }
+    if (changed == 0U) {
+        return 0U;
+    }
+    const uint32_t permille =
+        (changed * 1000U + VIDEO_SCREENSHOT_SIG_CELLS / 2U) /
+        VIDEO_SCREENSHOT_SIG_CELLS;
+    return permille > 0U ? permille : 1U;
 }
 
 /* The encoder writes the encode size into SOF0. With the picture size there,
