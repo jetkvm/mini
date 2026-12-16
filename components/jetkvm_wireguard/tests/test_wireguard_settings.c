@@ -524,6 +524,42 @@ static void test_start_retry(void)
     assert(ended);
 }
 
+#define ADDRESS_TAKEN "The address in the VPN is also the Mini's address in its local network."
+static void address_is_taken(void)
+{
+    assert(!tunnel.running && !tunnel.starts && status_is("error", ADDRESS_TAKEN));
+    tunnel.address_taken = false;
+}
+static void address_is_free(void)
+{
+    assert(tunnel.running && status_is("error", ""));
+    tunnel.address_taken = true;
+}
+static void address_is_taken_again(void)
+{
+    assert(!tunnel.running && status_is("error", ADDRESS_TAKEN));
+    tunnel.address_taken = false;
+}
+static void address_is_free_again(void)
+{
+    assert(tunnel.running && status_is("error", ""));
+    turn_off();
+}
+
+static void test_address_of_the_local_network(void)
+{
+    static const step_t script[] = {
+        {2000, address_is_taken}, {6000, address_is_free}, {1000, address_is_taken_again},
+        {6000, address_is_free_again}, {600000, NULL},
+    };
+    cJSON_Delete(result("setWireguardSettings",
+                        enabled(result("getWireguardSettings", NULL), true)));
+    tunnel.starts = 0;
+    tunnel.address_taken = true;
+    run_worker(script);
+    assert(ended);
+}
+
 static void test_masks(void)
 {
     cJSON *settings = result("getWireguardSettings", NULL);
@@ -651,6 +687,7 @@ int main(int argc, char **argv)
     test_connection();
     test_masks();
     test_start_retry();
+    test_address_of_the_local_network();
     test_failures_change_nothing();
     test_one_vpn_at_a_time();
     test_removed();

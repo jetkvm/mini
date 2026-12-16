@@ -191,7 +191,8 @@ static bool clock_is_set(void)
 }
 
 static void publish(const jetkvm_wireguard_config_t *active, unsigned applied,
-                    const peer_state_t *peers, bool running, int64_t started_ms, int64_t now)
+                    const peer_state_t *peers, bool running, bool address_taken,
+                    int64_t started_ms, int64_t now)
 {
     bool unanswered = false;
     uint16_t port = running ? wireguard_tunnel_port() : 0U;
@@ -231,6 +232,7 @@ static void publish(const jetkvm_wireguard_config_t *active, unsigned applied,
     }
     /* A server takes a handshake only with a later time than the one before. */
     snprintf(s_status.error, sizeof(s_status.error), "%s",
+             address_taken ? "The address in the VPN is also the Mini's address in its local network." :
              !running && active->enabled ? "The tunnel could not start. Retrying." :
              unanswered && !clock_is_set() ? "The clock is not set, so the server can refuse the "
                                              "connection. Check the time servers." : "");
@@ -247,7 +249,7 @@ static void worker(void *arg)
     while (!(peers = heap_caps_calloc(JETKVM_WIREGUARD_PEERS_MAX, sizeof(*peers),
                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)))
         vTaskDelay(pdMS_TO_TICKS(100));
-    bool running = false;
+    bool running = false, address_taken = false;
     unsigned applied = 0;
     int64_t started_ms = 0, next_start_ms = 0, next_period_ms = 0;
     for (;;) {
@@ -289,7 +291,8 @@ static void worker(void *arg)
                 if (active->peers[i].endpoint[0])
                     (void)wireguard_split_endpoint(active->peers[i].endpoint, peers[i].host,
                                                    &peers[i].port);
-            running = wireguard_tunnel_start(active, on_datagram);
+            address_taken = wireguard_tunnel_address_taken(active);
+            running = !address_taken && wireguard_tunnel_start(active, on_datagram);
             started_ms = now = now_ms();
             next_start_ms = now + START_RETRY_MS;
             next_period_ms = 0;
@@ -298,6 +301,15 @@ static void worker(void *arg)
         }
         if (now < next_period_ms) continue;
         next_period_ms = now + PERIOD_MS;
+        /* tunnel_input.c drops what the local network sends to the tunnel's
+         * address, so the tunnel must go when the device gets that address. */
+        if (running && wireguard_tunnel_address_taken(active)) {
+            stop_tunnel();
+            running = false;
+            address_taken = true;
+            next_start_ms = now + START_RETRY_MS;
+            ESP_LOGW(TAG, "tunnel stopped: its address is on the local network");
+        }
         for (size_t i = 0; running && i < active->peer_count; ++i) {
             wireguard_tunnel_peer_t state;
             if (wireguard_tunnel_peer(i, &state) && state.has_session)
@@ -305,7 +317,7 @@ static void worker(void *arg)
             follow_endpoint(&peers[i], i, now);
         }
         wireguard_tunnel_periodic();
-        publish(active, applied, peers, running, started_ms, now);
+        publish(active, applied, peers, running, address_taken, started_ms, now);
     }
 }
 
@@ -382,7 +394,6 @@ static bool set_settings(const jetkvm_wireguard_config_t *config, char *error, v
 {
     (void)ctx;
     if (!s_mutex) return refuse(error, "WireGuard is not available");
-    /* tunnel_input.c would drop all that the local network sends to it. */
     if (config->enabled && wireguard_tunnel_address_taken(config))
         return refuse(error, "the address in the VPN is also the Mini's address in its local network");
     jetkvm_wireguard_config_t *next = heap_caps_malloc(sizeof(*next),
