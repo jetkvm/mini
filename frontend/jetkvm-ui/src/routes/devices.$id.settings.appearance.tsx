@@ -58,7 +58,6 @@ export default function SettingsAppearanceRoute() {
   const localeOptions = useMemo(() => {
     return ["", ...locales].map(code => {
       const [localizedName, nativeName] = map_locale_code_to_name(currentLocale, code);
-      // don't repeat the name if it's the same in both locales (or blank)
       const label =
         nativeName && nativeName !== localizedName
           ? `${localizedName} - ${nativeName}`

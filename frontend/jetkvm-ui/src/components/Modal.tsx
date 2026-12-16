@@ -27,7 +27,6 @@ const Modal = React.memo(function Modal({
         )}
         style={placement === "fill" ? undefined : { scrollbarGutter: "stable" }}
       >
-        {/* TODO: This doesn't work well with other-sessions */}
         <div
           className={cx(
             "flex justify-center text-center",

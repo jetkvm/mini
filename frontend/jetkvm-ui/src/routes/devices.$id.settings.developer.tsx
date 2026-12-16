@@ -30,7 +30,6 @@ export default function SettingsDeveloperRoute() {
   const settings = useSettingsStore();
   const usbDebugging = useCapability("usb_debugging");
   const [usbDebuggingState, setUsbDebuggingState] = useState<UsbDebuggingState | null>(null);
-  // The value the switch asks for, until its restart is confirmed or cancelled.
   const [usbDebuggingRequest, setUsbDebuggingRequest] = useState<boolean | null>(null);
   const [usbDebuggingSaving, setUsbDebuggingSaving] = useState(false);
   // Counts confirmations, so that the answers of one the user closed are ignored.
@@ -164,11 +163,9 @@ export default function SettingsDeveloperRoute() {
 
   const handleLoopbackOnlyModeChange = useCallback(
     (enabled: boolean) => {
-      // If trying to enable loopback-only mode, show warning first
       if (enabled) {
         setShowLoopbackWarning(true);
       } else {
-        // If disabling, just proceed
         applyLoopbackOnlyMode(false);
       }
     },
