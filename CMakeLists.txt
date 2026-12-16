@@ -81,6 +81,9 @@ apply_idf_patch(patches/esp-idf-6.0.2-lwip-timewait-new-syn.patch)
 # The WireGuard interface of the Tailscale client keeps its driver state in
 # netif->state; ESP-NETIF then keeps its handle in a client-data slot.
 apply_idf_patch(patches/esp-idf-6.0.2-lwip-raw-netif-state.patch)
+# The HTTP server's control socket on 127.0.0.1 carries function pointers; no
+# broadcast from the network may reach it.
+apply_idf_patch(patches/esp-idf-6.0.2-lwip-loopback-broadcast.patch)
 # Backport from ESP-IDF release/v6.0: frees the CA subject copies that the
 # cross-signed bundle callback leaks on every TLS handshake.
 apply_idf_patch(patches/esp-idf-6.0.2-crt-bundle-cross-signed-leak.patch)

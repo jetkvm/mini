@@ -1,0 +1,16 @@
+diff --git a/components/lwip/lwip/src/core/udp.c b/components/lwip/lwip/src/core/udp.c
+--- a/components/lwip/lwip/src/core/udp.c
++++ b/components/lwip/lwip/src/core/udp.c
+@@ -157,6 +157,12 @@
+     /* Special case: IPv4 broadcast: all or broadcasts in my subnet
+      * Note: broadcast variable can only be 1 if it is an IPv4 broadcast */
+     if (broadcast != 0) {
++      /* JetKVM: a broadcast comes from the network. A socket bound to a
++         loopback address takes packets of this device only; the HTTP server
++         calls the function pointers that its control socket receives. */
++      if (ip4_addr_isloopback(ip_2_ip4(&pcb->local_ip))) {
++        return 0;
++      }
+ #if IP_SOF_BROADCAST_RECV
+       if (ip_get_option(pcb, SOF_BROADCAST))
+ #endif /* IP_SOF_BROADCAST_RECV */

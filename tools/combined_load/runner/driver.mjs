@@ -178,10 +178,10 @@ function stripVariable(list, name) {
 
 // Chrome shares the camera and the microphone only with a secure page. Over
 // HTTP, the browser treats only the Mini's LAN origin as secure, and Tailscale
-// moves the page to the Mini's tailnet address.
+// and WireGuard move the page to the Mini's address in the VPN.
 export function overHttp(list) {
   return stripVariable(list, 'https').map(step => {
-    if (!step.state.tailscale) return step;
+    if (!step.state.tailscale && !step.state.wireguard) return step;
     const { camera, microphone, ...state } = step.state;
     return { ...step, state };
   });

@@ -77,11 +77,23 @@ async function fixture({
   await context.addInitScript(
     ({ deferFirstOffer }) => {
       const NativePeer = window.RTCPeerConnection;
-      window.probe = { peers: [], releaseOffer: null, localPending: false };
+      window.probe = { NativePeer, peers: [], releaseOffer: null, localPending: false };
       window.RTCPeerConnection = class extends NativePeer {
         constructor(config) {
           super(config);
           window.probe.peers.push(this);
+        }
+        added = [];
+        async addIceCandidate(candidate) {
+          const attempt = { candidate: candidate.candidate, result: "pending" };
+          this.added.push(attempt);
+          try {
+            await super.addIceCandidate(candidate);
+            attempt.result = "accepted";
+          } catch (error) {
+            attempt.result = error.name;
+            throw error;
+          }
         }
         async setLocalDescription(description) {
           await super.setLocalDescription(description);
@@ -123,6 +135,42 @@ async function fixture({
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => window.probe.peers.length === 1);
   return { context, page, sockets, messages, errors };
+}
+
+async function deviceAnswer(page, messages, socket) {
+  const offer = () => messages.find(m => m.socket === socket && m.type === "offer");
+  await waitFor(offer, `no offer on socket ${socket}`);
+  const answer = await page.evaluate(async sd => {
+    const device = new window.probe.NativePeer();
+    try {
+      await device.setRemoteDescription(JSON.parse(atob(sd)));
+      return btoa(JSON.stringify(await device.createAnswer()));
+    } finally {
+      device.close();
+    }
+  }, offer().data.sd);
+  return JSON.stringify({ type: "answer", data: answer });
+}
+
+function deviceCandidate(address) {
+  return JSON.stringify({
+    type: "new-ice-candidate",
+    data: { candidate: `candidate:1 1 udp 2122260223 ${address} 50000 typ host`, sdpMLineIndex: 0 },
+  });
+}
+
+async function candidateResults(page, peer, count) {
+  await page.waitForFunction(
+    ([index, total]) => {
+      const { added } = window.probe.peers[index];
+      return added.length >= total && added.every(attempt => attempt.result !== "pending");
+    },
+    [peer, count],
+  );
+  return page.evaluate(
+    index => window.probe.peers[index].added.map(a => [a.candidate.split(" ")[4], a.result]),
+    peer,
+  );
 }
 
 async function test(name, run) {
@@ -217,6 +265,36 @@ try {
       messages.some(m => m.socket === 1 && m.data?.candidate?.includes("candidate:stale")),
       false,
     );
+  });
+  await test("the browser accepts ICE candidates before and after the answer in order", async ({
+    page,
+    sockets,
+    messages,
+  }) => {
+    const answer = await deviceAnswer(page, messages, 0);
+    sockets[0].send(deviceCandidate("192.0.2.10"));
+    sockets[0].send(deviceCandidate("192.0.2.11"));
+    sockets[0].send(answer);
+    await page.waitForFunction(() => window.probe.peers[0].remoteDescription !== null);
+    sockets[0].send(deviceCandidate("192.0.2.12"));
+    assert.deepEqual(await candidateResults(page, 0, 3), [
+      ["192.0.2.10", "accepted"],
+      ["192.0.2.11", "accepted"],
+      ["192.0.2.12", "accepted"],
+    ]);
+  });
+  await test("a reconnect discards the old peer's early ICE candidates", async ({
+    page,
+    sockets,
+    messages,
+  }) => {
+    await waitFor(() => messages.some(m => m.socket === 0 && m.type === "offer"), "offer missing");
+    sockets[0].send(deviceCandidate("192.0.2.20"));
+    sockets[0].close({ code: 1001, reason: "offline test disconnect" });
+    const answer = await deviceAnswer(page, messages, 1);
+    sockets[1].send(deviceCandidate("192.0.2.21"));
+    sockets[1].send(answer);
+    assert.deepEqual(await candidateResults(page, 1, 1), [["192.0.2.21", "accepted"]]);
   });
   const failedCard = '[data-testid="connection-card"][data-status="failed"]';
   const failure = page => page.locator(failedCard).isVisible();
