@@ -382,6 +382,9 @@ static bool set_settings(const jetkvm_wireguard_config_t *config, char *error, v
 {
     (void)ctx;
     if (!s_mutex) return refuse(error, "WireGuard is not available");
+    /* tunnel_input.c would drop all that the local network sends to it. */
+    if (config->enabled && wireguard_tunnel_address_taken(config))
+        return refuse(error, "the address in the VPN is also the Mini's address in its local network");
     jetkvm_wireguard_config_t *next = heap_caps_malloc(sizeof(*next),
                                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!next) return refuse(error, "not enough memory for WireGuard");

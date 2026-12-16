@@ -1,7 +1,7 @@
 import { NO_CONFIG, OWN_CONFIG, connected, hasOwnConfig, serverRefusal, startServer, useConfig } from '../../combined_load/runner/wireguard.mjs';
 import { until } from './mini.mjs';
 
-export { NO_CONFIG, connected, startServer };
+export { NO_CONFIG, connected, hasOwnConfig, startServer };
 export const settings = mini => mini.rpc('getWireguardSettings');
 export const status = mini => mini.rpc('getWireguardStatus');
 export const store = (mini, values) => mini.rpc('setWireguardSettings', { settings: values });
@@ -15,7 +15,12 @@ export function skipWithoutServer(t) {
 }
 
 export async function skipWithOwnConfig(t, mini) {
-  const own = hasOwnConfig(await settings(mini));
+  let own = true;
+  try {
+    own = hasOwnConfig(await settings(mini));
+  } finally {
+    if (own) await mini.close();
+  }
   if (own) t.skip(OWN_CONFIG);
   return own;
 }

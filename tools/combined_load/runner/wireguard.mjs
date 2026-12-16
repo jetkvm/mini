@@ -117,7 +117,7 @@ export const NO_CONFIG = { enabled: false, addresses: [], peers: [] };
 // A test stores NO_CONFIG when it ends. A stored key reads back as a mask and
 // cannot be stored again, so a Mini with a config of its own is left alone.
 export const OWN_CONFIG = 'the Mini has a WireGuard config of its own';
-export const hasOwnConfig = settings => settings.peers.length > 0 || settings.addresses.length > 0;
+export const hasOwnConfig = settings => Boolean(settings.private_key) || settings.peers.length > 0 || settings.addresses.length > 0;
 export const RECENT_HANDSHAKE_SECONDS = 180;
 export const connected = status => Boolean(status?.up) &&
   status.peers.some(peer => peer.secondsSinceHandshake < RECENT_HANDSHAKE_SECONDS);

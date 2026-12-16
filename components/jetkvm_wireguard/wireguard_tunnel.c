@@ -278,3 +278,15 @@ bool wireguard_tunnel_address(uint8_t ipv4[4])
     memcpy(ipv4, &address, 4);
     return address != 0U;
 }
+
+bool wireguard_tunnel_address_taken(const jetkvm_wireguard_config_t *config)
+{
+    wireguard_prefix_t own;
+    if (!wireguard_parse_prefix(config->address, &own)) return false;
+    bool taken = false, locked = wireguardif_lwip_lock();
+    const struct netif *netif;
+    NETIF_FOREACH(netif)
+        taken |= netif != s_netif && ip4_addr_get_u32(netif_ip4_addr(netif)) == lwip_htonl(own.address);
+    wireguardif_lwip_unlock(locked);
+    return taken;
+}

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { beforeErase, eraseBench } from '../lib/erase.mjs';
 import { connect, until } from '../lib/mini.mjs';
 import { DEFAULT_CONTROL_URL, KEY_FILE, cleanState, config, join, status } from '../lib/tailscale.mjs';
-import { cleanState as cleanWireguard, importConfig, settings as wireguardSettings, NO_CONFIG } from '../lib/wireguard.mjs';
+import { cleanState as cleanWireguard, hasOwnConfig, importConfig, settings as wireguardSettings, NO_CONFIG } from '../lib/wireguard.mjs';
 
 // A password has 8 to 72 characters (components/jetkvm_access/password_core.c).
 const TOO_SHORT = 'p'.repeat(7);
@@ -65,6 +65,7 @@ test('a factory reset erases the password and the Tailscale node, and the setup 
   assert.equal(await open(), true, 'the bench\'s Mini has no password');
   // The Mini does not give a stored password out, so the reset would lose it.
   assert.equal((await mini.rpc('getMqttSettings')).password, '', 'the Mini has no MQTT password');
+  assert.equal(hasOwnConfig(await wireguardSettings(mini)), false, 'the Mini has no WireGuard config');
   erase = await beforeErase(mini, bench);
   await erase.wifiSetup();
   // A node on the tailnet before the reset, with a real auth key when the

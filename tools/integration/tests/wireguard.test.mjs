@@ -14,10 +14,7 @@ const conf = (endpoint, rest = '') => `[Interface]\nPrivateKey = ${PRIVATE_KEY}\
 
 async function session(t) {
   const mini = await connect();
-  if (await skipWithOwnConfig(t, mini)) {
-    await mini.close();
-    return {};
-  }
+  if (await skipWithOwnConfig(t, mini)) return {};
   const undo = [];
   t.after(async () => {
     let failure;
@@ -155,7 +152,7 @@ test('the Mini connects again after a restart of the server', { timeout: 420_000
 
 test('turned off through WireGuard, local network access leaves the address in the VPN open and the Mini keeps WireGuard', { timeout: 240_000 }, async t => {
   const mini = await connect();
-  if (await skipWithOwnConfig(t, mini)) return mini.close();
+  if (await skipWithOwnConfig(t, mini)) return;
   let vpn = null;
   let tunnel = null;
   const openTunnel = async () => {

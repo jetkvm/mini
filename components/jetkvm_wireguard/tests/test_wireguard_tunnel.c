@@ -308,7 +308,11 @@ int main(void)
     assert(wireguard_config_validate(&config, error));
 
     assert(!wireguard_tunnel_address(own));
+    jetkvm_wireguard_config_t same = config;
+    strcpy(same.address, "192.168.1.10/24");
+    assert(wireguard_tunnel_address_taken(&same) && !wireguard_tunnel_address_taken(&config));
     assert(wireguard_tunnel_start(&config, on_datagram));
+    assert(!wireguard_tunnel_address_taken(&config));
     assert(wireguard_tunnel_address(own) && !memcmp(own, (uint8_t[]){10, 8, 0, 5}, 4));
     assert(!has_session(0) && !has_session(1));
     /* The web server trusts a connection to the address in the VPN, so the
