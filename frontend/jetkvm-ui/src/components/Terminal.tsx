@@ -278,10 +278,8 @@ function Terminal({
       }
     });
 
-    // The guest lays its shell's screen out for the panel's size, so it
-    // learns the size again whenever the panel is refitted.
     const onResizeHandler = instance.onResize(({ rows, cols }) => {
-      if (type !== "guest" || dataChannel.readyState !== "open") return;
+      if ((type !== "guest" && type !== "kvm") || dataChannel.readyState !== "open") return;
       dataChannel.send(JSON.stringify({ rows, cols }));
     });
 
@@ -339,7 +337,9 @@ function Terminal({
     const handleResize = () => fitAddon.fit();
 
     void document.fonts.load(`13px ${TERMINAL_FONT}`).then(() => {
+      if (fitAddonRef.current !== fitAddon) return;
       instance.options.fontFamily = TERMINAL_FONT;
+      fitAddon.fit();
     });
 
     // Handle resize event
@@ -350,13 +350,9 @@ function Terminal({
     };
   }, [instance]);
 
-  // The guest terminal fills its panel from the moment it appears, not only
-  // after a window resize, since the guest's shell is sized to it.
   useEffect(() => {
-    if ((type === "guest" || type === "serial" || isPhone) && isTerminalTypeEnabled) {
-      fitAddonRef.current?.fit();
-    }
-  }, [instance, isPhone, isTerminalTypeEnabled, type]);
+    if (isTerminalTypeEnabled) fitAddonRef.current?.fit();
+  }, [instance, isPhone, isTerminalTypeEnabled]);
 
   useEffect(() => {
     if (!isPhone || !isTerminalTypeEnabled) setMods({ ctrl: false, alt: false });
