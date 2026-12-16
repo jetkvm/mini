@@ -1539,12 +1539,14 @@ test('a Mini without a recent handshake, or a page that is not at its address in
   assert.deepEqual(judge(rows(second => ({ ...on, connected: second < 5 })), criteria).failures.map(f => f.t), [T0 + 5000]);
   assert.deepEqual(judge(rows(second => ({ ...on, onTunnel: second !== 3 })), criteria).failures.map(f => f.t), [T0 + 3000]);
   assert.equal(judge(rows(second => ({ ...on, connected: second === 4 ? null : true })), criteria).result, 'pass');
+  assert.deepEqual(judge(rows(second => (second === 4 ? { connected: null, onTunnel: false } : on)), criteria).failures.map(f => f.t), [T0 + 4000]);
 });
 
 test('the wireguard switch moves the page into the VPN after the handshake, and leaves no config, no server and no page in the VPN', async () => {
   const peer = { public_key: 'server', allowed_ips: ['0.0.0.0/0'], persistent_keepalive: 25 };
   let stored = { enabled: false, addresses: [], peers: [] };
   let handshakeAfter = 2;
+  let unreadable = false;
   let servers = 0;
   let at = 'https://192.0.2.100/';
   const page = { url: () => at, goto: async url => {
@@ -1561,7 +1563,10 @@ test('the wireguard switch moves the page into the VPN after the handshake, and 
       stored = params.settings;
       return null;
     }
-    if (method === 'getWireguardSettings') return stored;
+    if (method === 'getWireguardSettings') {
+      if (unreadable) throw new Error('RPC timeout');
+      return stored;
+    }
     const up = stored.enabled;
     return { enabled: up, up, peers: up ? [{ publicKey: 'server', ...(handshakeAfter-- <= 0 ? { secondsSinceHandshake: 1 } : {}) }] : [] };
   };
@@ -1571,18 +1576,23 @@ test('the wireguard switch moves the page into the VPN after the handshake, and 
     return { conf: 'the config', address: '10.213.7.2', close: async () => { servers--; } };
   };
   const sw = wireguardSwitch({ page, url: () => 'https://192.0.2.100/', rpc, serve });
-  const own = { enabled: true, addresses: ['10.0.0.2/24'], peers: [peer] };
+  const own = { enabled: true, addresses: ['10.213.0.2/24'], peers: [peer] };
   stored = own;
   await assert.rejects(sw.prepare(), /a WireGuard config of its own/);
   await sw.off();
   assert.equal(stored, own, 'a run without WireGuard states turns the switch off too');
-  stored = { enabled: false, addresses: ['10.213.9.2/24'], peers: [peer] };
+  stored = { enabled: false, addresses: [], peers: [] };
   await sw.prepare();
   assert.equal(await sw.isOn(), false);
   await sw.on();
   assert.equal(at, 'https://10.213.7.2/');
   assert.equal(await sw.isOn(), true);
   assert.deepEqual(await sw.sample(), { connected: true, onTunnel: true, secondsSinceHandshake: 1 });
+  await sw.prepare();
+  unreadable = true;
+  await assert.rejects(sw.off(), /RPC timeout/);
+  assert.equal(servers, 0, 'the server closes when the settings cannot be read');
+  unreadable = false;
   await sw.off();
   assert.deepEqual([at, stored, servers], ['https://192.0.2.100/', { enabled: false, addresses: [], peers: [] }, 0]);
   assert.equal(await sw.isOn(), false);
@@ -2430,6 +2440,7 @@ test('full has every two things a user can have at once together, and with each 
   if (!states.some(state => state.ota && state.cloud && [...mounts, 'httpsMountDisk'].some(name => state[name]))) missing.push('ota + cloud + a mount');
   if (!states.some(state => state.audio && Object.keys(state).filter(name => state[name]).length === 2)) missing.push('audio beside video alone');
   for (const other of ['upload', 'osVideo', ...beside]) if (!together('audio', other)) missing.push(`audio + ${other}`);
+  for (const other of VARIABLES) if (other !== 'tailscale' && together('tailscale', other) && !together('wireguard', other)) missing.push(`wireguard + ${other}`);
   assert.deepEqual(missing, []);
   const firstUpload = states.findIndex(state => state.upload);
   const checks = states.findIndex(state => state.httpsMountDisk && state.updateCheck);
@@ -4381,6 +4392,7 @@ test('on both boards a slow round trip of the light terminal is a glitch and one
   const full = readJsonc(path.join(here, '..', 'lists.jsonc')).full.map(step => Object.keys(step.state).filter(name => step.state[name] && name !== 'https').sort());
   const light = full.filter(names => names.includes('osTerminalLight'));
   assert.deepEqual(light, [['hid', 'httpMountDisk', 'osServices', 'osTerminalLight', 'tailscale', 'video'],
+    ['hid', 'httpMountDisk', 'osServices', 'osTerminalLight', 'video', 'wireguard'],
     ['cloud', 'hid', 'mqtt', 'osClipboard', 'osFiles', 'osServices', 'osTerminalLight', 'video'],
     ['cloud', 'hid', 'httpMountDisk', 'mqtt', 'osServices', 'osTerminalLight', 'osVideo', 'video'],
     ['cloud', 'httpsMountDisk', 'mqtt', 'osServices', 'osTerminalLight', 'video'],

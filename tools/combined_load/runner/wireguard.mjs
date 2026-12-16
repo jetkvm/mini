@@ -67,7 +67,7 @@ async function serve(build, url) {
   const server = keyPair();
   const mini = keyPair();
   const presharedKey = crypto.randomBytes(32).toString('base64');
-  const network = `${SERVER_NETWORK}${crypto.randomInt(256)}`;
+  const network = `10.213.${crypto.randomInt(256)}`;
   const settings = {
     interface: `jkwg${process.pid % 100000}`, privateKey: server.privateKey, devicePublicKey: mini.publicKey, presharedKey,
     listenPort, address: `${network}.1`, deviceAddress: `${network}.2`, mtu: 1420,
@@ -117,17 +117,17 @@ export const NO_CONFIG = { enabled: false, addresses: [], peers: [] };
 // A test stores NO_CONFIG when it ends. A stored key reads back as a mask and
 // cannot be stored again, so a Mini with a config of its own is left alone.
 export const OWN_CONFIG = 'the Mini has a WireGuard config of its own';
-export const hasOwnConfig = settings => settings.peers.length > 0 || settings.addresses.length > 0;
-const SERVER_NETWORK = '10.213.';
-const fromServer = settings => settings.addresses.length > 0 &&
-  settings.addresses.every(address => address.startsWith(SERVER_NETWORK));
+const TEST_PEER = 'JetKVM Mini test server';
+const isTestConfig = settings => settings.peers.length > 0 && settings.peers.every(peer => peer.name === TEST_PEER);
+export const hasOwnConfig = settings => (settings.peers.length > 0 || settings.addresses.length > 0) && !isTestConfig(settings);
 export const RECENT_HANDSHAKE_SECONDS = 180;
 export const connected = status => Boolean(status?.up) &&
   status.peers.some(peer => peer.secondsSinceHandshake < RECENT_HANDSHAKE_SECONDS);
 
 export async function useConfig(rpc, conf) {
   const { ipv6_left_out: _, ...settings } = await rpc('parseWireguardConfig', { text: conf });
-  await rpc('setWireguardSettings', { settings: { ...settings, enabled: true } });
+  const peers = settings.peers.map(peer => ({ ...peer, name: TEST_PEER }));
+  await rpc('setWireguardSettings', { settings: { ...settings, peers, enabled: true } });
 }
 
 export function wireguardSwitch({ page, url, rpc, serve = startServer }) {
@@ -142,8 +142,7 @@ export function wireguardSwitch({ page, url, rpc, serve = startServer }) {
   };
   return {
     prepare: async () => {
-      const settings = await rpc('getWireguardSettings');
-      if (hasOwnConfig(settings) && !fromServer(settings)) throw new Error(`${OWN_CONFIG}; run with --without=wireguard`);
+      if (hasOwnConfig(await rpc('getWireguardSettings'))) throw new Error(`${OWN_CONFIG}; run with --without=wireguard`);
     },
     on: async () => {
       server ??= await serve({ url: lan() });
@@ -158,15 +157,18 @@ export function wireguardSwitch({ page, url, rpc, serve = startServer }) {
       await page.goto(`${lan().startsWith('https:') ? 'https' : 'http'}://${server.address}/`, { waitUntil: 'domcontentloaded' });
     },
     off: async () => {
-      if (onTunnel()) await page.goto(lan(), { waitUntil: 'domcontentloaded' });
-      // Each run turns every switch off, also one without WireGuard states.
-      const settings = await rpc('getWireguardSettings').catch(error => {
-        if (/not found/i.test(error.message)) return null;
-        throw error;
-      });
-      if (settings && fromServer(settings)) await rpc('setWireguardSettings', { settings: NO_CONFIG });
-      await server?.close();
-      server = null;
+      try {
+        if (onTunnel()) await page.goto(lan(), { waitUntil: 'domcontentloaded' });
+        // Each run turns every switch off, also one without WireGuard states.
+        const settings = await rpc('getWireguardSettings').catch(error => {
+          if (/not found/i.test(error.message)) return null;
+          throw error;
+        });
+        if (settings && isTestConfig(settings)) await rpc('setWireguardSettings', { settings: NO_CONFIG });
+      } finally {
+        await server?.close();
+        server = null;
+      }
     },
     isOn: async () => connected(await rpc('getWireguardStatus').catch(() => null)) && onTunnel(),
     sample: async () => {

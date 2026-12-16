@@ -76,6 +76,8 @@
       "holdSeconds": 15 },
     { "state": { "https": true, "video": true, "wireguard": true, "hid": true, "osServices": true, "osVideo": true, "osTerminal": true, "osFiles": true, "osClipboard": true, "httpMountDisk": true },
       "holdSeconds": 10 },
+    { "state": { "https": true, "video": true, "wireguard": true, "hid": true, "osServices": true, "osTerminalLight": true, "httpMountDisk": true },
+      "holdSeconds": 10 },
     { "state": { "https": true, "video": true, "wireguard": true, "hid": true, "httpsMountDisk": true, "updateCheck": true },
       "holdSeconds": 20 },
     { "state": { "https": true, "video": true, "osServices": true, "osVideo": true },

@@ -99,8 +99,8 @@ const measures = {
   },
   wireguardConnected: sample => {
     const load = sample.loads?.wireguard;
-    if (!load || load.connected === null) return undefined;
-    return Number(load.connected && load.onTunnel);
+    if (load?.onTunnel === false) return 0;
+    return load && load.connected !== null ? Number(load.connected) : undefined;
   },
   adoptMs: (sample, previous, lastDevice, last) => {
     const now = sample.loads?.cloud;
