@@ -1581,6 +1581,8 @@ test('the wireguard switch moves the page into the VPN after the handshake, and 
   await assert.rejects(sw.prepare(), /a WireGuard config of its own/);
   await sw.off();
   assert.equal(stored, own, 'a run without WireGuard states turns the switch off too');
+  stored = { enabled: false, private_key: '********', addresses: [], peers: [] };
+  await assert.rejects(sw.prepare(), /a WireGuard config of its own/);
   stored = { enabled: false, addresses: [], peers: [] };
   await sw.prepare();
   assert.equal(await sw.isOn(), false);

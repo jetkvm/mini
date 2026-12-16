@@ -117,7 +117,7 @@ static void run_worker(const step_t *script)
 }
 
 static struct {
-    bool running, refuses;
+    bool running, refuses, address_taken;
     unsigned starts, stops, connects;
     jetkvm_wireguard_config_t config;
     uint32_t endpoint;
@@ -159,6 +159,7 @@ bool wireguard_tunnel_peer(size_t peer, wireguard_tunnel_peer_t *state)
 }
 uint16_t wireguard_tunnel_port(void) { return tunnel.running ? 41000 : 0; }
 bool wireguard_tunnel_address(uint8_t ipv4[4]) { (void)ipv4; return tunnel.running; }
+bool wireguard_tunnel_address_taken(const jetkvm_wireguard_config_t *config) { (void)config; return tunnel.address_taken; }
 bool wireguardif_lwip_lock(void) { return false; }
 void wireguardif_lwip_unlock(bool acquired) { (void)acquired; }
 bool wireguardif_is_wireguard_packet(const uint8_t *d, size_t l) { (void)d; (void)l; abort(); }
@@ -548,6 +549,10 @@ static void test_failures_change_nothing(void)
     assert(refused("setWireguardSettings",
                    enabled(parsed(INTERFACE PEER(OTHER_KEY, RANGE)), true), "not enough memory"));
     task_fails = false;
+    tunnel.address_taken = true;
+    assert(refused("setWireguardSettings",
+                   enabled(parsed(INTERFACE PEER(OTHER_KEY, RANGE)), true), "local network"));
+    tunnel.address_taken = false;
     assert(!memcmp(before, nvs.blob, sizeof(before)));
 }
 
@@ -556,6 +561,21 @@ static void tailscale_turns_on(void)
     cJSON *tailscale = cJSON_CreateObject();
     cJSON_AddBoolToObject(tailscale, "enabled", true);
     cJSON_Delete(rpc("setTailscaleConfig", tailscale));
+}
+
+static void wireguard_replaces_tailscale(void)
+{
+    tailscale_on = false;
+    cJSON_Delete(result("setWireguardSettings",
+                        enabled(result("getWireguardSettings", NULL), true)));
+}
+
+static bool both_on(void)
+{
+    cJSON *stored = result("getWireguardSettings", NULL);
+    bool both = tailscale_on && cJSON_IsTrue(cJSON_GetObjectItem(stored, "enabled"));
+    cJSON_Delete(stored);
+    return both;
 }
 
 static void test_one_vpn_at_a_time(void)
@@ -576,9 +596,22 @@ static void test_one_vpn_at_a_time(void)
     turn_off();
     while_tailscale_is_read = tailscale_turns_on;
     cJSON_Delete(rpc("setWireguardSettings", enabled(result("getWireguardSettings", NULL), true)));
-    cJSON *stored = result("getWireguardSettings", NULL);
-    assert(!(tailscale_on && cJSON_IsTrue(cJSON_GetObjectItem(stored, "enabled"))));
-    cJSON_Delete(stored);
+    assert(!both_on());
+
+    /* A new control server is stored with the rest of Tailscale's settings,
+     * which were read before WireGuard took over. */
+    static const char *const servers[] = {"", "https://headscale.example.com"};
+    for (size_t i = 0; i < 2; ++i) {
+        turn_off();
+        tailscale_on = true;
+        while_tailscale_is_read = wireguard_replaces_tailscale;
+        cJSON *server = cJSON_CreateObject();
+        cJSON_AddStringToObject(server, "controlURL", servers[i]);
+        cJSON_Delete(rpc("setTailscaleControlURL", server));
+        assert(!both_on());
+    }
+    turn_off();
+    tailscale_on = false;
 }
 
 static void test_removed(void)

@@ -8,7 +8,7 @@
 #include "lwip/udp.h"
 
 /* The tunnel's network interface. One task owns the tunnel and makes every
- * call but wireguard_tunnel_stop() and wireguard_tunnel_address(). */
+ * call but wireguard_tunnel_stop() and the two on the address. */
 
 typedef struct {
     /* 0 until the peer has an address. */
@@ -35,3 +35,5 @@ void wireguard_tunnel_connect(size_t peer, const ip_addr_t *endpoint, uint16_t p
 bool wireguard_tunnel_peer(size_t peer, wireguard_tunnel_peer_t *state);
 uint16_t wireguard_tunnel_port(void);
 bool wireguard_tunnel_address(uint8_t ipv4[4]);
+/* Another interface of the device has the address of this configuration. */
+bool wireguard_tunnel_address_taken(const jetkvm_wireguard_config_t *config);

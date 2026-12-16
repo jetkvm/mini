@@ -119,7 +119,8 @@ export const NO_CONFIG = { enabled: false, addresses: [], peers: [] };
 export const OWN_CONFIG = 'the Mini has a WireGuard config of its own';
 const TEST_PEER = 'JetKVM Mini test server';
 const isTestConfig = settings => settings.peers.length > 0 && settings.peers.every(peer => peer.name === TEST_PEER);
-export const hasOwnConfig = settings => (settings.peers.length > 0 || settings.addresses.length > 0) && !isTestConfig(settings);
+export const hasOwnConfig = settings =>
+  (Boolean(settings.private_key) || settings.peers.length > 0 || settings.addresses.length > 0) && !isTestConfig(settings);
 export const RECENT_HANDSHAKE_SECONDS = 180;
 export const connected = status => Boolean(status?.up) &&
   status.peers.some(peer => peer.secondsSinceHandshake < RECENT_HANDSHAKE_SECONDS);
