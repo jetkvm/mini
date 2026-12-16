@@ -148,9 +148,33 @@ void jetkvm_api_key_hold_up(jetkvm_api_key_hold_t *hold, uint8_t modifier,
 void jetkvm_api_key_hold_clear(jetkvm_api_key_hold_t *hold);
 bool jetkvm_api_key_hold_active(const jetkvm_api_key_hold_t *hold);
 
-void jetkvm_api_action_timeout_error(size_t step_index, size_t total,
+/* 1-based step number. Messages, stopped_at, and results[].step all use it. */
+unsigned jetkvm_api_action_step_number(size_t index);
+
+/* step_number is jetkvm_api_action_step_number(), not a 0-based index. */
+void jetkvm_api_action_timeout_error(unsigned step_number, unsigned total,
                                      uint32_t timeout_ms,
                                      jetkvm_api_error_t *error);
+
+typedef enum {
+    JETKVM_API_RETURNED_IMAGE_NONE = 0,
+    JETKVM_API_RETURNED_IMAGE_WAIT,
+    JETKVM_API_RETURNED_IMAGE_SCREENSHOT,
+} jetkvm_api_returned_image_t;
+
+/* Which JPEG MCP may return. At most one frame is kept. A screenshot step
+ * replaces it; a later wait_for_screen must not. */
+typedef struct {
+    jetkvm_api_returned_image_t source;
+    size_t step_index;
+} jetkvm_api_returned_image_hold_t;
+
+bool jetkvm_api_returned_image_captures(
+    const jetkvm_api_returned_image_hold_t *hold,
+    jetkvm_api_action_type_t type);
+void jetkvm_api_returned_image_note(jetkvm_api_returned_image_hold_t *hold,
+                                    jetkvm_api_action_type_t type,
+                                    size_t step_index);
 
 /* Validates the whole batch upfront before any step executes. Text pointers
  * inside batch borrow from params, which must stay alive during execution. */

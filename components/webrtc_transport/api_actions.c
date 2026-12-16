@@ -506,6 +506,7 @@ bool api_run_actions(api_call_t *call, const cJSON *params,
     int last_hid_y = 0;
     size_t completed = 0U;
     size_t stopped_at = 0U;
+    jetkvm_api_returned_image_hold_t image_hold = { 0 };
     bool failed = false;
     bool human_abort = false;
     bool timed_out_stop = false;
@@ -519,7 +520,8 @@ bool api_run_actions(api_call_t *call, const cJSON *params,
             break;
         }
         const jetkvm_api_action_step_t *step = &exec->batch.steps[i];
-        cJSON *entry = new_step_entry(i, step->type);
+        cJSON *entry = new_step_entry(jetkvm_api_action_step_number(i),
+                                      step->type);
         if (entry == NULL) {
             set_error(&outcome->error, 200, -32603,
                       "the JetKVM has no memory free for this result");
@@ -703,16 +705,21 @@ bool api_run_actions(api_call_t *call, const cJSON *params,
         }
 
         case JETKVM_API_ACTION_WAIT_FOR_SCREEN: {
-            /* Free any earlier JPEG before capturing so PSRAM holds at most
-             * one screenshot at a time. */
-            jetkvm_video_screenshot_free(&outcome->screenshot);
+            /* PSRAM holds at most one returned JPEG. A screenshot step owns
+             * it; this wait then probes with no JPEG so it cannot swap that
+             * frame. A wait may replace only an earlier wait. */
+            const bool keep_jpeg = outcome->keep_screenshot &&
+                jetkvm_api_returned_image_captures(&image_hold, step->type);
+            if (keep_jpeg) {
+                jetkvm_video_screenshot_free(&outcome->screenshot);
+            }
             api_wait_options_t wait_opts = {
                 .mode = step->data.wait_for_screen.mode,
                 .timeout_ms = step->data.wait_for_screen.timeout_ms,
                 .stable_ms = step->data.wait_for_screen.stable_ms,
                 .threshold_permille =
                     step->data.wait_for_screen.threshold_permille,
-                .no_jpeg = false,
+                .no_jpeg = outcome->keep_screenshot && !keep_jpeg,
                 .check_input = true,
                 .shot = {
                     .jpeg_quality = step->data.wait_for_screen.quality,
@@ -799,19 +806,20 @@ bool api_run_actions(api_call_t *call, const cJSON *params,
             if (!cJSON_AddBoolToObject(entry, "changed", true) ||
                 !cJSON_AddBoolToObject(entry, "timed_out", false) ||
                 !cJSON_AddNumberToObject(entry, "elapsed_ms", elapsed_ms) ||
-                !add_shot_fields(entry, &captured)) {
+                (captured.jpeg != NULL && !add_shot_fields(entry, &captured))) {
                 jetkvm_video_screenshot_free(&captured);
                 set_error(&outcome->error, 200, -32603,
                           "the JetKVM has no memory free for this result");
                 failed = true;
                 break;
             }
-            if (outcome->keep_screenshot) {
+            if (keep_jpeg) {
                 outcome->screenshot = captured;
                 outcome->screenshot_is_region =
                     step->data.wait_for_screen.has_region;
                 outcome->screenshot_screen = screen;
                 outcome->screenshot_source = exec->regions[i];
+                jetkvm_api_returned_image_note(&image_hold, step->type, i);
             } else {
                 jetkvm_video_screenshot_free(&captured);
             }
@@ -819,7 +827,11 @@ bool api_run_actions(api_call_t *call, const cJSON *params,
         }
 
         case JETKVM_API_ACTION_SCREENSHOT: {
-            jetkvm_video_screenshot_free(&outcome->screenshot);
+            const bool keep_jpeg = outcome->keep_screenshot &&
+                jetkvm_api_returned_image_captures(&image_hold, step->type);
+            if (keep_jpeg) {
+                jetkvm_video_screenshot_free(&outcome->screenshot);
+            }
             jetkvm_video_screenshot_request_t shot_req = {
                 .jpeg_quality = step->data.screenshot.quality,
             };
@@ -856,12 +868,13 @@ bool api_run_actions(api_call_t *call, const cJSON *params,
                 failed = true;
                 break;
             }
-            if (outcome->keep_screenshot) {
+            if (keep_jpeg) {
                 outcome->screenshot = captured;
                 outcome->screenshot_is_region =
                     step->data.screenshot.has_region;
                 outcome->screenshot_screen = screen;
                 outcome->screenshot_source = exec->regions[i];
+                jetkvm_api_returned_image_note(&image_hold, step->type, i);
             } else {
                 jetkvm_video_screenshot_free(&captured);
             }
@@ -914,24 +927,25 @@ bool api_run_actions(api_call_t *call, const cJSON *params,
     }
 
     jetkvm_video_screenshot_free(&outcome->screenshot);
+    const unsigned step_number = jetkvm_api_action_step_number(stopped_at);
     char base_msg[sizeof(outcome->error.message)];
     snprintf(base_msg, sizeof(base_msg), "%s", outcome->error.message);
     if (timed_out_stop) {
-        jetkvm_api_action_timeout_error(stopped_at, total, timed_out_ms,
-                                        &outcome->error);
+        jetkvm_api_action_timeout_error(step_number, (unsigned)total,
+                                        timed_out_ms, &outcome->error);
     } else if (human_abort) {
         snprintf(outcome->error.message, sizeof(outcome->error.message),
                  "%.200s (stopped before step %u of %u)", base_msg,
-                 (unsigned)(stopped_at + 1U), (unsigned)total);
+                 step_number, (unsigned)total);
     } else {
         snprintf(outcome->error.message, sizeof(outcome->error.message),
-                 "step %u of %u failed: %.200s", (unsigned)(stopped_at + 1U),
+                 "step %u of %u failed: %.200s", step_number,
                  (unsigned)total, base_msg);
     }
 
     cJSON *data = cJSON_CreateObject();
     if (data &&
-        cJSON_AddNumberToObject(data, "stopped_at", (double)stopped_at) &&
+        cJSON_AddNumberToObject(data, "stopped_at", (double)step_number) &&
         cJSON_AddNumberToObject(data, "completed", (double)completed) &&
         cJSON_AddNumberToObject(data, "total", (double)total) &&
         cJSON_AddItemToObject(data, "results", results)) {

@@ -1678,7 +1678,10 @@ static const tool_t TOOLS[] = {
             "steps in one call (type_text, press_key, key_down, key_up, "
             "click, move_mouse, scroll, wait_ms, wait_for_screen, "
             "screenshot). Validates all steps upfront and always releases "
-            "held keys and mouse buttons on exit.",
+            "held keys and mouse buttons on exit. Returns the JPEG from "
+            "the last screenshot step; later steps do not replace it. "
+            "With no screenshot step, returns the last wait_for_screen "
+            "JPEG.",
         .properties = {
             { "actions", "array",
               "Ordered array of 1 to 32 action objects, each with a \"type\" "
