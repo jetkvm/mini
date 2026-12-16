@@ -44,7 +44,7 @@ These should stay in the Mini:
 
 ## Exporting a patch
 
-`tools/upstream_delta.sh` lists every file that differs from upstream, and `tools/upstream_delta.sh e2e` does the same for the e2e specs. `tools/upstream_delta.sh --patch` prints one diff of everything outside `e2e/mini/`, which applies in a `jetkvm/kvm` checkout with `git apply --directory=ui`. To send one change, cut its files out of that diff.
+`tools/upstream_delta.sh` lists every file that differs from upstream, and `tools/upstream_delta.sh e2e` does the same for the e2e specs. `tools/upstream_delta.sh --patch` prints one diff of everything outside `e2e/mini/`, which applies in a `jetkvm/kvm` checkout with `git apply --directory=ui`. To send one change, cut its files out of that diff. A feature also needs its route in `src/main.tsx`, its link in `devices.$id.settings.tsx` and its messages in `localization/`.
 
 The comparison base is [`jetkvm/kvm@77fc7cd`](https://github.com/jetkvm/kvm/tree/77fc7cd/ui).
 

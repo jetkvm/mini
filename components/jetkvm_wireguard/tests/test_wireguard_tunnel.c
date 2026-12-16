@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "crypto/refc/x25519.h"
+#include "lwip/dns.h"
 #include "lwip/inet_chksum.h"
 #include "lwip/init.h"
 #include "lwip/ip.h"
@@ -319,6 +320,11 @@ int main(void)
 
     assert(answered_through(0, "10.8.0.2"));
     assert(answered_through(0, "172.20.1.7"));
+    /* A VPN host with the address of the device's DNS server. */
+    ip_addr_t resolver = IPADDR4_INIT(address("172.20.0.53"));
+    dns_setserver(0, &resolver);
+    host_sends(0, "172.20.0.53", "10.8.0.5");
+    assert(device_sends_to_lan(socket, "172.20.0.53"));
     assert(answered_through(1, "10.8.0.9"));
     assert(answered_through(0, "10.8.0.2"));
 

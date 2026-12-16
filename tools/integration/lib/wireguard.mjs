@@ -1,4 +1,4 @@
-import { NO_CONFIG, connected, serverRefusal, startServer, useConfig } from '../../combined_load/runner/wireguard.mjs';
+import { NO_CONFIG, OWN_CONFIG, connected, hasOwnConfig, serverRefusal, startServer, useConfig } from '../../combined_load/runner/wireguard.mjs';
 import { until } from './mini.mjs';
 
 export { NO_CONFIG, connected, startServer };
@@ -12,6 +12,12 @@ export function skipWithoutServer(t) {
   const reason = serverRefusal();
   if (reason) t.skip(reason);
   return Boolean(reason);
+}
+
+export async function skipWithOwnConfig(t, mini) {
+  const own = hasOwnConfig(await settings(mini));
+  if (own) t.skip(OWN_CONFIG);
+  return own;
 }
 
 export async function cleanState(mini) {

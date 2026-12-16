@@ -31,6 +31,7 @@ import {
 
 const STATUS_POLL_CONNECTED_MS = 5000;
 const STATUS_POLL_WAITING_MS = 1000;
+const LOAD_RETRY_MS = 3000;
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -49,6 +50,7 @@ export default function SettingsWireguardRoute() {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [noPassword, setNoPassword] = useState(false);
   const [tailscaleOn, setTailscaleOn] = useState(false);
+  const [loads, setLoads] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const call = useCallback(
@@ -77,26 +79,33 @@ export default function SettingsWireguardRoute() {
   useEffect(() => {
     setBusy(false);
     if (!rpcDataChannel) return;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     call<WireguardSettings>("getWireguardSettings")
       .then(setSettings)
-      .catch(e => notifications.error(m.wireguard_load_failed({ error: errorText(e) })));
+      .catch(e => {
+        if (loads === 0) notifications.error(m.wireguard_load_failed({ error: errorText(e) }));
+        retry = setTimeout(() => setLoads(count => count + 1), LOAD_RETRY_MS);
+      });
     refreshStatus();
-    if (!hasTailscale) return;
-    call<TailscaleStatus>("getTailscaleStatus")
-      .then(tailscale => setTailscaleOn(tailscale.enabled ?? false))
-      .catch(() => undefined);
-  }, [call, hasTailscale, refreshStatus, rpcDataChannel]);
+    if (hasTailscale) {
+      call<TailscaleStatus>("getTailscaleStatus")
+        .then(tailscale => setTailscaleOn(tailscale.enabled ?? false))
+        .catch(() => undefined);
+    }
+    return () => clearTimeout(retry);
+  }, [call, hasTailscale, loads, refreshStatus, rpcDataChannel]);
 
   const connected =
     status?.peers.some(peer => peerState(peer, true)?.kind === "connected") ?? false;
+  const polling = status?.enabled ?? true;
   useEffect(() => {
-    if (!status?.enabled) return;
+    if (!polling) return;
     const timer = setInterval(
       refreshStatus,
       connected ? STATUS_POLL_CONNECTED_MS : STATUS_POLL_WAITING_MS,
     );
     return () => clearInterval(timer);
-  }, [status?.enabled, connected, refreshStatus]);
+  }, [polling, connected, refreshStatus]);
 
   useEffect(() => {
     if (!isOnDevice) return;
@@ -113,19 +122,24 @@ export default function SettingsWireguardRoute() {
       setError("");
       try {
         await call("setWireguardSettings", { settings: next });
+      } catch (e) {
+        setError(plainError(errorText(e), next.peers.length));
+        setBusy(false);
+        return false;
+      }
+      try {
         const [savedSettings, newStatus] = await Promise.all([
           call<WireguardSettings>("getWireguardSettings"),
           call<WireguardStatus>("getWireguardStatus"),
         ]);
         setSettings(savedSettings);
         setStatus(newStatus);
-        return true;
-      } catch (e) {
-        setError(plainError(errorText(e), next.peers.length));
-        return false;
+      } catch {
+        setLoads(count => count + 1);
       } finally {
         setBusy(false);
       }
+      return true;
     },
     [call],
   );

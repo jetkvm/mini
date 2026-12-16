@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "lwip/dns.h"
 #include "lwip/ip4.h"
 #include "lwip/netif.h"
 #include "lwip/prot/ip4.h"
@@ -20,6 +21,9 @@
 #include "lwip/tcpip.h"
 #include "wireguard_config.h"
 #include "wireguardif.h"
+
+_Static_assert(JETKVM_WIREGUARD_PEERS_MAX <= WIREGUARD_MAX_PEERS,
+               "CONFIG_ML_MAX_PEERS sizes the library's peer table for both VPNs");
 
 #define HOSTS_MAX 16U
 #define HOST_IDLE_MS 180000U
@@ -80,14 +84,24 @@ static bool is_endpoint(uint32_t address)
     return false;
 }
 
+static bool is_dns_server(uint32_t address)
+{
+    for (u8_t i = 0; i < DNS_MAX_SERVERS; ++i) {
+        const ip_addr_t *server = dns_getserver(i);
+        if (IP_IS_V4(server) && lwip_ntohl(ip4_addr_get_u32(ip_2_ip4(server))) == address) return true;
+    }
+    return false;
+}
+
 static struct netif *route_to_host(uint32_t address)
 {
     if (!s_netif || !address) return NULL;
     for (size_t i = 0; i < HOSTS_MAX; ++i) {
         if (s_hosts[i].address != address) continue;
-        /* The tunnel's own datagrams must not go into the tunnel. */
-        return sys_now() - s_hosts[i].seen_ms <= HOST_IDLE_MS && !is_endpoint(address) ?
-            s_netif : NULL;
+        /* The tunnel's own datagrams must not go into the tunnel, and the
+         * device's DNS requests keep the route of its network. */
+        return sys_now() - s_hosts[i].seen_ms <= HOST_IDLE_MS && !is_endpoint(address) &&
+            !is_dns_server(address) ? s_netif : NULL;
     }
     return NULL;
 }

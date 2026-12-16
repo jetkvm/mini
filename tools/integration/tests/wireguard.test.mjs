@@ -4,7 +4,7 @@ import { pageRpc } from '../../combined_load/runner/page.mjs';
 import { connect, until } from '../lib/mini.mjs';
 import { localAnswer } from '../lib/local_answer.mjs';
 import { tunnelHttp } from '../lib/tailscale.mjs';
-import { cleanState, importConfig, settings, skipWithoutServer, startServer, status, store, whenConnected } from '../lib/wireguard.mjs';
+import { cleanState, importConfig, settings, skipWithOwnConfig, skipWithoutServer, startServer, status, store, whenConnected } from '../lib/wireguard.mjs';
 
 const PRIVATE_KEY = 'YNqHbfBQKaGvzefSSbEMZZVnZJJoQvwUMqyZbNdWjEc=';
 const PUBLIC_KEY = 'hQ1BK1DyC1iMjvW8yDoUgPI1Y9EX6PMYFGqDqE/tlVM=';
@@ -14,6 +14,10 @@ const conf = (endpoint, rest = '') => `[Interface]\nPrivateKey = ${PRIVATE_KEY}\
 
 async function session(t) {
   const mini = await connect();
+  if (await skipWithOwnConfig(t, mini)) {
+    await mini.close();
+    return {};
+  }
   const undo = [];
   t.after(async () => {
     let failure;
@@ -45,6 +49,7 @@ async function restart(mini) {
 
 test('the Mini refuses settings that cannot work and keeps the stored ones, and gives no key out', { timeout: 90_000 }, async t => {
   const { mini } = await session(t);
+  if (!mini) return;
   assert.ok((await mini.rpc('getDeviceCapabilities')).includes('wireguard'));
   await importConfig(mini, conf('192.0.2.1:51820'));
   const stored = await settings(mini);
@@ -62,6 +67,7 @@ test('the Mini refuses settings that cannot work and keeps the stored ones, and 
 
 test('a server that does not answer and a name that does not resolve show in the status', { timeout: 120_000 }, async t => {
   const { mini } = await session(t);
+  if (!mini) return;
   await importConfig(mini, conf('192.0.2.1:51820'));
   const silent = await until(() => status(mini), now => now.peers[0]?.unanswered, 40);
   assert.equal(silent.up, true);
@@ -73,6 +79,7 @@ test('a server that does not answer and a name that does not resolve show in the
 
 test('Tailscale and WireGuard are not on at the same time', { timeout: 60_000 }, async t => {
   const { mini } = await session(t);
+  if (!mini) return;
   assert.equal((await mini.rpc('getTailscaleConfig')).enabled, false, 'the bench starts with Tailscale off');
   await importConfig(mini, conf('192.0.2.1:51820'));
   await assert.rejects(mini.rpc('setTailscaleConfig', { enabled: true }), /WireGuard/);
@@ -81,6 +88,7 @@ test('Tailscale and WireGuard are not on at the same time', { timeout: 60_000 },
 
 test('a browser in the VPN gets the page, the calls and the video through the tunnel only', { timeout: 180_000 }, async t => {
   const { mini, later } = await session(t);
+  if (!mini) return;
   if (skipWithoutServer(t)) return;
   const vpn = await server(later, mini);
   await importConfig(mini, vpn.conf);
@@ -111,6 +119,7 @@ test('a browser in the VPN gets the page, the calls and the video through the tu
 
 test('the tunnel comes back after a restart of the Mini and closes when WireGuard is turned off', { timeout: 300_000 }, async t => {
   const { mini, later } = await session(t);
+  if (!mini) return;
   if (skipWithoutServer(t)) return;
   const vpn = await server(later, mini);
   await importConfig(mini, vpn.conf);
@@ -132,6 +141,7 @@ test('the tunnel comes back after a restart of the Mini and closes when WireGuar
 
 test('the Mini connects again after a restart of the server', { timeout: 420_000 }, async t => {
   const { mini, later } = await session(t);
+  if (!mini) return;
   if (skipWithoutServer(t)) return;
   const vpn = await server(later, mini);
   await importConfig(mini, vpn.conf);
@@ -145,6 +155,7 @@ test('the Mini connects again after a restart of the server', { timeout: 420_000
 
 test('turned off through WireGuard, local network access leaves the address in the VPN open and the Mini keeps WireGuard', { timeout: 240_000 }, async t => {
   const mini = await connect();
+  if (await skipWithOwnConfig(t, mini)) return mini.close();
   let vpn = null;
   let tunnel = null;
   const openTunnel = async () => {
