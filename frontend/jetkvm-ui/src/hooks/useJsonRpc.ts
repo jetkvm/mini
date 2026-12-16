@@ -88,6 +88,7 @@ export function useJsonRpc(
       method: string,
       params: unknown,
       callback?: (resp: JsonRpcResponse) => void,
+      timeout?: { ms: number; onTimeout: () => void },
     ): Promise<boolean> => {
       if (rpcDataChannel?.readyState !== "open") return false;
 
@@ -116,14 +117,25 @@ export function useJsonRpc(
 
       requestCounter++;
       const payload = { jsonrpc: "2.0", method, params, id: requestCounter };
-      // Store the callback if it exists
-      if (callback) callbackStore.set(payload.id, callback);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      if (callback && timeout) {
+        timer = setTimeout(() => {
+          if (callbackStore.delete(payload.id)) timeout.onTimeout();
+        }, timeout.ms);
+        callbackStore.set(payload.id, response => {
+          clearTimeout(timer);
+          callback(response);
+        });
+      } else if (callback) {
+        callbackStore.set(payload.id, callback);
+      }
 
       // The channel can close between the readyState check and the send.
       // Drop the callback so it cannot wait forever for a reply.
       try {
         rpcDataChannel.send(JSON.stringify(payload));
       } catch (error) {
+        clearTimeout(timer);
         callbackStore.delete(payload.id);
         console.error(`Failed to send RPC method "${method}"`, error);
         return false;
@@ -173,5 +185,18 @@ export function useJsonRpc(
     };
   }, [rpcDataChannel, onRequest, receiveHeldEvents]);
 
-  return { send };
+  const request = useCallback(
+    (method: string, params: unknown, timeoutMs = 10_000) =>
+      new Promise<JsonRpcResponse | "unsent" | "timeout">(resolve => {
+        void send(method, params, resolve, {
+          ms: timeoutMs,
+          onTimeout: () => resolve("timeout"),
+        }).then(sent => {
+          if (!sent) resolve("unsent");
+        });
+      }),
+    [send],
+  );
+
+  return { send, request };
 }

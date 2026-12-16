@@ -76,7 +76,7 @@ export function MouseSettings() {
       return setMouseMode(mode);
     }
     requestedMode.current = mode;
-    usb.change({ [`${mode}_mouse`]: true });
+    usb.enable(`${mode}_mouse`);
   };
 
   const [selectedJigglerOption, setSelectedJigglerOption] = useState<JigglerValues | null>(null);
