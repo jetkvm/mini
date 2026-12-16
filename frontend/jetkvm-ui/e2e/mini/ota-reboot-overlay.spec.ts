@@ -84,7 +84,9 @@ test.describe("OTA reboot overlay", () => {
         "page reloaded with updateSuccess before the device announced its reboot",
       ).toBe(false);
       expect(page.url(), "page must not carry updateSuccess").not.toContain("updateSuccess");
-      await expect(page.getByText("Waiting for device to restart")).toBeVisible({ timeout: 5_000 });
+      await expect(page.getByText("This usually takes 20 to 30 seconds.")).toBeVisible({
+        timeout: 5_000,
+      });
     });
 
     await test.step("Device goes down while the overlay is showing", async () => {
