@@ -79,6 +79,10 @@ test.describe("Upload cancel", () => {
       { timeout: 15_000 },
     );
 
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("button", { name: "Virtual media" })).toBeHidden();
+    await expect(progress).toBeVisible();
+
     const [request] = await Promise.all([
       page.waitForEvent("requestfailed", {
         predicate: failed => failed.url().includes("/storage/upload"),
