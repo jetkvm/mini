@@ -76,13 +76,18 @@ export default function SettingsWireguardRoute() {
       .catch(() => undefined);
   }, [call]);
 
+  useEffect(() => setBusy(false), [rpcDataChannel]);
+
   useEffect(() => {
-    setBusy(false);
     if (!rpcDataChannel) return;
+    let cancelled = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     call<WireguardSettings>("getWireguardSettings")
-      .then(setSettings)
+      .then(read => {
+        if (!cancelled) setSettings(read);
+      })
       .catch(e => {
+        if (cancelled) return;
         if (loads === 0) notifications.error(m.wireguard_load_failed({ error: errorText(e) }));
         retry = setTimeout(() => setLoads(count => count + 1), LOAD_RETRY_MS);
       });
@@ -92,7 +97,10 @@ export default function SettingsWireguardRoute() {
         .then(tailscale => setTailscaleOn(tailscale.enabled ?? false))
         .catch(() => undefined);
     }
-    return () => clearTimeout(retry);
+    return () => {
+      cancelled = true;
+      clearTimeout(retry);
+    };
   }, [call, hasTailscale, loads, refreshStatus, rpcDataChannel]);
 
   const connected =
@@ -135,6 +143,7 @@ export default function SettingsWireguardRoute() {
         setSettings(savedSettings);
         setStatus(newStatus);
       } catch {
+        setSettings(null);
         setLoads(count => count + 1);
       } finally {
         setBusy(false);
