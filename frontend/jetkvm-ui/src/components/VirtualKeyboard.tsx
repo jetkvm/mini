@@ -545,26 +545,26 @@ function KeyboardWrapper() {
         detached ? "fixed top-0 left-0 z-10 w-[min(800px,95vw)] select-none" : "relative",
       )}
       ref={keyboardRef}
-      style={{
-        ...(detached
+      style={
+        detached
           ? {
               transform: `translate(clamp(0px, ${newPosition.x}px, 100vw - 100%), clamp(0px, ${newPosition.y}px, 100dvh - 100%))`,
             }
-          : {}),
-      }}
+          : undefined
+      }
     >
       <Panel
         className={cx(
           detached
-            ? "max-h-dvh overflow-y-auto overscroll-contain"
-            : "overflow-hidden rounded-none border-t border-line shadow-none",
+            ? "max-h-dvh scroll-pt-11 overflow-y-auto overscroll-contain"
+            : "overflow-clip rounded-none border-t border-line shadow-none",
         )}
       >
         <div className="mx-auto max-w-[796px] px-2 pb-2.5">
           <div
             ref={dragHandleRef}
             className={cx(
-              "flex h-11 items-center justify-between gap-x-3 pl-1",
+              "sticky top-0 z-10 flex h-11 items-center justify-between gap-x-3 bg-column pl-1",
               detached && "cursor-grab touch-none active:cursor-grabbing",
             )}
           >
@@ -634,7 +634,7 @@ function KeyboardWrapper() {
     <AnimatePresence>
       {isVirtualKeyboardEnabled && (
         <motion.div
-          className="max-h-dvh overflow-y-auto overscroll-contain"
+          className="max-h-dvh scroll-pt-11 overflow-y-auto overscroll-contain"
           initial={{ opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: "auto" }}
           exit={{ opacity: 0, height: 0 }}
