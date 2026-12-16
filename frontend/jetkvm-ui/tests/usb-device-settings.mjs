@@ -15,7 +15,10 @@ const mocks = {
     export function useJsonRpc() {
       const { rpcDataChannel, failsafe } = useRTCStore();
       const send = useCallback(async (method, params, reply) => {
-        if (window.drop) return false;
+        if (window.drop) {
+          window.dropped = method;
+          return false;
+        }
         if (method === "getUsbDevices") window.reads.push(reply);
         if (method === "setUsbDevices") {
           window.writes.push(params.devices);
@@ -126,6 +129,33 @@ try {
   await expect(page.getByTestId("usb-device-microphone")).not.toBeChecked();
   await page.getByTestId("usb-device-camera").check();
   const update = page.getByTestId("usb-device-update");
+  const camera = { ...saved, microphone: false, camera: true };
+  const microphone = { ...saved, microphone: true, camera: false };
+  const expectDraft = async () => {
+    await expect(update).toBeEnabled();
+    await expect(page.getByTestId("usb-device-camera")).toBeChecked();
+    await expect(page.getByTestId("usb-device-microphone")).not.toBeChecked();
+    expect(await page.evaluate(() => window.reads.length)).toBe(0);
+  };
+  await update.click();
+  await expect(update).toBeDisabled();
+  await page.evaluate(() => window.acks.shift()({ error: { message: "Rejected layout" } }));
+  await expectDraft();
+  expect(await page.evaluate(() => window.writes.shift())).toEqual(camera);
+  await page.evaluate(() => {
+    window.drop = true;
+  });
+  await update.click();
+  await expectDraft();
+  expect(await page.evaluate(() => window.dropped)).toBe("setUsbDevices");
+  await page.evaluate(() => {
+    window.drop = false;
+  });
+  await page.evaluate(() => window.other.change({ microphone: false }));
+  await expect(update).toBeDisabled();
+  await reply({ result: saved });
+  await expectDraft();
+  expect(await page.evaluate(() => window.applied.pop())).toBe("other");
   await update.click();
   await page.evaluate(() => window.toggleFailsafe());
   await expect(update).toBeDisabled();
@@ -139,13 +169,27 @@ try {
   await reply({ error: { message: "Failed to reload" } });
   await expect(retry).toBeVisible();
   await expect(page.getByTestId("usb-device-update")).toHaveCount(0);
+  await retry.click();
+  await expectPending();
+  await reply({ result: saved });
+  await expect(page.getByTestId("usb-device-camera")).not.toBeChecked();
+  await page.evaluate(value => window.other.apply(value), microphone);
+  await expect(update).toBeDisabled();
+  await acknowledge();
+  await expectPending();
+  await reply({ result: microphone });
+  await expect(page.getByTestId("usb-device-microphone")).toBeChecked();
+  expect(await page.evaluate(() => window.writes.pop())).toEqual(microphone);
+  expect(await page.evaluate(() => window.applied.pop())).toBe("other");
+  await page.evaluate(() => window.reconnect());
+  await expectPending();
+  await reply({ result: camera });
+  await expectDraft();
   const busy = page.locator("output");
   await page.evaluate(() => window.hideSettings());
   await expect(busy).toHaveText("false");
   await page.evaluate(() => window.usb.change({ microphone: true }));
   await reply({ result: { camera: true } });
-  const camera = { ...saved, microphone: false, camera: true };
-  const microphone = { ...saved, microphone: true, camera: false };
   expect(await page.evaluate(() => window.writes)).toEqual([camera]);
 
   await page.evaluate(value => {

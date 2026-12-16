@@ -37,14 +37,20 @@ export function syncUsbDevices(
 }
 
 // A failsafe change replaces send, but outstanding RPCs still belong to the same channel.
-const writes = new WeakMap<RTCDataChannel, StoreApi<boolean>>();
-const idle = createStore(() => false);
+interface WriteState {
+  busy: boolean;
+  revision: number;
+}
+
+const writes = new WeakMap<RTCDataChannel, StoreApi<WriteState>>();
+const createWriteState = () => createStore<WriteState>(() => ({ busy: false, revision: 0 }));
+const idle = createWriteState();
 
 function writesFor(channel: RTCDataChannel | null) {
   if (!channel) return idle;
   let state = writes.get(channel);
   if (!state) {
-    state = createStore(() => false);
+    state = createWriteState();
     writes.set(channel, state);
   }
   return state;
@@ -56,7 +62,7 @@ export function useUsbDevices(onApplied?: (set: UsbDeviceConfig) => void) {
   const { send } = useJsonRpc();
   const channel = useRTCStore(state => state.rpcDataChannel);
   const pending = writesFor(channel);
-  const busy = useStore(pending);
+  const { busy, revision } = useStore(pending);
   const latest = useRef<{ send: typeof send; onApplied: typeof onApplied } | null>(null);
   useLayoutEffect(() => {
     latest.current = { send, onApplied };
@@ -69,15 +75,19 @@ export function useUsbDevices(onApplied?: (set: UsbDeviceConfig) => void) {
     (update: UsbUpdate) => {
       const connected = () =>
         channel?.readyState === "open" && useRTCStore.getState().rpcDataChannel === channel;
-      if (!connected() || pending.getState() || !latest.current) return;
-      pending.setState(true);
-      const release = () => pending.setState(false);
-      const done = (devices: UsbDeviceConfig) => {
+      if (!connected() || pending.getState().busy || !latest.current) return;
+      pending.setState({ busy: true });
+      const release = () => pending.setState({ busy: false });
+      const done = (devices: UsbDeviceConfig, changed: boolean) => {
         try {
           syncUsbDevices(devices);
           latest.current?.onApplied?.(devices);
         } finally {
-          release();
+          if (changed) {
+            pending.setState(state => ({ busy: false, revision: state.revision + 1 }));
+          } else {
+            release();
+          }
         }
       };
       const request = (method: string, params: object, success: (value: unknown) => void) => {
@@ -99,7 +109,7 @@ export function useUsbDevices(onApplied?: (set: UsbDeviceConfig) => void) {
           });
       };
       const apply = (devices: UsbDeviceConfig) =>
-        request("setUsbDevices", { devices }, () => done(devices));
+        request("setUsbDevices", { devices }, () => done(devices, true));
       if ("devices" in update) return apply(update.devices);
       const { change } = update;
       request("getUsbDevices", {}, result => {
@@ -110,7 +120,7 @@ export function useUsbDevices(onApplied?: (set: UsbDeviceConfig) => void) {
           return;
         }
         const keys = Object.keys(change) as (keyof UsbDeviceConfig)[];
-        if (keys.every(key => current[key] === change[key])) return done(current);
+        if (keys.every(key => current[key] === change[key])) return done(current, false);
         apply({ ...current, ...change });
       });
     },
@@ -119,5 +129,5 @@ export function useUsbDevices(onApplied?: (set: UsbDeviceConfig) => void) {
 
   const apply = useCallback((devices: UsbDeviceConfig) => update({ devices }), [update]);
   const change = useCallback((change: Partial<UsbDeviceConfig>) => update({ change }), [update]);
-  return { busy, apply, change };
+  return { busy, revision, apply, change };
 }
