@@ -290,6 +290,9 @@ export function decodeModifiers(modifier: number) {
   };
 }
 
+// Windows sends ControlLeft just before AltRight for a single AltGr press.
+export const altGrSyntheticThresholdMs = 3;
+
 export function eventKeyCode(e: KeyboardEvent) {
   const key = e.key;
   let code = e.code;

@@ -8,6 +8,7 @@ import { VolumeCrossIcon } from "@solar-icons/react/linear/volume-cross";
 import { VolumeLoudIcon } from "@solar-icons/react/linear/volume-loud";
 
 import { cx } from "@/cva.config";
+import { isWindows } from "@/utils";
 import {
   useHidStore,
   useKeyWearStore,
@@ -34,6 +35,7 @@ import PhoneKeyboard from "@components/VirtualKeyboardPhone";
 import usePhoneLayout from "@hooks/usePhoneLayout";
 import { type KeyboardLayout } from "@/keyboardLayouts";
 import {
+  altGrSyntheticThresholdMs,
   decodeModifiers,
   downKeyNames,
   eventKeyCode,
@@ -270,17 +272,42 @@ export function KeyboardCase({
     const typed = new Set<string>();
     const heard = new Set<string>();
     const show = () => setTypedKeys(new Set(typed));
-    const down = (e: KeyboardEvent) => {
-      const code = eventKeyCode(e);
-      const typingField = isTypingField(e.target);
-      if (e.repeat || heard.has(code) || (isEditableTarget(e.target) && !typingField)) return;
+    const windows = isWindows();
+    let control: { time: number; timer: number; typing: boolean } | undefined;
+    const press = (code: string, typing: boolean) => {
       heard.add(code);
-      if (!typingField) typed.add(code);
+      if (!typing) typed.add(code);
       show();
       if (keySound) playKeySound(keySound, "down", code);
     };
+    const finishControl = (synthetic: boolean) => {
+      if (!control) return;
+      window.clearTimeout(control.timer);
+      if (!synthetic) press("ControlLeft", control.typing);
+      control = undefined;
+    };
+    const down = (e: KeyboardEvent) => {
+      const code = eventKeyCode(e);
+      const typing = isTypingField(e.target);
+      if (e.repeat || heard.has(code) || (isEditableTarget(e.target) && !typing)) return;
+      if (windows && code === "ControlLeft") {
+        control ??= {
+          time: e.timeStamp,
+          typing,
+          timer: window.setTimeout(() => finishControl(false), altGrSyntheticThresholdMs),
+        };
+        return;
+      }
+      if (control) {
+        finishControl(
+          code === "AltRight" && e.timeStamp - control.time <= altGrSyntheticThresholdMs,
+        );
+      }
+      press(code, typing);
+    };
     const up = (e: KeyboardEvent) => {
       const code = eventKeyCode(e);
+      if (code === "ControlLeft") finishControl(false);
       if (!heard.has(code)) return;
       if (code.startsWith("Meta")) {
         heard.clear();
@@ -292,6 +319,7 @@ export function KeyboardCase({
       if (keySound) playKeySound(keySound, "up", code);
     };
     const clear = () => {
+      finishControl(true);
       heard.clear();
       typed.clear();
       show();
@@ -300,6 +328,7 @@ export function KeyboardCase({
     window.addEventListener("keyup", up);
     window.addEventListener("blur", clear);
     return () => {
+      finishControl(true);
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", clear);

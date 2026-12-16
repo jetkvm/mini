@@ -51,7 +51,12 @@ import { useEdidSweep } from "@/diagnosis/useEdidSweep";
 import { useDeviceUiNavigation } from "@hooks/useAppNavigation";
 import OcrOverlay from "@components/OcrOverlay";
 import AgentVideoOverlay from "@components/AgentVideoOverlay";
-import { eventKeyCode, isEditableTarget, keys } from "@/keyboardMappings";
+import {
+  altGrSyntheticThresholdMs,
+  eventKeyCode,
+  isEditableTarget,
+  keys,
+} from "@/keyboardMappings";
 import notifications from "@/notifications";
 import { m } from "@localizations/messages.js";
 
@@ -216,7 +221,6 @@ export default function WebRTCVideo({
   );
 
   // AltGr Fix for Windows Clients
-  const altGrSyntheticThresholdMs = 3;
   const isWindowsClient = useMemo(() => isWindows(), []);
   const isMacClient = useMemo(() => isMac(), []);
   const keyboardLayout = useKeyboardLayout();
