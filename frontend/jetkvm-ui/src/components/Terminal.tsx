@@ -154,6 +154,7 @@ function Terminal({
   const theme = terminalThemes[useSettingsStore(selectedTerminalTheme)];
   const { instance, ref } = useXTerm({ options: TERMINAL_CONFIG });
   const fitAddonRef = useRef<FitAddon | null>(null);
+  const [fitted, setFitted] = useState<typeof instance>();
   const [terminalPaused, setTerminalPaused] = useState(false);
   const isPhone = usePhoneLayout();
   const modsRef = useRef<Mods>({ ctrl: false, alt: false });
@@ -283,19 +284,8 @@ function Terminal({
       dataChannel.send(JSON.stringify({ rows, cols }));
     });
 
-    // Send initial terminal size (not applicable for CDC-ACM raw serial)
-    if (dataChannel.readyState === "open" && type !== "cdcacm") {
-      if (type === "kvm" || type === "guest") {
-        dataChannel.send(JSON.stringify({ rows: instance.rows, cols: instance.cols }));
-      } else {
-        dataChannel.send(
-          JSON.stringify({
-            type: "system",
-            name: "term.size",
-            data: { rows: instance.rows, cols: instance.cols },
-          }),
-        );
-      }
+    if (type === "guest" && dataChannel.readyState === "open") {
+      dataChannel.send(JSON.stringify({ rows: instance.rows, cols: instance.cols }));
     }
 
     return () => {
@@ -316,13 +306,14 @@ function Terminal({
     type,
   ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!instance) return;
 
-    // Load the fit addon
+    // Fit before the data channel sends its initial dimensions.
     const fitAddon = new FitAddon();
     instance.loadAddon(fitAddon);
     fitAddonRef.current = fitAddon;
+    fitAddon.fit();
 
     instance.loadAddon(new ClipboardAddon());
     instance.loadAddon(new Unicode11Addon());
@@ -336,11 +327,16 @@ function Terminal({
 
     const handleResize = () => fitAddon.fit();
 
-    void document.fonts.load(`13px ${TERMINAL_FONT}`).then(() => {
+    const finishFit = (loaded: boolean) => {
       if (fitAddonRef.current !== fitAddon) return;
-      instance.options.fontFamily = TERMINAL_FONT;
+      if (loaded) instance.options.fontFamily = TERMINAL_FONT;
       fitAddon.fit();
-    });
+      setFitted(instance);
+    };
+    void document.fonts.load(`13px ${TERMINAL_FONT}`).then(
+      () => finishFit(true),
+      () => finishFit(false),
+    );
 
     // Handle resize event
     window.addEventListener("resize", handleResize);
@@ -353,6 +349,22 @@ function Terminal({
   useEffect(() => {
     if (isTerminalTypeEnabled) fitAddonRef.current?.fit();
   }, [instance, isPhone, isTerminalTypeEnabled]);
+
+  // The KVM and serial channels take one size message, after the font settles.
+  useEffect(() => {
+    if (
+      !instance ||
+      fitted !== instance ||
+      readyState !== "open" ||
+      dataChannel.readyState !== "open"
+    )
+      return;
+    const size = { rows: instance.rows, cols: instance.cols };
+    if (type === "kvm") dataChannel.send(JSON.stringify(size));
+    if (type === "serial") {
+      dataChannel.send(JSON.stringify({ type: "system", name: "term.size", data: size }));
+    }
+  }, [dataChannel, readyState, instance, fitted, type]);
 
   useEffect(() => {
     if (!isPhone || !isTerminalTypeEnabled) setMods({ ctrl: false, alt: false });
