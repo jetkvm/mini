@@ -206,7 +206,7 @@
   background-blend-mode: soft-light, normal;
 }
 
-[data-vk-theme="xl"] .vk-board:last-child::after {
+[data-vk-theme="xl"] .vk-boards > .vk-board:last-child::after {
   position: absolute;
   top: 70%;
   left: 66.7%;
@@ -234,7 +234,7 @@
   margin-bottom: var(--u);
 }
 
-[data-vk-theme="xl"][data-power] .vk-board:last-child::after {
+[data-vk-theme="xl"][data-power] .vk-boards > .vk-board:last-child::after {
   background: radial-gradient(
       circle at 50% 4.6cqw,
       #ffb39a 0 0.6cqw,
