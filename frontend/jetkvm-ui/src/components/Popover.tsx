@@ -1,7 +1,7 @@
 import {
   createContext,
   type ReactNode,
-  type Ref,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
@@ -18,48 +18,37 @@ export function usePopoverClose() {
   return useContext(CloseContext);
 }
 
-export interface PopoverTriggerProps {
-  ref: Ref<HTMLButtonElement>;
-  onClick: () => void;
-  "aria-expanded": boolean;
-  "aria-haspopup": "dialog";
-}
-
 export function Popover({
   label,
-  open,
-  onOpenChange,
-  trigger,
+  triggerRef,
+  onClose,
   children,
 }: {
   label: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  trigger: (props: PopoverTriggerProps) => ReactNode;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  onClose: () => void;
   children: ReactNode;
 }) {
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const onOpenChangeRef = useRef(onOpenChange);
-  onOpenChangeRef.current = onOpenChange;
-  const openRef = useRef(open);
-  openRef.current = open;
+  const closeRef = useRef<() => void>(onClose);
+  closeRef.current = onClose;
   const close = useCallback(() => {
-    if (openRef.current) onOpenChangeRef.current(false);
+    if (panelRef.current) closeRef.current();
   }, []);
 
+  const place = useCallback(() => {
+    const anchor = triggerRef.current?.getBoundingClientRect();
+    const panel = panelRef.current;
+    if (!anchor || !panel) return;
+    const room = window.innerWidth - panel.offsetWidth - GAP;
+    panel.style.left = `${Math.max(GAP, Math.min(anchor.left, room))}px`;
+    panel.style.top = `${anchor.bottom + GAP}px`;
+    panel.style.maxHeight = `${window.innerHeight - anchor.bottom - GAP * 2}px`;
+  }, [triggerRef]);
+
+  // A resize can move the trigger into or out of More during an upload.
+  useLayoutEffect(place);
   useLayoutEffect(() => {
-    if (!open) return;
-    const place = () => {
-      const anchor = triggerRef.current?.getBoundingClientRect();
-      const panel = panelRef.current;
-      if (!anchor || !panel) return;
-      const room = window.innerWidth - panel.offsetWidth - GAP;
-      panel.style.left = `${Math.max(GAP, Math.min(anchor.left, room))}px`;
-      panel.style.top = `${anchor.bottom + GAP}px`;
-      panel.style.maxHeight = `${window.innerHeight - anchor.bottom - GAP * 2}px`;
-    };
-    place();
     if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       panelRef.current?.querySelectorAll("[data-stagger] > *").forEach((part, index) =>
         part.animate([{ opacity: 0, transform: "translateY(6px)" }, {}], {
@@ -76,10 +65,9 @@ export function Popover({
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [open]);
+  }, [place]);
 
   useEffect(() => {
-    if (!open) return;
     const panel = panelRef.current;
     panel?.focus({ preventScroll: true });
 
@@ -103,29 +91,18 @@ export function Popover({
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, close]);
+  }, [close, triggerRef]);
 
-  return (
-    <>
-      {trigger({
-        ref: triggerRef,
-        onClick: () => onOpenChange(!open),
-        "aria-expanded": open,
-        "aria-haspopup": "dialog",
-      })}
-      {open &&
-        createPortal(
-          <div
-            ref={panelRef}
-            role="dialog"
-            aria-label={label}
-            tabIndex={-1}
-            className="fixed top-0 left-0 z-10 flex w-[420px] max-w-[calc(100vw-16px)] origin-top-left animate-drop flex-col outline-none *:min-h-0 *:overflow-y-auto motion-reduce:animate-none"
-          >
-            <CloseContext.Provider value={close}>{children}</CloseContext.Provider>
-          </div>,
-          document.body,
-        )}
-    </>
+  return createPortal(
+    <div
+      ref={panelRef}
+      role="dialog"
+      aria-label={label}
+      tabIndex={-1}
+      className="fixed top-0 left-0 z-10 flex w-[420px] max-w-[calc(100vw-16px)] origin-top-left animate-drop flex-col outline-none *:min-h-0 *:overflow-y-auto motion-reduce:animate-none"
+    >
+      <CloseContext.Provider value={close}>{children}</CloseContext.Provider>
+    </div>,
+    document.body,
   );
 }

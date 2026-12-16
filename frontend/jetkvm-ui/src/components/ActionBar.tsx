@@ -1,4 +1,12 @@
-import { type FC, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type FC,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { AltArrowDownIcon } from "@solar-icons/react/linear/alt-arrow-down";
 import { ClipboardTextIcon } from "@solar-icons/react/linear/clipboard-text";
 import { CodeSquareIcon } from "@solar-icons/react/linear/code-square";
@@ -29,7 +37,7 @@ import { useDeviceUiNavigation } from "@hooks/useAppNavigation";
 import usePhoneLayout from "@hooks/usePhoneLayout";
 import { Button } from "@components/Button";
 import { Menu, type MenuTriggerProps } from "@components/Menu";
-import { Popover, type PopoverTriggerProps } from "@components/Popover";
+import { Popover } from "@components/Popover";
 import Container from "@components/Container";
 import PasteModal from "@components/popovers/PasteModal";
 import WakeOnLanModal from "@components/popovers/WakeOnLan/Index";
@@ -59,6 +67,7 @@ interface Action extends Item {
 }
 
 interface BarState {
+  anchor: RefObject<HTMLButtonElement | null>;
   openId: string | null;
   open: (id: string | null) => void;
   menu: (shown: boolean) => void;
@@ -154,8 +163,11 @@ function ActionButton({
   bar: BarState;
 }) {
   const open = bar.openId === action.id;
-  const button = (props?: PopoverTriggerProps | MenuTriggerProps) => (
+  const button = (props?: MenuTriggerProps) => (
     <Button
+      ref={open ? bar.anchor : undefined}
+      aria-expanded={action.panel ? open : undefined}
+      aria-haspopup={action.panel ? "dialog" : undefined}
       {...props}
       size="XS"
       theme="blank"
@@ -165,7 +177,9 @@ function ActionButton({
       disabled={action.disabled}
       LeadingIcon={action.icon}
       TrailingIcon={action.children ? Caret : undefined}
-      onClick={props?.onClick ?? action.onClick}
+      onClick={
+        props?.onClick ?? (action.panel ? () => bar.open(open ? null : action.id) : action.onClick)
+      }
     />
   );
 
@@ -188,15 +202,6 @@ function ActionButton({
           }))}
           trigger={button}
         />
-      ) : action.panel ? (
-        <Popover
-          label={action.label}
-          open={open}
-          onOpenChange={next => bar.open(next ? action.id : null)}
-          trigger={button}
-        >
-          {action.panel}
-        </Popover>
       ) : (
         button()
       )}
@@ -220,41 +225,30 @@ function More({ actions, bar }: { actions: Action[]; bar: BarState }) {
       signal={flat.find(action => action.signal)?.signal}
       tip={opened ? undefined : m.action_bar_more()}
     >
-      <Popover
-        label={opened?.label ?? m.action_bar_more()}
-        open={!!opened}
-        onOpenChange={next => {
-          if (!next) bar.open(null);
-        }}
-        trigger={({ ref }) => (
-          <Menu
-            label={m.action_bar_more()}
-            align="end"
-            anchorRef={ref}
-            onOpenChange={bar.menu}
-            items={flat.map(action => ({
-              id: action.id,
-              label: action.label,
-              section: sections[action.group],
-              icon: action.icon,
-              signal: action.signal,
-              disabled: action.disabled,
-              onSelect: () => (action.panel ? bar.open(action.id) : action.onClick?.()),
-            }))}
-            trigger={props => (
-              <Button
-                {...props}
-                size="XS"
-                theme="blank"
-                LeadingIcon={MenuDotsIcon}
-                aria-label={m.action_bar_more()}
-              />
-            )}
+      <Menu
+        label={m.action_bar_more()}
+        align="end"
+        anchorRef={opened ? bar.anchor : undefined}
+        onOpenChange={bar.menu}
+        items={flat.map(action => ({
+          id: action.id,
+          label: action.label,
+          section: sections[action.group],
+          icon: action.icon,
+          signal: action.signal,
+          disabled: action.disabled,
+          onSelect: () => (action.panel ? bar.open(action.id) : action.onClick?.()),
+        }))}
+        trigger={props => (
+          <Button
+            {...props}
+            size="XS"
+            theme="blank"
+            LeadingIcon={MenuDotsIcon}
+            aria-label={m.action_bar_more()}
           />
         )}
-      >
-        {opened?.panel}
-      </Popover>
+      />
     </Hint>
   );
 }
@@ -296,7 +290,9 @@ export default function Actionbar({
   const strip = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLDivElement>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const anchor = useRef<HTMLButtonElement>(null);
   const bar: BarState = {
+    anchor,
     openId,
     open: id => {
       setOpenId(id);
@@ -487,6 +483,7 @@ export default function Actionbar({
     return () => observer.disconnect();
   }, [ids]);
 
+  const opened = left.find(action => action.id === openId && action.panel);
   const visible = layout.shown.split(",");
   const groups = clusters(left.filter(action => visible.includes(action.id)));
   const inMenu = left.filter(action => !visible.includes(action.id));
@@ -552,6 +549,16 @@ export default function Actionbar({
               <Tile>
                 <ActionButton action={fullscreen} label={layout.loud} end bar={bar} />
               </Tile>
+            )}
+            {opened && (
+              <Popover
+                key={opened.id}
+                label={opened.label}
+                triggerRef={anchor}
+                onClose={() => bar.open(null)}
+              >
+                {opened.panel}
+              </Popover>
             )}
           </div>
         </fieldset>

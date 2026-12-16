@@ -1,4 +1,3 @@
-/* Each key's side walls pick up the hue of its face, including accent keys. */
 :is([data-vk-theme="rally"], [data-vk-theme="phosphor"], [data-vk-theme="lagoon"]) {
   --vk-jitter: 0.3;
   --vk-font: "Helvetica Neue", Arial, sans-serif;

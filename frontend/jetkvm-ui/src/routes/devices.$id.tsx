@@ -177,6 +177,7 @@ export default function KvmIdRoute() {
   const [displayHostname, setDisplayHostname] = useState<string | null>(null);
 
   const { otaState, setOtaState } = useUpdateStore();
+  const downloadRevision = useRef(0);
   const setStorageDownload = useStorageDownloadStore(state => state.setDownload);
 
   // Everything that must be part of the initial offer is attached here; the
@@ -416,6 +417,7 @@ export default function KvmIdRoute() {
     }
 
     if (resp.method === "storageDownloadState") {
+      downloadRevision.current++;
       setStorageDownload(resp.params as StorageDownloadState);
     }
 
@@ -540,8 +542,9 @@ export default function KvmIdRoute() {
   const removableStorage = useCapability("removable_storage");
   useEffect(() => {
     if (rpcDataChannel?.readyState !== "open" || !removableStorage) return;
+    const revision = ++downloadRevision.current;
     send("getStorageDownloadState", {}, (resp: JsonRpcResponse) => {
-      if ("error" in resp) return;
+      if ("error" in resp || revision !== downloadRevision.current) return;
       setStorageDownload(resp.result as StorageDownloadState);
     });
   }, [rpcDataChannel?.readyState, removableStorage, send, setStorageDownload]);

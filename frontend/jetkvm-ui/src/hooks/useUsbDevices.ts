@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
+import { createStore, type StoreApi, useStore } from "zustand";
 
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import { useMouseStore } from "@hooks/stores";
+import { useMouseStore, useRTCStore } from "@hooks/stores";
 import { useHostMediaStore } from "@hooks/useHostMedia";
 import { m } from "@localizations/messages.js";
 import type { UsbDeviceConfig } from "@components/UsbDeviceSetting";
@@ -35,62 +36,88 @@ export function syncUsbDevices(
     .setMice({ absolute: devices.absolute_mouse, relative: devices.relative_mouse });
 }
 
+// A failsafe change replaces send, but outstanding RPCs still belong to the same channel.
+const writes = new WeakMap<RTCDataChannel, StoreApi<boolean>>();
+const idle = createStore(() => false);
+
+function writesFor(channel: RTCDataChannel | null) {
+  if (!channel) return idle;
+  let state = writes.get(channel);
+  if (!state) {
+    state = createStore(() => false);
+    writes.set(channel, state);
+  }
+  return state;
+}
+
+type UsbUpdate = { devices: UsbDeviceConfig } | { change: Partial<UsbDeviceConfig> };
+
 export function useUsbDevices(onApplied?: (set: UsbDeviceConfig) => void) {
   const { send } = useJsonRpc();
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setBusy(false), [send]);
+  const channel = useRTCStore(state => state.rpcDataChannel);
+  const pending = writesFor(channel);
+  const busy = useStore(pending);
+  const latest = useRef<{ send: typeof send; onApplied: typeof onApplied } | null>(null);
+  useLayoutEffect(() => {
+    latest.current = { send, onApplied };
+    return () => {
+      latest.current = null;
+    };
+  }, [send, onApplied]);
 
-  const fail = useCallback((resp: JsonRpcResponse) => {
-    setBusy(false);
-    if ("error" in resp) {
-      notifications.error(
-        m.usb_device_failed_set({ error: String(resp.error.data || m.unknown_error()) }),
-      );
-    }
-  }, []);
-
-  const done = useCallback(
-    (set: UsbDeviceConfig) => {
-      setBusy(false);
-      syncUsbDevices(set);
-      onApplied?.(set);
-    },
-    [onApplied],
-  );
-
-  const unsent = useCallback((sent: boolean) => {
-    if (!sent) setBusy(false);
-  }, []);
-
-  const apply = useCallback(
-    (set: UsbDeviceConfig) => {
-      setBusy(true);
-      void send("setUsbDevices", { devices: set }, (resp: JsonRpcResponse) => {
-        if ("error" in resp) return fail(resp);
-        done(set);
-      }).then(unsent);
-    },
-    [send, fail, done, unsent],
-  );
-
-  const change = useCallback(
-    (change: Partial<UsbDeviceConfig>) => {
-      setBusy(true);
-      void send("getUsbDevices", {}, (resp: JsonRpcResponse) => {
-        if ("error" in resp) return fail(resp);
-        const current = parseUsbDevices(resp.result);
+  const update = useCallback(
+    (update: UsbUpdate) => {
+      const connected = () =>
+        channel?.readyState === "open" && useRTCStore.getState().rpcDataChannel === channel;
+      if (!connected() || pending.getState() || !latest.current) return;
+      pending.setState(true);
+      const release = () => pending.setState(false);
+      const done = (devices: UsbDeviceConfig) => {
+        try {
+          syncUsbDevices(devices);
+          latest.current?.onApplied?.(devices);
+        } finally {
+          release();
+        }
+      };
+      const request = (method: string, params: object, success: (value: unknown) => void) => {
+        if (!latest.current) return release();
+        void latest.current
+          .send(method, params, (resp: JsonRpcResponse) => {
+            if (!connected()) return release();
+            if ("error" in resp) {
+              release();
+              notifications.error(
+                m.usb_device_failed_set({ error: String(resp.error.data || resp.error.message) }),
+              );
+              return;
+            }
+            success(resp.result);
+          })
+          .then(sent => {
+            if (!sent) release();
+          });
+      };
+      const apply = (devices: UsbDeviceConfig) =>
+        request("setUsbDevices", { devices }, () => done(devices));
+      if ("devices" in update) return apply(update.devices);
+      const { change } = update;
+      request("getUsbDevices", {}, result => {
+        const current = parseUsbDevices(result);
         if (!current) {
-          setBusy(false);
+          release();
           notifications.error(m.usb_device_failed_load({ error: m.unknown_error() }));
           return;
         }
         const keys = Object.keys(change) as (keyof UsbDeviceConfig)[];
         if (keys.every(key => current[key] === change[key])) return done(current);
         apply({ ...current, ...change });
-      }).then(unsent);
+      });
     },
-    [send, fail, done, unsent, apply],
+    [channel, pending],
   );
 
+  const apply = useCallback((devices: UsbDeviceConfig) => update({ devices }), [update]);
+  const change = useCallback((change: Partial<UsbDeviceConfig>) => update({ change }), [update]);
   return { busy, apply, change };
 }
