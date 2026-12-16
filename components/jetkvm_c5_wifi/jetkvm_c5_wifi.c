@@ -234,6 +234,8 @@ static wifi_saved_network_t s_connect_request;
 #define C5_NOTIFY_AP_STOP (1U << 13)
 /* The radio's access point started or stopped, or a device joined or left. */
 #define C5_NOTIFY_AP_EVENT (1U << 14)
+/* c5_conn_collect handles this one itself; it is never pending. */
+#define C5_NOTIFY_PROV_SAVE (1U << 15)
 /* Requests that end a join, a wait on the current network or a scan. */
 #define C5_NOTIFY_COMMANDS \
     (C5_NOTIFY_BAND | C5_NOTIFY_CONNECT_NOW | C5_NOTIFY_SETUP_START | C5_NOTIFY_AP_START)
@@ -1026,6 +1028,28 @@ static wifi_network_list_result_t c5_store_network(
     return result;
 }
 
+/* Connection task only: an NVS write needs about 2,500 bytes of stack, and the
+ * event task, which reports the join, has 2,816. */
+static void c5_save_provisioned_network(void)
+{
+    if (!__atomic_load_n(&s_pending_station_config_valid, __ATOMIC_ACQUIRE)) return;
+    const wifi_sta_config_t *config = &s_pending_station_config;
+    esp_err_t save_error;
+    wifi_network_list_result_t result = c5_store_network(
+        config->ssid, strnlen((const char *)config->ssid, sizeof(config->ssid)),
+        config->password,
+        strnlen((const char *)config->password, sizeof(config->password)),
+        true, true, &save_error);
+    if (result != WIFI_NETWORK_LIST_OK || save_error != ESP_OK) {
+        ESP_LOGE(TAG, "Saving the provisioned Wi-Fi network failed: result=%d %s",
+                 (int)result, esp_err_to_name(save_error));
+    } else {
+        ESP_LOGI(TAG, "Provisioned Wi-Fi network saved in P4 NVS");
+    }
+    memset(&s_pending_station_config, 0, sizeof(s_pending_station_config));
+    __atomic_store_n(&s_pending_station_config_valid, false, __ATOMIC_RELEASE);
+}
+
 /* Record that the station joined `network`: a saved network with this
  * password becomes joined (wifi_saved_network_t.joined). Only its first join
  * writes NVS. If the write fails, the flag stays in RAM and is written with
@@ -1203,22 +1227,7 @@ static void c5_provisioning_app_event_handler(
             ESP_LOGE(TAG, "Provisioning succeeded without pending credentials");
             return;
         }
-        const wifi_sta_config_t *config = &s_pending_station_config;
-        esp_err_t save_error;
-        wifi_network_list_result_t result = c5_store_network(
-            config->ssid, strnlen((const char *)config->ssid, sizeof(config->ssid)),
-            config->password,
-            strnlen((const char *)config->password, sizeof(config->password)),
-            true, true, &save_error);
-        if (result != WIFI_NETWORK_LIST_OK || save_error != ESP_OK) {
-            ESP_LOGE(TAG, "Saving the provisioned Wi-Fi network failed: result=%d %s",
-                     (int)result, esp_err_to_name(save_error));
-        } else {
-            ESP_LOGI(TAG, "Provisioned Wi-Fi network saved in P4 NVS");
-        }
-        s_pending_station_config_valid = false;
-        memset(&s_pending_station_config, 0,
-               sizeof(s_pending_station_config));
+        c5_conn_notify(C5_NOTIFY_PROV_SAVE);
     }
 }
 
@@ -1782,7 +1791,10 @@ static void c5_conn_collect(TickType_t ticks)
 {
     uint32_t bits = 0;
     if (xTaskNotifyWait(0, UINT32_MAX, &bits, ticks) == pdTRUE) {
-        s_conn_pending |= bits;
+        /* Before the caller sees PROV_END, which can come in the same bits
+         * and looks for the saved network. */
+        if ((bits & C5_NOTIFY_PROV_SAVE) != 0U) c5_save_provisioned_network();
+        s_conn_pending |= bits & ~C5_NOTIFY_PROV_SAVE;
     }
 }
 
