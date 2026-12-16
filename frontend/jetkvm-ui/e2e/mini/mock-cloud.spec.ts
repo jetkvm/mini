@@ -8,7 +8,7 @@ import {
   callJsonRpc,
   ensureRpcReady,
   getKeysDownState,
-  openAccessSettings,
+  dismissSessionTakeoverDialog,
   sendKeypress,
   waitForDecodedFrames,
   waitForWebRTCReady,
@@ -54,6 +54,7 @@ declare global {
 
 interface CloudState {
   connected: boolean;
+  online: boolean;
   url: string;
   appUrl: string;
 }
@@ -158,12 +159,16 @@ test.afterEach(async ({ page: _page }, testInfo) => {
 });
 
 async function openAdoptionSettings(page: Page): Promise<void> {
-  await openAccessSettings(page);
+  await page.goto("/settings/remote");
+  await dismissSessionTakeoverDialog(page);
+  const provider = page.getByRole("link", { name: "JetKVM Cloud" });
+  await expect(provider).toContainText("Set up");
+  await provider.click();
   await expect(page.getByPlaceholder("https://api.example.com")).toHaveValue(cloud!.url);
   await expect(page.getByPlaceholder("https://app.example.com")).toHaveValue(cloud!.url);
 }
 
-test("adoption through the access settings", async ({ page }) => {
+test("adoption through the remote access settings", async ({ page }) => {
   await page.addInitScript(() => {
     window.__e2eAdoptionSends = [];
     const send = RTCDataChannel.prototype.send;
@@ -211,11 +216,14 @@ test("adoption through the access settings", async ({ page }) => {
 
   await page.goto("/");
   await ensureRpcReady(page);
-  expect(await callJsonRpc(page, "getCloudState")).toEqual({
-    connected: true,
-    url: cloud!.url,
-    appUrl: cloud!.url,
-  });
+  await expect
+    .poll(() => callJsonRpc(page, "getCloudState"), { timeout: 30_000 })
+    .toEqual({
+      connected: true,
+      online: true,
+      url: cloud!.url,
+      appUrl: cloud!.url,
+    });
   // The Mini opens its cloud socket with the token it was given.
   await expect
     .poll(() => cloud!.deviceConnected(), { message: "the Mini's cloud socket", timeout: 30_000 })
@@ -342,6 +350,7 @@ test("a cloud session turns local network access off and on again", async ({ pag
       expect(cloud!.deregistrations, "deregistrations at the cloud").toBe(0);
       expect((await callJsonRpc(page, "getCloudState")) as CloudState).toEqual({
         connected: true,
+        online: true,
         url: cloud!.url,
         appUrl: cloud!.url,
       });

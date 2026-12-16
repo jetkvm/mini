@@ -253,6 +253,8 @@ bool rpc_get_cloud_state(const jetkvm_control_context_t *context,
     if (!result ||
         !cJSON_AddBoolToObject(result, "connected",
                               context->cloud_registered) ||
+        !cJSON_AddBoolToObject(result, "online",
+                              context->cloud_registered && local_access_cloud_online()) ||
         !cJSON_AddStringToObject(result, "url",
                                 safe_string(context->cloud_url,
                                             "https://api.jetkvm.com")) ||

@@ -788,7 +788,6 @@ static void storage_download_cancel(void *ctx)
     (void)jetkvm_storage_download_cancel();
 }
 
-/* The live cloud WebSocket, not the registration getCloudState reports. */
 static bool cloud_link(webrtc_transport_cloud_link_t *link)
 {
     jetkvm_cloud_service_stats_t stats;

@@ -434,6 +434,7 @@ void wireguard_end_enable(void);
 const char *tailscale_begin_enable(void);
 void tailscale_end_enable(void);
 typedef enum { REMOTE_WAY_TAILSCALE, REMOTE_WAY_WIREGUARD, REMOTE_WAY_CLOUD, REMOTE_WAY_COUNT } remote_way_t;
+bool local_access_cloud_online(void);
 bool local_access_begin_removal(const jetkvm_control_context_t *, remote_way_t, rpc_dispatch_result_t *);
 void local_access_end_removal(remote_way_t);
 bool rpc_get_local_access(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);

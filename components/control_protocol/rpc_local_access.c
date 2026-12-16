@@ -37,7 +37,7 @@ static bool wireguard_counts(void)
     return counts;
 }
 
-static bool cloud_counts(void)
+bool local_access_cloud_online(void)
 {
     return s_default_local_access.cloud_connected &&
         s_default_local_access.cloud_connected(s_default_local_access.ctx);
@@ -52,7 +52,7 @@ static bool way_counts(const jetkvm_control_context_t *context, remote_way_t way
 {
     return atomic_load(&s_removing[way]) == 0 &&
         (way == REMOTE_WAY_TAILSCALE ? tailscale_counts(context) :
-         way == REMOTE_WAY_WIREGUARD ? wireguard_counts() : cloud_counts());
+         way == REMOTE_WAY_WIREGUARD ? wireguard_counts() : local_access_cloud_online());
 }
 
 /* `except`: a way that is about to go, or REMOTE_WAY_COUNT. */

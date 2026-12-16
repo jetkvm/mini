@@ -7,6 +7,7 @@ import api from "@/api";
 
 export interface CloudState {
   connected: boolean;
+  online?: boolean;
   url: string;
   appUrl: string;
 }

@@ -1585,6 +1585,16 @@ static void test_local_access_contract(void)
     jetkvm_control_set_default_local_access_context(&(jetkvm_local_access_context_t){
         .get = local_access_get, .set = local_access_set,
         .cloud_connected = local_access_cloud_connected, .ctx = &stored_local_access});
+    jetkvm_control_context_t registered = local;
+    registered.cloud_registered = true;
+    const char *const cloud_state = "{\"jsonrpc\":\"2.0\",\"method\":\"getCloudState\",\"id\":32}";
+    cloud_up = true;
+    expect_rpc_context(&registered, cloud_state,
+        "{\"jsonrpc\":\"2.0\",\"id\":32,\"result\":{\"connected\":true,\"online\":true,\"url\":\"https://api.jetkvm.com\",\"appUrl\":\"https://app.jetkvm.com\"}}");
+    cloud_up = false;
+    expect_rpc_context(&registered, cloud_state,
+        "{\"jsonrpc\":\"2.0\",\"id\":32,\"result\":{\"connected\":true,\"online\":false,\"url\":\"https://api.jetkvm.com\",\"appUrl\":\"https://app.jetkvm.com\"}}");
+
     expect_rpc_context(&cloud, "{\"jsonrpc\":\"2.0\",\"method\":\"getDeviceCapabilities\",\"id\":4}",
         "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":[]}");
     expect_rpc_context(&local, get,
@@ -3944,7 +3954,7 @@ int main(void)
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"getCloudState\",\"id\":32}",
-        "{\"jsonrpc\":\"2.0\",\"id\":32,\"result\":{\"connected\":true,\"url\":\"https://cloud.example.test\",\"appUrl\":\"https://app.example.test\"}}");
+        "{\"jsonrpc\":\"2.0\",\"id\":32,\"result\":{\"connected\":true,\"online\":false,\"url\":\"https://cloud.example.test\",\"appUrl\":\"https://app.example.test\"}}");
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"getAudioConfig\",\"id\":4}",
