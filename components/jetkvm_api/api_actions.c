@@ -758,7 +758,12 @@ bool jetkvm_api_actions_parse(const cJSON *params,
     return true;
 }
 
-void jetkvm_api_action_timeout_error(size_t step_index, size_t total,
+unsigned jetkvm_api_action_step_number(size_t index)
+{
+    return (unsigned)index + 1U;
+}
+
+void jetkvm_api_action_timeout_error(unsigned step_number, unsigned total,
                                      uint32_t timeout_ms,
                                      jetkvm_api_error_t *error)
 {
@@ -770,6 +775,35 @@ void jetkvm_api_action_timeout_error(size_t step_index, size_t total,
     snprintf(error->message, sizeof(error->message),
              "step %u of %u (wait_for_screen) timed out after %u ms; "
              "the batch stopped",
-             (unsigned)(step_index + 1U), (unsigned)total,
-             (unsigned)timeout_ms);
+             step_number, total, (unsigned)timeout_ms);
+}
+
+bool jetkvm_api_returned_image_captures(
+    const jetkvm_api_returned_image_hold_t *hold,
+    jetkvm_api_action_type_t type)
+{
+    if (hold == NULL) {
+        return false;
+    }
+    if (type == JETKVM_API_ACTION_SCREENSHOT) {
+        return true;
+    }
+    if (type == JETKVM_API_ACTION_WAIT_FOR_SCREEN) {
+        return hold->source != JETKVM_API_RETURNED_IMAGE_SCREENSHOT;
+    }
+    return false;
+}
+
+void jetkvm_api_returned_image_note(jetkvm_api_returned_image_hold_t *hold,
+                                    jetkvm_api_action_type_t type,
+                                    size_t step_index)
+{
+    if (hold == NULL ||
+        !jetkvm_api_returned_image_captures(hold, type)) {
+        return;
+    }
+    hold->step_index = step_index;
+    hold->source = type == JETKVM_API_ACTION_SCREENSHOT ?
+        JETKVM_API_RETURNED_IMAGE_SCREENSHOT :
+        JETKVM_API_RETURNED_IMAGE_WAIT;
 }

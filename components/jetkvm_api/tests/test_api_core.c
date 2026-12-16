@@ -830,14 +830,90 @@ static void test_actions_parse(void)
         assert(strstr(reason, "step 1:") != NULL);
     }
 
+    const size_t timed_out_index = 1U;
+    const unsigned stopped_at = jetkvm_api_action_step_number(timed_out_index);
     jetkvm_api_error_t timeout_err = { 0 };
-    jetkvm_api_action_timeout_error(1U, 3U, 2500U, &timeout_err);
+    jetkvm_api_action_timeout_error(stopped_at, 3U, 1500U, &timeout_err);
     assert(timeout_err.status == 504);
     assert(timeout_err.code == JETKVM_API_ERROR_SCREEN_TIMEOUT);
     assert(timeout_err.code == -32006);
+    assert(stopped_at == 2U);
+    assert(jetkvm_api_action_step_number(0U) == 1U);
+    unsigned message_step = 0U;
+    unsigned message_total = 0U;
+    assert(sscanf(timeout_err.message, "step %u of %u",
+                  &message_step, &message_total) == 2);
+    assert(message_step == stopped_at);
+    assert(message_total == 3U);
     assert(strcmp(timeout_err.message,
-                  "step 2 of 3 (wait_for_screen) timed out after 2500 ms; "
+                  "step 2 of 3 (wait_for_screen) timed out after 1500 ms; "
                   "the batch stopped") == 0);
+}
+
+static unsigned kept_frame(const jetkvm_api_action_type_t *steps, size_t count,
+                           size_t *kept_index)
+{
+    jetkvm_api_returned_image_hold_t hold = { 0 };
+    unsigned frame = 0U;
+    unsigned kept = 0U;
+    *kept_index = 0U;
+    for (size_t i = 0U; i < count; ++i) {
+        if (!jetkvm_api_returned_image_captures(&hold, steps[i])) {
+            continue;
+        }
+        frame++;
+        kept = frame;
+        *kept_index = i;
+        jetkvm_api_returned_image_note(&hold, steps[i], i);
+    }
+    assert(hold.step_index == *kept_index || kept == 0U);
+    return kept;
+}
+
+static void test_returned_image_follows_the_screenshot_step(void)
+{
+    size_t kept_index = 0U;
+    const jetkvm_api_action_type_t after_screenshot[] = {
+        JETKVM_API_ACTION_PRESS_KEY,
+        JETKVM_API_ACTION_WAIT_FOR_SCREEN,
+        JETKVM_API_ACTION_SCREENSHOT,
+        JETKVM_API_ACTION_PRESS_KEY,
+        JETKVM_API_ACTION_WAIT_FOR_SCREEN,
+    };
+    assert(kept_frame(after_screenshot, 5U, &kept_index) == 2U);
+    assert(kept_index == 2U);
+
+    jetkvm_api_returned_image_hold_t hold = { 0 };
+    assert(jetkvm_api_returned_image_captures(&hold,
+                                              JETKVM_API_ACTION_WAIT_FOR_SCREEN));
+    jetkvm_api_returned_image_note(&hold, JETKVM_API_ACTION_SCREENSHOT, 2U);
+    assert(hold.source == JETKVM_API_RETURNED_IMAGE_SCREENSHOT);
+    assert(!jetkvm_api_returned_image_captures(
+        &hold, JETKVM_API_ACTION_WAIT_FOR_SCREEN));
+    assert(jetkvm_api_returned_image_captures(&hold,
+                                              JETKVM_API_ACTION_SCREENSHOT));
+
+    const jetkvm_api_action_type_t two_shots[] = {
+        JETKVM_API_ACTION_SCREENSHOT,
+        JETKVM_API_ACTION_WAIT_FOR_SCREEN,
+        JETKVM_API_ACTION_SCREENSHOT,
+    };
+    assert(kept_frame(two_shots, 3U, &kept_index) == 2U);
+    assert(kept_index == 2U);
+
+    const jetkvm_api_action_type_t waits_only[] = {
+        JETKVM_API_ACTION_WAIT_FOR_SCREEN,
+        JETKVM_API_ACTION_PRESS_KEY,
+        JETKVM_API_ACTION_WAIT_FOR_SCREEN,
+    };
+    assert(kept_frame(waits_only, 3U, &kept_index) == 2U);
+    assert(kept_index == 2U);
+
+    const jetkvm_api_action_type_t no_image[] = {
+        JETKVM_API_ACTION_PRESS_KEY,
+        JETKVM_API_ACTION_WAIT_MS,
+    };
+    assert(kept_frame(no_image, 2U, &kept_index) == 0U);
 }
 
 static void test_action_text(void)
@@ -1191,6 +1267,7 @@ int main(void)
     test_action_points();
     test_key_hold();
     test_actions_parse();
+    test_returned_image_follows_the_screenshot_step();
     test_action_text();
     test_terminal_text();
     test_stream_returns_the_output_when_it_stops();
