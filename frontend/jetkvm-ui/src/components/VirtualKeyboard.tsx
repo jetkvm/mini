@@ -539,11 +539,17 @@ function KeyboardWrapper() {
   const keyboard = (
     <div
       className={cx(
-        detached ? "fixed top-0 left-0 z-10 w-[min(800px,95vw)] select-none" : "relative",
+        detached
+          ? "fixed top-0 left-0 z-10 max-h-dvh w-[min(800px,95vw)] overflow-y-auto overscroll-contain select-none"
+          : "relative",
       )}
       ref={keyboardRef}
       style={{
-        ...(detached ? { transform: `translate(${newPosition.x}px, ${newPosition.y}px)` } : {}),
+        ...(detached
+          ? {
+              transform: `translate(clamp(0px, ${newPosition.x}px, 100vw - 100%), clamp(0px, ${newPosition.y}px, 100dvh - 100%))`,
+            }
+          : {}),
       }}
     >
       <Panel
@@ -622,25 +628,19 @@ function KeyboardWrapper() {
   if (detached) return isVirtualKeyboardEnabled ? keyboard : null;
 
   return (
-    <div
-      className="transition-[margin] duration-[450ms] ease-[cubic-bezier(0.32,0.72,0,1)]"
-      style={{
-        marginBottom: isVirtualKeyboardEnabled ? "0px" : `-${350}px`,
-      }}
-    >
-      <AnimatePresence>
-        {isVirtualKeyboardEnabled && (
-          <motion.div
-            initial={{ opacity: 0, y: "100%" }}
-            animate={{ opacity: 1, y: "0%" }}
-            exit={{ opacity: 0, y: "100%" }}
-            transition={{ duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
-          >
-            {keyboard}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
+    <AnimatePresence>
+      {isVirtualKeyboardEnabled && (
+        <motion.div
+          className="max-h-dvh overflow-y-auto overscroll-contain"
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: "auto" }}
+          exit={{ opacity: 0, height: 0 }}
+          transition={{ duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
+        >
+          {keyboard}
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 
