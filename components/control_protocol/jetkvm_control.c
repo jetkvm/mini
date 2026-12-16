@@ -391,6 +391,7 @@ static const rpc_method_t s_rpc_methods[] = {
     { "setPersonControl", rpc_set_person_control },
     { "createApiToken", rpc_create_api_token },
     { "revokeApiToken", rpc_revoke_api_token },
+    { "runActions", rpc_run_actions },
 };
 
 const char *jetkvm_control_rpc_method_name(size_t index)

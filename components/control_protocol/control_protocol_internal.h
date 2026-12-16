@@ -432,6 +432,7 @@ bool rpc_set_api_access_enabled(const jetkvm_control_context_t *, const cJSON *,
 bool rpc_set_person_control(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_create_api_token(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_revoke_api_token(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
+bool rpc_run_actions(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_get_extra_hostnames(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_set_extra_hostnames(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_set_network_settings(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);

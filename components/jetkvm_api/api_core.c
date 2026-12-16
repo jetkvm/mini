@@ -29,7 +29,7 @@ static const char *const s_view_methods[] = {
 
 static const char *const s_input_methods[] = {
     "keyboardReport", "keypressReport", "absMouseReport", "relMouseReport",
-    "wheelReport", "runKeyboardMacro",
+    "wheelReport", "runKeyboardMacro", "runActions",
 };
 
 static const char *const s_control_methods[] = {

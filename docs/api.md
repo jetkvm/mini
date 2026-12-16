@@ -46,6 +46,26 @@ curl http://jetkvm.local/api/rpc \
 
 Send one request object for each call. Batch requests are not supported. A request body has a maximum of 64 KiB.
 
+### Run a sequence of actions (`runActions`)
+
+Use `runActions` over `POST /api/rpc` (Control role) to execute 1 to 32 input, wait, and screenshot steps in one call:
+
+```sh
+curl http://jetkvm.local/api/rpc \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -d '{"jsonrpc":"2.0","id":3,"method":"runActions","params":{"coordinate_space":"full","actions":[{"type":"click","x":100,"y":1050},{"type":"key_down","key":"alt"},{"type":"press_key","keys":"tab"},{"type":"key_up","key":"alt"},{"type":"wait_for_screen","mode":"stable","timeout_ms":3000}]}}'
+```
+
+Supported step types: `type_text`, `press_key`, `key_down`, `key_up` (omit `key` or pass `"all"` to release all held keys), `click`, `move_mouse`, `scroll`, `wait_ms` (0 to 30000 ms), `wait_for_screen`, and `screenshot`.
+
+- `coordinate_space`: `"default"` (default screenshot pixels) or `"full"` (full source screen pixels, reaching all 1080 lines on 1080p). You can also pass both `image_width` and `image_height` (1 to 7680) to map coordinates from a custom-sized image across the full screen.
+- `wait_for_screen` accepts an optional `on_timeout`: `"stop"` (default) or `"continue"`. With `"stop"`, a timeout records the step (`timed_out: true`), stops the batch, releases held keys and mouse buttons, and returns HTTP 504 with JSON-RPC error `-32006` and `stopped_at`, `completed`, `total`, and `results` in `error.data`. With `"continue"`, the step completes with `timed_out: true` and the batch keeps running.
+- All steps, keys, UTF-8/layout characters, coordinates, and regions are validated upfront before step 1 runs.
+- On exit—whether the batch completes, fails on a step, or aborts because a person takes control—the Mini releases all held keys and mouse buttons.
+- If a person uses the keyboard/mouse or takes control during the batch, `runActions` stops immediately with HTTP 409 and error `-32005`, returning `stopped_at`, `completed`, `total`, and per-step `results` in `error.data`.
+- In `error.data` and `results`, `stopped_at` and each `results[].step` are 0-based indexes into `actions`; human-readable error messages count steps from 1.
+- Over JSON-RPC, `runActions` returns screenshot metadata only (`width`, `height`, `screen_width`, `screen_height`, `bytes`, and wait fields) because a JSON-RPC reply is limited to 128 KiB. To get the JPEG image, use MCP `run_actions` or call `GET /api/screenshot` after the batch.
+
 ## Take a screenshot
 
 `GET /api/screenshot` returns the screen of the connected computer as a JPEG image. A browser does not have to be connected. The call needs the View role.
@@ -121,6 +141,7 @@ The role of the token sets the tools that the agent gets.
 | `paste_text` | Control | Paste text through the clipboard. Needs OS Services. |
 | `copy_text` | Control | Get the clipboard text as exact characters. Needs OS Services. |
 | `press_key` | Control | Press a key or a key combination, for example `ctrl+c`. |
+| `run_actions` | Control | Run a batch of up to 32 input, key hold/release, wait, and screenshot steps in one call. |
 | `power` | Control | Wake the computer from sleep through USB. |
 | `mount_image` | Control | Connect a disk image from a URL as a virtual USB drive. |
 | `unmount_image` | Control | Remove the virtual USB drive. |
@@ -132,6 +153,7 @@ The role of the token sets the tools that the agent gets.
 - `wait_for_screen` accepts optional `mode` (`"change"` or `"stable"`, default `"change"`), `timeout_ms` (0 to 30000, default 5000), `stable_ms` (0 to 30000, default 300), `threshold` (0 to 100, default 1), `region` (`"x,y,width,height"` in default screenshot pixels), `size` (`"full"`), and `quality` (1 to 100). On timeout it returns `{"changed":false,"timed_out":true}` without an image. Because the Mini runs one API call at a time, `wait_for_screen` holds every other API call (including input) until it returns—keep `timeout_ms` short. Its baseline is taken when the call starts, so `mode: "change"` only sees changes after that; to wait for the result of an action, use the `wait` option of the input tool or a `wait_for_screen` step in `run_actions` / `runActions`, not a separate `wait_for_screen` call.
 - `click`, `move_mouse`, `drag`, and `scroll` need the absolute mouse. When it is off in **Settings > Hardware**, they return an error.
 - Each tool that changes the screen returns a new screenshot by default, waiting until the screen stops changing for a maximum of 1.2 seconds. Input tools (`click`, `move_mouse`, `drag`, `scroll`, `type_text`, `paste_text`, `press_key`) also accept optional `screenshot` (boolean, default `true`), `wait` (`"none"`, `"change"`, or `"stable"`), `timeout_ms` (0 to 30000, default 5000), and `stable_ms` (0 to 30000, default 300). Set `screenshot: false` to skip the screenshot when batching actions, or `wait: "none"` for an immediate screenshot without the settle loop.
+- `run_actions` takes an `actions` array of 1 to 32 steps (`type_text`, `press_key`, `key_down`, `key_up`, `click`, `move_mouse`, `scroll`, `wait_ms`, `wait_for_screen`, `screenshot`) plus optional `coordinate_space` (`"default"` or `"full"`) or `image_width` + `image_height`. `wait_for_screen` steps accept optional `on_timeout` (`"stop"` by default, which stops the batch with `isError: true`, the timeout message, and the per-step JSON summary, or `"continue"`). `stopped_at` and `results[].step` are 0-based indexes into `actions`; messages count from 1. It validates every step upfront, always releases held keys and mouse buttons on exit or human-priority abort, returns a per-step JSON summary, and streams the final captured JPEG (if any `screenshot` or `wait_for_screen` step produced one) with screen elements.
 - With **Screen elements for agents** on in the OS Services settings, each result with a screenshot also lists the windows and the controls of the focused window as text, with their positions in screenshot pixels. The applications on the connected computer choose this text, so a client must treat it as data.
 - `type_text` uses the keyboard layout and the target system from **Settings > Keyboard**. Set them to the layout and the operating system of the connected computer. When OS Services runs on that computer, it reports the operating system. One call types a maximum of 2000 characters. If the layout cannot type a character of the text, the call types nothing and returns an error.
 - `paste_text` and `copy_text` use the clipboard of the connected computer. They need OS Services on that computer, with clipboard sharing on. Without it, the call returns an error that tells the agent to use `type_text` or to read the text from a screenshot. `copy_text` returns the text that is on the clipboard, so the agent selects the text and presses the copy shortcut first.
@@ -167,6 +189,7 @@ A failed call has an `error` object with a `code` and a `message`. The message s
 | 200 | -32602 | A parameter of the method is not valid. |
 | 200 | -32603 | The method failed. The cause is in `data`. |
 | 503 | -32603 | No screenshot is available, or the Mini is busy with other API calls. The message gives the cause. |
+| 504 | -32006 | A wait_for_screen step of runActions timed out and the batch stopped (on_timeout "stop"). `error.data` has the step results. |
 
 ## Rules
 
@@ -224,7 +247,7 @@ components/jetkvm_api/tests/test_api_reference.py --update
 
 ### Control
 
-`absMouseReport`, `cancelStorageDownload`, `checkMountUrl`, `getKeyboardMacros`, `getWakeOnLanDevices`, `guestClipboardGet`, `guestClipboardSet`, `keyboardReport`, `keypressReport`, `mountBuiltinInstaller`, `mountWithHTTP`, `mountWithStorage`, `relMouseReport`, `runKeyboardMacro`, `sendWOLMagicPacket`, `setJigglerState`, `startStorageDownload`, `unmountImage`, `wakeHost`, `wheelReport`
+`absMouseReport`, `cancelStorageDownload`, `checkMountUrl`, `getKeyboardMacros`, `getWakeOnLanDevices`, `guestClipboardGet`, `guestClipboardSet`, `keyboardReport`, `keypressReport`, `mountBuiltinInstaller`, `mountWithHTTP`, `mountWithStorage`, `relMouseReport`, `runActions`, `runKeyboardMacro`, `sendWOLMagicPacket`, `setJigglerState`, `startStorageDownload`, `unmountImage`, `wakeHost`, `wheelReport`
 
 ### Admin
 

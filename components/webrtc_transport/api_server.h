@@ -85,6 +85,7 @@ typedef struct {
     uint32_t stable_ms;
     uint16_t threshold_permille;
     bool no_jpeg;
+    bool check_input;
     jetkvm_video_screenshot_request_t shot;
 } api_wait_options_t;
 
@@ -101,6 +102,20 @@ api_wait_outcome_t api_wait_for_screen(const api_call_t *call,
                                        uint32_t *elapsed_ms,
                                        jetkvm_api_error_t *auth_error,
                                        const char **reason);
+
+typedef struct {
+    bool keep_screenshot;
+    jetkvm_video_screenshot_t screenshot;
+    bool screenshot_is_region;
+    jetkvm_api_screen_t screenshot_screen;
+    jetkvm_api_region_t screenshot_source;
+    cJSON *result;
+    jetkvm_api_error_t error;
+    cJSON *error_data;
+} api_actions_outcome_t;
+
+bool api_run_actions(api_call_t *call, const cJSON *params,
+                     api_actions_outcome_t *outcome);
 
 /* The line that the web UI shows while a token works. pointer and drag_from
  * may be NULL. */

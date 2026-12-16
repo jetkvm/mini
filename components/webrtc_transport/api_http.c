@@ -92,6 +92,7 @@ static const char *status_line(int status)
     case 403: return "403 Forbidden";
     case 409: return "409 Conflict";
     case 503: return "503 Service Unavailable";
+    case 504: return "504 Gateway Timeout";
     default: return "500 Internal Server Error";
     }
 }
@@ -341,6 +342,86 @@ static void finish_worker_reply(api_call_t *call)
     }
 }
 
+static bool has_bytes(const char *haystack, size_t haystack_size,
+                      const char *needle)
+{
+    const size_t needle_size = strlen(needle);
+    if (needle_size == 0U || needle_size > haystack_size) {
+        return false;
+    }
+    for (size_t i = 0U; i + needle_size <= haystack_size; ++i) {
+        if (memcmp(haystack + i, needle, needle_size) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool try_run_actions_rpc(api_call_t *call, const char *request,
+                                size_t size, const char **reply,
+                                size_t *reply_size, bool *handled)
+{
+    *handled = false;
+    if (!has_bytes(request, size, "\"runActions\"")) {
+        return false;
+    }
+    cJSON *parsed = cJSON_ParseWithLength(request, size);
+    const cJSON *method = cJSON_GetObjectItemCaseSensitive(parsed, "method");
+    if (!cJSON_IsObject(parsed) || !cJSON_IsString(method) ||
+        strcmp(method->valuestring, "runActions") != 0) {
+        cJSON_Delete(parsed);
+        return false;
+    }
+    *handled = true;
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(parsed, "id");
+    const cJSON *params = cJSON_GetObjectItemCaseSensitive(parsed, "params");
+
+    api_actions_outcome_t outcome = { .keep_screenshot = false };
+    const bool ok = api_run_actions(call, params, &outcome);
+
+    cJSON *response = cJSON_CreateObject();
+    cJSON *id_copy = id ? cJSON_Duplicate(id, true) : cJSON_CreateNull();
+    bool built = response && id_copy &&
+                 cJSON_AddStringToObject(response, "jsonrpc", "2.0") &&
+                 cJSON_AddItemToObject(response, "id", id_copy);
+    if (!built) {
+        cJSON_Delete(id_copy);
+    } else if (ok) {
+        built = cJSON_AddItemToObject(response, "result", outcome.result);
+        if (built) {
+            outcome.result = NULL;
+        }
+        call->rpc_status = 200;
+    } else {
+        cJSON *err = cJSON_AddObjectToObject(response, "error");
+        built = err &&
+                cJSON_AddNumberToObject(err, "code", outcome.error.code) &&
+                cJSON_AddStringToObject(err, "message", outcome.error.message);
+        if (built && outcome.error_data != NULL) {
+            built = cJSON_AddItemToObject(err, "data", outcome.error_data);
+            if (built) {
+                outcome.error_data = NULL;
+            }
+        }
+        call->rpc_status = outcome.error.status ? outcome.error.status : 200;
+    }
+    if (built) {
+        built = cJSON_PrintPreallocated(
+            response, call->reply, (int)JETKVM_MEMORY_RPC_SCRATCH_BYTES, false);
+    }
+    cJSON_Delete(response);
+    cJSON_Delete(outcome.result);
+    cJSON_Delete(outcome.error_data);
+    jetkvm_video_screenshot_free(&outcome.screenshot);
+    cJSON_Delete(parsed);
+    if (!built) {
+        return false;
+    }
+    *reply = call->reply;
+    *reply_size = strlen(call->reply);
+    return true;
+}
+
 bool api_rpc_run(api_call_t *call, const char *request, size_t size,
                  const char **reply, size_t *reply_size)
 {
@@ -349,6 +430,12 @@ bool api_rpc_run(api_call_t *call, const char *request, size_t size,
     call->effects.input_dropped = false;
     call->effects.macro_busy = false;
     call->effects.macro_run = 0U;
+    bool handled = false;
+    const bool actions_ok =
+        try_run_actions_rpc(call, request, size, reply, reply_size, &handled);
+    if (handled) {
+        return actions_ok;
+    }
     /* A method that blocks runs on its RPC worker, behind the requests of
      * the session. */
     jetkvm_api_error_t error;
@@ -517,6 +604,14 @@ static uint32_t wait_elapsed_ms(int64_t start_us)
     return delta > 0 ? (uint32_t)(delta / 1000LL) : 0U;
 }
 
+static bool wait_access_allowed(const api_call_t *call, bool check_input,
+                                jetkvm_api_error_t *auth_error)
+{
+    return check_input ?
+        jetkvm_api_input_allowed(&call->identity, auth_error) :
+        jetkvm_api_access_allowed(&call->identity, auth_error);
+}
+
 api_wait_outcome_t api_wait_for_screen(const api_call_t *call,
                                        const api_wait_options_t *options,
                                        jetkvm_video_screenshot_t *screenshot,
@@ -535,7 +630,7 @@ api_wait_outcome_t api_wait_for_screen(const api_call_t *call,
     }
 
     const int64_t start_us = esp_timer_get_time();
-    if (!jetkvm_api_access_allowed(&call->identity, auth_out)) {
+    if (!wait_access_allowed(call, options->check_input, auth_out)) {
         return API_WAIT_AUTH_ERROR;
     }
     /* Keep samples and probe storage off the 16 KiB API task stack. */
@@ -599,7 +694,7 @@ api_wait_outcome_t api_wait_for_screen(const api_call_t *call,
                 delay = API_WAIT_POLL_MS;
             }
             api_delay_ms(delay);
-            if (!jetkvm_api_access_allowed(&call->identity, auth_out)) {
+            if (!wait_access_allowed(call, options->check_input, auth_out)) {
                 outcome = API_WAIT_AUTH_ERROR;
                 goto done;
             }
@@ -646,7 +741,7 @@ api_wait_outcome_t api_wait_for_screen(const api_call_t *call,
             if (delay > 0U) {
                 api_delay_ms(delay);
             }
-            if (!jetkvm_api_access_allowed(&call->identity, auth_out)) {
+            if (!wait_access_allowed(call, options->check_input, auth_out)) {
                 outcome = API_WAIT_AUTH_ERROR;
                 goto done;
             }
@@ -714,7 +809,7 @@ api_wait_outcome_t api_wait_for_screen(const api_call_t *call,
         goto done;
     }
 
-    if (!jetkvm_api_access_allowed(&call->identity, auth_out)) {
+    if (!wait_access_allowed(call, options->check_input, auth_out)) {
         outcome = API_WAIT_AUTH_ERROR;
         goto done;
     }
@@ -744,6 +839,9 @@ done:
 static void report_input_activity(const api_call_t *call, const char *method,
                                   const cJSON *params)
 {
+    if (strcmp(method, "runActions") == 0) {
+        return;
+    }
     if (strcmp(method, "absMouseReport") == 0) {
         const cJSON *x = cJSON_GetObjectItemCaseSensitive(params, "x");
         const cJSON *y = cJSON_GetObjectItemCaseSensitive(params, "y");

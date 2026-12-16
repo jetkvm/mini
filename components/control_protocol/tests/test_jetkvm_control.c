@@ -4952,6 +4952,9 @@ int main(void)
     expect_rpc(
         "{\"jsonrpc\":\"2.0\",\"method\":\"getVideoLogStatus\",\"id\":123}",
         "{\"jsonrpc\":\"2.0\",\"id\":123,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"Video debugging information unavailable\"}}");
+    expect_rpc(
+        "{\"jsonrpc\":\"2.0\",\"method\":\"runActions\",\"params\":{\"actions\":[]},\"id\":124}",
+        "{\"jsonrpc\":\"2.0\",\"id\":124,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"runActions is only available over /api/rpc\"}}");
 
     char notification_output[32];
     size_t output_size = 99;

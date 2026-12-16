@@ -53,6 +53,7 @@ static const char *const MCP_PROTOCOL_VERSIONS[] = {
 
 typedef struct {
     bool is_error;
+    bool keep_long_text_on_error;
     char text[640];
     /* A text too long for `text`; it replaces it. It is long_text_heap, or
      * a string of long_text_json. */
@@ -1339,6 +1340,63 @@ static bool tool_wait_for_screen(tool_run_t *run)
                 (unsigned)shot->height);
 }
 
+static bool tool_run_actions(tool_run_t *run)
+{
+    api_actions_outcome_t outcome = { .keep_screenshot = true };
+    if (!api_run_actions(run->call, run->args, &outcome)) {
+        jetkvm_video_screenshot_free(&outcome.screenshot);
+        cJSON_Delete(outcome.result);
+        fail(run, "%s", outcome.error.message);
+        if (outcome.error_data != NULL) {
+            char *details = cJSON_PrintUnformatted(outcome.error_data);
+            cJSON_Delete(outcome.error_data);
+            if (details != NULL) {
+                const size_t msg_len = strlen(outcome.error.message);
+                const size_t det_len = strlen(details);
+                char *combined = cJSON_malloc(msg_len + det_len + 2U);
+                if (combined != NULL) {
+                    memcpy(combined, outcome.error.message, msg_len);
+                    combined[msg_len] = ' ';
+                    memcpy(combined + msg_len + 1U, details, det_len + 1U);
+                    cJSON_free(details);
+                    run->result->long_text = combined;
+                    run->result->long_text_heap = combined;
+                    run->result->keep_long_text_on_error = true;
+                    return false;
+                }
+                cJSON_free(details);
+            }
+        }
+        return false;
+    }
+    char *encoded = cJSON_PrintUnformatted(outcome.result);
+    cJSON_Delete(outcome.result);
+    cJSON_Delete(outcome.error_data);
+    if (encoded == NULL) {
+        jetkvm_video_screenshot_free(&outcome.screenshot);
+        return fail(run, "the JetKVM has no memory free for this result");
+    }
+    run->result->long_text = encoded;
+    run->result->long_text_heap = encoded;
+    if (outcome.screenshot.jpeg != NULL) {
+        run->result->screenshot = outcome.screenshot;
+        if (outcome.screenshot_is_region) {
+            jetkvm_api_region_t shown;
+            jetkvm_api_screen_view_area(&outcome.screenshot_screen,
+                                        &outcome.screenshot_source, &shown);
+            const uint16_t area[4] = {
+                (uint16_t)shown.x, (uint16_t)shown.y,
+                (uint16_t)shown.width, (uint16_t)shown.height,
+            };
+            add_elements(run, outcome.screenshot_screen.view_width,
+                         outcome.screenshot_screen.view_height, area);
+        } else {
+            add_screen_elements(run);
+        }
+    }
+    return true;
+}
+
 static int compare_names(const void *left, const void *right)
 {
     return strcmp(*(const char *const *)left, *(const char *const *)right);
@@ -1439,6 +1497,7 @@ typedef struct {
       NULL, false }
 
 static const char *const SCREENSHOT_SIZES[] = { "full", NULL };
+static const char *const COORD_SPACES[] = { "default", "full", NULL };
 static const char *const WAIT_MODES[] = { "change", "stable", NULL };
 static const char *const ACTION_WAIT_MODES[] = {
     "none", "change", "stable", NULL,
@@ -1613,6 +1672,30 @@ static const tool_t TOOLS[] = {
         },
     },
     {
+        .name = "run_actions", .role = JETKVM_API_ROLE_CONTROL, .input = true,
+        .run = tool_run_actions,
+        .description = "Run a batch of up to 32 input, wait, and screenshot "
+            "steps in one call (type_text, press_key, key_down, key_up, "
+            "click, move_mouse, scroll, wait_ms, wait_for_screen, "
+            "screenshot). Validates all steps upfront and always releases "
+            "held keys and mouse buttons on exit.",
+        .properties = {
+            { "actions", "array",
+              "Ordered array of 1 to 32 action objects, each with a \"type\" "
+              "field.", NULL, true },
+            { "coordinate_space", "string",
+              "Coordinate space for mouse/scroll steps: \"default\" (default "
+              "screenshot pixels) or \"full\" (full source screen pixels). "
+              "Default: default.", COORD_SPACES, false },
+            { "image_width", "integer",
+              "Reference image width (1 to 7680) for mouse/scroll "
+              "coordinates; must be paired with image_height.", NULL, false },
+            { "image_height", "integer",
+              "Reference image height (1 to 7680) for mouse/scroll "
+              "coordinates; must be paired with image_width.", NULL, false },
+        },
+    },
+    {
         .name = "power", .role = JETKVM_API_ROLE_CONTROL, .run = tool_power,
         .description = "Wake the connected computer from sleep through USB. "
             "Returns a new screenshot.",
@@ -1704,6 +1787,12 @@ static bool add_tool(cJSON *tools, const tool_t *tool)
         cJSON *item = cJSON_AddObjectToObject(properties, property->name);
         if (!item || !cJSON_AddStringToObject(item, "type", property->type)) {
             return false;
+        }
+        if (strcmp(property->type, "array") == 0) {
+            cJSON *items = cJSON_AddObjectToObject(item, "items");
+            if (!items || !cJSON_AddStringToObject(items, "type", "object")) {
+                return false;
+            }
         }
         if (property->values) {
             cJSON *values = cJSON_AddArrayToObject(item, "enum");
@@ -1908,7 +1997,9 @@ static void call_tool(api_call_t *call, httpd_req_t *req, const cJSON *id,
         jetkvm_video_screenshot_free(&result->screenshot);
         heap_caps_free(result->elements);
         result->elements = NULL;
-        result->long_text = NULL;
+        if (!result->keep_long_text_on_error) {
+            result->long_text = NULL;
+        }
         result->note = NULL;
     }
     send_tool_result(call, req, id, result);
