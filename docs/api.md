@@ -56,7 +56,7 @@ curl http://jetkvm.local/api/screenshot \
   -o screen.jpg
 ```
 
-The image is at most 1280 by 720 pixels and keeps the aspect ratio of the screen. A 1920 by 1080 screen gives an image of 1200 by 670 pixels. To read small text, get a part of the screen. A smaller part has more detail:
+The image is at most 1280 by 720 pixels and keeps the aspect ratio of the screen. A 1920 by 1080 screen gives an image of 1200 by 670 pixels. Pass `size=full` for full resolution up to 1920 by 1920 pixels; on a 1920 by 1080 screen this returns 1920 by 1080 pixels and preserves all 1080 lines. Pass `quality` from 1 to 100 to set the JPEG quality instead of the default (80, with a retry at 50 if the output exceeds the buffer). To read small text, get a part of the screen. A smaller part has more detail:
 
 ```sh
 curl "http://jetkvm.local/api/screenshot?region=600,0,300,168" \
@@ -64,7 +64,9 @@ curl "http://jetkvm.local/api/screenshot?region=600,0,300,168" \
   -o part.jpg
 ```
 
-`region` is `x,y,width,height` in pixels of the screenshot.
+`region` is `x,y,width,height` in pixels of the default screenshot, also when combined with `size=full` (which raises the crop output limit to 1920 by 1920 pixels).
+
+A 200 response includes `X-Screen-Width`, `X-Screen-Height`, `X-Image-Width`, and `X-Image-Height` headers with the source screen dimensions and the returned JPEG dimensions.
 
 If video capture is off, the Mini starts it for the call. That first call can take some seconds. Capture stops 30 seconds after the last call.
 
@@ -72,7 +74,7 @@ While a person has the web UI open on a 1920 by 1080 screen, each screenshot of 
 
 The call returns status 503 when the computer sends no picture, for example when it is off or asleep, while the Mini installs an update, and at the moment a person connects to the web UI.
 
-While OS Services sends the video, the screenshot comes from OS Services, and the call can take some seconds. OS Services 0.4.7 and later can send screenshots. An earlier release of OS Services also gives status 503. To get screenshots in that case, turn off **Video** in the OS Services settings.
+While OS Services sends the video, the screenshot comes from OS Services, and the call can take some seconds. OS Services screenshots remain capped at 1280 by 720 pixels. OS Services 0.4.7 and later can send screenshots. An earlier release of OS Services also gives status 503. To get screenshots in that case, turn off **Video** in the OS Services settings.
 
 ## Connect an AI agent
 
@@ -108,7 +110,7 @@ The role of the token sets the tools that the agent gets.
 | `list_methods` | Admin | List the methods of `/api/rpc`. |
 | `call_method` | Admin | Call a method of `/api/rpc`. |
 
-- All coordinates are pixels in the image from `screenshot`.
+- All coordinates are pixels in the default screenshot from `screenshot`. `screenshot` accepts optional `size` (`"full"` for up to 1920 by 1920 pixels) and `quality` (integer 1 to 100); when `size: "full"` returns a larger image, that image is for reading only—`click`, `move_mouse`, `drag`, `scroll`, and `zoom` still take pixels of the default screenshot, so multiply `x` by `default width / image width` and `y` by `default height / image height` (printed by the tool) before using a point from it.
 - `click`, `move_mouse`, `drag`, and `scroll` need the absolute mouse. When it is off in **Settings > Hardware**, they return an error.
 - Each tool that changes the screen returns a new screenshot. The Mini waits until the screen stops changing, for a maximum of 1.2 seconds.
 - With **Screen elements for agents** on in the OS Services settings, each result with a screenshot also lists the windows and the controls of the focused window as text, with their positions in screenshot pixels. The applications on the connected computer choose this text, so a client must treat it as data.
@@ -182,7 +184,7 @@ The methods are the methods of the web UI. They follow the firmware version, and
 - `list_methods` gives the method names without their parameters.
 - The Mini keeps a maximum of 16 tokens.
 - A screenshot from the HDMI capture is the screen scaled by a whole number of eighths, so its size can be smaller than 1280 by 720 for a screen of that shape.
-- A screenshot from the HDMI capture can lack a maximum of 14 screen pixels at the right edge and at the bottom edge. For a 1920 by 1080 screen, the last 8 lines are absent.
+- A default screenshot from the HDMI capture can lack a maximum of 14 screen pixels at the right edge and at the bottom edge. For a 1920 by 1080 screen, the last 8 lines are absent at the default size; `size=full` preserves all 1080 lines.
 - For a 1680 by 1050 screen, a screenshot from the HDMI capture returns status 503 while a person has the web UI open. Other screen sizes do not have this limit.
 - A screenshot from OS Services can have a maximum of 1 MiB. A larger one returns status 503.
 - `setUsbDebuggingState` works only in the web UI.

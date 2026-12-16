@@ -932,7 +932,35 @@ static bool tool_terminal(tool_run_t *run)
 
 static bool tool_screenshot(tool_run_t *run)
 {
-    const jetkvm_video_screenshot_request_t whole = { 0 };
+    const cJSON *size_item = cJSON_GetObjectItemCaseSensitive(run->args, "size");
+    bool full_size = false;
+    if (size_item != NULL) {
+        if (!cJSON_IsString(size_item) ||
+            strcmp(size_item->valuestring, "full") != 0) {
+            return fail(run, "size must be full, or left out");
+        }
+        full_size = true;
+    }
+    const cJSON *quality_item =
+        cJSON_GetObjectItemCaseSensitive(run->args, "quality");
+    uint8_t quality = 0U;
+    if (quality_item != NULL) {
+        if (!cJSON_IsNumber(quality_item) ||
+            !(quality_item->valuedouble >= 1.0 &&
+              quality_item->valuedouble <= 100.0) ||
+            (double)(int)quality_item->valuedouble !=
+                quality_item->valuedouble) {
+            return fail(run, "quality must be an integer from 1 to 100");
+        }
+        quality = (uint8_t)(int)quality_item->valuedouble;
+    }
+    jetkvm_video_screenshot_request_t whole = {
+        .jpeg_quality = quality,
+    };
+    if (full_size) {
+        whole.max_width = JETKVM_VIDEO_SCREENSHOT_FULL_MAX_WIDTH;
+        whole.max_height = JETKVM_VIDEO_SCREENSHOT_FULL_MAX_HEIGHT;
+    }
     const char *reason = api_screenshot(&whole, &run->result->screenshot);
     if (reason) {
         return fail(run, "%s", reason);
@@ -940,6 +968,25 @@ static bool tool_screenshot(tool_run_t *run)
     activity(run, "Took a screenshot");
     add_screen_elements(run);
     const jetkvm_video_screenshot_t *shot = &run->result->screenshot;
+    if (full_size && shot->jpeg_width > 0U && shot->jpeg_height > 0U &&
+        (shot->jpeg_width != shot->width ||
+         shot->jpeg_height != shot->height)) {
+        const double scale_x =
+            (double)shot->width / (double)shot->jpeg_width;
+        const double scale_y =
+            (double)shot->height / (double)shot->jpeg_height;
+        return done(run,
+                    "The screen is %ux%u and this image is %ux%u, for reading "
+                    "only. click, move_mouse, drag, scroll and zoom take "
+                    "pixels of the %ux%u default screenshot: multiply x by "
+                    "%.3f and y by %.3f (default width / image width, default "
+                    "height / image height) before you use a point from this "
+                    "image.",
+                    (unsigned)shot->source_width, (unsigned)shot->source_height,
+                    (unsigned)shot->jpeg_width, (unsigned)shot->jpeg_height,
+                    (unsigned)shot->width, (unsigned)shot->height,
+                    scale_x, scale_y);
+    }
     return done(run, "The screen is %ux%u and this image is %ux%u. Give "
                      "coordinates as pixels in this image.",
                 (unsigned)shot->source_width, (unsigned)shot->source_height,
@@ -1079,6 +1126,7 @@ typedef struct {
 #define X_PROPERTY { "x", "integer", "X in screenshot pixels.", NULL, true }
 #define Y_PROPERTY { "y", "integer", "Y in screenshot pixels.", NULL, true }
 
+static const char *const SCREENSHOT_SIZES[] = { "full", NULL };
 static const char *const BUTTONS[] = { "left", "right", "middle", NULL };
 static const char *const DIRECTIONS[] = { "up", "down", "left", "right", NULL };
 static const char *const POWER_ACTIONS[] = { "wake", NULL };
@@ -1090,6 +1138,14 @@ static const tool_t TOOLS[] = {
         .run = tool_screenshot,
         .description = "Take a screenshot of the connected computer. "
             "Coordinates for all other tools are pixels in this image.",
+        .properties = {
+            { "size", "string",
+              "Image size. Leave out for the default screenshot (up to "
+              "1280x720). Use \"full\" for full resolution (up to 1920x1920).",
+              SCREENSHOT_SIZES, false },
+            { "quality", "integer",
+              "JPEG quality from 1 to 100. Default: 80.", NULL, false },
+        },
     },
     {
         .name = "zoom", .role = JETKVM_API_ROLE_VIEW, .run = tool_zoom,

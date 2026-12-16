@@ -347,6 +347,44 @@ static void test_region_text(void)
     assert(!jetkvm_api_region_parse("1,2,3,4px", &region));
 }
 
+static void test_screenshot_params(void)
+{
+    bool full = true;
+    assert(jetkvm_api_screenshot_size_parse(NULL, &full) && !full);
+    full = true;
+    assert(jetkvm_api_screenshot_size_parse("", &full) && !full);
+    assert(jetkvm_api_screenshot_size_parse("full", &full) && full);
+    assert(!jetkvm_api_screenshot_size_parse("FULL", &full));
+    assert(!jetkvm_api_screenshot_size_parse("default", &full));
+    assert(!jetkvm_api_screenshot_size_parse("full ", &full));
+    assert(!jetkvm_api_screenshot_size_parse(" full", &full));
+    assert(!jetkvm_api_screenshot_size_parse("half", &full));
+
+    uint8_t quality = 99U;
+    assert(jetkvm_api_screenshot_quality_parse(NULL, &quality) &&
+           quality == 0U);
+    quality = 99U;
+    assert(jetkvm_api_screenshot_quality_parse("", &quality) && quality == 0U);
+    assert(jetkvm_api_screenshot_quality_parse("1", &quality) && quality == 1U);
+    assert(jetkvm_api_screenshot_quality_parse("50", &quality) &&
+           quality == 50U);
+    assert(jetkvm_api_screenshot_quality_parse("80", &quality) &&
+           quality == 80U);
+    assert(jetkvm_api_screenshot_quality_parse("100", &quality) &&
+           quality == 100U);
+    assert(!jetkvm_api_screenshot_quality_parse("0", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("101", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("-1", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("+80", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse(" 80", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("80 ", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("80.0", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("80px", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("abc", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("999999999999999999999",
+                                                &quality));
+}
+
 static bool key_usage(const char *name, uint8_t *usage)
 {
     static const struct { const char *name; uint8_t usage; } keys[] = {
@@ -752,6 +790,7 @@ int main(void)
     test_screen_regions();
     test_screen_view_area();
     test_region_text();
+    test_screenshot_params();
     test_key_combinations();
     test_action_text();
     test_terminal_text();

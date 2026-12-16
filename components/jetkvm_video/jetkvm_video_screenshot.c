@@ -33,6 +33,7 @@
 #define SCREENSHOT_JPEG_QUALITY 80U
 #define SCREENSHOT_JPEG_RETRY_QUALITY 50U
 #define SCREENSHOT_JPEG_MAX_BYTES (512U * 1024U)
+#define SCREENSHOT_JPEG_FULL_MAX_BYTES (1024U * 1024U)
 #define SCREENSHOT_JPEG_HEADER_BYTES (4U * 1024U)
 #define SCREENSHOT_JPEG_TIMEOUT_MS 500
 
@@ -40,6 +41,11 @@ _Static_assert(JETKVM_VIDEO_SCREENSHOT_MAX_WIDTH == VIDEO_SCREENSHOT_MAX_WIDTH &
                    JETKVM_VIDEO_SCREENSHOT_MAX_HEIGHT ==
                        VIDEO_SCREENSHOT_MAX_HEIGHT,
                "the largest screenshot of both sources");
+_Static_assert(JETKVM_VIDEO_SCREENSHOT_FULL_MAX_WIDTH ==
+                       VIDEO_SCREENSHOT_FULL_MAX_WIDTH &&
+                   JETKVM_VIDEO_SCREENSHOT_FULL_MAX_HEIGHT ==
+                       VIDEO_SCREENSHOT_FULL_MAX_HEIGHT,
+               "the largest full screenshot of both sources");
 
 static const char *TAG = "screenshot";
 
@@ -318,6 +324,7 @@ static esp_err_t screenshot_scale(const video_screenshot_frame_t *frame,
 }
 
 static jetkvm_video_screenshot_result_t screenshot_encode(
+    const jetkvm_video_screenshot_request_t *request,
     const video_screenshot_plan_t *plan, uint8_t *picture,
     jetkvm_video_screenshot_t *screenshot, uint32_t *quality)
 {
@@ -334,22 +341,45 @@ static jetkvm_video_screenshot_result_t screenshot_encode(
                                              JETKVM_VIDEO_SCREENSHOT_FAILED;
         }
     }
+    const uint16_t max_w = request->max_width != 0U ?
+        request->max_width : VIDEO_SCREENSHOT_MAX_WIDTH;
+    const uint16_t max_h = request->max_height != 0U ?
+        request->max_height : VIDEO_SCREENSHOT_MAX_HEIGHT;
+    const bool explicit_quality =
+        request->jpeg_quality >= 1U && request->jpeg_quality <= 100U;
     const size_t raw_bytes = (size_t)plan->encode_width *
                              plan->encode_height * 3U / 2U;
+    const size_t max_budget =
+        (max_w > VIDEO_SCREENSHOT_MAX_WIDTH ||
+         max_h > VIDEO_SCREENSHOT_MAX_HEIGHT ||
+         (explicit_quality && request->jpeg_quality > SCREENSHOT_JPEG_QUALITY)) ?
+            SCREENSHOT_JPEG_FULL_MAX_BYTES : SCREENSHOT_JPEG_MAX_BYTES;
     size_t capacity = raw_bytes + SCREENSHOT_JPEG_HEADER_BYTES;
-    if (capacity > SCREENSHOT_JPEG_MAX_BYTES) {
-        capacity = SCREENSHOT_JPEG_MAX_BYTES;
+    if (capacity > max_budget) {
+        capacity = max_budget;
     }
     uint8_t *jpeg = screenshot_alloc(&capacity, MALLOC_CAP_SPIRAM);
+    if (jpeg == NULL && capacity > SCREENSHOT_JPEG_MAX_BYTES) {
+        capacity = SCREENSHOT_JPEG_MAX_BYTES;
+        jpeg = screenshot_alloc(&capacity, MALLOC_CAP_SPIRAM);
+    }
     if (jpeg == NULL) {
         return JETKVM_VIDEO_SCREENSHOT_NO_MEMORY;
     }
 
-    const uint32_t qualities[] = {SCREENSHOT_JPEG_QUALITY,
-                                  SCREENSHOT_JPEG_RETRY_QUALITY};
+    uint32_t qualities[2];
+    size_t quality_count = 0U;
+    if (explicit_quality) {
+        qualities[0] = request->jpeg_quality;
+        quality_count = 1U;
+    } else {
+        qualities[0] = SCREENSHOT_JPEG_QUALITY;
+        qualities[1] = SCREENSHOT_JPEG_RETRY_QUALITY;
+        quality_count = 2U;
+    }
     uint32_t jpeg_size = 0;
     esp_err_t error = ESP_FAIL;
-    for (size_t i = 0; i < sizeof(qualities) / sizeof(qualities[0]); i++) {
+    for (size_t i = 0; i < quality_count; i++) {
         /* The driver writes the header with the CPU and the payload with
          * DMA after it, and invalidates the payload only once DMA is done.
          * A dirty line of this memory's last owner, evicted meanwhile, would
@@ -414,7 +444,7 @@ static jetkvm_video_screenshot_result_t screenshot_finish(
     }
     video_screenshot_pad(picture, plan->width, plan->height,
                          plan->encode_width, plan->encode_height);
-    return screenshot_encode(plan, picture, screenshot, quality);
+    return screenshot_encode(request, plan, picture, screenshot, quality);
 }
 
 static jetkvm_video_screenshot_result_t screenshot_capture(
@@ -446,13 +476,21 @@ static jetkvm_video_screenshot_result_t screenshot_capture(
         screenshot_release(&frame);
         return JETKVM_VIDEO_SCREENSHOT_OK;
     }
+    const uint16_t max_w = request->max_width != 0U ?
+        request->max_width : VIDEO_SCREENSHOT_MAX_WIDTH;
+    const uint16_t max_h = request->max_height != 0U ?
+        request->max_height : VIDEO_SCREENSHOT_MAX_HEIGHT;
     video_screenshot_plan_t plan = view;
-    if (request->crop_width != 0U &&
-        !video_screenshot_plan(frame.width, frame.height, request->crop_x,
-                               request->crop_y, request->crop_width,
-                               request->crop_height, &plan)) {
+    if ((request->crop_width != 0U ||
+         max_w != VIDEO_SCREENSHOT_MAX_WIDTH ||
+         max_h != VIDEO_SCREENSHOT_MAX_HEIGHT) &&
+        !video_screenshot_plan_for(frame.width, frame.height, request->crop_x,
+                                   request->crop_y, request->crop_width,
+                                   request->crop_height, max_w, max_h, &plan)) {
         screenshot_release(&frame);
-        return JETKVM_VIDEO_SCREENSHOT_INVALID_REGION;
+        return request->crop_width != 0U ?
+            JETKVM_VIDEO_SCREENSHOT_INVALID_REGION :
+            JETKVM_VIDEO_SCREENSHOT_FAILED;
     }
     screenshot->jpeg_width = plan.width;
     screenshot->jpeg_height = plan.height;

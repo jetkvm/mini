@@ -135,12 +135,19 @@ typedef struct {
     /* While OS Services sends the video: how long OS Services may wait for
      * a still picture. */
     uint16_t settle_ms;
+    /* Maximum output image size in pixels; 0 uses the default 1280x720. */
+    uint16_t max_width;
+    uint16_t max_height;
+    /* 0 uses default quality 80 with retry 50; 1..100 uses that quality only. */
+    uint8_t jpeg_quality;
 } jetkvm_video_screenshot_request_t;
 
 #define JETKVM_VIDEO_SCREENSHOT_COLD_START_MS 8000U
 /* The largest screenshot. */
 #define JETKVM_VIDEO_SCREENSHOT_MAX_WIDTH 1280U
 #define JETKVM_VIDEO_SCREENSHOT_MAX_HEIGHT 720U
+#define JETKVM_VIDEO_SCREENSHOT_FULL_MAX_WIDTH 1920U
+#define JETKVM_VIDEO_SCREENSHOT_FULL_MAX_HEIGHT 1920U
 /* The largest JPEG that a screenshot of OS Services can have. */
 #define JETKVM_VIDEO_GUEST_SCREENSHOT_MAX_BYTES (1024U * 1024U)
 

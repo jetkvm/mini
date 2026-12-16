@@ -204,6 +204,9 @@ bool jetkvm_api_screen_region(const jetkvm_api_screen_t *screen,
 /* "x,y,width,height" as four integers. */
 bool jetkvm_api_region_parse(const char *text, jetkvm_api_region_t *region);
 
+bool jetkvm_api_screenshot_size_parse(const char *value, bool *full);
+bool jetkvm_api_screenshot_quality_parse(const char *value, uint8_t *quality);
+
 /* A key combination such as "ctrl+alt+delete" as a modifier byte and up to
  * six keys. key_usage gives the USB usage of a web key code name such as
  * "KeyA". false, with the reason as a sentence, when it names no such

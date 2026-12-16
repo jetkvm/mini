@@ -10,6 +10,8 @@
 
 #define VIDEO_SCREENSHOT_MAX_WIDTH 1280U
 #define VIDEO_SCREENSHOT_MAX_HEIGHT 720U
+#define VIDEO_SCREENSHOT_FULL_MAX_WIDTH 1920U
+#define VIDEO_SCREENSHOT_FULL_MAX_HEIGHT 1920U
 /* PPA SRM scales in 1/16 steps, and for YUV420 output the driver clears the
  * odd 1/16 bit: a usable scale is a whole number of eighths. */
 #define VIDEO_SCREENSHOT_SCALE_STEPS 8U
@@ -22,6 +24,9 @@
 _Static_assert(VIDEO_SCREENSHOT_MAX_WIDTH % VIDEO_SCREENSHOT_MCU == 0 &&
                VIDEO_SCREENSHOT_MAX_HEIGHT % VIDEO_SCREENSHOT_MCU == 0,
                "the largest encode size is the largest picture");
+_Static_assert(VIDEO_SCREENSHOT_FULL_MAX_WIDTH % VIDEO_SCREENSHOT_MCU == 0 &&
+               VIDEO_SCREENSHOT_FULL_MAX_HEIGHT % VIDEO_SCREENSHOT_MCU == 0,
+               "the largest full encode size is whole MCUs");
 
 typedef struct {
     /* The source block of the PPA pass: even offsets and sizes. */
@@ -43,20 +48,33 @@ static inline uint32_t video_screenshot_align_mcu(uint32_t value)
     return (value + VIDEO_SCREENSHOT_MCU - 1U) & ~(VIDEO_SCREENSHOT_MCU - 1U);
 }
 
-/* The largest scale that fits the source in 1280x720 without upscaling; 0
- * when none does. */
-static inline uint32_t video_screenshot_scale(uint32_t width, uint32_t height)
+/* The largest scale that fits the source in max_width x max_height without
+ * upscaling; 0 when none does. */
+static inline uint32_t video_screenshot_scale_for(uint32_t width,
+                                                  uint32_t height,
+                                                  uint32_t max_width,
+                                                  uint32_t max_height)
 {
+    const uint32_t limit_w =
+        max_width != 0U ? max_width : VIDEO_SCREENSHOT_MAX_WIDTH;
+    const uint32_t limit_h =
+        max_height != 0U ? max_height : VIDEO_SCREENSHOT_MAX_HEIGHT;
     for (uint32_t eighths = VIDEO_SCREENSHOT_SCALE_STEPS; eighths > 0U;
          eighths--) {
-        if (width * eighths / VIDEO_SCREENSHOT_SCALE_STEPS <=
-                VIDEO_SCREENSHOT_MAX_WIDTH &&
-            height * eighths / VIDEO_SCREENSHOT_SCALE_STEPS <=
-                VIDEO_SCREENSHOT_MAX_HEIGHT) {
+        if (width * eighths / VIDEO_SCREENSHOT_SCALE_STEPS <= limit_w &&
+            height * eighths / VIDEO_SCREENSHOT_SCALE_STEPS <= limit_h) {
             return eighths;
         }
     }
     return 0U;
+}
+
+/* The largest scale that fits the source in 1280x720 without upscaling; 0
+ * when none does. */
+static inline uint32_t video_screenshot_scale(uint32_t width, uint32_t height)
+{
+    return video_screenshot_scale_for(width, height, VIDEO_SCREENSHOT_MAX_WIDTH,
+                                      VIDEO_SCREENSHOT_MAX_HEIGHT);
 }
 
 /* The PPA scales in blocks of 16 input pixels. With YUV420 output it never
@@ -86,11 +104,13 @@ static inline bool video_screenshot_fit(uint32_t *source, uint32_t eighths,
 
 /* A region of width 0 is the whole frame. False for a region outside the
  * frame or a frame that no scale fits. */
-static inline bool video_screenshot_plan(uint16_t frame_width,
-                                         uint16_t frame_height,
-                                         uint16_t x, uint16_t y,
-                                         uint16_t width, uint16_t height,
-                                         video_screenshot_plan_t *plan)
+static inline bool video_screenshot_plan_for(uint16_t frame_width,
+                                             uint16_t frame_height,
+                                             uint16_t x, uint16_t y,
+                                             uint16_t width, uint16_t height,
+                                             uint16_t max_width,
+                                             uint16_t max_height,
+                                             video_screenshot_plan_t *plan)
 {
     const uint32_t frame_right = frame_width & ~1U;
     const uint32_t frame_bottom = frame_height & ~1U;
@@ -115,8 +135,8 @@ static inline bool video_screenshot_plan(uint16_t frame_width,
     }
     uint32_t source_width = right - left;
     uint32_t source_height = bottom - top;
-    const uint32_t eighths = video_screenshot_scale(source_width,
-                                                    source_height);
+    const uint32_t eighths = video_screenshot_scale_for(
+        source_width, source_height, max_width, max_height);
     uint32_t picture_width = 0U;
     uint32_t picture_height = 0U;
     uint32_t encode_width = 0U;
@@ -140,6 +160,17 @@ static inline bool video_screenshot_plan(uint16_t frame_width,
         .encode_height = (uint16_t)encode_height,
     };
     return true;
+}
+
+static inline bool video_screenshot_plan(uint16_t frame_width,
+                                         uint16_t frame_height,
+                                         uint16_t x, uint16_t y,
+                                         uint16_t width, uint16_t height,
+                                         video_screenshot_plan_t *plan)
+{
+    return video_screenshot_plan_for(frame_width, frame_height, x, y, width,
+                                     height, VIDEO_SCREENSHOT_MAX_WIDTH,
+                                     VIDEO_SCREENSHOT_MAX_HEIGHT, plan);
 }
 
 /* O_UYY_E_VYY: a line has 3 bytes per pixel pair, one chroma byte (U and V

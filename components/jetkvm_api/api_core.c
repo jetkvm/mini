@@ -536,6 +536,42 @@ bool jetkvm_api_region_parse(const char *text, jetkvm_api_region_t *region)
     return true;
 }
 
+bool jetkvm_api_screenshot_size_parse(const char *value, bool *full)
+{
+    if (value == NULL || value[0] == '\0') {
+        *full = false;
+        return true;
+    }
+    if (strcmp(value, "full") == 0) {
+        *full = true;
+        return true;
+    }
+    return false;
+}
+
+bool jetkvm_api_screenshot_quality_parse(const char *value, uint8_t *quality)
+{
+    if (value == NULL || value[0] == '\0') {
+        *quality = 0U;
+        return true;
+    }
+    unsigned parsed = 0U;
+    for (const char *cursor = value; *cursor != '\0'; ++cursor) {
+        if (*cursor < '0' || *cursor > '9') {
+            return false;
+        }
+        parsed = parsed * 10U + (unsigned)(*cursor - '0');
+        if (parsed > 100U) {
+            return false;
+        }
+    }
+    if (parsed < 1U) {
+        return false;
+    }
+    *quality = (uint8_t)parsed;
+    return true;
+}
+
 static const struct {
     const char *name;
     uint8_t mask;

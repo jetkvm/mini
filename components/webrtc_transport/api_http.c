@@ -53,7 +53,12 @@ typedef struct {
     size_t body_size;
     bool has_region;
     bool bad_query;
+    bool bad_region;
+    bool bad_size;
+    bool bad_quality;
     char region[48];
+    char size[16];
+    char quality[16];
 } api_job_t;
 
 static const char *TAG = "api";
@@ -532,13 +537,38 @@ static void run_screenshot(const api_job_t *job, api_call_t *call)
     jetkvm_video_screenshot_t screenshot = { 0 };
     jetkvm_api_error_t error;
     const char *reason = NULL;
+    bool full_size = false;
+    uint8_t quality = 0U;
     if (job->bad_query) {
+        error = make_error(400, -32602, "the query string is too long");
+        api_send_error(job->req, NULL, &error, call);
+        return;
+    }
+    if (job->bad_size ||
+        !jetkvm_api_screenshot_size_parse(job->size, &full_size)) {
+        error = make_error(400, -32602, "size must be full, or left out");
+        api_send_error(job->req, NULL, &error, call);
+        return;
+    }
+    if (job->bad_quality ||
+        !jetkvm_api_screenshot_quality_parse(job->quality, &quality)) {
+        error = make_error(400, -32602,
+                           "quality must be an integer from 1 to 100");
+        api_send_error(job->req, NULL, &error, call);
+        return;
+    }
+    if (job->bad_region) {
         error = make_error(400, -32602,
                            "region must be x,y,width,height in pixels of "
                            "the screenshot");
         api_send_error(job->req, NULL, &error, call);
         return;
     }
+    if (full_size) {
+        request.max_width = JETKVM_VIDEO_SCREENSHOT_FULL_MAX_WIDTH;
+        request.max_height = JETKVM_VIDEO_SCREENSHOT_FULL_MAX_HEIGHT;
+    }
+    request.jpeg_quality = quality;
     uint16_t probe_width = 0;
     uint16_t probe_height = 0;
     if (job->has_region) {
@@ -595,9 +625,25 @@ static void run_screenshot(const api_job_t *job, api_call_t *call)
         api_send_error(job->req, NULL, &error, call);
         return;
     }
+    char screen_w[16];
+    char screen_h[16];
+    char image_w[16];
+    char image_h[16];
+    snprintf(screen_w, sizeof(screen_w), "%u",
+             (unsigned)screenshot.source_width);
+    snprintf(screen_h, sizeof(screen_h), "%u",
+             (unsigned)screenshot.source_height);
+    snprintf(image_w, sizeof(image_w), "%u", (unsigned)screenshot.jpeg_width);
+    snprintf(image_h, sizeof(image_h), "%u", (unsigned)screenshot.jpeg_height);
     api_report_activity(call, "Took a screenshot", NULL, false, NULL);
     httpd_resp_set_type(job->req, "image/jpeg");
     httpd_resp_set_hdr(job->req, "Cache-Control", "no-store");
+    /* httpd_resp_set_hdr stores pointers, so these buffers must stay alive
+     * until httpd_resp_send completes. */
+    httpd_resp_set_hdr(job->req, "X-Screen-Width", screen_w);
+    httpd_resp_set_hdr(job->req, "X-Screen-Height", screen_h);
+    httpd_resp_set_hdr(job->req, "X-Image-Width", image_w);
+    httpd_resp_set_hdr(job->req, "X-Image-Height", image_h);
     (void)httpd_resp_send(job->req, (const char *)screenshot.jpeg,
                           (ssize_t)screenshot.jpeg_size);
     jetkvm_video_screenshot_free(&screenshot);
@@ -788,16 +834,30 @@ static esp_err_t api_handler(httpd_req_t *req)
     job->route = route;
     job->identity = identity;
     if (route == API_ROUTE_SCREENSHOT) {
-        char query[96];
+        char query[256];
         if (httpd_req_get_url_query_len(req) >= sizeof(query)) {
             job->bad_query = true;
         } else if (httpd_req_get_url_query_str(req, query, sizeof(query)) ==
                    ESP_OK) {
             esp_err_t found = httpd_query_key_value(
                 query, "region", job->region, sizeof(job->region));
-            job->bad_query = found == ESP_ERR_HTTPD_RESULT_TRUNC;
+            job->bad_region = found == ESP_ERR_HTTPD_RESULT_TRUNC;
             job->has_region = found == ESP_OK && job->region[0] != '\0';
-            percent_decode(job->region);
+            if (found == ESP_OK) {
+                percent_decode(job->region);
+            }
+            found = httpd_query_key_value(
+                query, "size", job->size, sizeof(job->size));
+            job->bad_size = found == ESP_ERR_HTTPD_RESULT_TRUNC;
+            if (found == ESP_OK) {
+                percent_decode(job->size);
+            }
+            found = httpd_query_key_value(
+                query, "quality", job->quality, sizeof(job->quality));
+            job->bad_quality = found == ESP_ERR_HTTPD_RESULT_TRUNC;
+            if (found == ESP_OK) {
+                percent_decode(job->quality);
+            }
         }
     } else if (req->content_len == 0 || req->content_len > API_BODY_MAX) {
         error = make_error(
