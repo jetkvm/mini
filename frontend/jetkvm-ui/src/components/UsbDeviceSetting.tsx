@@ -11,7 +11,6 @@ import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
 import Fieldset from "@components/Fieldset";
 import notifications from "@/notifications";
-import { sleep } from "@/utils";
 
 export interface USBConfig {
   vendor_id: string;
@@ -89,7 +88,20 @@ export function UsbDeviceSetting() {
 
   const reload = useCallback(() => setRevision(value => value + 1), []);
 
+  const [settling, setSettling] = useState(false);
+  const onApplied = useCallback(() => {
+    setUsbDeviceConfig(undefined);
+    setSettling(true);
+    notifications.success(m.usb_device_updated());
+  }, []);
+  const { apply, busy } = useUsbDevices(onApplied);
+
   useEffect(() => {
+    if (busy) return;
+    if (settling) {
+      const timer = window.setTimeout(() => setSettling(false), 2000);
+      return () => window.clearTimeout(timer);
+    }
     let active = true;
     setUsbDeviceConfig(undefined);
     void send("getUsbDevices", {}, (resp: JsonRpcResponse) => {
@@ -111,14 +123,7 @@ export function UsbDeviceSetting() {
     return () => {
       active = false;
     };
-  }, [send, setUsbSerialConsoleEnabled, revision]);
-
-  const onApplied = useCallback(() => {
-    setUsbDeviceConfig(undefined);
-    notifications.success(m.usb_device_updated());
-    void sleep(2000).then(reload);
-  }, [reload]);
-  const { apply, busy } = useUsbDevices(onApplied);
+  }, [send, setUsbSerialConsoleEnabled, revision, busy, settling]);
 
   const onUsbConfigItemChange = useCallback(
     (key: keyof UsbDeviceConfig) => (e: React.ChangeEvent<HTMLInputElement>) => {
