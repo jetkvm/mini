@@ -6,6 +6,12 @@ import { SettingsItem } from "@components/SettingsItem";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
 import { SettingsSection } from "@components/SettingsSection";
 import Switch from "@components/Switch";
+import {
+  type TerminalTheme,
+  selectedTerminalTheme,
+  terminalThemeNames,
+  terminalThemes,
+} from "@components/terminalThemes";
 import { ThemeArt } from "@components/ThemeArt";
 import { KeyboardThemeArt } from "@components/VirtualKeyboard";
 import { keyboardThemeIds, keyboardThemes } from "@components/keyboardThemes";
@@ -16,6 +22,24 @@ import notifications from "@/notifications";
 import { getLocale, setLocale, locales, baseLocale } from "@localizations/runtime.js";
 import { m } from "@localizations/messages.js";
 import { deleteCookie, map_locale_code_to_name } from "@/utils";
+
+function TerminalThemeArt({ name }: { name: TerminalTheme }) {
+  const theme = terminalThemes[name];
+  return (
+    <span
+      aria-hidden
+      className="block size-full px-1.5 py-1 text-left font-mono text-[8px] leading-[9px]"
+      style={{ background: theme.background, color: theme.foreground }}
+    >
+      <span style={{ color: theme.green }}>$</span> ls
+      <span className="block" style={{ color: theme.brightBlue }}>
+        bin <span style={{ color: theme.yellow }}>etc</span>
+      </span>
+      <span style={{ color: theme.green }}>$</span>{" "}
+      <span style={{ background: theme.cursor }}>&nbsp;</span>
+    </span>
+  );
+}
 
 export default function SettingsAppearanceRoute() {
   const [currentTheme, setTheme] = useTheme();
@@ -94,6 +118,22 @@ export default function SettingsAppearanceRoute() {
             </RadioThumbs>
           </SettingsItem>
         )}
+        <SettingsItem
+          title={m.appearance_terminal_theme()}
+          className="max-[450px]:[&_[role=radiogroup]]:max-w-48"
+        >
+          <RadioThumbs
+            label={m.appearance_terminal_theme()}
+            value={selectedTerminalTheme(settings)}
+            onChange={settings.setTerminalTheme}
+          >
+            {terminalThemeNames.map(name => (
+              <RadioThumb key={name} value={name} title={name}>
+                <TerminalThemeArt name={name} />
+              </RadioThumb>
+            ))}
+          </RadioThumbs>
+        </SettingsItem>
         <SettingsItem
           badge="Beta"
           badgeTheme="info"

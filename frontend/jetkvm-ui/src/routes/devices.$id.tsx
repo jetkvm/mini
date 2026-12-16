@@ -8,7 +8,7 @@ import {
   useSearchParams,
 } from "react-router";
 import type { LoaderFunction, LoaderFunctionArgs, Params } from "react-router";
-import { useInterval } from "usehooks-ts";
+import { useInterval, useMediaQuery } from "usehooks-ts";
 import { FocusTrap } from "focus-trap-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -154,6 +154,8 @@ export default function KvmIdRoute() {
   const typeByCharacter = useSettingsStore(state => state.typeByCharacter);
   const [typingField, setTypingField] = useState<HTMLTextAreaElement | null>(null);
   const isPhone = usePhoneLayout();
+  const sidebarFits = useMediaQuery("(min-width: 832px)");
+  const statsInSheet = isPhone || !sidebarFits;
 
   const {
     peerConnection,
@@ -781,7 +783,12 @@ export default function KvmIdRoute() {
       {!embedded && !outlet && osServices && <GuestUpdateStatusCard />}
       <div className="relative h-full">
         <FocusTrap
-          paused={disableVideoFocusTrap || isPhone || terminalType !== "none"}
+          paused={
+            disableVideoFocusTrap ||
+            isPhone ||
+            terminalType !== "none" ||
+            (statsInSheet && connectionStatsOpen)
+          }
           focusTrapOptions={{
             allowOutsideClick: true,
             escapeDeactivates: false,
@@ -812,7 +819,17 @@ export default function KvmIdRoute() {
                 typingField={typingTextField ? typingField : null}
               />
             )}
-            <SidebarContainer open={connectionStatsOpen} />
+            {statsInSheet ? (
+              <Sheet
+                open={connectionStatsOpen}
+                onClose={() => setConnectionStatsOpen(false)}
+                label={m.connection_stats_sidebar()}
+              >
+                <ConnectionStatsSidebar />
+              </Sheet>
+            ) : (
+              <SidebarContainer open={connectionStatsOpen} />
+            )}
           </div>
         </div>
       </div>
@@ -868,21 +885,6 @@ export default function KvmIdRoute() {
 }
 
 function SidebarContainer({ open }: { open: boolean }) {
-  const isPhone = usePhoneLayout();
-  const setConnectionStatsOpen = useUiStore(state => state.setConnectionStatsOpen);
-
-  if (isPhone) {
-    return (
-      <Sheet
-        open={open}
-        onClose={() => setConnectionStatsOpen(false)}
-        label={m.connection_stats_sidebar()}
-      >
-        <ConnectionStatsSidebar />
-      </Sheet>
-    );
-  }
-
   return (
     <div
       className={cx("flex shrink-0 border-l border-line transition-all duration-500 ease-in-out", {
