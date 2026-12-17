@@ -9,7 +9,6 @@ import { JsonRpcResponse, useJsonRpc } from "@/hooks/useJsonRpc";
 import { SettingsItem } from "@components/SettingsItem";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
-import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
 import Fieldset from "@components/Fieldset";
 import notifications from "@/notifications";
 import { useDiagnosisStore } from "@/diagnosis/store";
@@ -392,73 +391,67 @@ export default function SettingsVideoRoute() {
                 onChange={e => setVideoScaling(e.target.value as VideoScaling)}
               />
             </SettingsItem>
+          </SettingsSection>
 
-            {/* Video Enhancement Settings */}
+          <SettingsSection
+            title={m.video_enhancement_title()}
+            description={m.video_enhancement_description()}
+            action={{
+              text: m.video_reset_to_default(),
+              onClick: () => {
+                setVideoSaturation(1);
+                setVideoBrightness(1);
+                setVideoContrast(1);
+              },
+            }}
+          >
             <SettingsItem
-              title={m.video_enhancement_title()}
-              description={m.video_enhancement_description()}
-            />
+              title={m.video_saturation_title()}
+              description={m.video_saturation_description({ value: videoSaturation.toFixed(1) })}
+            >
+              <input
+                type="range"
+                min="0.5"
+                max="2.0"
+                step="0.1"
+                value={videoSaturation}
+                onChange={e => setVideoSaturation(Number.parseFloat(e.target.value))}
+                className="h-2 w-32 cursor-pointer appearance-none rounded-lg bg-gray-200 dark:bg-gray-700"
+              />
+            </SettingsItem>
 
-            <NestedSettingsGroup>
-              <SettingsItem
-                title={m.video_saturation_title()}
-                description={m.video_saturation_description({ value: videoSaturation.toFixed(1) })}
-              >
-                <input
-                  type="range"
-                  min="0.5"
-                  max="2.0"
-                  step="0.1"
-                  value={videoSaturation}
-                  onChange={e => setVideoSaturation(Number.parseFloat(e.target.value))}
-                  className="h-2 w-32 cursor-pointer appearance-none rounded-lg bg-gray-200 dark:bg-gray-700"
-                />
-              </SettingsItem>
+            <SettingsItem
+              title={m.video_brightness_title()}
+              description={m.video_brightness_description({ value: videoBrightness.toFixed(1) })}
+            >
+              <input
+                type="range"
+                min="0.5"
+                max="1.5"
+                step="0.1"
+                value={videoBrightness}
+                onChange={e => setVideoBrightness(Number.parseFloat(e.target.value))}
+                className="h-2 w-32 cursor-pointer appearance-none rounded-lg bg-gray-200 dark:bg-gray-700"
+              />
+            </SettingsItem>
 
-              <SettingsItem
-                title={m.video_brightness_title()}
-                description={m.video_brightness_description({ value: videoBrightness.toFixed(1) })}
-              >
-                <input
-                  type="range"
-                  min="0.5"
-                  max="1.5"
-                  step="0.1"
-                  value={videoBrightness}
-                  onChange={e => setVideoBrightness(Number.parseFloat(e.target.value))}
-                  className="h-2 w-32 cursor-pointer appearance-none rounded-lg bg-gray-200 dark:bg-gray-700"
-                />
-              </SettingsItem>
+            <SettingsItem
+              title={m.video_contrast_title()}
+              description={m.video_contrast_description({ value: videoContrast.toFixed(1) })}
+            >
+              <input
+                type="range"
+                min="0.5"
+                max="2.0"
+                step="0.1"
+                value={videoContrast}
+                onChange={e => setVideoContrast(Number.parseFloat(e.target.value))}
+                className="h-2 w-32 cursor-pointer appearance-none rounded-lg bg-gray-200 dark:bg-gray-700"
+              />
+            </SettingsItem>
+          </SettingsSection>
 
-              <SettingsItem
-                title={m.video_contrast_title()}
-                description={m.video_contrast_description({ value: videoContrast.toFixed(1) })}
-              >
-                <input
-                  type="range"
-                  min="0.5"
-                  max="2.0"
-                  step="0.1"
-                  value={videoContrast}
-                  onChange={e => setVideoContrast(Number.parseFloat(e.target.value))}
-                  className="h-2 w-32 cursor-pointer appearance-none rounded-lg bg-gray-200 dark:bg-gray-700"
-                />
-              </SettingsItem>
-
-              <div className="flex gap-2">
-                <Button
-                  size="SM"
-                  theme="light"
-                  text={m.video_reset_to_default()}
-                  onClick={() => {
-                    setVideoSaturation(1);
-                    setVideoBrightness(1);
-                    setVideoContrast(1);
-                  }}
-                />
-              </div>
-            </NestedSettingsGroup>
-
+          <SettingsSection>
             <Fieldset disabled={edidLoading} className="space-y-2">
               <SettingsItem
                 title={m.video_edid_title()}

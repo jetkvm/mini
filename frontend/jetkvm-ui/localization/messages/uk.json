@@ -1169,7 +1169,7 @@
     "network_mac_address_description": "Апаратна адреса цього JetKVM.",
     "network_mac_address_title": "MAC-адреса",
     "network_mac_source_default": "Типова",
-    "network_mac_source_description": "Типова — заводська адреса { default_mac }; Espressif MAC — адреса чипа { espressif_mac }. Застосовується після перезапуску.",
+    "network_mac_source_description": "Використовуйте заводську адресу або адресу чипа. Застосовується після перезапуску.",
     "network_mac_source_espressif": "Espressif MAC",
     "network_mac_source_saved": "MAC-адресу збережено. Вона застосується після перезапуску.",
     "network_mac_source_title": "MAC-адреса",

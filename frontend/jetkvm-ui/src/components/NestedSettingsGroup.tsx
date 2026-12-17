@@ -8,7 +8,5 @@ interface NestedSettingsGroupProps {
 export function NestedSettingsGroup(props: NestedSettingsGroupProps) {
   const { children, className } = props;
 
-  return (
-    <div className={cx("ml-2 space-y-4 border-l-2 border-line pl-4", className)}>{children}</div>
-  );
+  return <div className={cx("space-y-4", className)}>{children}</div>;
 }

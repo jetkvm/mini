@@ -5,7 +5,6 @@ import { BacklightSettings, useCapability, useSettingsStore } from "@hooks/store
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import Switch from "@components/Switch";
 import {
-  DisplayRuleGroup,
   DisplayScheduleTimezone,
   DisplayWindowSetting,
   useDisplaySchedule,
@@ -14,7 +13,6 @@ import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsItem } from "@components/SettingsItem";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
 import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
-import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
 import notifications from "@/notifications";
 import { m } from "@localizations/messages.js";
 
@@ -32,7 +30,7 @@ export default function SettingsHardwareRoute() {
   const { setDisplayRotation } = useSettingsStore();
   const displayButtons = useCapability("display_buttons");
   // A device with the capability dims or turns off its display also between
-  // two times of day; its rows are grouped by what happens to the display.
+  // two times of day.
   const displaySchedule = useCapability("display_schedule");
   const schedule = useDisplaySchedule(displaySchedule);
   const [powerSavingEnabled, setPowerSavingEnabled] = useState(false);
@@ -146,8 +144,6 @@ export default function SettingsHardwareRoute() {
     });
   }, [send, setDisplayRotation]);
 
-  // The two idle timers. A device with the display_schedule capability shows
-  // them as "After inactivity" in the group of their action.
   const dimAfterMenu = (
     <SelectMenuBasic
       size="SM"
@@ -228,55 +224,25 @@ export default function SettingsHardwareRoute() {
             }}
           />
         </SettingsItem>
-        {backlightSettings.max_brightness != 0 &&
-          (displaySchedule ? (
-            <NestedSettingsGroup>
-              <DisplayRuleGroup title={m.hardware_display_schedule_dim_title()}>
-                <SettingsItem
-                  size="SM"
-                  title={m.hardware_display_schedule_inactivity_title()}
-                  description={m.hardware_dim_display_after_description()}
-                >
-                  {dimAfterMenu}
-                </SettingsItem>
-                <DisplayWindowSetting
-                  name="dim"
-                  description={m.hardware_display_schedule_dim_between_description()}
-                  state={schedule}
-                />
-              </DisplayRuleGroup>
-              <DisplayRuleGroup title={m.hardware_display_schedule_off_title()}>
-                <SettingsItem
-                  size="SM"
-                  title={m.hardware_display_schedule_inactivity_title()}
-                  description={m.hardware_turn_off_display_after_description()}
-                >
-                  {offAfterMenu}
-                </SettingsItem>
-                <DisplayWindowSetting
-                  name="off"
-                  description={m.hardware_display_schedule_off_between_description()}
-                  state={schedule}
-                />
-              </DisplayRuleGroup>
-              <DisplayScheduleTimezone state={schedule} />
-            </NestedSettingsGroup>
-          ) : (
-            <NestedSettingsGroup>
-              <SettingsItem
-                title={m.hardware_dim_display_after_title()}
-                description={m.hardware_dim_display_after_description()}
-              >
-                {dimAfterMenu}
-              </SettingsItem>
-              <SettingsItem
-                title={m.hardware_turn_off_display_after_title()}
-                description={m.hardware_turn_off_display_after_description()}
-              >
-                {offAfterMenu}
-              </SettingsItem>
-            </NestedSettingsGroup>
-          ))}
+        {backlightSettings.max_brightness != 0 && (
+          <>
+            <SettingsItem title={m.hardware_dim_display_after_title()}>{dimAfterMenu}</SettingsItem>
+            <DisplayWindowSetting
+              name="dim"
+              title={m.hardware_display_schedule_dim_between_title()}
+              state={schedule}
+            />
+            <SettingsItem title={m.hardware_turn_off_display_after_title()}>
+              {offAfterMenu}
+            </SettingsItem>
+            <DisplayWindowSetting
+              name="off"
+              title={m.hardware_display_schedule_off_between_title()}
+              state={schedule}
+            />
+            <DisplayScheduleTimezone state={schedule} />
+          </>
+        )}
         <p className="text-xs text-ink-subtle">
           {displaySchedule
             ? m.hardware_display_schedule_note()

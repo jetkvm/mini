@@ -1178,7 +1178,7 @@
     "network_mac_address_description": "The hardware address of this JetKVM.",
     "network_mac_address_title": "MAC address",
     "network_mac_source_default": "Default",
-    "network_mac_source_description": "Default is the factory address { default_mac }; Espressif MAC is the chip's address { espressif_mac }. Takes effect after a restart.",
+    "network_mac_source_description": "Use the factory address or the address of the chip. Takes effect after a restart.",
     "network_mac_source_espressif": "Espressif MAC",
     "network_mac_source_saved": "MAC address saved. It takes effect after a restart.",
     "network_mac_source_title": "MAC address",

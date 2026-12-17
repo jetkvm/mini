@@ -81,6 +81,7 @@ export default function SettingsMqttRoute() {
     debounce_ms: 500,
   });
 
+  const [savedEnabled, setSavedEnabled] = useState(false);
   const [connectionState, setConnectionState] = useState<ConnectionState>("disconnected");
   const [savePhase, setSavePhase] = useState<SavePhase>("idle");
   const [loading, setLoading] = useState(true);
@@ -107,6 +108,7 @@ export default function SettingsMqttRoute() {
       }
       const result = resp.result as MQTTSettings;
       setSettings(result);
+      setSavedEnabled(result.enabled);
       setPortMode(isDefaultPort(result.port) ? "default" : "custom");
       setTopicMode(result.base_topic === DEFAULT_BASE_TOPIC ? "default" : "custom");
       settle();
@@ -175,6 +177,7 @@ export default function SettingsMqttRoute() {
           );
           return;
         }
+        setSavedEnabled(false);
         notifications.success(m.mqtt_saved_disconnect());
         setConnectionState("disconnected");
       }).then(unlockIfNotSent);
@@ -208,6 +211,7 @@ export default function SettingsMqttRoute() {
           setConnectionState("disconnected");
           return;
         }
+        setSavedEnabled(true);
         notifications.success(m.mqtt_saved_success());
       }).then(sent => {
         if (!sent) setConnectionState("disconnected");
@@ -514,8 +518,8 @@ export default function SettingsMqttRoute() {
               />
             </div>
           </>
-        )) || (
-          <>
+        )) ||
+          (savedEnabled && (
             <div className="flex items-center gap-x-2 pt-2">
               <Button
                 size="SM"
@@ -525,8 +529,7 @@ export default function SettingsMqttRoute() {
                 onClick={handleSave}
               />
             </div>
-          </>
-        )}
+          ))}
       </Fieldset>
     </div>
   );

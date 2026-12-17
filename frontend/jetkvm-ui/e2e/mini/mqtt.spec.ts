@@ -152,6 +152,14 @@ test.describe("MQTT settings page (Mini)", () => {
       expect(await mqttSettings(page), "settings round-trip").toEqual(target);
     });
 
+    await test.step("turning MQTT off can be saved once", async () => {
+      const save = page.getByRole("button", { name: "Save and disconnect", exact: true });
+      await setting(page, "Enable MQTT").locator('input[type="checkbox"]').setChecked(false);
+      await save.click();
+      await expect.poll(async () => (await mqttSettings(page)).enabled).toBe(false);
+      await expect(save).toBeHidden();
+    });
+
     await test.step("restoring the original settings", async () => {
       await callJsonRpc(page, "setMqttSettings", { settings: original });
       await expect.poll(() => mqttSettings(page), { timeout: 10_000 }).toEqual(original);

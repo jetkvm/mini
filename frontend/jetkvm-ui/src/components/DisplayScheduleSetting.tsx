@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LuX } from "react-icons/lu";
 
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import { Button } from "@components/Button";
-import InputField from "@components/InputField";
-import { SelectMenuBasic } from "@components/SelectMenuBasic";
+import { Select } from "@components/Select";
 import { SettingsItem } from "@components/SettingsItem";
+import Switch from "@components/Switch";
+import { TimeField } from "@components/TimeField";
 import notifications from "@/notifications";
 import {
   DisplaySchedule,
   DisplayWindow,
   DisplayWindowName,
-  isTimeOfDay,
   scheduleWithWindow,
   settingWriter,
 } from "@/utils/displaySchedule";
@@ -81,66 +79,13 @@ export function useDisplaySchedule(supported: boolean): DisplayScheduleState {
   return { schedule, timezones, store: writer.write };
 }
 
-// The rules of one action on the display, "Dim Display" or "Turn off
-// Display", under its title.
-export function DisplayRuleGroup({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="space-y-3">
-      <div className="text-base font-semibold text-black dark:text-white">{title}</div>
-      <div className="space-y-3 pl-4">{children}</div>
-    </div>
-  );
-}
-
-// One time of a window. It is stored when the field loses the focus.
-function TimeField({
-  label,
-  value,
-  onStore,
-}: {
-  label: string;
-  value: string;
-  onStore: (value: string) => void;
-}) {
-  // The field as typed, and the stored time that it started from.
-  const [typed, setTyped] = useState(value);
-  const [shown, setShown] = useState(value);
-  if (shown !== value) {
-    setShown(value);
-    setTyped(value);
-  }
-  return (
-    <InputField
-      size="SM"
-      type="time"
-      // The browser draws the clock symbol in the color of its color scheme.
-      className="dark:[color-scheme:dark]"
-      aria-label={label}
-      value={typed}
-      onChange={e => setTyped(e.target.value)}
-      onBlur={e => {
-        if (e.target.value === value) return;
-        if (isTimeOfDay(e.target.value)) onStore(e.target.value);
-        else setTyped(value);
-      }}
-    />
-  );
-}
-
-// "Between": the dim window or the off window, as Never or as two times.
 export function DisplayWindowSetting({
   name,
-  description,
+  title,
   state,
 }: {
   name: DisplayWindowName;
-  description: string;
+  title: string;
   state: DisplayScheduleState;
 }) {
   const { schedule, timezones, store } = state;
@@ -158,52 +103,38 @@ export function DisplayWindowSetting({
     );
 
   return (
-    <SettingsItem
-      size="SM"
-      title={m.hardware_display_schedule_between_title()}
-      description={description}
-    >
-      {window.enabled ? (
+    <SettingsItem title={title}>
+      <div className="flex items-center gap-x-3">
         <div className="flex items-center gap-x-2">
           <TimeField
-            label={m.hardware_display_schedule_start_title()}
-            value={window.start}
-            onStore={start => change({ start })}
-          />
-          <span className="text-sm text-slate-700 dark:text-slate-300">–</span>
-          <TimeField
-            label={m.hardware_display_schedule_end_title()}
-            value={window.end}
-            onStore={end => change({ end })}
-          />
-          <Button
             size="SM"
-            theme="light"
-            type="button"
-            aria-label={m.hardware_time_never()}
-            LeadingIcon={LuX}
-            onClick={() => change({ enabled: false })}
+            aria-label={m.hardware_display_schedule_start_title()}
+            data-testid={`display-${name}-start`}
+            value={window.start}
+            disabled={!window.enabled}
+            onChange={start => change({ start })}
+          />
+          <span className="text-sm text-ink-muted">–</span>
+          <TimeField
+            size="SM"
+            aria-label={m.hardware_display_schedule_end_title()}
+            data-testid={`display-${name}-end`}
+            value={window.end}
+            disabled={!window.enabled}
+            onChange={end => change({ end })}
           />
         </div>
-      ) : (
-        <SelectMenuBasic
-          size="SM"
-          label=""
-          value="never"
-          options={[
-            { value: "never", label: m.hardware_time_never() },
-            { value: "set", label: m.hardware_display_schedule_set_times() },
-          ]}
-          onChange={e => {
-            if (e.target.value === "set") change({ enabled: true });
-          }}
+        <Switch
+          aria-label={title}
+          data-testid={`display-${name}-window`}
+          checked={window.enabled}
+          onChange={e => change({ enabled: e.target.checked })}
         />
-      )}
+      </div>
     </SettingsItem>
   );
 }
 
-// The one time zone of both windows: a small line whose zone is a menu.
 export function DisplayScheduleTimezone({ state }: { state: DisplayScheduleState }) {
   const { schedule, timezones, store } = state;
   const options = useMemo(
@@ -211,22 +142,18 @@ export function DisplayScheduleTimezone({ state }: { state: DisplayScheduleState
     [timezones],
   );
   if (!schedule || !(schedule.dim.enabled || schedule.off.enabled)) return null;
-  // The words of the message around the place of the zone.
-  const [before, after] = m.hardware_display_schedule_timezone({ timezone: "\n" }).split("\n");
 
   return (
-    <div className="flex items-center gap-x-2 text-xs text-slate-600 dark:text-slate-400">
-      {before && <span>{before.trim()}</span>}
-      <SelectMenuBasic
-        size="XS"
-        label=""
+    <SettingsItem title={m.hardware_display_schedule_timezone_title()}>
+      <Select
+        size="SM"
         value={schedule.timezone}
+        data-testid="display-schedule-timezone"
         options={
           options.length ? options : [{ value: schedule.timezone, label: schedule.timezone }]
         }
-        onChange={e => store({ ...schedule, timezone: e.target.value })}
+        onChange={timezone => store({ ...schedule, timezone })}
       />
-      {after && <span>{after.trim()}</span>}
-    </div>
+    </SettingsItem>
   );
 }
