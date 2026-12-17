@@ -1,5 +1,3 @@
-"""Pack the EEZ boot logo as an LVGL I8 image without quantizing colors."""
-
 import re
 import sys
 from pathlib import Path
