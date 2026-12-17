@@ -76,7 +76,7 @@ export function useDisplaySchedule(supported: boolean): DisplayScheduleState {
     });
   }, [send, supported, writer]);
 
-  return { schedule, timezones, store: writer.write };
+  return { schedule: supported ? schedule : null, timezones, store: writer.write };
 }
 
 export function DisplayWindowSetting({

@@ -46,31 +46,27 @@ export default function MacAddressSourceSetting() {
   };
 
   return (
-    <div className="flex items-center justify-between gap-x-8">
-      <SettingsItem
-        title={m.network_mac_source_title()}
-        description={m.network_mac_source_description()}
+    <SettingsItem
+      title={m.network_mac_source_title()}
+      description={m.network_mac_source_description()}
+    >
+      <SelectMenuBasic
+        id="mac-address-source"
+        size="SM"
+        value={settings.source}
+        disabled={saving || channel?.readyState !== "open"}
+        options={[
+          {
+            value: "default",
+            label: withAddress(m.network_mac_source_default(), settings.default_mac),
+          },
+          {
+            value: "espressif",
+            label: withAddress(m.network_mac_source_espressif(), settings.espressif_mac),
+          },
+        ]}
+        onChange={event => save(event.target.value as MacAddressSource)}
       />
-      <div className="shrink-0">
-        <SelectMenuBasic
-          id="mac-address-source"
-          size="SM"
-          aria-label={m.network_mac_source_title()}
-          value={settings.source}
-          disabled={saving || channel?.readyState !== "open"}
-          options={[
-            {
-              value: "default",
-              label: withAddress(m.network_mac_source_default(), settings.default_mac),
-            },
-            {
-              value: "espressif",
-              label: withAddress(m.network_mac_source_espressif(), settings.espressif_mac),
-            },
-          ]}
-          onChange={event => save(event.target.value as MacAddressSource)}
-        />
-      </div>
-    </div>
+    </SettingsItem>
   );
 }

@@ -391,19 +391,9 @@ export function KeyboardCase({
         )}
       </div>
       {theme.printed && <div className="vk-light" aria-hidden="true" />}
-      <div className="vk-boards flex flex-col items-end gap-2 md:flex-row md:items-start">
-        <BoardView
-          board={board}
-          theme={theme}
-          className="w-full md:w-auto md:flex-[15]"
-          {...boardProps}
-        />
-        <BoardView
-          board={navigationBoard}
-          theme={theme}
-          className="w-1/3 md:w-auto md:flex-[3]"
-          {...boardProps}
-        />
+      <div className="vk-boards flex items-start gap-2">
+        <BoardView board={board} theme={theme} className="flex-[15]" {...boardProps} />
+        <BoardView board={navigationBoard} theme={theme} className="flex-[3]" {...boardProps} />
       </div>
     </div>
   );
