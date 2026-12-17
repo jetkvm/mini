@@ -50,14 +50,8 @@ extern "C" {
 /* Output the browser took goes back to the sender as terminal.credit in
  * steps of at least this much. */
 #define OSVC_TERMINAL_CREDIT_STEP OSVC_CHANNEL_MESSAGE_MAX
-/* Credit a drop's browser may hold and the bytes not yet relayed,
- * together. */
-#define OSVC_FILE_WINDOW_BYTES (32U * 1024U)
-/* Credit a drop's browser may hold at once. What it sends at once waits in
- * the Mini's receive queue ahead of key presses and pointer moves, about
- * 2 us a byte: 32 KiB held the moves for up to 80 ms, and a macOS guest,
- * whose screen changes only when the pointer moves, showed 23 fps. */
-#define OSVC_FILE_FLIGHT_BYTES (8U * 1024U)
+#define OSVC_FILE_WINDOW_BYTES (128U * 1024U)
+#define OSVC_FILE_FLIGHT_BYTES (32U * 1024U)
 /* The window and room for the framing of the messages it arrives in, 8
  * bytes each. A browser sends no message under 1 KiB that leaves credit
  * unused, which keeps the framing well within that room. */
