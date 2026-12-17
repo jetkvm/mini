@@ -2943,12 +2943,10 @@ esp_err_t webrtc_transport_start(void)
      * second on the USB console, which blocks the logging tasks long enough
      * to trigger the task watchdog. Its warnings and errors stay. */
     esp_log_level_set("PEER_DEF", ESP_LOG_WARN);
-    /* From esp_peer's default offer (mbedTLS's own order) Chrome takes
-     * AES-256-CBC-SHA. mbedTLS checks a CBC record's MAC in constant time,
-     * finishing SHA-1 once per possible padding length: 5 ms a full record,
-     * which held a file drop to the guest at 100 kB/s. AES-128-GCM takes
-     * 0.5 ms, and every WebRTC endpoint supports it (RFC 8827 6.5). */
-    (void)esp_peer_set_dtls_cipher_pref(ESP_PEER_DTLS_CIPHER_AES_GCM);
+    /* Prefer ChaCha20-Poly1305 over AES-GCM (which falls back to software
+     * GHASH on ESP32-P4) and AES-CBC (5 ms constant-time SHA-1 MAC check);
+     * dtls_srtp_conf_cipher_pref falls back to AES-128-GCM (RFC 8827 6.5). */
+    (void)esp_peer_set_dtls_cipher_pref(ESP_PEER_DTLS_CIPHER_CHACHA);
     portENTER_CRITICAL(&ctx->lock);
     if (ctx->initializing || ctx->stopping) {
         portEXIT_CRITICAL(&ctx->lock);
