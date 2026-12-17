@@ -50,10 +50,9 @@
 /* A file drop's channel closes half a second after its last outcome, which
  * no notification announces: the peer task asks this often while idle. */
 #define GUEST_OUTPUT_POLL_US (100LL * 1000LL)
-/* After a send phase of T, guest output waits GUEST_OUTPUT_PACE * T: a data
- * channel byte costs about 1 us of CPU 1 in DTLS and SCTP, and unpaced
- * terminal output took all of CPU 1, halving video and holding HID input. */
-#define GUEST_OUTPUT_PACE 3
+/* Wait GUEST_OUTPUT_PACE * send_time between guest output bursts so CPU 1
+ * keeps video and HID responsive while saturating the faster DTLS/SCTP path. */
+#define GUEST_OUTPUT_PACE 1
 
 static const char *TAG = "webrtc_data_channels";
 static EXT_RAM_BSS_ATTR char s_ota_notify_payloads[WEBRTC_OTA_NOTIFY_SLOTS]
