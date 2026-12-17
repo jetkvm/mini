@@ -107,6 +107,8 @@ typedef enum {
 static uint8_t s_tf_upload_dma_bounce[TF_UPLOAD_DMA_BOUNCE_BYTES]
     __attribute__((aligned(TF_UPLOAD_DMA_ALIGNMENT)));
 
+#define HTTP_READAHEAD_BYTES (64U * 1024U)
+
 typedef struct {
     bool initialized;
     bool card_present;
@@ -123,6 +125,9 @@ typedef struct {
     char url[JETKVM_VIRTUAL_MEDIA_URL_CAPACITY];
     uint64_t image_size;
     jetkvm_http_range_reader_t *http_reader;
+    uint8_t *http_cache;
+    uint64_t http_cache_offset;
+    size_t http_cache_length;
     FIL upload;
     bool upload_open;
     bool upload_close_pending;
@@ -2671,6 +2676,10 @@ esp_err_t jetkvm_virtual_media_mount_http(
 #endif
     atomic_fetch_add(&s_medium_generation, 1U);
     s_ctx.http_reader = reader;
+    s_ctx.http_cache = heap_caps_malloc(
+        HTTP_READAHEAD_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_ctx.http_cache_offset = 0U;
+    s_ctx.http_cache_length = 0U;
     s_ctx.image_open = true;
     s_ctx.image_writable = false;
     s_ctx.image_dirty = false;
@@ -2745,6 +2754,12 @@ static esp_err_t unmount_medium(const uint32_t *medium_generation)
         jetkvm_http_range_reader_close(s_ctx.http_reader);
         s_ctx.http_reader = NULL;
     }
+    if (s_ctx.http_cache != NULL) {
+        heap_caps_free(s_ctx.http_cache);
+        s_ctx.http_cache = NULL;
+        s_ctx.http_cache_offset = 0U;
+        s_ctx.http_cache_length = 0U;
+    }
     if (s_ctx.image_open) {
         atomic_fetch_add(&s_medium_generation, 1U);
     }
@@ -2780,12 +2795,10 @@ void jetkvm_virtual_media_resume_io(void)
     unlock_context();
 }
 
-/* On the Wi-Fi Mini, an HTTPS image read at full speed (about 500 KiB/s)
- * takes enough CPU and Wi-Fi time that video sent beside it drops below
- * 27 fps and freezes. While video frames are being sent, HTTP image reads
- * start at most HTTP_READ_PACE_BYTES_PER_S apart; without video they run at
- * full speed. */
-#define HTTP_READ_PACE_BYTES_PER_S (256 * 1024)
+/* While video frames are being sent, pace HTTP image reads so network and TLS
+ * work does not starve video or DMA headroom; without video, run unpaced. */
+#define HTTP_READ_PACE_BYTES_PER_S \
+    (JETKVM_BOARD_WIFI ? (896 * 1024) : (1536 * 1024))
 #define VIDEO_FRAME_RECENT_MS 1000U
 
 static _Atomic uint32_t s_video_frame_ms;
@@ -2800,8 +2813,7 @@ static void pace_http_read_locked(size_t size)
 {
     const uint32_t video_frame_ms = atomic_load(&s_video_frame_ms);
     int64_t now_us = esp_timer_get_time();
-    if (!JETKVM_BOARD_WIFI ||
-        (uint32_t)(now_us / 1000) - video_frame_ms > VIDEO_FRAME_RECENT_MS) {
+    if ((uint32_t)(now_us / 1000) - video_frame_ms > VIDEO_FRAME_RECENT_MS) {
         s_http_read_next_us = 0;
         return;
     }
@@ -2865,10 +2877,47 @@ esp_err_t jetkvm_virtual_media_read(uint32_t medium_generation,
 #endif
     if (s_ctx.source == JETKVM_VIRTUAL_MEDIA_SOURCE_HTTP) {
         if (readable > 0U) {
-            pace_http_read_locked(readable);
             int64_t read_started_us = esp_timer_get_time();
-            read_error = jetkvm_http_range_reader_read(
-                s_ctx.http_reader, s_ctx.image_size, offset, buffer, readable);
+            if (s_ctx.http_cache != NULL && readable <= HTTP_READAHEAD_BYTES) {
+                bool cache_hit =
+                    s_ctx.http_cache_length > 0U &&
+                    offset >= s_ctx.http_cache_offset &&
+                    offset - s_ctx.http_cache_offset <=
+                        s_ctx.http_cache_length &&
+                    readable <=
+                        s_ctx.http_cache_length -
+                            (size_t)(offset - s_ctx.http_cache_offset);
+                if (!cache_hit) {
+                    size_t remaining = (size_t)((s_ctx.image_size - offset) <
+                                                        HTTP_READAHEAD_BYTES
+                                                    ? (s_ctx.image_size - offset)
+                                                    : HTTP_READAHEAD_BYTES);
+                    pace_http_read_locked(remaining);
+                    read_started_us = esp_timer_get_time();
+                    read_error = jetkvm_http_range_reader_read(
+                        s_ctx.http_reader, s_ctx.image_size, offset,
+                        s_ctx.http_cache, remaining);
+                    if (read_error == ESP_OK) {
+                        s_ctx.http_cache_offset = offset;
+                        s_ctx.http_cache_length = remaining;
+                        cache_hit = true;
+                    } else {
+                        s_ctx.http_cache_length = 0U;
+                    }
+                }
+                if (cache_hit) {
+                    memcpy(buffer,
+                           s_ctx.http_cache +
+                               (size_t)(offset - s_ctx.http_cache_offset),
+                           readable);
+                }
+            } else {
+                pace_http_read_locked(readable);
+                read_started_us = esp_timer_get_time();
+                read_error = jetkvm_http_range_reader_read(
+                    s_ctx.http_reader, s_ctx.image_size, offset, buffer,
+                    readable);
+            }
             read_elapsed_us =
                 (uint32_t)(esp_timer_get_time() - read_started_us);
             read_size = read_error == ESP_OK ? (UINT)readable : 0U;

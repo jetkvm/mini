@@ -103,7 +103,7 @@ static esp_http_client_handle_t create_client(const char *url, int timeout_ms,
          * for the new connection a redirect may open. */
         .disable_auto_redirect = true,
         .max_redirection_count = REDIRECT_LIMIT,
-        .buffer_size = 4096,
+        .buffer_size = 8192,
     };
     return esp_http_client_init(&config);
 }
