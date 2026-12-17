@@ -136,6 +136,7 @@ typedef struct {
     uint16_t received_packets;
     uint8_t last_sack_count;
     uint32_t sack_send_time;
+    uint32_t maintenance_time;
     buf_mngr_t *recv_buf_mngr;
     uint32_t last_forward_tsn;
     buf_abandon_info_t forward_info;
@@ -525,7 +526,8 @@ int jetkvm_vendor_check_sack(sctp_t *sctp)
     bool need_sack = sctp->received_packets > 0;
     bool retry_sack = !need_sack && sctp->last_sack_count <= 4 && elapsed >= 50U;
     if (!need_sack && !retry_sack) {
-        if (elapsed >= 10U) {
+        if (cur_time - sctp->maintenance_time >= 10U) {
+            sctp->maintenance_time = cur_time;
             if (sctp->recv_buf_mngr) buf_mngr_check_overdue(sctp->recv_buf_mngr);
             if (sctp->need_forward) do_forward_tsn(sctp);
             resend_not_sacked(sctp);
@@ -533,6 +535,7 @@ int jetkvm_vendor_check_sack(sctp_t *sctp)
         return 0;
     }
     sctp->sack_send_time = cur_time;
+    sctp->maintenance_time = cur_time;
     if (sctp->recv_buf_mngr) buf_mngr_check_overdue(sctp->recv_buf_mngr);
     do_sack(sctp);
     if (sctp->need_forward) do_forward_tsn(sctp);
