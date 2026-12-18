@@ -137,6 +137,14 @@ CONFIG_LWIP_SNTP_MAX_SERVERS=4
 # IPv6 addresses from router advertisements (SLAAC) for the ipv6_mode setting.
 # Its default is "disabled", and the interface then has no IPv6 address.
 CONFIG_LWIP_IPV6_AUTOCONFIG=y
+# The host name (option 12) and domain (option 15) of the DHCP server's
+# acknowledgement reach lwip_dhcp_on_extra_option() in network_settings.c.
+# CMakeLists.txt adds both to the request list. A REQUEST with the longer
+# list and a 31-character hostname has 69 bytes of options with the client ID
+# and its end option needs one more; at the default of 69, lwIP leaves out the
+# client ID. 72 keeps the options a multiple of 4 bytes.
+CONFIG_LWIP_HOOK_DHCP_EXTRA_OPTION_CUSTOM=y
+CONFIG_LWIP_DHCP_OPTIONS_LEN=72
 
 # mDNS responder (components/jetkvm_mdns): the Ethernet or the Wi-Fi station
 # interface and one service. It only answers, so no browse and no console

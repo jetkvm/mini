@@ -12,8 +12,9 @@ const PAGE = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width,initial-scale=1">' +
   '<title>This KVM does not answer to this name</title></head><body>' +
   '<h1>This KVM does not answer to this name</h1>' +
-  '<p>This JetKVM has no password. For protection, it answers only to its IP address, ' +
-  'its hostname, its Tailscale name and the names in its list.</p>' +
+  '<p>This JetKVM has no password. A malicious website could point its own name at your JetKVM ' +
+  'and use your browser to control it. To prevent this, JetKVM rejects requests for names it ' +
+  'does not recognize.</p>' +
   '<p>To use this name:</p>' +
   '<ol><li>Open the KVM by its IP address. The screen of the KVM shows the IP address. ' +
   'If the first setup starts, complete it.</li>' +

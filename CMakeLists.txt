@@ -84,6 +84,9 @@ apply_idf_patch(patches/esp-idf-6.0.2-lwip-raw-netif-state.patch)
 # The HTTP server's control socket on 127.0.0.1 carries function pointers; no
 # broadcast from the network may reach it.
 apply_idf_patch(patches/esp-idf-6.0.2-lwip-loopback-broadcast.patch)
+# The DHCP option hook's declaration names struct dhcp before lwIP declares it,
+# which fails to compile once CONFIG_LWIP_HOOK_DHCP_EXTRA_OPTION_CUSTOM is set.
+apply_idf_patch(patches/esp-idf-6.0.2-lwip-dhcp-option-hook-declaration.patch)
 # Backport from ESP-IDF release/v6.0: frees the CA subject copies that the
 # cross-signed bundle callback leaks on every TLS handshake.
 apply_idf_patch(patches/esp-idf-6.0.2-crt-bundle-cross-signed-leak.patch)
@@ -188,6 +191,11 @@ add_custom_target(full-image ALL DEPENDS "${_jetkvm_full_image}")
 include(cmake/limit_cjson_depth.cmake)
 idf_component_get_property(_jetkvm_cjson_lib espressif__cjson COMPONENT_LIB)
 jetkvm_limit_cjson_depth(${_jetkvm_cjson_lib})
+
+# DHCP options 12 (host name) and 15 (domain name) in the parameter request
+# list: many servers send only the options that a client asks for.
+idf_component_get_property(_jetkvm_lwip_lib lwip COMPONENT_LIB)
+target_compile_definitions(${_jetkvm_lwip_lib} PRIVATE "DHCP_ADD_EXTRA_REQUEST_OPTIONS=,12,15")
 
 idf_component_get_property(_jetkvm_fatfs_lib fatfs COMPONENT_LIB)
 target_compile_definitions(${_jetkvm_fatfs_lib} PRIVATE

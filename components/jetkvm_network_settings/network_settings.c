@@ -18,6 +18,7 @@
 #include "lwip/netif.h"
 #include "lwip/nd6.h"
 #include "lwip/tcpip.h"
+#include "lwip_default_hooks.h"
 #include "nvs.h"
 #include "jetkvm_identity.h"
 #include "jetkvm_time_sync.h"
@@ -320,11 +321,92 @@ static void apply_worker(void *arg)
     vTaskDeleteWithCaps(NULL);
 }
 
+/*
+ * Options 12 and 15 of the reply that lwIP parses now (s_lease_reply), and
+ * the names of the bound lease (s_lease). lwIP calls the option hook and the
+ * interface callback with its core lock held, which orders their writes;
+ * s_lease_lock guards s_lease against the HTTP task, which reads it for the
+ * Host check.
+ */
+static jetkvm_network_lease_reply_t s_lease_reply;
+static uint8_t s_lease_option[UINT8_MAX];
+static struct {
+    const struct netif *netif;
+    char host[JETKVM_NETWORK_LEASE_NAME_CAPACITY];
+    char domain[JETKVM_NETWORK_LEASE_NAME_CAPACITY];
+    char hostname[JETKVM_NETWORK_LEASE_NAME_CAPACITY];
+} s_lease;
+static portMUX_TYPE s_lease_lock = portMUX_INITIALIZER_UNLOCKED;
+NETIF_DECLARE_EXT_CALLBACK(s_lease_callback)
+
+/* CONFIG_LWIP_HOOK_DHCP_EXTRA_OPTION_CUSTOM: each option of a reply that
+ * lwIP does not parse itself. Only the states that take an acknowledgement. */
+void lwip_dhcp_on_extra_option(struct dhcp *dhcp, uint8_t state, uint8_t option, uint8_t len,
+                               struct pbuf *p, uint16_t offset)
+{
+    if (option != DHCP_OPTION_HOSTNAME && option != 15) return;
+    if (state != DHCP_STATE_REQUESTING && state != DHCP_STATE_REBOOTING &&
+        state != DHCP_STATE_RENEWING && state != DHCP_STATE_REBINDING) return;
+    const bool copied = pbuf_copy_partial(p, s_lease_option, len, offset) == len;
+    jetkvm_network_lease_reply_option(&s_lease_reply, dhcp, dhcp->xid, option, s_lease_option,
+                                      copied ? len : 0U);
+}
+static void copy_lease_name(char destination[JETKVM_NETWORK_LEASE_NAME_CAPACITY], const char *source)
+{
+    size_t length = source ? strnlen(source, JETKVM_NETWORK_LEASE_NAME_CAPACITY) : 0;
+    if (length == JETKVM_NETWORK_LEASE_NAME_CAPACITY) length = 0;
+    memcpy(destination, source ? source : "", length);
+    destination[length] = '\0';
+}
+/* dhcp_bind() sets the address after it enters BOUND, and lwIP reports each
+ * address it sets with LWIP_NSC_IPV4_ADDR_VALID, also an unchanged one at a
+ * renewal. Then s_lease_reply has the options of the acknowledgement, and
+ * the bind takes them: a renewal has the transaction of the first request,
+ * so only this tells its acknowledgement from the one before. Every way a
+ * lease ends removes the address or takes the link or the interface down. */
+static void lease_netif_changed(struct netif *netif, netif_nsc_reason_t reason,
+                                const netif_ext_callback_args_t *args)
+{
+    (void)args;
+    struct dhcp *dhcp = netif_dhcp_data(netif);
+    const bool valid = (reason & LWIP_NSC_IPV4_ADDR_VALID) && !(reason & LWIP_NSC_NETIF_REMOVED);
+    const bool held = netif_is_up(netif) && netif_is_link_up(netif) &&
+                      !ip4_addr_isany_val(*netif_ip4_addr(netif)) && !(reason & LWIP_NSC_NETIF_REMOVED);
+    portENTER_CRITICAL(&s_lease_lock);
+    if ((valid && dhcp) || (!held && s_lease.netif == netif)) {
+        const bool bound = valid && held && dhcp && dhcp->state == DHCP_STATE_BOUND &&
+            jetkvm_network_lease_reply_take(&s_lease_reply, dhcp, dhcp->xid, s_lease.host, s_lease.domain);
+        s_lease.netif = bound ? netif : NULL;
+        copy_lease_name(s_lease.hostname, bound ? netif_get_hostname(netif) : NULL);
+        if (!bound) s_lease.host[0] = s_lease.domain[0] = '\0';
+    }
+    portEXIT_CRITICAL(&s_lease_lock);
+}
+static void add_lease_callback(void *arg)
+{
+    (void)arg;
+    netif_add_ext_callback(&s_lease_callback, lease_netif_changed);
+}
+bool jetkvm_network_lease_names(char host[JETKVM_NETWORK_LEASE_NAME_CAPACITY],
+                                char domain[JETKVM_NETWORK_LEASE_NAME_CAPACITY],
+                                char hostname[JETKVM_NETWORK_LEASE_NAME_CAPACITY])
+{
+    portENTER_CRITICAL(&s_lease_lock);
+    const bool bound = s_lease.netif != NULL;
+    memcpy(host, s_lease.host, JETKVM_NETWORK_LEASE_NAME_CAPACITY);
+    memcpy(domain, s_lease.domain, JETKVM_NETWORK_LEASE_NAME_CAPACITY);
+    memcpy(hostname, s_lease.hostname, JETKVM_NETWORK_LEASE_NAME_CAPACITY);
+    portEXIT_CRITICAL(&s_lease_lock);
+    return bound;
+}
+
 esp_err_t jetkvm_network_settings_init(esp_netif_t *netif)
 {
     if (!s_lock) {
         s_lock = xSemaphoreCreateMutex();
         if (!s_lock) return ESP_ERR_NO_MEM;
+        if (tcpip_callback_wait(add_lease_callback, NULL) != ERR_OK)
+            ESP_LOGW(TAG, "DHCP lease names unavailable");
         if (jetkvm_device_id_get(s_device_id, sizeof(s_device_id)) != ESP_OK) s_device_id[0] = '\0';
         jetkvm_network_settings_defaults(&s_settings, s_device_id);
         nvs_handle_t nvs;

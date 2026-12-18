@@ -174,3 +174,38 @@ int64_t jetkvm_network_lease_expiry(jetkvm_network_lease_clock_t *clock,
     }
     return clock->expiry;
 }
+
+/* Runs in the TCP/IP task for each option 12 and 15 of a reply, so it only
+ * copies bytes. An option that is in a reply twice can be one long value in
+ * parts (RFC 3396); that name is not taken. Some servers end a value with
+ * NUL bytes. */
+void jetkvm_network_lease_reply_option(jetkvm_network_lease_reply_t *reply, const void *client,
+                                       uint32_t xid, uint8_t option, const uint8_t *value,
+                                       size_t length)
+{
+    if (reply->client != client || reply->xid != xid) {
+        memset(reply, 0, sizeof(*reply));
+        reply->client = client;
+        reply->xid = xid;
+    }
+    char *field = option == 12 ? reply->host : option == 15 ? reply->domain : NULL;
+    if (!field) return;
+    const uint8_t bit = option == 12 ? 1U : 2U;
+    while (value && length && !value[length - 1]) --length;
+    const bool usable = !(reply->seen & bit) && value && length &&
+                        length < JETKVM_NETWORK_LEASE_NAME_CAPACITY && !memchr(value, 0, length);
+    reply->seen |= bit;
+    if (usable) memcpy(field, value, length);
+    field[usable ? length : 0] = '\0';
+}
+bool jetkvm_network_lease_reply_take(jetkvm_network_lease_reply_t *reply,
+                                     const void *client, uint32_t xid,
+                                     char host[JETKVM_NETWORK_LEASE_NAME_CAPACITY],
+                                     char domain[JETKVM_NETWORK_LEASE_NAME_CAPACITY])
+{
+    const bool this_reply = client && reply->client == client && reply->xid == xid;
+    memcpy(host, this_reply ? reply->host : "", this_reply ? JETKVM_NETWORK_LEASE_NAME_CAPACITY : 1U);
+    memcpy(domain, this_reply ? reply->domain : "", this_reply ? JETKVM_NETWORK_LEASE_NAME_CAPACITY : 1U);
+    memset(reply, 0, sizeof(*reply));
+    return host[0] || domain[0];
+}
