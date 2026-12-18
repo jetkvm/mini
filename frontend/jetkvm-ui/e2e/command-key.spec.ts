@@ -1,11 +1,12 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "./helpers/test";
+
 import {
   ensureLocalAuthMode,
   getKeysDownState,
   waitForVideoDimensions,
   waitForWebRTCReady,
 } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 const SHIFT_LEFT = 0x02;
 const META_LEFT = 0x08;
