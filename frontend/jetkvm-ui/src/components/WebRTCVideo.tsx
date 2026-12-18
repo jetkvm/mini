@@ -649,7 +649,7 @@ export default function WebRTCVideo({
         }
       }
 
-      if (isMacClient && hidKey === keys.MetaLeft) return; // released by releaseLeftMeta
+      if (isMacClient && hidKey === keys.MetaLeft) return;
 
       console.debug(`Key up: ${hidKey}`);
       handleKeyPress(hidKey, false);
