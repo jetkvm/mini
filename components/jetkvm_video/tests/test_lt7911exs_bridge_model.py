@@ -137,6 +137,8 @@ void model_power_on(model_slot_t slot, bool firmware_publishes_id);
 void model_firmware_restart(void);
 void model_raise_cause_in(uint8_t causes, uint32_t ms);
 void model_fail_writes(uint8_t reg, int value, int count);
+void model_fail_writes_later(uint8_t reg, int value, int skip, int count);
+void model_fail_writes_once_written(uint8_t reg, uint8_t value);
 void model_mute_command(uint8_t command, int argument, int count);
 void model_answer_command(uint8_t command, uint8_t result, int count);
 void model_lose_answer(uint8_t command, int count);
@@ -211,7 +213,15 @@ static size_t program_fill;
 static uint8_t read_fifo[32];
 static size_t read_fill, read_pos;
 
-static struct { uint8_t reg; int value; int count; } fail_write;
+static struct {
+    uint8_t reg;
+    int value;
+    int skip;
+    int count;
+    bool waits;
+    uint8_t wait_reg;
+    uint8_t wait_value;
+} fail_write;
 static struct { uint8_t command; int argument; int count; } mute;
 static struct { uint8_t command; uint8_t result; int count; } answer;
 static struct { uint8_t command; int count; } lost_answer;
@@ -378,11 +388,25 @@ void model_raise_cause_in(uint8_t causes, uint32_t ms)
     cause_at_us = now_us + (int64_t)ms * 1000;
 }
 
-void model_fail_writes(uint8_t reg, int value, int count)
+void model_fail_writes_later(uint8_t reg, int value, int skip, int count)
 {
     fail_write.reg = reg;
     fail_write.value = value;
+    fail_write.skip = skip;
     fail_write.count = count;
+    fail_write.waits = false;
+}
+
+void model_fail_writes(uint8_t reg, int value, int count)
+{
+    model_fail_writes_later(reg, value, 0, count);
+}
+
+void model_fail_writes_once_written(uint8_t reg, uint8_t value)
+{
+    fail_write.waits = true;
+    fail_write.wait_reg = reg;
+    fail_write.wait_value = value;
 }
 
 void model_mute_command(uint8_t command, int argument, int count)
@@ -739,9 +763,16 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device, const uint8_t *dat
     if (!chip_answers) {
         return ESP_FAIL;
     }
-    if (len >= 2 && data[0] == fail_write.reg &&
-        (fail_write.value < 0 || fail_write.value == data[1]) && take(&fail_write.count)) {
-        return ESP_FAIL;
+    if (fail_write.waits) {
+        fail_write.waits = !(len >= 2 && data[0] == fail_write.wait_reg &&
+                             data[1] == fail_write.wait_value);
+    } else if (len >= 2 && data[0] == fail_write.reg &&
+               (fail_write.value < 0 || fail_write.value == data[1])) {
+        if (fail_write.skip > 0) {
+            fail_write.skip--;
+        } else if (take(&fail_write.count)) {
+            return ESP_FAIL;
+        }
     }
     for (size_t i = 1; i < len; ++i) {
         write_reg(data[0] == 0x5d ? data[0] : (uint8_t)(data[0] + i - 1), data[i]);
@@ -905,6 +936,18 @@ static void edid_command_that_does_not_start_owes_no_withdrawal(void)
     set_up_bridge();
     const p4_edid_descriptor_t edid = descriptor(edid_a);
     model_fail_writes(LT_E0_CMD, LT_CMD_EDID_USE, 1);
+    CHECK(lt7911exs_program_edid(&ctx, &edid) != ESP_OK);
+    model_mute_command(LT_CMD_INPUT_OFFER, MODEL_ALWAYS, MODEL_ALWAYS);
+    CHECK(lt7911exs_program_edid(&ctx, &edid) == ESP_OK);
+    CHECK(source_was_offered(edid_a));
+}
+
+static void edid_command_cut_before_its_sequence_number_owes_no_withdrawal(void)
+{
+    set_up_bridge();
+    const p4_edid_descriptor_t edid = descriptor(edid_a);
+    model_fail_writes_later(LT_REG_BANK, MODEL_ALWAYS, 1, 1);
+    model_fail_writes_once_written(LT_E0_CMD, LT_CMD_EDID_USE);
     CHECK(lt7911exs_program_edid(&ctx, &edid) != ESP_OK);
     model_mute_command(LT_CMD_INPUT_OFFER, MODEL_ALWAYS, MODEL_ALWAYS);
     CHECK(lt7911exs_program_edid(&ctx, &edid) == ESP_OK);
@@ -1098,6 +1141,17 @@ static void programming_that_does_not_start_keeps_the_slot(void)
     CHECK(reset && model_slot_holds_image());
 }
 
+static void erase_after_the_last_failure_is_tried_again(void)
+{
+    model_power_on(SLOT_BLANK, true);
+    lt7911exs_attach(&ctx);
+    bool reset = false;
+    model_bad_flash_byte(0x1234, MODEL_ALWAYS);
+    model_fail_writes_later(0x55, 0xd8, 3, 1);
+    CHECK(lt7911exs_firmware_sync("test", &reset) != ESP_OK);
+    CHECK(!model_slot_has_image_crc());
+}
+
 static void slot_that_failed_is_programmed_at_the_next_start(void)
 {
     model_power_on(SLOT_BLANK, true);
@@ -1137,6 +1191,7 @@ static const struct {
     SCENARIO(withdrawal_left_over_is_made_with_the_same_edid),
     SCENARIO(edid_taken_without_an_answer_still_gets_the_withdrawal),
     SCENARIO(edid_command_that_does_not_start_owes_no_withdrawal),
+    SCENARIO(edid_command_cut_before_its_sequence_number_owes_no_withdrawal),
     SCENARIO(withdrawal_by_the_caller_settles_the_one_left_over),
     SCENARIO(edid_already_offered_leaves_the_source_alone),
     SCENARIO(restore_after_firmware_restart_is_retried),
@@ -1151,6 +1206,7 @@ static const struct {
     SCENARIO(slot_that_reads_back_wrong_is_programmed_again),
     SCENARIO(failed_firmware_write_fails_the_probe),
     SCENARIO(programming_that_does_not_start_keeps_the_slot),
+    SCENARIO(erase_after_the_last_failure_is_tried_again),
     SCENARIO(slot_that_failed_is_programmed_at_the_next_start),
     SCENARIO(host_access_left_open_resets_the_bridge),
 };

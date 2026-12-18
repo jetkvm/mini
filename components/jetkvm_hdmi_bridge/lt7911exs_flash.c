@@ -266,8 +266,14 @@ static esp_err_t sync_locked(const char *log_tag, bool *opened, bool *written)
      * did not verify must not keep it: the next start would take the slot
      * as up to date. A slot that program() did not get to keeps what it
      * has. */
-    if (crc_stored && erase(0, 0xd8, 2000) != ESP_OK) {
-        ESP_LOGE(log_tag, "bridge firmware slot not erased after the failure");
+    if (crc_stored) {
+        esp_err_t erased = ESP_FAIL;
+        for (int attempt = 0; attempt < PROGRAM_ATTEMPTS && erased != ESP_OK; ++attempt) {
+            erased = erase(0, 0xd8, 2000);
+        }
+        if (erased != ESP_OK) {
+            ESP_LOGE(log_tag, "bridge firmware slot not erased after the failure");
+        }
     }
     return err;
 }

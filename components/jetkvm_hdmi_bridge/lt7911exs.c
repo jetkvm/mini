@@ -259,9 +259,9 @@ esp_err_t lt7911exs_command_result(uint8_t command, uint8_t argument, uint8_t *r
     ESP_RETURN_ON_ERROR(lt7911exs_write(LT_BANK_STATUS, LT_E0_CMD, command), "lt7911exs", "command");
     ESP_RETURN_ON_ERROR(lt7911exs_write(LT_BANK_STATUS, LT_E0_CMD_ARG, argument), "lt7911exs",
                         "command argument");
+    ESP_RETURN_ON_ERROR(lt_write(LT_REG_BANK, LT_BANK_STATUS), "lt7911exs", "command bank");
     s_command_started = true;
-    ESP_RETURN_ON_ERROR(lt7911exs_write(LT_BANK_STATUS, LT_E0_CMD_SEQ, seq), "lt7911exs",
-                        "command sequence");
+    ESP_RETURN_ON_ERROR(lt_write(LT_E0_CMD_SEQ, seq), "lt7911exs", "command sequence");
     /* The firmware takes commands in its main loop, which can be busy for
      * some hundred milliseconds in a link training. */
     for (int tries = 0; tries < 100; ++tries) {
