@@ -419,3 +419,29 @@ test('the HTTPS port serves the page and a session at the Mini\'s IPv6 address',
     await context.close();
   }
 });
+
+test('Force HTTPS redirects only while the HTTPS listener is active', { timeout: 240_000 }, async t => {
+  const bench = await portClosed(t);
+  if (!bench) return;
+  const { mini, hostname } = bench;
+  const path = '/device/status?force_https_test=1';
+  const plain = () => fetch(new URL(path, mini.url), { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+  const force = enabled => ({ state: { forceHttps: enabled } });
+  assert.equal((await mini.rpc('getTLSState')).forceHttps, false);
+  assert.equal((await plain()).status, 200);
+  try {
+    await mini.rpc('setTLSState', force(true));
+    assert.equal((await mini.rpc('getTLSState')).forceHttps, true);
+    assert.equal((await plain()).status, 200);
+    await bench.open();
+    const redirect = await plain();
+    assert.equal(redirect.status, 307);
+    assert.equal(redirect.headers.get('location'), `https://${hostname}${path}`);
+    assert.equal((await secureGet(hostname, path)).status, 200);
+    await mini.rpc('setTLSState', setting('disabled'), 30_000);
+    await until(bench.closed, now => now, 20);
+    assert.equal((await plain()).status, 200);
+  } finally {
+    await mini.rpc('setTLSState', force(false));
+  }
+});

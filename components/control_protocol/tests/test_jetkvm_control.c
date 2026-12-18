@@ -1301,6 +1301,9 @@ static bool tls_set(const char *mode, const char *certificate, const char *key,
     snprintf(error, capacity, "Invalid certificate pair");
     return false;
 }
+static bool force_https;
+static bool tls_get_force_https(void) { return force_https; }
+static bool tls_set_force_https(bool enabled) { force_https = enabled; return true; }
 static void test_tls_contract(void)
 {
     /* No TLS provider (HTTPS not built): the methods do not exist, so the
@@ -1338,6 +1341,21 @@ static void test_tls_contract(void)
     expect_rpc_context(&context, "{\"jsonrpc\":\"2.0\",\"method\":\"setTLSState\",\"params\":{\"state\":{\"mode\":\"custom\",\"privateKey\":42}},\"id\":3}",
         "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Invalid TLS state\"}}");
     assert(calls == 1);
+    context.tls.get_force_https = tls_get_force_https;
+    context.tls.set_force_https = tls_set_force_https;
+    expect_rpc_context(&context, "{\"jsonrpc\":\"2.0\",\"method\":\"getTLSState\",\"params\":{},\"id\":4}",
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"mode\":\"custom\",\"certificate\":\"CERT\",\"privateKey\":\"\",\"applied\":true,\"forceHttps\":false}}");
+    expect_rpc_context(&context, "{\"jsonrpc\":\"2.0\",\"method\":\"setTLSState\",\"params\":{\"state\":{\"forceHttps\":true}},\"id\":5}",
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":null}");
+    assert(force_https && calls == 1);
+    expect_rpc_context(&context, "{\"jsonrpc\":\"2.0\",\"method\":\"setTLSState\",\"params\":{\"state\":{\"forceHttps\":\"false\"}},\"id\":6}",
+        "{\"jsonrpc\":\"2.0\",\"id\":6,\"error\":{\"code\":-32602,\"message\":\"Invalid Force HTTPS state\"}}");
+    expect_rpc_context(&context, "{\"jsonrpc\":\"2.0\",\"method\":\"setTLSState\",\"params\":{\"state\":{\"forceHttps\":false,\"mode\":\"disabled\"}},\"id\":7}",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32602,\"message\":\"Invalid Force HTTPS state\"}}");
+    assert(force_https && calls == 1);
+    expect_rpc_context(&context, "{\"jsonrpc\":\"2.0\",\"method\":\"setTLSState\",\"params\":{\"state\":{\"forceHttps\":false}},\"id\":8}",
+        "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":null}");
+    assert(!force_https && calls == 1);
 }
 
 static char stored_hostnames[2][JETKVM_EXTRA_HOSTNAME_CAPACITY];

@@ -71,6 +71,8 @@ static bool (*s_lease_names)(char host[JETKVM_ACCESS_HOST_NAME_CAPACITY],
 static EXT_RAM_BSS_ATTR char s_extra_names[JETKVM_ACCESS_EXTRA_HOST_NAMES][JETKVM_ACCESS_HOST_NAME_CAPACITY];
 static size_t s_extra_count;
 static atomic_bool s_local_access_off;
+static atomic_bool s_force_https;
+static atomic_uint s_https_port;
 static bool (*s_vpn_address)(uint8_t ipv4[4]);
 
 /* Use the socket peer, never a caller-supplied forwarding header. Keep active
@@ -528,6 +530,71 @@ static void host_refusal(httpd_req_t *req)
     httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
     (void)httpd_resp_sendstr(req, page ? HOST_REFUSAL_PAGE : HOST_REFUSAL_JSON);
 }
+static bool secure_connection(httpd_req_t *req);
+
+bool jetkvm_access_get_force_https(void)
+{
+    return atomic_load(&s_force_https);
+}
+
+bool jetkvm_access_set_force_https(bool enabled)
+{
+    if (!s_mutex) return false;
+    xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("jk_access", NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        err = nvs_set_u8(handle, "force_https", enabled ? 1 : 0);
+        if (err == ESP_OK) err = nvs_commit(handle);
+        nvs_close(handle);
+    }
+    if (err == ESP_OK) atomic_store(&s_force_https, enabled);
+    jetkvm_access_unlock();
+    return err == ESP_OK;
+}
+
+void jetkvm_access_set_https_port(uint16_t port)
+{
+    atomic_store(&s_https_port, port);
+}
+
+static void redirect_https(httpd_req_t *req, unsigned port)
+{
+    char host[256], checked[256];
+    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) {
+        (void)json_error(req, "400 Bad Request", "Host required");
+        return;
+    }
+    strcpy(checked, host);
+    if (!host_allowed(httpd_req_to_sockfd(req), checked)) {
+        (void)json_error(req, "421 Misdirected Request", "Use a recognized device name or address for HTTPS");
+        return;
+    }
+    char *end = host[0] == '[' ? strchr(host, ']') : host + strcspn(host, ":");
+    if (!end) { (void)json_error(req, "400 Bad Request", "Invalid redirect target"); return; }
+    if (host[0] == '[') ++end;
+    *end = '\0';
+    if (!host[0] || strspn(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]") != strlen(host) ||
+        req->uri[0] != '/' || strpbrk(req->uri, "\r\n\\") != NULL) {
+        (void)json_error(req, "400 Bad Request", "Invalid redirect target");
+        return;
+    }
+    char authority[264];
+    if (port == 443) snprintf(authority, sizeof(authority), "%s", host);
+    else snprintf(authority, sizeof(authority), "%s:%u", host, port);
+    char location[sizeof(authority) + CONFIG_HTTPD_MAX_URI_LEN + 10];
+    int length = snprintf(location, sizeof(location), "https://%s%s", authority, req->uri);
+    if (length < 0 || (size_t)length >= sizeof(location)) {
+        (void)json_error(req, "414 URI Too Long", "Invalid redirect target");
+        return;
+    }
+    httpd_resp_set_status(req, "307 Temporary Redirect");
+    httpd_resp_set_hdr(req, "Location", location);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    if (rejection_closes(req)) httpd_resp_set_hdr(req, "Connection", "close");
+    (void)httpd_resp_sendstr(req, "");
+}
+
 esp_err_t jetkvm_access_check_host(httpd_req_t *req)
 {
     /* A connection that local network access off does not admit gets no
@@ -538,6 +605,11 @@ esp_err_t jetkvm_access_check_host(httpd_req_t *req)
      * the end of the connection and frees its session. */
     if (!jetkvm_access_admits_socket(httpd_req_to_sockfd(req))) {
         (void)shutdown(httpd_req_to_sockfd(req), SHUT_RDWR);
+        return ESP_ERR_INVALID_STATE;
+    }
+    unsigned port = atomic_load(&s_https_port);
+    if (port && atomic_load(&s_force_https) && !secure_connection(req)) {
+        redirect_https(req, port);
         return ESP_ERR_INVALID_STATE;
     }
     /* With a password after setup, a page under another name has no login
@@ -980,6 +1052,8 @@ esp_err_t jetkvm_access_init(void (*revoke_local)(void))
     jetkvm_password_defaults(&s_password);
     atomic_store(&s_idle_minutes, 0);
     atomic_store(&s_local_access_off, false);
+    atomic_store(&s_force_https, false);
+    atomic_store(&s_https_port, 0);
     bool setup = false;
     nvs_handle_t handle;
     esp_err_t err = nvs_open("jk_access", NVS_READONLY, &handle);
@@ -1005,6 +1079,9 @@ esp_err_t jetkvm_access_init(void (*revoke_local)(void))
             } else if (nvs_get_u8(names, "local_disabled", &off) == ESP_OK) {
                 atomic_store(&s_local_access_off, off == 1);
             }
+            uint8_t force = 0;
+            if (nvs_get_u8(names, "force_https", &force) == ESP_OK)
+                atomic_store(&s_force_https, force == 1);
             nvs_close(names);
         }
     } else if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;

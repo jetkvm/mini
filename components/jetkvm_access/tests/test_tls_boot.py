@@ -48,7 +48,10 @@ static bool valid_pair(const jetkvm_tls_config_t *c) { assert(c == s_config); re
 /* The RPC callbacks are only registered here, not invoked. */
 static void get_state(void) {}
 static void set_state(void) {}
-typedef struct { void (*get)(void); void (*set)(void); } jetkvm_tls_context_t;
+static bool jetkvm_access_get_force_https(void) { return false; }
+static bool jetkvm_access_set_force_https(bool enabled) { return enabled; }
+typedef struct { void (*get)(void); void (*set)(void);
+    bool (*get_force_https)(void); bool (*set_force_https)(bool); } jetkvm_tls_context_t;
 static void jetkvm_control_set_default_tls_context(const jetkvm_tls_context_t *ctx) { assert(ctx->get && ctx->set); }
 INIT
 static void reset(void) {

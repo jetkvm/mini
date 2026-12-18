@@ -53,6 +53,7 @@ typedef struct { const char *uri; int method; esp_err_t (*handler)(httpd_req_t *
 #define MALLOC_CAP_SPIRAM 4
 #define eSetValueWithOverwrite 1
 #define configTICK_RATE_HZ 100
+#define CONFIG_HTTPD_MAX_URI_LEN 512
 #define HTTP_POST 1
 #define HTTP_GET 2
 #define HTTP_PUT 3
@@ -145,13 +146,21 @@ static int nvs_get_u16(int h, const char *key, uint16_t *value) {
 }
 static uint8_t stored_local_disabled, stored_ts_only;
 static bool local_disabled_stored, ts_only_stored;
+static bool force_https_stored;
+static uint8_t stored_force_https;
 static int nvs_set_u8(int h, const char *key, uint8_t value) {
-    assert(h == 1 && !strcmp(key, "local_disabled"));
+    assert(h == 1);
     if (fail_save) return ESP_FAIL;
+    if (!strcmp(key, "force_https")) { stored_force_https = value; force_https_stored = true; return 0; }
+    assert(!strcmp(key, "local_disabled"));
     stored_local_disabled = value; local_disabled_stored = true; return 0;
 }
 static int nvs_get_u8(int h, const char *key, uint8_t *value) {
     assert(h == 1);
+    if (!strcmp(key, "force_https")) {
+        if (!force_https_stored) return ESP_ERR_NVS_NOT_FOUND;
+        *value = stored_force_https; return 0;
+    }
     bool ts_only = !strcmp(key, "ts_only");
     assert(ts_only || !strcmp(key, "local_disabled"));
     if (!(ts_only ? ts_only_stored : local_disabled_stored)) return ESP_ERR_NVS_NOT_FOUND;
@@ -166,7 +175,7 @@ static int nvs_erase_key(int h, const char *key) {
     staged_record.size = 0; return 0;
 }
 static int nvs_erase_all(int h) {
-    if (h == 1) idle_minutes_stored = local_disabled_stored = ts_only_stored = false;
+    if (h == 1) idle_minutes_stored = local_disabled_stored = ts_only_stored = force_https_stored = false;
     staged_record.size = 0; return 0;
 }
 static int seek(nvs_iterator_t *p) {
@@ -195,6 +204,7 @@ static void heap_caps_free(void *ptr) { free(ptr); }
 static httpd_uri_t routes[16];
 static unsigned route_count;
 static char response[2048], response_status[64], response_cookie[192], response_type[64];
+static char response_location[1024];
 static bool response_close; static esp_err_t last_result;
 static esp_err_t httpd_register_uri_handler(void *server, const httpd_uri_t *route) {
     (void)server; assert(route_count < 16); routes[route_count++] = *route; return 0;
@@ -203,6 +213,7 @@ static esp_err_t httpd_resp_set_status(httpd_req_t *req, const char *value) { (v
 static esp_err_t httpd_resp_set_type(httpd_req_t *req, const char *value) { (void)req; strcpy(response_type, value); return 0; }
 static esp_err_t httpd_resp_set_hdr(httpd_req_t *req, const char *name, const char *value) {
     (void)req; if (!strcmp(name, "Set-Cookie")) strcpy(response_cookie, value);
+    if (!strcmp(name, "Location")) strcpy(response_location, value);
     if (!strcmp(name, "Connection") && !strcmp(value, "close")) response_close = true;
     return 0;
 }
@@ -327,7 +338,7 @@ static void start_access(void) {
     assert(jetkvm_access_attach((void *)1) == ESP_OK);
 }
 static int request(const char *uri, int method, const char *body, const char *origin, const char *cookie) {
-    strcpy(response_status, "200 OK"); response[0] = response_cookie[0] = response_type[0] = 0; response_close = false;
+    strcpy(response_status, "200 OK"); response[0] = response_cookie[0] = response_type[0] = 0; response_close = false; response_location[0] = 0;
     for (unsigned i = 0; i < route_count; ++i) if (strlen(routes[i].uri) == strcspn(uri, "?") &&
         !strncmp(routes[i].uri, uri, strlen(routes[i].uri)) && routes[i].method == method) {
         httpd_req_t req = {.handle = (void *)1, .uri = uri, .method = method,
@@ -772,6 +783,35 @@ int main(void) {
     assert(request("/device", HTTP_GET, "", "http://mini.local", NULL) == 403);
     assert(request("/device", HTTP_GET, "", "https://evil.example", NULL) == 403);
     tls_connection = false;
+    assert(!jetkvm_access_get_force_https());
+    jetkvm_access_set_https_port(443);
+    assert(request("/device", HTTP_GET, "", NULL, NULL) == 200);
+    assert(jetkvm_access_set_force_https(true) && jetkvm_access_get_force_https());
+    host_header = "[2001:db8::10]:80";
+    assert(request("/device?x=1", HTTP_GET, "", NULL, NULL) == 307);
+    assert(!strcmp(response_location, "https://[2001:db8::10]/device?x=1"));
+    host_header = "mini.local:80";
+    assert(request("/auth/login-local", HTTP_POST, "{\"password\":\"12345678\"}", NULL, NULL) == 307 && response_close);
+    assert(!strcmp(response_location, "https://mini.local/auth/login-local"));
+    host_header = "evil.example";
+    assert(request("/device", HTTP_GET, "", NULL, NULL) == 421 && !response_location[0]);
+    host_header = "mini.local";
+    tls_connection = true;
+    assert(request("/device", HTTP_GET, "", NULL, NULL) == 200);
+    tls_connection = false;
+    jetkvm_access_set_https_port(0);
+    assert(request("/device", HTTP_GET, "", NULL, NULL) == 200);
+    reboot_runtime(); start_access();
+    assert(jetkvm_access_register((void *)1, &device) == ESP_OK);
+    assert(jetkvm_access_get_force_https());
+    assert(request("/device", HTTP_GET, "", NULL, NULL) == 200);
+    fail_save = true;
+    assert(!jetkvm_access_set_force_https(false) && jetkvm_access_get_force_https());
+    fail_save = false;
+    assert(jetkvm_access_set_force_https(false));
+    jetkvm_access_set_https_port(443);
+    assert(request("/device", HTTP_GET, "", NULL, NULL) == 200);
+    jetkvm_access_set_https_port(0);
     server_ip = "192.0.2.10"; check_refusal();
     /* With a password after setup the Host is not checked: a page under
      * another name has no login cookie. A Mini without a password, and one
