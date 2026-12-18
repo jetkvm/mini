@@ -291,11 +291,21 @@ int main(void)
                 "up-after-resets=5");
     expect_diag(" idle-failed=21\n");
 
-    /* A reset of the health check, without a fault: one more setup. */
+    /* One silent check, then a reset of the health check, without a
+     * fault: one more setup, and a silent check 2.5 s later starts a new
+     * silence. */
     assert(!ctx.bridge_fault.faulted);
+    answers = false;
+    hdmi_bridge_setup_check(&ctx, &next_check_us);
+    answers = true;
     assert(hdmi_bridge_reset(&ctx) == ESP_OK);
+    now_us += 2500000;
+    answers = false;
+    hdmi_bridge_setup_check(&ctx, &next_check_us);
+    answers = true;
+    assert(!ctx.bridge_fault.faulted);
     expect("\nhdmi-bridge: setups=4 fault-resets=6\n"
-           "hdmi-bridge-last-fault: uptime-s=202 age-s=28 "
+           "hdmi-bridge-last-fault: uptime-s=202 age-s=30 "
            "error=ESP_ERR_TIMEOUT reason=\"no answer\"");
 
     /* At 300 s the chip goes silent and each failed read takes 1 s, as on a
@@ -306,7 +316,7 @@ int main(void)
     silent_read_us = S(1);
     run_until(S(304));
     expect_diag("\nhdmi-bridge-fault-3: uptime-s=303 ");
-    expect_diag(" idle-failed=24\n");
+    expect_diag(" idle-failed=26\n");
     answers = true;
     silent_read_us = 0;
     puts("HDMI bridge report: lost setup, silent bridge, slow silent bridge, "

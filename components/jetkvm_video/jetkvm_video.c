@@ -3350,6 +3350,9 @@ static esp_err_t hdmi_bridge_reset(app_ctx_t *ctx)
     } else {
         ESP_LOGE(TAG, "bridge probe after reset: %s", esp_err_to_name(ret));
     }
+    if (ret == ESP_OK) {
+        ctx->bridge_silent_checks = 0;
+    }
     video_count_bridge_setup(ctx->bridge_fault.faulted, ret);
     return ret;
 }

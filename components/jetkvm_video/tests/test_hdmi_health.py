@@ -100,6 +100,7 @@ typedef struct {
     video_metrics_t metrics;
     bool h264_mode_refused;
     hdmi_bridge_fault_t bridge_fault;
+    uint32_t bridge_silent_checks;
     bool bridge_reset_answered;
     void *cam;
 } app_ctx_t;

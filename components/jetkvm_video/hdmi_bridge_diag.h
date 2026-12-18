@@ -284,11 +284,9 @@ static inline int hdmi_bridge_diag_format_fault(
     return (int)used;
 }
 
-/* The lines of the debugging information, each after a newline. Returns the
- * length, or -1 when cap is too small. */
-static inline int hdmi_bridge_diag_format(char *out, size_t cap,
-                                          const hdmi_bridge_diag_t *diag,
-                                          int64_t now_us)
+static inline int hdmi_bridge_diag_format_newest(
+    char *out, size_t cap, const hdmi_bridge_diag_t *diag, int64_t now_us,
+    uint32_t kept)
 {
     size_t used = 0;
     if (cap == 0) {
@@ -298,8 +296,6 @@ static inline int hdmi_bridge_diag_format(char *out, size_t cap,
     char temp[16];
     hdmi_bridge_diag_temp(temp, sizeof(temp), diag->temp_valid,
                           diag->temp_decicelsius);
-    const uint32_t kept = diag->faults < HDMI_BRIDGE_DIAG_RECORDS ?
-                          diag->faults : HDMI_BRIDGE_DIAG_RECORDS;
     HDMI_BRIDGE_DIAG_APPEND(
         "\nhdmi-bridge-diag: temp-c=%s faults=%" PRIu32 " shown=%" PRIu32
         " at-once-kept=%" PRIu32 " at-once-lost=%" PRIu32
@@ -326,6 +322,25 @@ static inline int hdmi_bridge_diag_format(char *out, size_t cap,
         used += (size_t)n;
     }
     return (int)used;
+}
+
+/* The lines of the debugging information, each after a newline: as many of
+ * the newest faults as fit in cap. Returns the length, or -1 when not even
+ * the totals fit. */
+static inline int hdmi_bridge_diag_format(char *out, size_t cap,
+                                          const hdmi_bridge_diag_t *diag,
+                                          int64_t now_us)
+{
+    uint32_t kept = diag->faults < HDMI_BRIDGE_DIAG_RECORDS ?
+                    diag->faults : HDMI_BRIDGE_DIAG_RECORDS;
+    for (;;) {
+        const int written =
+            hdmi_bridge_diag_format_newest(out, cap, diag, now_us, kept);
+        if (written >= 0 || kept == 0) {
+            return written;
+        }
+        kept--;
+    }
 }
 
 #undef HDMI_BRIDGE_DIAG_APPEND

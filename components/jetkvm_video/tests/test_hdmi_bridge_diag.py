@@ -204,15 +204,42 @@ int main(void)
                         "before-reset=answered-0ms chipid=0x0000 "
                         "fifoctl=0x0176 setup=kept after-reset=ok "
                         "up-after-resets=1"));
-    /* Eight records at their longest fit in the 4 KiB of the debugging
-     * text next to its other lines. */
-    assert(full < 2600);
-
-    /* A buffer one byte short is refused, not cut. */
-    assert(hdmi_bridge_diag_format(text, (size_t)full, &diag, MS(400000)) ==
-           -1);
+    /* A buffer one byte short drops the oldest record, not part of one. */
     assert(hdmi_bridge_diag_format(text, (size_t)full + 1, &diag,
                                    MS(400000)) == full);
+    const int short_by_one = hdmi_bridge_diag_format(text, (size_t)full,
+                                                     &diag, MS(400000));
+    assert(short_by_one > 0 && short_by_one < full);
+    assert(strstr(text, " faults=12 shown=7 "));
+    assert(!strstr(text, "hdmi-bridge-fault-5:"));
+    assert(strstr(text, "\nhdmi-bridge-fault-6: "));
+    assert(text[short_by_one - 1] == '1');
+
+    /* Too small for the totals: refused, not cut. */
+    assert(hdmi_bridge_diag_format(text, 40, &diag, MS(400000)) == -1);
+
+    /* Eight faults at their longest, next to 1300 bytes of the other lines
+     * in the 4 KiB of the debugging text: the newest seven are shown. */
+    for (int i = 0; i < 8; i++) {
+        fault(MS(900000000 + i * 1000), "the bridge has its reset values",
+              true);
+        window = observe(MS(900000000 + i * 1000), MS(900002999 + i * 1000),
+                         0, false);
+        hdmi_bridge_diag_window_done(&diag, &window);
+        for (int j = 0; j < 40; j++) {
+            hdmi_bridge_diag_reset(&diag, HDMI_BRIDGE_DIAG_RESET_SETUP_FAILED);
+        }
+    }
+    const size_t left = 4096 - 1300;
+    const int longest = hdmi_bridge_diag_format(text, left, &diag,
+                                                MS(1900000000));
+    assert(longest > 0 && (size_t)longest < left);
+    assert(strstr(text, " faults=20 shown=7 "));
+    assert(strstr(text, "\nhdmi-bridge-fault-20: uptime-s=900007 "
+                        "age-s=999993 reason=\"the bridge has its reset "
+                        "values\" "));
+    assert(strstr(text, " before-reset=answered-3000ms "));
+    assert(strstr(text, ",setup-failed,+34 up-after-resets=no"));
 
     puts("HDMI bridge diagnostics: observation window, classes, resets, "
          "polls, eight records: PASS");
