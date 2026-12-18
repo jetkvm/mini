@@ -41,8 +41,6 @@ export interface MacroStep {
 
 export type MacroSteps = MacroStep[];
 
-// The device page receives keyboard replies once per channel. The toolbar,
-// video and virtual keyboard can all send input on that same channel.
 export function handleKeyboardMessage(message: RpcMessage) {
   const hid = useHidStore.getState();
   if (message instanceof KeysDownStateMessage) {
