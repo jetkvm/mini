@@ -259,8 +259,7 @@ try {
   await page.clock.runFor(5);
   assert.deepEqual(await take(), ["release", [7, -4, 0], [-1, 2, 0]]);
 
-  // Cloud and watch sessions use mousemove even in a secure context.
-  // Plain LAN HTTP lacks raw events even when the viewer has control.
+  // A browser exposes pointerrawupdate only in a secure context.
   for (const [url, localControl] of [
     ["http://localhost", false],
     ["http://device.test", true],
