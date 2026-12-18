@@ -160,12 +160,13 @@ int main(void)
            MS(150000));
 
     /* A fault without video that answers after 500 ms with its reset
-     * values, and eight resets without an answer: six are listed. */
+     * values, and eight resets that answer and fail their setup: six are
+     * listed. */
     fault(MS(200000), "no answer", false);
     window = observe(MS(200000), MS(200420), 0, false);
     hdmi_bridge_diag_window_done(&diag, &window);
     for (int i = 0; i < 8; i++) {
-        hdmi_bridge_diag_reset(&diag, HDMI_BRIDGE_DIAG_RESET_NO_ANSWER);
+        hdmi_bridge_diag_reset(&diag, HDMI_BRIDGE_DIAG_RESET_SETUP_FAILED);
     }
     expect("\nhdmi-bridge-diag: temp-c=48.7 faults=2 shown=2 at-once-kept=0 "
            "at-once-lost=0 later-kept=0 later-lost=1 silent=1\n"
@@ -177,8 +178,8 @@ int main(void)
            "hdmi-bridge-fault-2: uptime-s=200 age-s=0 reason=\"no answer\" "
            "error=ESP_ERR_INVALID_RESPONSE video=off temp-c=52.3 sda=1 scl=1 "
            "resetn=1 before-reset=answered-500ms chipid=0x0000 fifoctl=0x0010 "
-           "setup=lost after-reset=no-answer,no-answer,no-answer,no-answer,"
-           "no-answer,no-answer,+2 up-after-resets=no",
+           "setup=lost after-reset=setup-failed,setup-failed,setup-failed,"
+           "setup-failed,setup-failed,setup-failed,+2 up-after-resets=no",
            MS(200500));
 
     /* Ten more faults that answer at once, with their setup: the text keeps
