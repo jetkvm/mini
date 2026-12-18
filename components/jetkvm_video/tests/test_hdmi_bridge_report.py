@@ -46,7 +46,7 @@ production = "".join([
     structure(bridge_header, "tc358743_timings_t"),
     structure(transport_header, "webrtc_transport_hdmi_receiver_t"),
     define("HDMI_BRIDGE_SETUP_CHECK_MS"),
-    define("HDMI_BRIDGE_SILENT_CHECKS"),
+    define("HDMI_BRIDGE_SILENT_US"),
     re.search(r"^static const uint32_t TC358743_REFCLK_HZ = .*\n", video,
               re.M)[0],
     video[video.index("static portMUX_TYPE s_hdmi_receiver_mux"):
@@ -109,6 +109,7 @@ typedef struct {
     jetkvm_hdmi_bridge_t bridge;
     hdmi_bridge_fault_t bridge_fault;
     uint32_t bridge_silent_checks;
+    int64_t bridge_silent_since_us;
     bool bridge_reset_answered;
     uint32_t bridge_polls;
     void *cam;
@@ -123,13 +124,19 @@ static bool video_temp_read(int32_t *decicelsius)
 /* The chip: its FIFOCTL register, and whether it answers on I2C. */
 static uint32_t fifoctl;
 static bool answers = true;
+/* How long a register read takes while the chip does not answer: the I2C
+ * timeout of a bus held low. */
+static int64_t silent_read_us;
 static uint32_t fifoctl_value(void) { return fifoctl; }
 static esp_err_t tc_read_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg,
                              int size, uint32_t *value)
 {
     (void)ctx;
     assert(reg == FIFOCTL && size == 2);
-    if (!answers) return ESP_ERR_TIMEOUT;
+    if (!answers) {
+        now_us += silent_read_us;
+        return ESP_ERR_TIMEOUT;
+    }
     *value = fifoctl;
     return ESP_OK;
 }
@@ -258,17 +265,17 @@ int main(void)
                 "scl=1 resetn=1 before-reset=answered-50ms chipid=0x0000 "
                 "fifoctl=0x0010 setup=lost after-reset=ok up-after-resets=1");
 
-    /* The chip stops answering at 200 s; the checks of 3 s, the last at
-     * 202.9 s, raise the fault. After the window of 3 s without a reset,
-     * setups at 205.9, 206.9, 208.9 and 213.9 s fail; the chip answers again
-     * from 215 s, so the one at 223.9 s works. */
+    /* The chip stops answering at 200 s; the check at 202 s, 2 s after the
+     * first silent one, raises the fault. After the window of 3 s without a
+     * reset, setups at 205, 206, 208 and 213 s fail; the chip answers again
+     * from 215 s, so the one at 223 s works. */
     run_until(S(200));
     answers = false;
     run_until(S(215));
     expect("\nhdmi-bridge: setups=2 fault-resets=5\n"
-           "hdmi-bridge-last-fault: uptime-s=202 age-s=12 "
+           "hdmi-bridge-last-fault: uptime-s=202 age-s=13 "
            "error=ESP_ERR_TIMEOUT reason=\"no answer\"");
-    expect_diag("\nhdmi-bridge-fault-2: uptime-s=202 age-s=12 "
+    expect_diag("\nhdmi-bridge-fault-2: uptime-s=202 age-s=13 "
                 "reason=\"no answer\" error=ESP_ERR_TIMEOUT video=off "
                 "temp-c=45.1 sda=1 scl=1 resetn=1 before-reset=silent-3000ms "
                 "after-reset=no-answer,no-answer,no-answer,no-answer "
@@ -276,22 +283,34 @@ int main(void)
     answers = true;
     run_until(S(230));
     expect("\nhdmi-bridge: setups=3 fault-resets=6\n"
-           "hdmi-bridge-last-fault: uptime-s=202 age-s=27 "
+           "hdmi-bridge-last-fault: uptime-s=202 age-s=28 "
            "error=ESP_ERR_TIMEOUT reason=\"no answer\"");
     expect_diag(" faults=2 shown=2 at-once-kept=0 at-once-lost=1 "
                 "later-kept=0 later-lost=0 silent=1\n");
     expect_diag(" after-reset=no-answer,no-answer,no-answer,no-answer,ok "
                 "up-after-resets=5");
-    expect_diag(" idle-failed=30\n");
+    expect_diag(" idle-failed=21\n");
 
     /* A reset of the health check, without a fault: one more setup. */
     assert(!ctx.bridge_fault.faulted);
     assert(hdmi_bridge_reset(&ctx) == ESP_OK);
     expect("\nhdmi-bridge: setups=4 fault-resets=6\n"
-           "hdmi-bridge-last-fault: uptime-s=202 age-s=27 "
+           "hdmi-bridge-last-fault: uptime-s=202 age-s=28 "
            "error=ESP_ERR_TIMEOUT reason=\"no answer\"");
-    puts("HDMI bridge report: lost setup, silent bridge, failed and working "
-         "setups, health-check reset: PASS");
+
+    /* At 300 s the chip goes silent and each failed read takes 1 s, as on a
+     * bus held low: the third check, which starts 2.1 s after the first
+     * and ends at 303.1 s, raises the fault. */
+    run_until(S(300));
+    answers = false;
+    silent_read_us = S(1);
+    run_until(S(304));
+    expect_diag("\nhdmi-bridge-fault-3: uptime-s=303 ");
+    expect_diag(" idle-failed=24\n");
+    answers = true;
+    silent_read_us = 0;
+    puts("HDMI bridge report: lost setup, silent bridge, slow silent bridge, "
+         "failed and working setups, health-check reset: PASS");
 }
 '''
 

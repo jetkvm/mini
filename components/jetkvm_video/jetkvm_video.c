@@ -172,9 +172,10 @@
 #define ACTIVE_TIMING_CHECK_MS      500
 #define HDMI_CONNECTION_CHECK_MS    500
 #define HDMI_BRIDGE_SETUP_CHECK_MS  100
-/* Checks in a row without an answer before the bridge counts as faulted:
- * 3 s. */
-#define HDMI_BRIDGE_SILENT_CHECKS   30
+/* From the first of the checks in a row without an answer to the one that
+ * raises the fault. A check against a bus held low takes the 1 s I2C
+ * timeout, so the limit is a time and not a count. */
+#define HDMI_BRIDGE_SILENT_US       (INT64_C(2000) * 1000)
 #define VIDEO_STATS_INTERVAL_US     (2 * 1000 * 1000)
 #define VIDEO_HEAP_INTERVAL_US      (30 * 1000 * 1000)
 #define VIDEO_TIMING_WINDOW_SAMPLES 96
@@ -379,6 +380,7 @@ typedef struct {
     esp_ldo_channel_handle_t mipi_ldo;
     hdmi_bridge_fault_t bridge_fault;
     uint32_t bridge_silent_checks;
+    int64_t bridge_silent_since_us;
     bool bridge_reset_answered;
     uint32_t bridge_polls;
     esp_cam_ctlr_handle_t cam;
@@ -5158,7 +5160,10 @@ static void hdmi_bridge_setup_check(app_ctx_t *ctx, int64_t *next_check_us)
     }
     portEXIT_CRITICAL(&s_hdmi_receiver_mux);
     if (ret != ESP_OK) {
-        if (++ctx->bridge_silent_checks >= HDMI_BRIDGE_SILENT_CHECKS) {
+        if (ctx->bridge_silent_checks++ == 0) {
+            ctx->bridge_silent_since_us = now_us;
+        }
+        if (now_us - ctx->bridge_silent_since_us >= HDMI_BRIDGE_SILENT_US) {
             hdmi_bridge_fault(ctx, "no answer", ret);
         }
         return;
