@@ -1,0 +1,3 @@
+# Boards that carry an LT7911EXS with a USB-C (DP alt mode) input. A board
+# with an HDMI input needs no extra defaults.
+CONFIG_JETKVM_HDMI_BRIDGE_LT7911EXS_INPUT_TYPEC=y

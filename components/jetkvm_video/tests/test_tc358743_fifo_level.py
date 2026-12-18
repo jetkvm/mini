@@ -99,6 +99,8 @@ header = (ROOT / "components/jetkvm_hdmi_bridge/include/jetkvm_hdmi_bridge.h").r
 timings_type = re.search(r"typedef struct \{[^}]*\} tc358743_timings_t;\n", header)
 assert timings_type
 setup = extract_function(bridge, "esp_err_t tc_initial_setup(")
+bridge_selection = bridge[bridge.index("typedef enum {\n    BRIDGE_UNKNOWN"):
+                          bridge.index("bool tc_bridge_is_lt7911exs(")]
 assert "tc_write_fifo_level(ctx, TC358743_FIFO_LEVEL)" in setup
 assert "FIFOCTL" not in setup
 
@@ -118,6 +120,7 @@ SETUP_CHECK = f"""
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_FAIL -1
@@ -154,6 +157,14 @@ static esp_err_t tc_read_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg, int size, 
     return ESP_OK;
 }}
 
+static esp_err_t lt7911exs_setup_lost(jetkvm_hdmi_bridge_t *ctx, bool *lost)
+{{
+    (void)ctx;
+    (void)lost;
+    abort();
+}}
+
+{bridge_selection}
 {extract_function(bridge, "uint32_t tc358743_fifo_level(")}
 {extract_function(bridge, "static esp_err_t tc_write_fifo_level(")}
 {extract_function(bridge, "esp_err_t tc_set_fifo_level(")}

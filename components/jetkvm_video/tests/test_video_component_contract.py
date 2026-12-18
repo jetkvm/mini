@@ -48,20 +48,23 @@ assert "hdmi_capture_task" not in MAIN
 require("ESP_ERROR_CHECK(jetkvm_video_start());", MAIN)
 
 # On the current board VDD_O3 powers both the P4 MIPI D-PHY and the external
-# TC358743 reference oscillator. RESETN must remain asserted until LDO3 is on;
-# I2C cannot acknowledge before that oscillator is running.
+# TC358743 reference oscillator; I2C cannot acknowledge before that oscillator
+# is running, so the reset pulse comes after LDO3 is on. Until tc_hw_reset()
+# knows the bridge, RESETN stays high: a reset costs an LT7911EXS its link to
+# the source. tc_hw_reset() looks for the bridge on I2C, so the bus comes first.
 assert "#define JETKVM_MIPI_LDO_CHAN_ID     3" in BRIDGE_REGS
 assert "#define JETKVM_MIPI_LDO_VOLTAGE_MV 2500" in BRIDGE_REGS
 gpio_init_start = BRIDGE.index("void tc_gpio_init(void)")
 gpio_init_end = BRIDGE.index("void tc_hw_reset", gpio_init_start)
 gpio_init = BRIDGE[gpio_init_start:gpio_init_end]
-assert gpio_init.index("gpio_set_level(TC358743_RST, 0)") < gpio_init.index(
-    "esp_ldo_acquire_channel")
+assert "gpio_set_level(TC358743_RST, 0)" not in gpio_init
+assert gpio_init.index("gpio_set_level(TC358743_RST, 1)") < gpio_init.index(
+    "gpio_config(&rst_cfg)") < gpio_init.index("esp_ldo_acquire_channel")
 capture_init = SOURCE[SOURCE.index('ESP_LOGI(TAG, "init:gpio")'):
                       SOURCE.index('ESP_LOGI(TAG, "init:done")')]
 assert capture_init.index("tc_gpio_init();") < capture_init.index(
-    "tc_hw_reset(&ctx.bridge);") < capture_init.index(
-        "tc_i2c_init(&ctx.bridge);") < capture_init.index(
+    "tc_i2c_init(&ctx.bridge);") < capture_init.index(
+        "tc_hw_reset(&ctx.bridge);") < capture_init.index(
             "tc_probe_chip(&ctx.bridge)")
 
 # Never propagate a partially locked HDMI detector result into CSI/H.264
