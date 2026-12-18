@@ -23,6 +23,7 @@
 #include "http_upload_gate.h"
 #include "http_upload_lifecycle.h"
 #include "jetkvm_access.h"
+#include "jetkvm_ethernet_stats.h"
 #include "jetkvm_memory_policy.h"
 #include "jetkvm_virtual_media.h"
 #include "lwip/sockets.h"
@@ -179,8 +180,7 @@ static emac_rx_drop_counters_t read_and_clear_emac_rx_drop_counters(void)
      * (load access fault, which rebooted the device at every upload). */
     return (emac_rx_drop_counters_t) {0};
 #else
-    const uint32_t raw =
-        REG_READ(EMAC_MISSEDFRAMEANDBUFFEROVERFLOWCOUNTER_REG);
+    const uint32_t raw = jetkvm_ethernet_take_emac_drop_register();
     return (emac_rx_drop_counters_t) {
         .missed_frames =
             (raw & EMAC_MISFRMCNT_M) >> EMAC_MISFRMCNT_S,
