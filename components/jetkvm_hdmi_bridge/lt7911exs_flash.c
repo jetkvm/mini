@@ -31,6 +31,7 @@
 #define VALIDITY_SECTOR  0x7f000U
 /* The flash controller's FIFO takes 32 bytes per transfer. */
 #define FLASH_CHUNK      32U
+#define PROGRAM_ATTEMPTS 3
 
 /* Bank E0 flash controller. */
 #define FC_TRIGGER       0x51 /* 1 then 0 runs the loaded command */
@@ -210,7 +211,7 @@ static esp_err_t verify(size_t image_size, uint32_t crc)
     return ESP_OK;
 }
 
-static esp_err_t sync_locked(const char *log_tag, bool *programmed)
+static esp_err_t sync_locked(const char *log_tag, bool *opened, bool *written)
 {
     const size_t image_size = (size_t)(image_end - image_start);
     ESP_RETURN_ON_FALSE(image_size != 0 && image_size <= SLOT_CRC_OFFSET, ESP_ERR_INVALID_SIZE,
@@ -231,6 +232,7 @@ static esp_err_t sync_locked(const char *log_tag, bool *programmed)
         ESP_LOGI(log_tag, "bridge firmware up to date (crc 0x%08" PRIx32 ")", crc);
         return ESP_OK;
     }
+    *opened = true;
     ESP_RETURN_ON_ERROR(read_flash_begin(), log_tag, "bridge firmware read failed");
     ESP_RETURN_ON_ERROR(read_flash(SLOT_CRC_OFFSET, stored, sizeof(stored)), log_tag,
                         "bridge firmware CRC read failed");
@@ -242,19 +244,45 @@ static esp_err_t sync_locked(const char *log_tag, bool *programmed)
     }
     ESP_LOGW(log_tag, "bridge firmware crc 0x%08" PRIx32 ", built-in image 0x%08" PRIx32
              " (%u bytes): programming", found, crc, (unsigned)image_size);
-    *programmed = true;
-    ESP_RETURN_ON_ERROR(program(image_size, crc), log_tag, "bridge firmware programming failed");
-    ESP_RETURN_ON_ERROR(verify(image_size, crc), log_tag, "bridge firmware verify failed");
-    ESP_LOGI(log_tag, "bridge firmware programmed and verified");
-    return ESP_OK;
+    *written = true;
+    esp_err_t err = ESP_OK;
+    for (int attempt = 1; attempt <= PROGRAM_ATTEMPTS; ++attempt) {
+        err = program(image_size, crc);
+        if (err != ESP_OK) {
+            ESP_LOGE(log_tag, "bridge firmware programming failed: %s", esp_err_to_name(err));
+            break;
+        }
+        err = verify(image_size, crc);
+        if (err == ESP_OK) {
+            ESP_LOGI(log_tag, "bridge firmware programmed and verified");
+            return ESP_OK;
+        }
+        ESP_LOGE(log_tag, "bridge firmware verify %d of %d failed: %s", attempt,
+                 PROGRAM_ATTEMPTS, esp_err_to_name(err));
+    }
+    /* program() stores the CRC before the slot is read back. A slot that
+     * did not verify must not keep it: the next start would take the slot
+     * as up to date. */
+    if (erase(0, 0xd8, 2000) != ESP_OK) {
+        ESP_LOGE(log_tag, "bridge firmware slot not erased after the failure");
+    }
+    return err;
 }
 
-esp_err_t lt7911exs_firmware_sync(const char *log_tag, bool *programmed)
+esp_err_t lt7911exs_firmware_sync(const char *log_tag, bool *reset)
 {
-    *programmed = false;
-    esp_err_t err = sync_locked(log_tag, programmed);
+    bool opened = false;
+    *reset = false;
+    esp_err_t err = sync_locked(log_tag, &opened, reset);
     /* Leave the flash controller idle and the other banks closed again. */
-    (void)WSEQ(LT_REG_BANK, LT_BANK_STATUS, LT_E0_HOST_ACCESS, 0);
+    const esp_err_t closed = WSEQ(LT_REG_BANK, LT_BANK_STATUS, LT_E0_HOST_ACCESS, 0);
+    if (opened && closed != ESP_OK) {
+        ESP_LOGE(log_tag, "bridge host access not closed: %s", esp_err_to_name(closed));
+        *reset = true;
+        if (err == ESP_OK) {
+            err = closed;
+        }
+    }
     return err;
 }
 

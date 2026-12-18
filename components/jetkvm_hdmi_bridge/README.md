@@ -29,12 +29,13 @@ The LT7911EXS runs its own firmware (`firmware/README.md`). `lt7911exs.c` implem
 
 | Bridge API | LT7911EXS |
 | --- | --- |
-| `tc_program_edid()` | loads the EDID into the firmware. When it differs from the one in use, the input is withdrawn from the source for `TC_HPD_LOW_MIN_MS` and offered again; an EDID the firmware has already (the Mini restarted, the bridge did not) leaves the source alone. The bridge firmware starts with its input withdrawn, so after a start of the bridge the driver loads the EDID and then offers the input for the first time: the source sees the display once, with the Mini's EDID, as with the TC358743's HPD |
-| `tc_set_hpd_output()` | withdraws the input from the source and offers it again, through the firmware's input offer command |
+| `tc_program_edid()` | loads the EDID into the firmware. When it differs from the one in use, the input is withdrawn from the source for `TC_HPD_LOW_MIN_MS` and offered again; an EDID the firmware has already (the Mini restarted, the bridge did not) leaves the source alone, unless the input is still withdrawn after an offer that failed: it is then offered. The bridge firmware starts with its input withdrawn, so after a start of the bridge the driver loads the EDID and then offers the input for the first time: the source sees the display once, with the Mini's EDID, as with the TC358743's HPD |
+| `tc_set_hpd_output()` | withdraws the input from the source and offers it again, through the firmware's input offer command. An offer that the firmware does not take is an error, and the caller offers again |
+| `tc_initial_setup()` | loads the EDID and offers the input. When the EDID does not load, the input is offered with the firmware's built-in EDID and the call returns the error, so the caller sets the bridge up again |
 | `tc_set_csi()` | lane count and clock mode of the capture candidate; the firmware configures its transmitter again when they change |
 | `tc_enable_stream()` | starts and stops the CSI output |
-| `tc_setup_lost()` | never reports a lost setup: the firmware reports its own restart as an interrupt cause, and the driver then loads the EDID and offers the input again |
-| `tc_take_events()`, `tc_wait_event()` | read and clear the firmware's interrupt causes, and wait for one |
+| `tc_setup_lost()` | never reports a lost setup: the firmware reports its own restart as an interrupt cause, and the driver then loads the EDID and offers the input again. When that fails, each later `tc_take_events()` tries again. An input that the caller withdrew stays withdrawn |
+| `tc_take_events()`, `tc_wait_event()` | read and clear the firmware's interrupt causes, and wait for one. While causes cannot be cleared, or the interrupt line is low without a cause, the wait runs for its full time |
 | `tc_set_pll()`, `tc_set_fifo_level()`, `tc_set_*_output()`, `tc_reset_phy()`, `tc_write_reg()` | nothing: the firmware derives rate, timing and format from the input |
 
 The bridge uses the TC358743's pins: SDA GPIO2, SCL GPIO5 (100 kHz), `RESETN` GPIO32 (active low), `INT` GPIO33, and P4 LDO channel 3 at 2.5 V for its crystal. The driver keeps `RESETN` high across a restart of the Mini and resets the bridge only when it does not answer, because a reset drops the source's link.

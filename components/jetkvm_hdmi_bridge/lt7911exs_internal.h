@@ -81,8 +81,10 @@ void lt7911exs_input_bridge_reset(void);
 void lt7911exs_input_set_withdrawn(bool withdrawn);
 
 /* Compares the bridge's firmware slot with the image built into this
- * firmware and programs the slot when they differ. *programmed tells the
- * caller to reset the bridge so that it starts the new image. */
-esp_err_t lt7911exs_firmware_sync(const char *log_tag, bool *programmed);
+ * firmware and programs the slot when they differ. *reset tells the caller
+ * to reset the bridge: the slot was written, or the host access to the
+ * other register banks, which stops the bridge firmware, could not be
+ * closed. */
+esp_err_t lt7911exs_firmware_sync(const char *log_tag, bool *reset);
 
 #endif /* LT7911EXS_INTERNAL_H */

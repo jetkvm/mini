@@ -345,15 +345,16 @@ esp_err_t lt7911exs_probe_chip(jetkvm_hdmi_bridge_t *ctx)
     static bool s_firmware_checked;
     if (!s_firmware_checked) {
         s_firmware_checked = true;
-        bool programmed = false;
-        esp_err_t sync = lt7911exs_firmware_sync(ctx->log_tag, &programmed);
+        bool reset = false;
+        const esp_err_t sync = lt7911exs_firmware_sync(ctx->log_tag, &reset);
+        if (reset) {
+            /* Start the new image (or, after a failure, whatever boots). */
+            lt_pulse_reset(ctx);
+            ESP_RETURN_ON_ERROR(sync, ctx->log_tag, "bridge firmware update failed");
+        }
         if (sync != ESP_OK) {
             ESP_LOGE(ctx->log_tag, "bridge firmware check failed: %s; continuing with the "
                      "firmware in the bridge", esp_err_to_name(sync));
-        }
-        if (programmed) {
-            /* Start the new image (or, after a failure, whatever boots). */
-            lt_pulse_reset(ctx);
         }
     }
 #endif
@@ -463,18 +464,22 @@ esp_err_t lt7911exs_enable_stream(jetkvm_hdmi_bridge_t *ctx, bool enable)
 #define LT_RESTART_RETRY_US 30000000
 #define LT_RESTART_MAX      3
 
+/* The EDID the firmware presents in place of its built-in one, kept so that
+ * it can be loaded again after the bridge firmware restarted. */
+static uint8_t s_edid[256];
+static size_t s_edid_size;
+static bool s_restore_pending;
+static bool s_offer_wanted;
+
+static esp_err_t lt_edid_present(jetkvm_hdmi_bridge_t *ctx, const char *label);
+
 esp_err_t lt7911exs_set_hpd_output(jetkvm_hdmi_bridge_t *ctx, bool advertised)
 {
-    const esp_err_t error = lt7911exs_input_advertise(ctx->log_tag, advertised);
-    if (!advertised || error == ESP_OK) {
-        return error;
+    s_offer_wanted = advertised;
+    if (advertised && s_restore_pending) {
+        return lt_edid_present(ctx, "(again, bridge restarted)");
     }
-    /* The callers treat a failure to offer the input as fatal. The bridge
-     * may only be busy or in a reset; the input still counts as withdrawn,
-     * lt7911exs_get_sys_status() keeps reporting a source, and the caller offers
-     * it again on its next pass. */
-    ESP_LOGW(ctx->log_tag, "input not offered yet: %s", esp_err_to_name(error));
-    return ESP_OK;
+    return lt7911exs_input_advertise(ctx->log_tag, advertised);
 }
 
 esp_err_t lt7911exs_initial_setup(jetkvm_hdmi_bridge_t *ctx, uint32_t refclk_hz,
@@ -483,16 +488,13 @@ esp_err_t lt7911exs_initial_setup(jetkvm_hdmi_bridge_t *ctx, uint32_t refclk_hz,
     ctx->refclk_hz = refclk_hz;
     const esp_err_t error = lt7911exs_program_edid(ctx, edid);
     if (error != ESP_OK) {
-        /* The bridge works with the EDID built into its firmware. */
+        /* The source still gets a display, with the EDID built into the
+         * bridge firmware, until the caller's next setup. */
         ESP_LOGW(ctx->log_tag, "EDID not programmed: %s", esp_err_to_name(error));
     }
-    return lt7911exs_set_hpd_output(ctx, true);
+    const esp_err_t offered = lt7911exs_set_hpd_output(ctx, true);
+    return error != ESP_OK ? error : offered;
 }
-
-/* The EDID the firmware presents in place of its built-in one, kept so that
- * it can be loaded again after the bridge firmware restarted. */
-static uint8_t s_edid[256];
-static size_t s_edid_size;
 
 /* Loads s_edid into the firmware: 16 bytes at a time through the data
  * window into its staging copy, then the command that checks the block
@@ -530,9 +532,39 @@ static esp_err_t lt_edid_load(const char *log_tag, bool *changed)
  * presents, the input is withdrawn from the source for a while and offered
  * again, so that the source reads it, as HPD does it for the TC358743. An
  * EDID the firmware was using already (the Mini restarted, the bridge did
- * not) leaves the source alone. The firmware starts with its input
- * withdrawn, so after a start of the bridge the source sees it for the
- * first time once the EDID is in place. */
+ * not) leaves a source alone that has the input. The firmware starts with
+ * its input withdrawn, so after a start of the bridge the source sees it
+ * for the first time once the EDID is in place. A caller that withdrew the
+ * input (lt7911exs_set_hpd_output) keeps it withdrawn. */
+static esp_err_t lt_edid_present(jetkvm_hdmi_bridge_t *ctx, const char *label)
+{
+    bool changed = false;
+    ESP_RETURN_ON_ERROR(lt_edid_load(ctx->log_tag, &changed), ctx->log_tag, "EDID not loaded");
+    ESP_LOGI(ctx->log_tag, "%u-byte EDID %s: %s", (unsigned)s_edid_size, label,
+             changed ? "loaded" : "in use already");
+    esp_err_t error = ESP_OK;
+    if (s_offer_wanted && (changed || lt7911exs_input_withdrawn())) {
+        if (!lt7911exs_input_withdrawn()) {
+            error = lt7911exs_input_advertise(ctx->log_tag, false);
+            if (error == ESP_OK) {
+                /* Long enough for the source to take the input as gone. */
+                vTaskDelay(pdMS_TO_TICKS(TC_HPD_LOW_MIN_MS));
+            }
+        }
+        const esp_err_t offered = lt7911exs_input_advertise(ctx->log_tag, true);
+        /* The source starts over from here; so does the wait of the
+         * automatic restart in lt7911exs_get_sys_status(). */
+        s_wait_since_us = 0;
+        if (error == ESP_OK) {
+            error = offered;
+        }
+    }
+    if (error == ESP_OK) {
+        s_restore_pending = false;
+    }
+    return error;
+}
+
 esp_err_t lt7911exs_program_edid(jetkvm_hdmi_bridge_t *ctx,
                                  const p4_edid_descriptor_t *descriptor)
 {
@@ -547,33 +579,10 @@ esp_err_t lt7911exs_program_edid(jetkvm_hdmi_bridge_t *ctx,
         ESP_RETURN_ON_FALSE(checksum == 0, ESP_ERR_INVALID_CRC, ctx->log_tag,
                             "EDID block %u checksum invalid", (unsigned)block);
     }
-    if (descriptor->bytes != s_edid) {
-        memcpy(s_edid, descriptor->bytes, descriptor->size);
-    }
+    memcpy(s_edid, descriptor->bytes, descriptor->size);
     s_edid_size = descriptor->size;
-
-    bool changed = false;
-    ESP_RETURN_ON_ERROR(lt_edid_load(ctx->log_tag, &changed), ctx->log_tag, "EDID not loaded");
-    ESP_LOGI(ctx->log_tag, "%u-byte EDID %s: %s", (unsigned)descriptor->size, descriptor->label,
-             changed ? "loaded" : "in use already");
-    if (!changed) {
-        return ESP_OK;
-    }
-    esp_err_t error = ESP_OK;
-    if (!lt7911exs_input_withdrawn()) {
-        error = lt7911exs_input_advertise(ctx->log_tag, false);
-        if (error == ESP_OK) {
-            /* Long enough for the source to take the input as gone. */
-            vTaskDelay(pdMS_TO_TICKS(TC_HPD_LOW_MIN_MS));
-        }
-    }
-    /* A bridge that just started has its input withdrawn already and is
-     * offered to the source for the first time here. */
-    const esp_err_t offered = lt7911exs_input_advertise(ctx->log_tag, true);
-    /* The source starts over from here; so does the wait of the automatic
-     * restart in lt7911exs_get_sys_status(). */
-    s_wait_since_us = 0;
-    return error != ESP_OK ? error : offered;
+    s_offer_wanted = true;
+    return lt_edid_present(ctx, descriptor->label);
 }
 
 /* Maps the bridge's receiver state onto the TC358743 SYS_STATUS bits that
@@ -635,8 +644,9 @@ esp_err_t lt7911exs_get_sys_status(jetkvm_hdmi_bridge_t *ctx, uint8_t *sys_statu
 }
 
 /* A firmware that started again reports it as an interrupt cause, and
- * lt7911exs_take_events() then loads the EDID and offers the input anew, so
- * the setup is never lost while the bridge answers. */
+ * lt7911exs_take_events() then loads the EDID and offers the input anew,
+ * again on its later calls until that worked, so the setup is never lost
+ * while the bridge answers. */
 esp_err_t lt7911exs_setup_lost(jetkvm_hdmi_bridge_t *ctx, bool *lost)
 {
     uint8_t id = 0;
@@ -713,15 +723,22 @@ esp_err_t lt7911exs_get_lane_bps(jetkvm_hdmi_bridge_t *ctx, uint32_t *lane_bps)
     return ESP_OK;
 }
 
+static bool s_causes_stuck;
+
 /* The firmware pulls the interrupt line low after it has published a change
  * of its status: receiver or transmitter state, the source-present flag, or
  * a video, audio or HDR event with its data. */
 bool lt7911exs_wait_event(jetkvm_hdmi_bridge_t *ctx, uint32_t timeout_ms)
 {
     (void)ctx;
+    lt_int_arm();
+    if (s_causes_stuck) {
+        (void)lt_int_wait(0);
+        vTaskDelay(pdMS_TO_TICKS(timeout_ms));
+        return false;
+    }
     /* The line is low for as long as a cause is pending, so an edge that
      * came before this call is not lost. */
-    lt_int_arm();
     if (lt_int_pending()) {
         (void)lt_int_wait(0);
         return true;
@@ -746,6 +763,11 @@ bool lt7911exs_wait_event(jetkvm_hdmi_bridge_t *ctx, uint32_t timeout_ms)
     }
 }
 
+static bool lt_edid_restore(jetkvm_hdmi_bridge_t *ctx)
+{
+    return s_restore_pending && lt_edid_present(ctx, "(again, bridge restarted)") == ESP_OK;
+}
+
 /* Takes the pending interrupt causes from the firmware. They are cleared
  * before the caller reads the status they refer to, so that a change after
  * this point raises the line again. */
@@ -757,7 +779,8 @@ bool lt7911exs_take_events(jetkvm_hdmi_bridge_t *ctx)
     static int64_t next_poll_us;
     const int64_t now_us = esp_timer_get_time();
     lt_int_arm();
-    if (!lt_int_pending() && now_us < next_poll_us) {
+    const bool pending = lt_int_pending();
+    if ((!pending || s_causes_stuck) && now_us < next_poll_us) {
         return false;
     }
     next_poll_us = now_us + LT_INT_POLL_US;
@@ -771,6 +794,7 @@ bool lt7911exs_take_events(jetkvm_hdmi_bridge_t *ctx)
     uint8_t block[2] = { 0 };
     _Static_assert(LT_E0_INT == LT_E0_IF_ID + 1, "id and causes are read as one block");
     if (lt7911exs_read(LT_BANK_STATUS, LT_E0_IF_ID, block, sizeof(block)) != ESP_OK) {
+        s_causes_stuck = pending;
         return false;
     }
     if (s_interface != 0 && block[0] != (uint8_t)(LT_IF_ID | s_interface)) {
@@ -779,6 +803,7 @@ bool lt7911exs_take_events(jetkvm_hdmi_bridge_t *ctx)
             ESP_LOGE(ctx->log_tag, "bridge interface id reads 0x%02x, expected 0x%02x", block[0],
                      LT_IF_ID | s_interface);
         }
+        s_causes_stuck = block[0] == odd_id;
         odd_id = block[0];
         return false;
     }
@@ -786,29 +811,28 @@ bool lt7911exs_take_events(jetkvm_hdmi_bridge_t *ctx)
     odd_id_logged = false;
     const uint8_t causes = block[1];
     if (causes == 0) {
-        return false;
+        s_causes_stuck = pending;
+        return lt_edid_restore(ctx);
     }
     const bool restarted = (causes & LT_INT_RESTART) != 0;
     if (restarted) {
         ESP_LOGW(ctx->log_tag, "bridge firmware started");
         lt7911exs_input_bridge_reset();
         lt_read_interface(ctx->log_tag);
-        /* What the host had written is gone with the restart. */
+        /* What the host had written is gone with the restart: the firmware
+         * is back on its built-in EDID, which the source may have read
+         * already. */
         s_tx_config = 0;
+        s_restore_pending = s_edid_size != 0;
     }
     const esp_err_t cleared = lt7911exs_command(LT_CMD_INT_CLEAR, causes);
+    s_causes_stuck = cleared != ESP_OK;
     ESP_LOGI(ctx->log_tag, "bridge interrupt causes 0x%02x%s%s%s%s%s%s: %s", causes,
              (causes & LT_INT_RX_STATE) ? " rx" : "", (causes & LT_INT_TX_STATE) ? " tx" : "",
              (causes & LT_INT_STATUS) ? " status" : "", (causes & LT_INT_VIDEO) ? " video" : "",
              (causes & LT_INT_AUDIO) ? " audio" : "", (causes & LT_INT_HDR) ? " hdr" : "",
              esp_err_to_name(cleared));
-    if (restarted && s_edid_size != 0) {
-        /* The firmware is back on its built-in EDID, which the source may
-         * have read already: load ours and offer the input anew. */
-        const p4_edid_descriptor_t descriptor = {
-            .bytes = s_edid, .size = s_edid_size, .label = "(again, bridge restarted)" };
-        (void)lt7911exs_program_edid(ctx, &descriptor);
-    }
+    (void)lt_edid_restore(ctx);
     return true;
 }
 
