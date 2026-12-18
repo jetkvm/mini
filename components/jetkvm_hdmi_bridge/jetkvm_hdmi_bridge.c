@@ -422,7 +422,9 @@ static esp_err_t tc_sleep_mode(jetkvm_hdmi_bridge_t *ctx, bool enable)
 esp_err_t tc_reset_phy(jetkvm_hdmi_bridge_t *ctx)
 {
     ESP_RETURN_ON_ERROR(tc_update_bits(ctx, PHY_RST, ~MASK_RESET_CTRL, 0), ctx->log_tag, "phy rst low failed");
-    return tc_update_bits(ctx, PHY_RST, ~MASK_RESET_CTRL, MASK_RESET_CTRL);
+    esp_err_t result = tc_update_bits(ctx, PHY_RST, ~MASK_RESET_CTRL, MASK_RESET_CTRL);
+    if (result == ESP_OK) ++ctx->phy_resets;
+    return result;
 }
 
 static esp_err_t tc_init_interrupts(jetkvm_hdmi_bridge_t *ctx)
@@ -1082,6 +1084,29 @@ void tc_log_sub_interrupts(jetkvm_hdmi_bridge_t *ctx)
              cbit_int, cbit_intm, audio_int, audio_intm);
 }
 
+esp_err_t tc_trace_read(jetkvm_hdmi_bridge_t *ctx, tc358743_trace_t *trace)
+{
+    /* SYS_INT, CLK_INT and MISC_INT latch until acknowledged by writing.
+     * Only the normal interrupt poll may acknowledge them. */
+    uint8_t irq[MISC_INT - SYS_INT + 1];
+    uint8_t controls[ANA_CTL - HPD_CTL + 1];
+    uint8_t video[VI_STATUS3 - VI_STATUS1 + 1];
+    esp_err_t result = tc_read_bytes(ctx, SYS_INT, irq, sizeof(irq));
+    if (result != ESP_OK) return result;
+    trace->sys_int = irq[0];
+    trace->clk_int = irq[CLK_INT - SYS_INT];
+    trace->misc_int = irq[MISC_INT - SYS_INT];
+    result = tc_read_bytes(ctx, HPD_CTL, controls, sizeof(controls));
+    if (result != ESP_OK) return result;
+    trace->hpd = !!(controls[0] & MASK_HPD_OUT0);
+    trace->analog = controls[ANA_CTL - HPD_CTL];
+    result = tc_read_bytes(ctx, VI_STATUS1, video, sizeof(video));
+    if (result != ESP_OK) return result;
+    trace->vi_status1 = video[0];
+    trace->vi_status3 = video[VI_STATUS3 - VI_STATUS1];
+    return tc_read_reg(ctx, CSI_ERR, 4, &trace->csi_error);
+}
+
 void tc_poll_interrupts(jetkvm_hdmi_bridge_t *ctx)
 {
     uint32_t intstatus = 0;
@@ -1121,7 +1146,9 @@ void tc_poll_interrupts(jetkvm_hdmi_bridge_t *ctx)
                     }
                 }
                 if (sys_int & MASK_I_HDMI) {
-                    ESP_ERROR_CHECK_WITHOUT_ABORT(tc_write_reg(ctx, ANA_CTL, 1, MASK_APPL_PCSX_NORMAL | MASK_ANALOG_ON));
+                    esp_err_t result = tc_write_reg(ctx, ANA_CTL, 1, MASK_APPL_PCSX_NORMAL | MASK_ANALOG_ON);
+                    if (result == ESP_OK) ++ctx->analog_restores;
+                    ESP_ERROR_CHECK_WITHOUT_ABORT(result);
                 }
             }
         }

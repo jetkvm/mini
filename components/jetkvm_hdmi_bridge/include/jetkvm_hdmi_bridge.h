@@ -107,6 +107,8 @@ typedef struct {
     const tc358743_capture_candidate_t *active_candidate;
     uint32_t fifo_level;
     const char *log_tag;
+    uint32_t phy_resets;
+    uint32_t analog_restores;
 } jetkvm_hdmi_bridge_t;
 
 /* Board bring-up. */
@@ -171,6 +173,14 @@ esp_err_t tc_get_detected_timings(jetkvm_hdmi_bridge_t *ctx,
                                   tc358743_timings_t *timings);
 
 /* Interrupt polling and diagnostic dumps (log only). */
+typedef struct {
+    uint8_t sys_int, clk_int, misc_int;
+    uint8_t hpd, analog;
+    uint8_t vi_status1, vi_status3;
+    uint32_t csi_error;
+} tc358743_trace_t;
+
+esp_err_t tc_trace_read(jetkvm_hdmi_bridge_t *ctx, tc358743_trace_t *trace);
 void tc_poll_interrupts(jetkvm_hdmi_bridge_t *ctx);
 void tc_log_signal_status(jetkvm_hdmi_bridge_t *ctx);
 void tc_log_top_interrupts(jetkvm_hdmi_bridge_t *ctx);
