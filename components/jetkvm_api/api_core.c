@@ -24,7 +24,7 @@ static const char *const s_view_methods[] = {
     "getKeyDownState", "getVideoState", "getUSBState", "getJigglerState",
     "getLocalVersion", "getUsbEmulationState", "getVirtualMediaState",
     "getStorageSpace", "listStorageFiles", "getStorageDownloadState",
-    "getKeyboardLayout", "getKeyboardTargetSystem",
+    "getKeyboardLayout", "getKeyboardTargetSystem", "getCloudState",
 };
 
 static const char *const s_input_methods[] = {

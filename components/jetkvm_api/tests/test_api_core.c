@@ -171,6 +171,10 @@ static void test_method_roles(void)
 {
     jetkvm_api_error_t error;
     assert(!refused(JETKVM_API_ROLE_VIEW, "getVideoState", &error));
+    assert(!refused(JETKVM_API_ROLE_VIEW, "getCloudState", &error));
+    assert(refused(JETKVM_API_ROLE_NONE, "getCloudState", &error));
+    assert(refused(JETKVM_API_ROLE_CONTROL, "setCloudUrl", &error));
+    assert(refused(JETKVM_API_ROLE_CONTROL, "deregisterDevice", &error));
     assert(refused(JETKVM_API_ROLE_VIEW, "absMouseReport", &error));
     assert(error.status == 403 && error.code == -32002);
     assert(strcmp(error.message,
