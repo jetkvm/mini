@@ -70,6 +70,23 @@ idf.py -B build-wifi -p /dev/ttyACM0 flash monitor
 
 Once it boots, open the address shown on the device's display in a browser.
 
+### Local WebRTC UDP port range
+
+By default the network stack allocates UDP ports automatically. To restrict
+local ICE UDP sockets in a custom build, set these values in
+`sdkconfig.defaults` (or in the build's Kconfig configuration):
+
+```ini
+CONFIG_WEBRTC_TRANSPORT_UDP_PORT_MIN=49152
+CONFIG_WEBRTC_TRANSPORT_UDP_PORT_MAX=49159
+```
+
+The inclusive range applies to the Mini's local UDP sockets, not to the
+browser's ports or an external STUN/TURN server or NAT mapping. IPv4 and IPv6
+may occupy separate ports; leave room for both and reconnection. If the range
+is exhausted, gathering fails instead of binding a port outside the range.
+Set the minimum to 0 to restore the default behavior.
+
 ## Tests
 
 ```sh

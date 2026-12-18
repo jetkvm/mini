@@ -18,6 +18,7 @@
 #include <netdb.h>
 #ifndef __linux__
 #include "esp_netif.h"
+#include "sdkconfig.h"
 #endif
 #include "esp_log.h"
 #include "udp.h"
@@ -92,6 +93,28 @@ int WEAK udp_socket_open(udp_socket_t *udp_socket, bool ipv6_support)
     return 0;
 }
 
+static int bind_udp_port(int fd, struct sockaddr *address, socklen_t length,
+                         uint16_t *network_port)
+{
+#if defined(CONFIG_WEBRTC_TRANSPORT_UDP_PORT_MIN) && CONFIG_WEBRTC_TRANSPORT_UDP_PORT_MIN > 0
+    _Static_assert(CONFIG_WEBRTC_TRANSPORT_UDP_PORT_MIN <= CONFIG_WEBRTC_TRANSPORT_UDP_PORT_MAX,
+                   "Invalid local WebRTC UDP port range");
+    if (*network_port == 0) {
+        for (unsigned port = CONFIG_WEBRTC_TRANSPORT_UDP_PORT_MIN;
+             port <= CONFIG_WEBRTC_TRANSPORT_UDP_PORT_MAX; ++port) {
+            *network_port = htons(port);
+            if (bind(fd, address, length) == 0) return 0;
+            if (errno != EADDRINUSE) return -1;
+        }
+        errno = EADDRINUSE;
+        return -1;
+    }
+#else
+    (void)network_port;
+#endif
+    return bind(fd, address, length);
+}
+
 int WEAK udp_socket_bind(udp_socket_t *udp_socket, esp_peer_addr_t *addr)
 {
     if (udp_socket->fd < 0) {
@@ -100,13 +123,13 @@ int WEAK udp_socket_bind(udp_socket_t *udp_socket, esp_peer_addr_t *addr)
     }
 
     if (udp_socket->fd >= 0) {
-        struct sockaddr_in sin;
+        struct sockaddr_in sin = {0};
         socklen_t sin_len = sizeof(sin);
         sin.sin_family = AF_INET;
         sin.sin_port = htons(addr->port);
         sin.sin_addr.s_addr = htonl(INADDR_ANY);
 
-        if (bind(udp_socket->fd, (struct sockaddr *)&sin, sin_len) < 0) {
+        if (bind_udp_port(udp_socket->fd, (struct sockaddr *)&sin, sin_len, &sin.sin_port) < 0) {
             ESP_LOGE(TAG, "Failed to bind ipv4 socket");
             return -1;
         }
@@ -119,7 +142,7 @@ int WEAK udp_socket_bind(udp_socket_t *udp_socket, esp_peer_addr_t *addr)
         sin6.sin6_port = htons(addr->port);
         sin6.sin6_addr = in6addr_any;
 
-        if (bind(udp_socket->ipv6_fd, (struct sockaddr *)&sin6, sizeof(sin6)) < 0) {
+        if (bind_udp_port(udp_socket->ipv6_fd, (struct sockaddr *)&sin6, sizeof(sin6), &sin6.sin6_port) < 0) {
             ESP_LOGE(TAG, "Failed to bind ipv6 socket");
             return -1;
         }
