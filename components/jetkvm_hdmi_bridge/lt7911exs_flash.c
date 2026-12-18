@@ -22,6 +22,7 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
+#include "nvs.h"
 
 /* Firmware slot 0: 64 KiB at flash address 0, the image padded with 0xFF
  * and its CRC in the last four bytes. */
@@ -212,6 +213,38 @@ static esp_err_t verify(size_t image_size, uint32_t crc)
     return ESP_OK;
 }
 
+/* Kept in the Mini from the start of a programming until the slot read
+ * back as written. The CRC is in the slot before that, and the erase that
+ * takes it out after a failure can fail as well. */
+#define SLOT_NVS_NAMESPACE "jk_bridge"
+#define SLOT_NVS_UNVERIFIED "fw_unverified"
+
+static bool slot_unverified(void)
+{
+    nvs_handle_t handle;
+    uint8_t unverified = 0;
+    if (nvs_open(SLOT_NVS_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) {
+        return false;
+    }
+    (void)nvs_get_u8(handle, SLOT_NVS_UNVERIFIED, &unverified);
+    nvs_close(handle);
+    return unverified != 0;
+}
+
+static esp_err_t slot_set_unverified(bool unverified)
+{
+    nvs_handle_t handle;
+    ESP_RETURN_ON_ERROR(nvs_open(SLOT_NVS_NAMESPACE, NVS_READWRITE, &handle), "lt7911exs",
+                        "slot state open");
+    esp_err_t err = unverified ? nvs_set_u8(handle, SLOT_NVS_UNVERIFIED, 1)
+                               : nvs_erase_key(handle, SLOT_NVS_UNVERIFIED);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err;
+}
+
 static esp_err_t sync_locked(const char *log_tag, bool *opened, bool *written)
 {
     const size_t image_size = (size_t)(image_end - image_start);
@@ -224,7 +257,11 @@ static esp_err_t sync_locked(const char *log_tag, bool *opened, bool *written)
      * firmware meanwhile; a source that gets no answer from it in that time
      * can give up on the port. */
     uint8_t magic = 0;
-    if (wb(LT_REG_BANK, LT_BANK_STATUS) == ESP_OK &&
+    const bool unverified = slot_unverified();
+    if (unverified) {
+        ESP_LOGW(log_tag, "bridge firmware slot was written and not verified");
+    }
+    if (!unverified && wb(LT_REG_BANK, LT_BANK_STATUS) == ESP_OK &&
         lt7911exs_raw_read(LT_E0_IF_ID, &magic, 1) == ESP_OK &&
         (magic & LT_IF_ID_MASK) == LT_IF_ID &&
         lt7911exs_raw_read(LT_E0_SLOT_CRC, stored, sizeof(stored)) == ESP_OK &&
@@ -239,14 +276,17 @@ static esp_err_t sync_locked(const char *log_tag, bool *opened, bool *written)
                         "bridge firmware CRC read failed");
     const uint32_t found = (uint32_t)stored[0] | (uint32_t)stored[1] << 8 |
                            (uint32_t)stored[2] << 16 | (uint32_t)stored[3] << 24;
-    if (found == crc) {
+    if (found == crc && !unverified) {
         ESP_LOGI(log_tag, "bridge firmware up to date (crc 0x%08" PRIx32 ")", crc);
         return ESP_OK;
     }
     ESP_LOGW(log_tag, "bridge firmware crc 0x%08" PRIx32 ", built-in image 0x%08" PRIx32
              " (%u bytes): programming", found, crc, (unsigned)image_size);
     *written = true;
-    esp_err_t err = ESP_OK;
+    esp_err_t err = slot_set_unverified(true);
+    if (err != ESP_OK) {
+        ESP_LOGE(log_tag, "bridge firmware slot state not stored: %s", esp_err_to_name(err));
+    }
     bool crc_stored = false;
     for (int attempt = 1; attempt <= PROGRAM_ATTEMPTS; ++attempt) {
         err = program(image_size, crc, &crc_stored);
@@ -257,6 +297,9 @@ static esp_err_t sync_locked(const char *log_tag, bool *opened, bool *written)
         err = verify(image_size, crc);
         if (err == ESP_OK) {
             ESP_LOGI(log_tag, "bridge firmware programmed and verified");
+            if (slot_set_unverified(false) != ESP_OK) {
+                ESP_LOGE(log_tag, "bridge firmware slot state not cleared");
+            }
             return ESP_OK;
         }
         ESP_LOGE(log_tag, "bridge firmware verify %d of %d failed: %s", attempt,

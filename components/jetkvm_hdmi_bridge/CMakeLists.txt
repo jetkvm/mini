@@ -15,5 +15,5 @@ idf_component_register(
     EMBED_FILES ${_jetkvm_bridge_embed_files}
     INCLUDE_DIRS "include"
     REQUIRES esp_driver_i2c esp_driver_isp esp_driver_cam jetkvm_settings
-    PRIV_REQUIRES esp_driver_gpio esp_hw_support soc esp_rom esp_timer
+    PRIV_REQUIRES esp_driver_gpio esp_hw_support soc esp_rom esp_timer nvs_flash
 )

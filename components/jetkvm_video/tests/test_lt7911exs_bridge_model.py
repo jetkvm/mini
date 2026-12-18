@@ -42,6 +42,19 @@ static inline const char *esp_err_to_name(esp_err_t error) { (void)error; return
     if (!(a)) { ESP_LOGE(tag, __VA_ARGS__); return (error); } } while (0)
 ''',
     "esp_attr.h": "#pragma once\n#define IRAM_ATTR\n",
+    "nvs.h": r'''
+#pragma once
+#include <stdint.h>
+#include "esp_err.h"
+typedef uint32_t nvs_handle_t;
+typedef enum { NVS_READONLY, NVS_READWRITE } nvs_open_mode_t;
+esp_err_t nvs_open(const char *name, nvs_open_mode_t mode, nvs_handle_t *handle);
+esp_err_t nvs_get_u8(nvs_handle_t handle, const char *key, uint8_t *value);
+esp_err_t nvs_set_u8(nvs_handle_t handle, const char *key, uint8_t value);
+esp_err_t nvs_erase_key(nvs_handle_t handle, const char *key);
+esp_err_t nvs_commit(nvs_handle_t handle);
+void nvs_close(nvs_handle_t handle);
+''',
     "esp_timer.h": "#pragma once\n#include <stdint.h>\nint64_t esp_timer_get_time(void);\n",
     "esp_rom_sys.h": "#pragma once\n#include <stdint.h>\nvoid esp_rom_delay_us(uint32_t us);\n",
     "esp_cam_ctlr_csi.h": "#pragma once\ntypedef int mipi_csi_phy_clock_source_t;\n",
@@ -168,6 +181,7 @@ model = r'''
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "nvs.h"
 #include "sdkconfig.h"
 #include "lt7911exs_regs.h"
 #include "tc358743_regs.h"
@@ -427,6 +441,61 @@ void model_lose_answer(uint8_t command, int count)
 {
     lost_answer.command = command;
     lost_answer.count = count;
+}
+
+/* One key of the Mini's storage. It is on the Mini, so it outlasts the
+ * power of the bridge. */
+static struct { bool stored; bool pending_stored; uint8_t value; uint8_t pending; } nvs_key;
+
+esp_err_t nvs_open(const char *name, nvs_open_mode_t mode, nvs_handle_t *handle)
+{
+    (void)name;
+    (void)mode;
+    *handle = 1;
+    nvs_key.pending_stored = nvs_key.stored;
+    nvs_key.pending = nvs_key.value;
+    return ESP_OK;
+}
+
+esp_err_t nvs_get_u8(nvs_handle_t handle, const char *key, uint8_t *value)
+{
+    (void)handle;
+    (void)key;
+    if (!nvs_key.stored) {
+        return ESP_FAIL;
+    }
+    *value = nvs_key.value;
+    return ESP_OK;
+}
+
+esp_err_t nvs_set_u8(nvs_handle_t handle, const char *key, uint8_t value)
+{
+    (void)handle;
+    (void)key;
+    nvs_key.pending_stored = true;
+    nvs_key.pending = value;
+    return ESP_OK;
+}
+
+esp_err_t nvs_erase_key(nvs_handle_t handle, const char *key)
+{
+    (void)handle;
+    (void)key;
+    nvs_key.pending_stored = false;
+    return ESP_OK;
+}
+
+esp_err_t nvs_commit(nvs_handle_t handle)
+{
+    (void)handle;
+    nvs_key.stored = nvs_key.pending_stored;
+    nvs_key.value = nvs_key.pending;
+    return ESP_OK;
+}
+
+void nvs_close(nvs_handle_t handle)
+{
+    (void)handle;
 }
 
 void model_bad_flash_byte(uint32_t address, int count)
@@ -1152,6 +1221,23 @@ static void erase_after_the_last_failure_is_tried_again(void)
     CHECK(!model_slot_has_image_crc());
 }
 
+static void slot_that_kept_its_crc_after_a_failure_is_programmed_at_the_next_start(void)
+{
+    model_power_on(SLOT_BLANK, true);
+    lt7911exs_attach(&ctx);
+    bool reset = false;
+    model_bad_flash_byte(0x1234, MODEL_ALWAYS);
+    model_fail_writes_later(0x55, 0xd8, 3, 3);
+    CHECK(lt7911exs_firmware_sync("test", &reset) != ESP_OK);
+    CHECK(model_slot_has_image_crc() && !model_slot_holds_image());
+
+    model_bad_flash_byte(0x1234, 0);
+    CHECK(lt7911exs_firmware_sync("test", &reset) == ESP_OK);
+    CHECK(reset && model_slot_holds_image());
+    CHECK(lt7911exs_firmware_sync("test", &reset) == ESP_OK);
+    CHECK(!reset);
+}
+
 static void slot_that_failed_is_programmed_at_the_next_start(void)
 {
     model_power_on(SLOT_BLANK, true);
@@ -1207,6 +1293,7 @@ static const struct {
     SCENARIO(failed_firmware_write_fails_the_probe),
     SCENARIO(programming_that_does_not_start_keeps_the_slot),
     SCENARIO(erase_after_the_last_failure_is_tried_again),
+    SCENARIO(slot_that_kept_its_crc_after_a_failure_is_programmed_at_the_next_start),
     SCENARIO(slot_that_failed_is_programmed_at_the_next_start),
     SCENARIO(host_access_left_open_resets_the_bridge),
 };
