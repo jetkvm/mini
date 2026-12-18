@@ -560,10 +560,11 @@ static bool channel_output(osvc_channels_t *t, osvc_channel_t *c,
         const uint8_t *data;
         size_t length = ring_peek(&term->output, &data);
         if (length > 0U) {
+            const size_t slice_max = (8U * 1024U) < OSVC_CHANNEL_MESSAGE_MAX ?
+                                         (8U * 1024U) :
+                                         OSVC_CHANNEL_MESSAGE_MAX;
             out->data = data;
-            out->length = length < OSVC_CHANNEL_MESSAGE_MAX ?
-                              length :
-                              OSVC_CHANNEL_MESSAGE_MAX;
+            out->length = length < slice_max ? length : slice_max;
             *kind = OUTPUT_DATA;
             return true;
         }
@@ -620,21 +621,28 @@ static bool next_output(osvc_channels_t *t, osvc_channel_output_t *out,
                         bool local)
 {
     lock(t);
-    for (size_t k = 0U; k < OSVC_CHANNELS_MAX; ++k) {
-        const size_t i = (t->next_output + k) % OSVC_CHANNELS_MAX;
-        osvc_channel_t *c = &t->channels[i];
-        int kind = OUTPUT_NONE;
-        if (c->kind == OSVC_CHANNEL_FREE || c->local != local || c->closed ||
-            c->close_sent || c->output_busy || c->release ||
-            !channel_output(t, c, out, &kind)) {
-            continue;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (size_t k = 0U; k < OSVC_CHANNELS_MAX; ++k) {
+            const size_t i = (t->next_output + k) % OSVC_CHANNELS_MAX;
+            osvc_channel_t *c = &t->channels[i];
+            if (c->kind == OSVC_CHANNEL_FREE || c->local != local ||
+                c->closed || c->close_sent || c->output_busy || c->release) {
+                continue;
+            }
+            if ((pass == 0) == (c->kind == OSVC_CHANNEL_TERMINAL)) {
+                continue;
+            }
+            int kind = OUTPUT_NONE;
+            if (!channel_output(t, c, out, &kind)) {
+                continue;
+            }
+            c->output_busy = true;
+            c->output_kind = (uint8_t)kind;
+            c->output_length = out->length;
+            t->next_output = (i + 1U) % OSVC_CHANNELS_MAX;
+            unlock(t);
+            return true;
         }
-        c->output_busy = true;
-        c->output_kind = (uint8_t)kind;
-        c->output_length = out->length;
-        t->next_output = (i + 1U) % OSVC_CHANNELS_MAX;
-        unlock(t);
-        return true;
     }
     unlock(t);
     return false;
