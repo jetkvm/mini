@@ -34,6 +34,7 @@ import { Button, LinkButton } from "@components/Button";
 import { Panel } from "@components/Card";
 import { type KeyboardTheme, keyboardTheme, type KeyTone } from "@components/keyboardThemes";
 import { prepareKeySound } from "@components/keyboardThemes/sound";
+import { MacroStrip } from "@components/MacroBar";
 import PhoneKeyboard from "@components/VirtualKeyboardPhone";
 import {
   type Board,
@@ -605,13 +606,14 @@ function KeyboardWrapper() {
           <div
             ref={dragHandleRef}
             className={cx(
-              "sticky top-0 z-10 flex h-11 items-center justify-between gap-x-3 bg-column pl-1",
+              "sticky top-0 z-10 flex h-11 items-center gap-x-3 bg-column",
               detached && "cursor-grab touch-none active:cursor-grabbing",
             )}
           >
-            <h2 className="truncate text-[13px] leading-5 font-medium text-ink select-none">
-              {m.virtual_keyboard_header()}
-            </h2>
+            <h2 className="sr-only">{m.virtual_keyboard_header()}</h2>
+            <div className={cx("flex min-w-0 flex-1", detached && "pr-10")}>
+              <MacroStrip executeMacro={executeMacro} />
+            </div>
             <div className="-mr-1 flex shrink-0 items-center gap-x-0.5">
               <div className="hidden md:block">
                 <LinkButton
