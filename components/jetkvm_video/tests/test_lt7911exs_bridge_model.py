@@ -900,6 +900,17 @@ static void edid_taken_without_an_answer_still_gets_the_withdrawal(void)
     CHECK(source_was_offered(edid_b));
 }
 
+static void edid_command_that_does_not_start_owes_no_withdrawal(void)
+{
+    set_up_bridge();
+    const p4_edid_descriptor_t edid = descriptor(edid_a);
+    model_fail_writes(LT_E0_CMD, LT_CMD_EDID_USE, 1);
+    CHECK(lt7911exs_program_edid(&ctx, &edid) != ESP_OK);
+    model_mute_command(LT_CMD_INPUT_OFFER, MODEL_ALWAYS, MODEL_ALWAYS);
+    CHECK(lt7911exs_program_edid(&ctx, &edid) == ESP_OK);
+    CHECK(source_was_offered(edid_a));
+}
+
 static void withdrawal_by_the_caller_settles_the_one_left_over(void)
 {
     set_up_bridge();
@@ -1125,6 +1136,7 @@ static const struct {
     SCENARIO(offer_left_over_is_made_with_the_same_edid),
     SCENARIO(withdrawal_left_over_is_made_with_the_same_edid),
     SCENARIO(edid_taken_without_an_answer_still_gets_the_withdrawal),
+    SCENARIO(edid_command_that_does_not_start_owes_no_withdrawal),
     SCENARIO(withdrawal_by_the_caller_settles_the_one_left_over),
     SCENARIO(edid_already_offered_leaves_the_source_alone),
     SCENARIO(restore_after_firmware_restart_is_retried),

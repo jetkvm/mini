@@ -198,6 +198,8 @@ static uint32_t lt_int_edges(void)
 /* Interface version of the firmware in the bridge, 0 without the interface. */
 static uint8_t s_interface;
 static uint8_t s_command_seq;
+/* The firmware starts a command when the sequence number is written. */
+static bool s_command_started;
 
 bool lt7911exs_has_interface(void)
 {
@@ -235,6 +237,7 @@ static void lt_read_interface(const char *log_tag)
 esp_err_t lt7911exs_command_result(uint8_t command, uint8_t argument, uint8_t *result)
 {
     *result = 0xff;
+    s_command_started = false;
     if (!lt7911exs_has_interface()) {
         /* The firmware may not have been up yet at the last look. */
         lt_read_interface("lt7911exs");
@@ -256,6 +259,7 @@ esp_err_t lt7911exs_command_result(uint8_t command, uint8_t argument, uint8_t *r
     ESP_RETURN_ON_ERROR(lt7911exs_write(LT_BANK_STATUS, LT_E0_CMD, command), "lt7911exs", "command");
     ESP_RETURN_ON_ERROR(lt7911exs_write(LT_BANK_STATUS, LT_E0_CMD_ARG, argument), "lt7911exs",
                         "command argument");
+    s_command_started = true;
     ESP_RETURN_ON_ERROR(lt7911exs_write(LT_BANK_STATUS, LT_E0_CMD_SEQ, seq), "lt7911exs",
                         "command sequence");
     /* The firmware takes commands in its main loop, which can be busy for
@@ -530,12 +534,11 @@ static esp_err_t lt_edid_load(const char *log_tag, bool *changed)
                             log_tag, "edid chunk %u not taken", (unsigned)(offset / LT_EDID_CHUNK));
     }
     uint8_t result = 0;
+    const esp_err_t used = lt7911exs_command_result(LT_CMD_EDID_USE,
+                                                    (uint8_t)(s_edid_size / 128U), &result);
     /* A command whose answer is lost may have been done. */
-    *changed = true;
-    ESP_RETURN_ON_ERROR(lt7911exs_command_result(LT_CMD_EDID_USE, (uint8_t)(s_edid_size / 128U),
-                                                 &result),
-                        log_tag, "no answer to the EDID");
-    *changed = result == LT_RESULT_OK;
+    *changed = used == ESP_OK ? result == LT_RESULT_OK : s_command_started;
+    ESP_RETURN_ON_ERROR(used, log_tag, "no answer to the EDID");
     ESP_RETURN_ON_FALSE(result == LT_RESULT_OK || result == LT_RESULT_UNCHANGED,
                         ESP_ERR_INVALID_RESPONSE, log_tag,
                         "the bridge firmware rejected the EDID (%u)", result);
