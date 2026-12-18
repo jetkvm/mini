@@ -479,8 +479,13 @@ static esp_err_t lt_edid_present(jetkvm_hdmi_bridge_t *ctx, const char *label);
 esp_err_t lt7911exs_set_hpd_output(jetkvm_hdmi_bridge_t *ctx, bool advertised)
 {
     s_offer_wanted = advertised;
-    if (advertised && s_restore_pending) {
-        return lt_edid_present(ctx, "(again, bridge restarted)");
+    if (advertised) {
+        /* A firmware that restarted while nobody read its events is back
+         * on its built-in EDID. */
+        (void)lt7911exs_take_events(ctx);
+        if (s_restore_pending) {
+            return lt_edid_present(ctx, "(again, bridge restarted)");
+        }
     }
     const esp_err_t error = lt7911exs_input_advertise(ctx->log_tag, advertised);
     if (!advertised && error == ESP_OK) {
@@ -525,13 +530,15 @@ static esp_err_t lt_edid_load(const char *log_tag, bool *changed)
                             log_tag, "edid chunk %u not taken", (unsigned)(offset / LT_EDID_CHUNK));
     }
     uint8_t result = 0;
+    /* A command whose answer is lost may have been done. */
+    *changed = true;
     ESP_RETURN_ON_ERROR(lt7911exs_command_result(LT_CMD_EDID_USE, (uint8_t)(s_edid_size / 128U),
                                                  &result),
                         log_tag, "no answer to the EDID");
+    *changed = result == LT_RESULT_OK;
     ESP_RETURN_ON_FALSE(result == LT_RESULT_OK || result == LT_RESULT_UNCHANGED,
                         ESP_ERR_INVALID_RESPONSE, log_tag,
                         "the bridge firmware rejected the EDID (%u)", result);
-    *changed = result == LT_RESULT_OK;
     return ESP_OK;
 }
 
@@ -547,13 +554,14 @@ static esp_err_t lt_edid_load(const char *log_tag, bool *changed)
 static esp_err_t lt_edid_present(jetkvm_hdmi_bridge_t *ctx, const char *label)
 {
     bool changed = false;
-    ESP_RETURN_ON_ERROR(lt_edid_load(ctx->log_tag, &changed), ctx->log_tag, "EDID not loaded");
-    ESP_LOGI(ctx->log_tag, "%u-byte EDID %s: %s", (unsigned)s_edid_size, label,
-             changed ? "loaded" : "in use already");
-    esp_err_t error = ESP_OK;
+    const esp_err_t loaded = lt_edid_load(ctx->log_tag, &changed);
     if (changed && !lt7911exs_input_withdrawn()) {
         s_pulse_owed = true;
     }
+    ESP_RETURN_ON_ERROR(loaded, ctx->log_tag, "EDID not loaded");
+    ESP_LOGI(ctx->log_tag, "%u-byte EDID %s: %s", (unsigned)s_edid_size, label,
+             changed ? "loaded" : "in use already");
+    esp_err_t error = ESP_OK;
     if (s_offer_wanted && (s_pulse_owed || lt7911exs_input_withdrawn())) {
         if (!lt7911exs_input_withdrawn()) {
             error = lt7911exs_input_advertise(ctx->log_tag, false);
@@ -661,9 +669,13 @@ esp_err_t lt7911exs_get_sys_status(jetkvm_hdmi_bridge_t *ctx, uint8_t *sys_statu
  * while the bridge answers. */
 esp_err_t lt7911exs_setup_lost(jetkvm_hdmi_bridge_t *ctx, bool *lost)
 {
-    uint8_t id = 0;
-    ESP_RETURN_ON_ERROR(lt7911exs_read(LT_BANK_STATUS, LT_E0_IF_ID, &id, 1), ctx->log_tag,
-                        "interface id read failed");
+    uint8_t block[2] = { 0 };
+    ESP_RETURN_ON_ERROR(lt7911exs_read(LT_BANK_STATUS, LT_E0_IF_ID, block, sizeof(block)),
+                        ctx->log_tag, "interface id read failed");
+    /* The caller does not read the events in each of its states. */
+    if ((block[1] & LT_INT_RESTART) != 0 || s_restore_pending) {
+        (void)lt7911exs_take_events(ctx);
+    }
     *lost = false;
     return ESP_OK;
 }
@@ -736,6 +748,7 @@ esp_err_t lt7911exs_get_lane_bps(jetkvm_hdmi_bridge_t *ctx, uint32_t *lane_bps)
 }
 
 static bool s_causes_stuck;
+static uint8_t s_stuck_causes;
 
 /* The firmware pulls the interrupt line low after it has published a change
  * of its status: receiver or transmitter state, the source-present flag, or
@@ -744,10 +757,22 @@ bool lt7911exs_wait_event(jetkvm_hdmi_bridge_t *ctx, uint32_t timeout_ms)
 {
     (void)ctx;
     lt_int_arm();
+    const int64_t until_us = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     if (s_causes_stuck) {
         (void)lt_int_wait(0);
-        vTaskDelay(pdMS_TO_TICKS(timeout_ms));
-        return false;
+        for (;;) {
+            const int64_t left_us = until_us - esp_timer_get_time();
+            if (left_us <= 0) {
+                return false;
+            }
+            vTaskDelay(pdMS_TO_TICKS(left_us > LT_INT_POLL_US ? LT_INT_POLL_US / 1000
+                                                               : left_us / 1000 + 1));
+            uint8_t causes = 0;
+            if (lt7911exs_read(LT_BANK_STATUS, LT_E0_INT, &causes, 1) == ESP_OK &&
+                (causes & (uint8_t)~s_stuck_causes) != 0) {
+                return true;
+            }
+        }
     }
     /* The line is low for as long as a cause is pending, so an edge that
      * came before this call is not lost. */
@@ -757,7 +782,6 @@ bool lt7911exs_wait_event(jetkvm_hdmi_bridge_t *ctx, uint32_t timeout_ms)
     }
     /* In steps of the cause register's poll interval: the driver does not
      * depend on the interrupt line. */
-    const int64_t until_us = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     for (;;) {
         uint8_t causes = 0;
         if (lt7911exs_read(LT_BANK_STATUS, LT_E0_INT, &causes, 1) == ESP_OK && causes != 0) {
@@ -807,6 +831,7 @@ bool lt7911exs_take_events(jetkvm_hdmi_bridge_t *ctx)
     _Static_assert(LT_E0_INT == LT_E0_IF_ID + 1, "id and causes are read as one block");
     if (lt7911exs_read(LT_BANK_STATUS, LT_E0_IF_ID, block, sizeof(block)) != ESP_OK) {
         s_causes_stuck = pending;
+        s_stuck_causes = 0xff;
         return false;
     }
     if (s_interface != 0 && block[0] != (uint8_t)(LT_IF_ID | s_interface)) {
@@ -816,6 +841,7 @@ bool lt7911exs_take_events(jetkvm_hdmi_bridge_t *ctx)
                      LT_IF_ID | s_interface);
         }
         s_causes_stuck = block[0] == odd_id;
+        s_stuck_causes = 0xff;
         odd_id = block[0];
         return false;
     }
@@ -824,6 +850,7 @@ bool lt7911exs_take_events(jetkvm_hdmi_bridge_t *ctx)
     const uint8_t causes = block[1];
     if (causes == 0) {
         s_causes_stuck = pending;
+        s_stuck_causes = 0;
         return lt_edid_restore(ctx);
     }
     const bool restarted = (causes & LT_INT_RESTART) != 0;
@@ -840,6 +867,7 @@ bool lt7911exs_take_events(jetkvm_hdmi_bridge_t *ctx)
     }
     const esp_err_t cleared = lt7911exs_command(LT_CMD_INT_CLEAR, causes);
     s_causes_stuck = cleared != ESP_OK;
+    s_stuck_causes = causes;
     ESP_LOGI(ctx->log_tag, "bridge interrupt causes 0x%02x%s%s%s%s%s%s: %s", causes,
              (causes & LT_INT_RX_STATE) ? " rx" : "", (causes & LT_INT_TX_STATE) ? " tx" : "",
              (causes & LT_INT_STATUS) ? " status" : "", (causes & LT_INT_VIDEO) ? " video" : "",

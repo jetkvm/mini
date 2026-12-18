@@ -156,7 +156,7 @@ static esp_err_t fifo_write(const uint8_t *data, size_t len)
     return lt7911exs_raw_write(buffer, 1 + len);
 }
 
-static esp_err_t program(size_t image_size, uint32_t crc)
+static esp_err_t program(size_t image_size, uint32_t crc, bool *crc_stored)
 {
     /* The 64 KiB block of the slot, then the validity sector. */
     ESP_RETURN_ON_ERROR(erase(0, 0xd8, 2000), "lt7911exs", "slot erase");
@@ -185,6 +185,7 @@ static esp_err_t program(size_t image_size, uint32_t crc)
     ESP_RETURN_ON_ERROR(host_access(), "lt7911exs", "host access");
     ESP_RETURN_ON_ERROR(wb(FC_PROGRAM, 0x01), "lt7911exs", "tail on");
     ESP_RETURN_ON_ERROR(set_address(SLOT_CRC_OFFSET), "lt7911exs", "tail address");
+    *crc_stored = true;
     ESP_RETURN_ON_ERROR(fifo_write(tail, sizeof(tail)), "lt7911exs", "tail data");
     ESP_RETURN_ON_ERROR(WSEQ(FC_PROGRAM, 0x05, FC_PROGRAM, 0x01), "lt7911exs", "tail commit");
     esp_rom_delay_us(1000);
@@ -246,8 +247,9 @@ static esp_err_t sync_locked(const char *log_tag, bool *opened, bool *written)
              " (%u bytes): programming", found, crc, (unsigned)image_size);
     *written = true;
     esp_err_t err = ESP_OK;
+    bool crc_stored = false;
     for (int attempt = 1; attempt <= PROGRAM_ATTEMPTS; ++attempt) {
-        err = program(image_size, crc);
+        err = program(image_size, crc, &crc_stored);
         if (err != ESP_OK) {
             ESP_LOGE(log_tag, "bridge firmware programming failed: %s", esp_err_to_name(err));
             break;
@@ -262,8 +264,9 @@ static esp_err_t sync_locked(const char *log_tag, bool *opened, bool *written)
     }
     /* program() stores the CRC before the slot is read back. A slot that
      * did not verify must not keep it: the next start would take the slot
-     * as up to date. */
-    if (erase(0, 0xd8, 2000) != ESP_OK) {
+     * as up to date. A slot that program() did not get to keeps what it
+     * has. */
+    if (crc_stored && erase(0, 0xd8, 2000) != ESP_OK) {
         ESP_LOGE(log_tag, "bridge firmware slot not erased after the failure");
     }
     return err;

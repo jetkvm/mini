@@ -132,17 +132,20 @@ extern unsigned model_resets;
 extern unsigned model_host_access_opens;
 extern bool model_int_held_low;
 
-void model_power_on(bool slot_holds_image, bool firmware_publishes_id);
+typedef enum { SLOT_BLANK, SLOT_IMAGE, SLOT_OTHER_IMAGE } model_slot_t;
+void model_power_on(model_slot_t slot, bool firmware_publishes_id);
 void model_firmware_restart(void);
 void model_raise_cause_in(uint8_t causes, uint32_t ms);
 void model_fail_writes(uint8_t reg, int value, int count);
 void model_mute_command(uint8_t command, int argument, int count);
 void model_answer_command(uint8_t command, uint8_t result, int count);
+void model_lose_answer(uint8_t command, int count);
 void model_bad_flash_byte(uint32_t address, int count);
 bool model_host_access(void);
 bool model_firmware_runs(void);
 bool model_slot_holds_image(void);
 bool model_slot_has_image_crc(void);
+bool model_slot_boots(void);
 int64_t model_now_ms(void);
 ''',
 }
@@ -211,6 +214,7 @@ static size_t read_fill, read_pos;
 static struct { uint8_t reg; int value; int count; } fail_write;
 static struct { uint8_t command; int argument; int count; } mute;
 static struct { uint8_t command; uint8_t result; int count; } answer;
+static struct { uint8_t command; int count; } lost_answer;
 static struct { uint32_t address; int count; } bad_byte;
 
 static void (*isr)(void *);
@@ -268,6 +272,11 @@ static bool slot_is_image(void)
 bool model_slot_holds_image(void)
 {
     return slot_is_image() && slot_stored_crc() == slot_crc();
+}
+
+bool model_slot_boots(void)
+{
+    return slot_stored_crc() == slot_crc();
 }
 
 bool model_slot_has_image_crc(void)
@@ -335,11 +344,14 @@ static void advance(int64_t us)
     update_int();
 }
 
-void model_power_on(bool slot_holds_image, bool publishes_id)
+void model_power_on(model_slot_t slot, bool publishes_id)
 {
     memset(flash, 0xff, sizeof(flash));
-    if (slot_holds_image) {
+    if (slot != SLOT_BLANK) {
         memcpy(flash, image_start, (size_t)(image_end - image_start));
+        if (slot == SLOT_OTHER_IMAGE) {
+            flash[0x100] ^= 0x01;
+        }
         const uint32_t crc = slot_crc();
         for (int byte = 0; byte < 4; ++byte) {
             flash[SLOT_SIZE - 4U + (size_t)byte] = (uint8_t)(crc >> (8 * byte));
@@ -385,6 +397,12 @@ void model_answer_command(uint8_t command, uint8_t result, int count)
     answer.command = command;
     answer.result = result;
     answer.count = count;
+}
+
+void model_lose_answer(uint8_t command, int count)
+{
+    lost_answer.command = command;
+    lost_answer.count = count;
 }
 
 void model_bad_flash_byte(uint32_t address, int count)
@@ -551,9 +569,12 @@ static void write_reg(uint8_t reg, uint8_t value)
                                (mute.argument < 0 || mute.argument == argument) &&
                                take(&mute.count);
             if (!muted) {
-                command_result = command == answer.command && take(&answer.count)
-                                     ? answer.result : run_command(command, argument);
-                ack_seq = value;
+                const uint8_t result = command == answer.command && take(&answer.count)
+                                           ? answer.result : run_command(command, argument);
+                if (!(command == lost_answer.command && take(&lost_answer.count))) {
+                    command_result = result;
+                    ack_seq = value;
+                }
             }
         }
         regs[reg] = value;
@@ -751,6 +772,8 @@ scenarios = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "jetkvm_hdmi_bridge.h"
 #include "lt7911exs_internal.h"
 #include "lt7911exs_regs.h"
@@ -797,7 +820,7 @@ static void start_bridge(void)
 {
     make_edid(edid_a, 1);
     make_edid(edid_b, 2);
-    model_power_on(true, true);
+    model_power_on(SLOT_IMAGE, true);
     lt7911exs_attach(&ctx);
     CHECK(lt7911exs_probe_chip(&ctx) == ESP_OK);
     CHECK(model_resets == 0 && model_host_access_opens == 0);
@@ -809,7 +832,7 @@ static void set_up_bridge(void)
     const p4_edid_descriptor_t edid = descriptor(edid_a);
     CHECK(lt7911exs_initial_setup(&ctx, 27000000, &edid) == ESP_OK);
     CHECK(source_was_offered(edid_a));
-    CHECK(lt7911exs_take_events(&ctx));
+    (void)lt7911exs_take_events(&ctx);
     CHECK(model_firmware.causes == 0 && source_was_offered(edid_a));
 }
 
@@ -839,9 +862,7 @@ static void failed_edid_at_setup_is_reported(void)
     start_bridge();
     const p4_edid_descriptor_t edid = descriptor(edid_a);
     model_fail_writes(LT_E0_EDID_WINDOW, MODEL_ALWAYS, 1);
-    const esp_err_t first = lt7911exs_initial_setup(&ctx, 27000000, &edid);
-    CHECK(!firmware_uses(edid_a));
-    CHECK(first != ESP_OK);
+    CHECK(lt7911exs_initial_setup(&ctx, 27000000, &edid) != ESP_OK);
     CHECK(lt7911exs_initial_setup(&ctx, 27000000, &edid) == ESP_OK);
     CHECK(source_was_offered(edid_a));
 }
@@ -862,6 +883,17 @@ static void withdrawal_left_over_is_made_with_the_same_edid(void)
     set_up_bridge();
     const p4_edid_descriptor_t edid = descriptor(edid_b);
     model_mute_command(LT_CMD_INPUT_OFFER, 0, 1);
+    CHECK(lt7911exs_program_edid(&ctx, &edid) != ESP_OK);
+    CHECK(firmware_uses(edid_b) && source_was_offered(edid_a));
+    CHECK(lt7911exs_program_edid(&ctx, &edid) == ESP_OK);
+    CHECK(source_was_offered(edid_b));
+}
+
+static void edid_taken_without_an_answer_still_gets_the_withdrawal(void)
+{
+    set_up_bridge();
+    const p4_edid_descriptor_t edid = descriptor(edid_b);
+    model_lose_answer(LT_CMD_EDID_USE, 1);
     CHECK(lt7911exs_program_edid(&ctx, &edid) != ESP_OK);
     CHECK(firmware_uses(edid_b) && source_was_offered(edid_a));
     CHECK(lt7911exs_program_edid(&ctx, &edid) == ESP_OK);
@@ -917,6 +949,30 @@ static void restore_keeps_a_hidden_input_withdrawn(void)
     CHECK(source_was_offered(edid_a));
 }
 
+static void show_after_an_unseen_restart_carries_the_edid(void)
+{
+    set_up_bridge();
+    CHECK(lt7911exs_set_hpd_output(&ctx, false) == ESP_OK);
+    model_firmware_restart();
+    CHECK(lt7911exs_set_hpd_output(&ctx, true) == ESP_OK);
+    CHECK(source_was_offered(edid_a));
+}
+
+static void restart_is_served_by_the_setup_check_alone(void)
+{
+    set_up_bridge();
+    const p4_edid_descriptor_t edid = descriptor(edid_b);
+    CHECK(lt7911exs_program_edid(&ctx, &edid) == ESP_OK);
+    model_firmware_restart();
+    model_fail_writes(LT_E0_EDID_WINDOW, MODEL_ALWAYS, 1);
+    for (int check = 0; check < 3; ++check) {
+        bool lost = true;
+        CHECK(lt7911exs_setup_lost(&ctx, &lost) == ESP_OK && !lost);
+        vTaskDelay(1000);
+    }
+    CHECK(source_was_offered(edid_b));
+}
+
 static void offer_before_the_restore_carries_the_edid(void)
 {
     set_up_bridge();
@@ -956,11 +1012,18 @@ static void causes_that_stay_do_not_spin(void)
     CHECK(passes_in_ten_seconds() <= 50);
     CHECK(model_firmware.causes == LT_INT_VIDEO);
 
+    model_raise_cause_in(LT_INT_RX_STATE, 300);
+    int64_t before_ms = model_now_ms();
+    CHECK(lt7911exs_wait_event(&ctx, 1000));
+    CHECK(model_now_ms() - before_ms < 600);
+    CHECK(model_firmware.causes == (LT_INT_VIDEO | LT_INT_RX_STATE));
+    CHECK(passes_in_ten_seconds() <= 50);
+
     model_answer_command(LT_CMD_INT_CLEAR, 1, 0);
     serve_events(2);
     CHECK(model_firmware.causes == 0);
     model_raise_cause_in(LT_INT_VIDEO, 300);
-    const int64_t before_ms = model_now_ms();
+    before_ms = model_now_ms();
     CHECK(lt7911exs_wait_event(&ctx, 1000));
     CHECK(model_now_ms() - before_ms < 600 && model_firmware.causes == LT_INT_VIDEO);
 }
@@ -982,7 +1045,7 @@ static void event_ends_the_wait(void)
 
 static void blank_slot_is_programmed(void)
 {
-    model_power_on(false, true);
+    model_power_on(SLOT_BLANK, true);
     lt7911exs_attach(&ctx);
     CHECK(lt7911exs_probe_chip(&ctx) == ESP_OK);
     CHECK(model_slot_holds_image());
@@ -991,7 +1054,7 @@ static void blank_slot_is_programmed(void)
 
 static void slot_that_reads_back_wrong_is_programmed_again(void)
 {
-    model_power_on(false, true);
+    model_power_on(SLOT_BLANK, true);
     lt7911exs_attach(&ctx);
     model_bad_flash_byte(0x1234, 1);
     const esp_err_t probe = lt7911exs_probe_chip(&ctx);
@@ -1002,7 +1065,7 @@ static void slot_that_reads_back_wrong_is_programmed_again(void)
 
 static void failed_firmware_write_fails_the_probe(void)
 {
-    model_power_on(false, true);
+    model_power_on(SLOT_BLANK, true);
     lt7911exs_attach(&ctx);
     model_bad_flash_byte(0x1234, MODEL_ALWAYS);
     const esp_err_t probe = lt7911exs_probe_chip(&ctx);
@@ -1011,9 +1074,22 @@ static void failed_firmware_write_fails_the_probe(void)
     CHECK(model_resets == 1 && !model_host_access());
 }
 
+static void programming_that_does_not_start_keeps_the_slot(void)
+{
+    model_power_on(SLOT_OTHER_IMAGE, true);
+    lt7911exs_attach(&ctx);
+    model_fail_writes(0x54, 0x05, 1);
+    const esp_err_t probe = lt7911exs_probe_chip(&ctx);
+    CHECK(model_slot_boots() && model_firmware_runs());
+    CHECK(probe != ESP_OK);
+    bool reset = false;
+    CHECK(lt7911exs_firmware_sync("test", &reset) == ESP_OK);
+    CHECK(reset && model_slot_holds_image());
+}
+
 static void slot_that_failed_is_programmed_at_the_next_start(void)
 {
-    model_power_on(false, true);
+    model_power_on(SLOT_BLANK, true);
     lt7911exs_attach(&ctx);
     bool reset = false;
     model_bad_flash_byte(0x1234, MODEL_ALWAYS);
@@ -1028,7 +1104,7 @@ static void slot_that_failed_is_programmed_at_the_next_start(void)
 
 static void host_access_left_open_resets_the_bridge(void)
 {
-    model_power_on(true, false);
+    model_power_on(SLOT_IMAGE, false);
     lt7911exs_attach(&ctx);
     model_fail_writes(LT_E0_HOST_ACCESS, 0, 1);
     const esp_err_t probe = lt7911exs_probe_chip(&ctx);
@@ -1048,10 +1124,13 @@ static const struct {
     SCENARIO(failed_edid_at_setup_is_reported),
     SCENARIO(offer_left_over_is_made_with_the_same_edid),
     SCENARIO(withdrawal_left_over_is_made_with_the_same_edid),
+    SCENARIO(edid_taken_without_an_answer_still_gets_the_withdrawal),
     SCENARIO(withdrawal_by_the_caller_settles_the_one_left_over),
     SCENARIO(edid_already_offered_leaves_the_source_alone),
     SCENARIO(restore_after_firmware_restart_is_retried),
     SCENARIO(restore_keeps_a_hidden_input_withdrawn),
+    SCENARIO(show_after_an_unseen_restart_carries_the_edid),
+    SCENARIO(restart_is_served_by_the_setup_check_alone),
     SCENARIO(offer_before_the_restore_carries_the_edid),
     SCENARIO(interrupt_line_held_low_does_not_spin),
     SCENARIO(causes_that_stay_do_not_spin),
@@ -1059,6 +1138,7 @@ static const struct {
     SCENARIO(blank_slot_is_programmed),
     SCENARIO(slot_that_reads_back_wrong_is_programmed_again),
     SCENARIO(failed_firmware_write_fails_the_probe),
+    SCENARIO(programming_that_does_not_start_keeps_the_slot),
     SCENARIO(slot_that_failed_is_programmed_at_the_next_start),
     SCENARIO(host_access_left_open_resets_the_bridge),
 };
