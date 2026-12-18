@@ -10,7 +10,6 @@ import { Button } from "@components/Button";
 import { Panel } from "@components/Card";
 import { Select } from "@components/Select";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
-import { useUsbDevices } from "@hooks/useUsbDevices";
 import type { UsbDeviceConfig } from "@components/UsbDeviceSetting";
 import { useRTCStore } from "@hooks/stores";
 import {
@@ -20,6 +19,7 @@ import {
   useHostMediaStore,
 } from "@hooks/useHostMedia";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
+import { useUsbDevices } from "@hooks/useUsbDevices";
 import { m } from "@localizations/messages.js";
 
 export interface CameraState {

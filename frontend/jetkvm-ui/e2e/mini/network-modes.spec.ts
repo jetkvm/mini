@@ -1,5 +1,5 @@
-import { test, expect } from "../helpers/test";
 import { callJsonRpc, waitForWebRTCReady, withRpcPage } from "../helpers";
+import { test, expect } from "../helpers/test";
 
 // The Mini refuses the modes of the shared UI that it cannot do: the mDNS
 // mode "ipv6_only" and the IPv6 modes "static", "dhcpv6" and

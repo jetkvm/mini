@@ -1,3 +1,5 @@
+import { KeyboardOffIcon } from "@solar-icons/react/linear/keyboard-off";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   type ReactNode,
   useCallback,
@@ -9,20 +11,38 @@ import {
   useState,
 } from "react";
 import { useResizeObserver } from "usehooks-ts";
-import { KeyboardOffIcon } from "@solar-icons/react/linear/keyboard-off";
-import { AnimatePresence, motion } from "framer-motion";
 
 import { cx } from "@/cva.config";
-import { isMac, isWindows } from "@/utils";
+import type { CardAction, Diagnosis } from "@/diagnosis/diagnose";
+import { useDiagnosisStore } from "@/diagnosis/store";
+import { useEdidSweep } from "@/diagnosis/useEdidSweep";
+import {
+  altGrSyntheticThresholdMs,
+  eventKeyCode,
+  isEditableTarget,
+  keys,
+} from "@/keyboardMappings";
 import { isOnDevice } from "@/main";
-import useGuestClipboard, { takesClipboardChord } from "@hooks/useGuestClipboard";
-import useGuestFileDrop from "@hooks/useGuestFileDrop";
-import useKeyboard from "@hooks/useKeyboard";
-import useKeyboardLayout from "@hooks/useKeyboardLayout";
-import useTypeByCharacter from "@hooks/useTypeByCharacter";
-import useMouse, { type MouseMotion } from "@hooks/useMouse";
+import notifications from "@/notifications";
+import { isMac, isWindows } from "@/utils";
+import Actionbar from "@components/ActionBar";
+import AgentVideoOverlay from "@components/AgentVideoOverlay";
+import DiagnosisCard from "@components/DiagnosisCard";
+import InfoBar from "@components/InfoBar";
+import { InputLockDialog } from "@components/InputLockDialog";
+import MacroBar from "@components/MacroBar";
+import OcrOverlay from "@components/OcrOverlay";
+import TypingField from "@components/TypingField";
+import {
+  AudioPermissionBanner,
+  LoadingConnectionOverlay,
+  PointerLockBanner,
+  VideoBanners,
+  VideoPausedOverlay,
+} from "@components/VideoOverlay";
+import VideoTouch from "@components/VideoTouch";
+import VirtualKeyboard from "@components/VirtualKeyboard";
 import { listenForMouseMotion } from "@hooks/mouseMotion";
-import { useDevicePixelRatio } from "@hooks/useDevicePixelRatio";
 import {
   RpcVideoState,
   agentWatching,
@@ -38,37 +58,17 @@ import {
   useUpdateStore,
   useVideoStore,
 } from "@hooks/stores";
+import { useDeviceUiNavigation } from "@hooks/useAppNavigation";
+import { useDevicePixelRatio } from "@hooks/useDevicePixelRatio";
+import useGuestClipboard, { takesClipboardChord } from "@hooks/useGuestClipboard";
+import useGuestFileDrop from "@hooks/useGuestFileDrop";
 import { useHostMediaStore } from "@hooks/useHostMedia";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import VirtualKeyboard from "@components/VirtualKeyboard";
-import VideoTouch from "@components/VideoTouch";
-import TypingField from "@components/TypingField";
+import useKeyboard from "@hooks/useKeyboard";
+import useKeyboardLayout from "@hooks/useKeyboardLayout";
+import useMouse, { type MouseMotion } from "@hooks/useMouse";
 import usePhoneLayout from "@hooks/usePhoneLayout";
-import Actionbar from "@components/ActionBar";
-import MacroBar from "@components/MacroBar";
-import { InputLockDialog } from "@components/InputLockDialog";
-import InfoBar from "@components/InfoBar";
-import {
-  AudioPermissionBanner,
-  LoadingConnectionOverlay,
-  PointerLockBanner,
-  VideoBanners,
-  VideoPausedOverlay,
-} from "@components/VideoOverlay";
-import DiagnosisCard from "@components/DiagnosisCard";
-import type { CardAction, Diagnosis } from "@/diagnosis/diagnose";
-import { useDiagnosisStore } from "@/diagnosis/store";
-import { useEdidSweep } from "@/diagnosis/useEdidSweep";
-import { useDeviceUiNavigation } from "@hooks/useAppNavigation";
-import OcrOverlay from "@components/OcrOverlay";
-import AgentVideoOverlay from "@components/AgentVideoOverlay";
-import {
-  altGrSyntheticThresholdMs,
-  eventKeyCode,
-  isEditableTarget,
-  keys,
-} from "@/keyboardMappings";
-import notifications from "@/notifications";
+import useTypeByCharacter from "@hooks/useTypeByCharacter";
 import { m } from "@localizations/messages.js";
 
 const pointerLockOfferMs = 5000;

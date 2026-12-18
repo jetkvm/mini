@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
+
 import { gzipAsync } from "@gfx/zopfli";
 import subsetFont from "subset-font";
 

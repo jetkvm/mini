@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+
 import { callJsonRpc } from "../helpers";
-import { expectUpdateCheckRuns, tlsAdmission } from "./ota";
 import { remoteHostExec } from "../remote-agent/shared";
+import { expectUpdateCheckRuns, tlsAdmission } from "./ota";
 import { remoteHostCan } from "./remote-host";
 
 /** A public ISO the Mini mounts as its CD-ROM over HTTPS. */

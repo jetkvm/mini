@@ -1,5 +1,5 @@
-import { test, expect } from "./helpers/test";
 import { callJsonRpc, ensureRpcReady, waitForVideoStream, wakeDisplay } from "./helpers";
+import { test, expect } from "./helpers/test";
 import { waitForDecodedFrames } from "./helpers/video";
 
 // The quality selector offers Auto, confirms the choice and shows it after a

@@ -1,12 +1,31 @@
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FieldValues, FormProvider, useForm } from "react-hook-form";
 import { LuCopy, LuEthernetPort } from "react-icons/lu";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
 import validator from "validator";
 
-import WifiNetworksCard from "@components/WifiNetworksCard";
+import { SelectMenuBasic } from "@/components/SelectMenuBasic";
+import { SettingsPageHeader } from "@/components/SettingsPageheader";
+import notifications from "@/notifications";
+import { netMaskFromCidr4 } from "@/utils/ip";
+import { getNetworkSettings, getNetworkState } from "@/utils/jsonrpc";
+import { Button } from "@components/Button";
+import { GridCard } from "@components/Card";
+import { ConfirmDialog } from "@components/ConfirmDialog";
+import CustomTimeSyncCard from "@components/CustomTimeSyncCard";
+import DhcpLeaseCard from "@components/DhcpLeaseCard";
+import EmptyCard from "@components/EmptyCard";
+import InputField, { InputFieldWithLabel } from "@components/InputField";
+import Ipv6NetworkCard from "@components/Ipv6NetworkCard";
+import MacAddressSourceSetting from "@components/MacAddressSourceSetting";
 import PublicIPCard from "@components/PublicIPCard";
+import { SettingsItem } from "@components/SettingsItem";
+import { SettingsSection } from "@components/SettingsSection";
+import StaticIpv4Card from "@components/StaticIpv4Card";
+import StaticIpv6Card from "@components/StaticIpv6Card";
+import { useCopyToClipboard } from "@components/useCopyToClipBoard";
+import WifiNetworksCard from "@components/WifiNetworksCard";
 import {
   NetworkSettings,
   NetworkState,
@@ -15,25 +34,6 @@ import {
   useRTCStore,
 } from "@hooks/stores";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import { Button } from "@components/Button";
-import { ConfirmDialog } from "@components/ConfirmDialog";
-import CustomTimeSyncCard from "@components/CustomTimeSyncCard";
-import DhcpLeaseCard from "@components/DhcpLeaseCard";
-import EmptyCard from "@components/EmptyCard";
-import { GridCard } from "@components/Card";
-import InputField, { InputFieldWithLabel } from "@components/InputField";
-import MacAddressSourceSetting from "@components/MacAddressSourceSetting";
-import Ipv6NetworkCard from "@components/Ipv6NetworkCard";
-import { SelectMenuBasic } from "@/components/SelectMenuBasic";
-import { SettingsItem } from "@components/SettingsItem";
-import { SettingsPageHeader } from "@/components/SettingsPageheader";
-import { SettingsSection } from "@components/SettingsSection";
-import StaticIpv4Card from "@components/StaticIpv4Card";
-import StaticIpv6Card from "@components/StaticIpv6Card";
-import { useCopyToClipboard } from "@components/useCopyToClipBoard";
-import { netMaskFromCidr4 } from "@/utils/ip";
-import { getNetworkSettings, getNetworkState } from "@/utils/jsonrpc";
-import notifications from "@/notifications";
 import { m } from "@localizations/messages";
 
 dayjs.extend(relativeTime);

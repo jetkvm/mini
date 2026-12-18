@@ -1,5 +1,3 @@
-import { test, expect, videoStops } from "./helpers/test";
-
 import {
   ensureLocalAuthMode,
   waitForWebRTCReady,
@@ -10,6 +8,7 @@ import {
   sshExec,
   skipWithoutDeviceShell,
 } from "./helpers";
+import { test, expect, videoStops } from "./helpers/test";
 
 const DEVICE_LAST_LOG_PATH = "/userdata/jetkvm/last.log";
 const TEST_LOG_PATTERN = "JSON-RPC test log probe";

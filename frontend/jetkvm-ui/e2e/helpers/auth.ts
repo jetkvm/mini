@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
+
 import { callJsonRpc } from "./device";
 import { deviceShellAvailable, resetConfigViaSSH, restartAppViaSSH, sshExec } from "./ssh";
 

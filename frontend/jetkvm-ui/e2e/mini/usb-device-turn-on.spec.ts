@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
-import { test, expect } from "../helpers/test";
 import { callJsonRpc, ensureLocalAuthMode, storeMouseMode, waitForWebRTCReady } from "../helpers";
+import { test, expect } from "../helpers/test";
 
 type Devices = Record<string, boolean>;
 

@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { useCapability } from "@hooks/stores";
 
-import { useJsonRpc } from "@hooks/useJsonRpc";
-import { SettingsPageHeader } from "@components/SettingsPageheader";
-import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
-import { SettingsItem } from "@components/SettingsItem";
+import notifications from "@/notifications";
+import { Button } from "@components/Button";
+import Fieldset from "@components/Fieldset";
+import InputField from "@components/InputField";
+import LoadingSpinner from "@components/LoadingSpinner";
 import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
-import InputField from "@components/InputField";
+import { SettingsItem } from "@components/SettingsItem";
+import { SettingsPageHeader } from "@components/SettingsPageheader";
+import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
 import Switch from "@components/Switch";
-import Fieldset from "@components/Fieldset";
-import { Button } from "@components/Button";
-import LoadingSpinner from "@components/LoadingSpinner";
-import notifications from "@/notifications";
+import { useCapability } from "@hooks/stores";
+import { useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages";
 
 interface MQTTSettings {

@@ -1,28 +1,27 @@
-import { SettingsSection } from "@components/SettingsSection";
 import { useCallback, useEffect, useState } from "react";
+import { LuCopy, LuTriangleAlert } from "react-icons/lu";
 import { Navigate } from "react-router";
 import { useDebounceValue } from "usehooks-ts";
 
-import { LuCopy, LuTriangleAlert } from "react-icons/lu";
-
-import Switch from "@components/Switch";
-import Card, { GridCard } from "@components/Card";
+import notifications from "@/notifications";
 import { Button } from "@components/Button";
+import Card, { GridCard } from "@components/Card";
 import { guestUpdateDescription, useGuestUpdateStart } from "@components/GuestUpdateStatusCard";
 import OsServicesInstallerButton from "@components/OsServicesInstallerButton";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsItem } from "@components/SettingsItem";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
+import { SettingsSection } from "@components/SettingsSection";
 import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
+import Switch from "@components/Switch";
 import { useCopyToClipboard } from "@components/useCopyToClipBoard";
+import { OsServicesSettings, useCapability, useDeviceStore, useVideoStore } from "@hooks/stores";
+import { clipboardShortcut } from "@hooks/useGuestClipboard";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import {
   useOsServicesInstaller,
   useOsServicesInstallerProgress,
 } from "@hooks/useOsServicesInstaller";
-import { OsServicesSettings, useCapability, useDeviceStore, useVideoStore } from "@hooks/stores";
-import { clipboardShortcut } from "@hooks/useGuestClipboard";
-import notifications from "@/notifications";
 import { m } from "@localizations/messages.js";
 
 const formatResolution = (value: string) => value.replace("x", " × ");

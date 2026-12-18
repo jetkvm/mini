@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
-import { callJsonRpc, skipWithoutRpc, waitForWebRTCReady, withRpcPage } from "../helpers";
+
 import { startMqttBroker } from "../../../../tools/integration/lib/mqtt_broker.mjs";
+import { callJsonRpc, skipWithoutRpc, waitForWebRTCReady, withRpcPage } from "../helpers";
+import { test, expect } from "../helpers/test";
 import { brokerHost } from "./mqtt-broker";
 import { recordRpc, rpcLog } from "./rpc-recorder";
 

@@ -1,9 +1,9 @@
-import React, { JSX } from "react";
 import clsx from "clsx";
+import React, { JSX } from "react";
 
-import { controlShell } from "@components/Select";
-import FieldLabel from "@components/FieldLabel";
 import { cva } from "@/cva.config";
+import FieldLabel from "@components/FieldLabel";
+import { controlShell } from "@components/Select";
 
 type SelectMenuProps = Pick<
   JSX.IntrinsicElements["select"],

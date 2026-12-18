@@ -1,5 +1,5 @@
-import { test, expect } from "./helpers/test";
 import { callJsonRpc, ensureNoPasswordViaAPI, ensureRpcReady, waitForWebRTCReady } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 test("the DHCP lease view does not install zero-delay intervals", async ({ page }) => {
   await ensureNoPasswordViaAPI();

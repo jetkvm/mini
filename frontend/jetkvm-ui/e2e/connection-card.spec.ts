@@ -1,11 +1,12 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "./helpers/test";
+
 import {
   ensureNoPasswordViaAPI,
   waitForDecodedFrames,
   waitForVideoStream,
   waitForWebRTCReady,
 } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 const SIGNALING = /webrtc\/signaling/;
 const WAIT_LIMIT_MS = 10_000;

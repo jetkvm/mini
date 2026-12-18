@@ -1,22 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type LocalAccess, useCapability } from "@hooks/stores";
 import { useLoaderData, type LoaderFunction } from "react-router";
 
-import { useDeviceUiNavigation } from "@hooks/useAppNavigation";
-import { JsonRpcRequest, JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
+import api from "@/api";
+import { isOnDevice } from "@/main";
+import notifications from "@/notifications";
+import { DEVICE_API } from "@/ui.config";
 import { Button } from "@components/Button";
 import { Checkbox } from "@components/Checkbox";
 import { ConfirmDialog } from "@components/ConfirmDialog";
+import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsItem } from "@components/SettingsItem";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
 import { SettingsSection } from "@components/SettingsSection";
-import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
 import { TextAreaWithLabel } from "@components/TextArea";
-import api from "@/api";
-import notifications from "@/notifications";
-import { DEVICE_API } from "@/ui.config";
-import { isOnDevice } from "@/main";
+import { type LocalAccess, useCapability } from "@hooks/stores";
+import { useDeviceUiNavigation } from "@hooks/useAppNavigation";
+import { JsonRpcRequest, JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages.js";
 
 import { LocalDevice } from "./devices.$id";

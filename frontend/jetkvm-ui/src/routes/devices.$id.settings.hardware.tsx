@@ -1,9 +1,6 @@
-import { SettingsSection } from "@components/SettingsSection";
 import { useEffect, useState } from "react";
 
-import { BacklightSettings, useCapability, useSettingsStore } from "@hooks/stores";
-import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import Switch from "@components/Switch";
+import notifications from "@/notifications";
 import {
   DisplayScheduleTimezone,
   DisplayWindowSetting,
@@ -12,8 +9,11 @@ import {
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsItem } from "@components/SettingsItem";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
+import { SettingsSection } from "@components/SettingsSection";
 import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
-import notifications from "@/notifications";
+import Switch from "@components/Switch";
+import { BacklightSettings, useCapability, useSettingsStore } from "@hooks/stores";
+import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages.js";
 
 // The setDisplayRotation values, labelled by the clockwise turn from Normal (270).

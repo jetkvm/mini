@@ -4,8 +4,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
-import { rolldown } from "rolldown";
+
 import { chromium } from "playwright";
+import { rolldown } from "rolldown";
 
 const ui = fileURLToPath(new URL("../", import.meta.url));
 const adopt = `${ui}src/routes/adopt.tsx`;

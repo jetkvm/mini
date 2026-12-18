@@ -1,10 +1,9 @@
+import { LuTriangleAlert } from "react-icons/lu";
 import { Navigate, useNavigate } from "react-router";
 
-import { LuTriangleAlert } from "react-icons/lu";
-
 import Card from "@components/Card";
-import TailscaleCard from "@components/TailscaleCard";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
+import TailscaleCard from "@components/TailscaleCard";
 import { useCapability, useDeviceStore } from "@hooks/stores";
 import { m } from "@localizations/messages.js";
 

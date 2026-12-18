@@ -1,11 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
-import {
-  captureHardwareState,
-  configureTestUSB,
-  restoreHardwareState,
-  type HardwareState,
-} from "../helpers/hardware-state";
+
 import {
   callJsonRpc,
   ensureNoPasswordViaAPI,
@@ -13,6 +7,13 @@ import {
   storeMouseMode,
   waitForWebRTCReady,
 } from "../helpers";
+import {
+  captureHardwareState,
+  configureTestUSB,
+  restoreHardwareState,
+  type HardwareState,
+} from "../helpers/hardware-state";
+import { test, expect } from "../helpers/test";
 import { waitForVideoDimensions } from "../helpers/video";
 import {
   createRemoteAgent,

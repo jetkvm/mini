@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect, videoStops } from "../helpers/test";
+
 import {
   DWC3_PATH,
   HID_KEY,
@@ -15,6 +15,7 @@ import {
   skipWithoutDeviceShell,
   rebootDeviceViaSSH,
 } from "../helpers";
+import { test, expect, videoStops } from "../helpers/test";
 import { waitForKeyboardReady, KEY, skipWithoutRemoteHost } from "./remote-agent";
 import {
   USB_DEVICES_DEFAULT,

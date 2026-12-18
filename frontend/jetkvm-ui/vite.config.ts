@@ -1,9 +1,11 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react-swc";
+
+import { paraglideVitePlugin } from "@inlang/paraglide-js";
 import tailwindcss from "@tailwindcss/vite";
 import basicSsl from "@vitejs/plugin-basic-ssl";
-import { paraglideVitePlugin } from "@inlang/paraglide-js";
+import react from "@vitejs/plugin-react-swc";
+import { defineConfig } from "vite";
+
 import { deviceAssets } from "./tools/device-assets.mjs";
 
 declare const process: {

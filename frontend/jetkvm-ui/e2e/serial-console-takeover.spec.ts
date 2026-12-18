@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "./helpers/test";
+
 import {
   callJsonRpc,
   ensureNoPasswordViaAPI,
@@ -7,6 +7,7 @@ import {
   waitForWebRTCReady,
   withRpcPage,
 } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 // Every session opens a serial data channel and the device makes it the
 // console broker's sink. On a takeover the device closes the replaced peer

@@ -1,5 +1,5 @@
-import { test, expect } from "../helpers/test";
 import { callJsonRpc, openAccessSettings, waitForWebRTCReady } from "../helpers";
+import { test, expect } from "../helpers/test";
 
 test("a local network session sees the switch on and disabled, with the reason, and the Mini refuses to turn it off", async ({
   page,

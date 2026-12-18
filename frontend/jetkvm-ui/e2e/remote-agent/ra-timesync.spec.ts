@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
+
 import { callJsonRpc, ensureRpcReady } from "../helpers";
+import { test, expect } from "../helpers/test";
 import { registerSharedSession } from "./shared";
 
 // The network settings page stores a custom NTP server. That the Mini then

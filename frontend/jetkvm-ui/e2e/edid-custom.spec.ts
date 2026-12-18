@@ -1,11 +1,10 @@
-import { test, expect } from "./helpers/test";
-
 import {
   callJsonRpc,
   ensureLocalAuthMode,
   skipWithoutCapability,
   waitForWebRTCReady,
 } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 // Applying an EDID makes the host set its mode again: video stops on purpose.
 test.use({ videoWatch: false });

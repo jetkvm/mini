@@ -3,9 +3,10 @@
 // Run from frontend/jetkvm-ui after npm run build:device -- --outDir dist-p4:
 // node tests/signaling-lifecycle.mjs [build dir]
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { access, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { resolve, extname } from "node:path";
+
 import { chromium } from "@playwright/test";
 
 const dist = resolve(process.argv[2] || "dist-p4");

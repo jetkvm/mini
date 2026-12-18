@@ -1,5 +1,5 @@
-import { test, expect } from "../helpers/test";
 import { waitForWebRTCReady } from "../helpers";
+import { test, expect } from "../helpers/test";
 
 // With debug mode on, the Video settings page offers a "Get" button for debug info,
 // which asks the device for getVideoLogStatus and shows the Mini's video

@@ -1,10 +1,10 @@
-import { test, expect, videoStops } from "../helpers/test";
 import {
   callJsonRpc,
   ensureNoPasswordViaAPI,
   ensureRpcReady,
   skipWithoutCapability,
 } from "../helpers";
+import { test, expect, videoStops } from "../helpers/test";
 
 // The "Format as exFAT" action of the TF card in the storage view: its
 // dialog shows the card's size and its count of images, Cancel keeps them,

@@ -1,12 +1,12 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { createStore, type StoreApi, useStore } from "zustand";
 
-import { useJsonRpc } from "@hooks/useJsonRpc";
+import notifications from "@/notifications";
+import type { UsbDeviceConfig } from "@components/UsbDeviceSetting";
 import { useMouseStore, useRTCStore } from "@hooks/stores";
 import { useHostMediaStore } from "@hooks/useHostMedia";
+import { useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages.js";
-import type { UsbDeviceConfig } from "@components/UsbDeviceSetting";
-import notifications from "@/notifications";
 
 export function parseUsbDevices(value: unknown): UsbDeviceConfig | null {
   if (!value || typeof value !== "object") return null;

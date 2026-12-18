@@ -1,6 +1,5 @@
 import type { Page } from "@playwright/test";
 
-import { test, expect, videoStops } from "./helpers/test";
 import {
   HID_KEY,
   KNOWN_TEST_PASSWORDS,
@@ -14,6 +13,7 @@ import {
   waitForDeviceDown,
   waitForDeviceReady,
 } from "./helpers";
+import { test, expect, videoStops } from "./helpers/test";
 
 const password = KNOWN_TEST_PASSWORDS[0];
 const expiredLoginUrl = /\/login-local\?reason=session_expired$/;

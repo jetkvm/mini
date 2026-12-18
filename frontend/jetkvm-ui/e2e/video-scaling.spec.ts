@@ -1,5 +1,5 @@
-import { test, expect } from "./helpers/test";
 import { ensureRpcReady, waitForVideoDimensions, waitForVideoStream, wakeDisplay } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 test("Actual size shows one stream pixel per device pixel and never crops", async ({ page }) => {
   test.setTimeout(120000);

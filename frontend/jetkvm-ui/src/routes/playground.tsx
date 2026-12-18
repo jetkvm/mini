@@ -1,9 +1,9 @@
 import { useState } from "react";
 
-import DiagnosisCard from "@components/DiagnosisCard";
 import { cx } from "@/cva.config";
 import { cases, healthy } from "@/diagnosis/cases";
 import { diagnose } from "@/diagnosis/diagnose";
+import DiagnosisCard from "@components/DiagnosisCard";
 
 export default function PlaygroundRoute() {
   const [selected, setSelected] = useState(1);

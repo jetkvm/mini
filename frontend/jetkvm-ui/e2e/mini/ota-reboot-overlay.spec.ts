@@ -1,6 +1,5 @@
-import { test, expect } from "../helpers/test";
-
 import { ensureRpcReady, waitForDeviceDown, waitForDeviceReady, getDeviceHost } from "../helpers";
+import { test, expect } from "../helpers/test";
 import {
   createMockUpdateServer,
   configureDeviceUpdateUrl,

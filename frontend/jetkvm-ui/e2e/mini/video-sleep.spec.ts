@@ -1,5 +1,5 @@
-import { test, expect } from "../helpers/test";
 import { callJsonRpc, skipWithoutRpc, waitForWebRTCReady } from "../helpers";
+import { test, expect } from "../helpers/test";
 
 // The HDMI sleep checkbox of the Hardware page stores the delay after
 // which the capture sleeps: upstream's 90 s when it is checked, and -1 (never)

@@ -1,15 +1,15 @@
-import { useEffect, useState } from "react";
 import { CaretRightIcon } from "@phosphor-icons/react/CaretRight";
 import { ShieldNetworkIcon } from "@solar-icons/react/linear/shield-network";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
+import { peerState, type WireguardStatus } from "@/utils/wireguard";
 import { JetKVMMarkIcon, TailscaleIcon } from "@components/Icons";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
 import { SettingsSection } from "@components/SettingsSection";
 import { type TailscaleStatus, useCapability } from "@hooks/stores";
 import { useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages.js";
-import { peerState, type WireguardStatus } from "@/utils/wireguard";
 
 import type { CloudState } from "./adopt";
 

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
+
 import {
   callJsonRpc,
   sendAbsMouseMove,
@@ -7,6 +7,7 @@ import {
   waitForVideoDimensions,
   waitForWebRTCReady,
 } from "../helpers";
+import { test, expect } from "../helpers/test";
 import { type MouseEvent as RAMouseEvent } from "./remote-agent";
 import { agent, registerSharedSession } from "./shared";
 
