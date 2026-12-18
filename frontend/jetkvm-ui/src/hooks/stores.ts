@@ -1102,6 +1102,10 @@ export const useMacrosStore = create<MacrosState>((set, get) => ({
       throw new Error("JSON-RPC send function not available");
     }
 
+    if (!get().initialized) {
+      throw new Error("Cannot save: the macros of the device are not loaded");
+    }
+
     if (macros.length > MAX_TOTAL_MACROS) {
       console.error(`Cannot save: exceeded maximum of ${MAX_TOTAL_MACROS} macros`);
       throw new Error(`Cannot save: exceeded maximum of ${MAX_TOTAL_MACROS} macros`);
