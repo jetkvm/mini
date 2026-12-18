@@ -268,7 +268,8 @@ export default function Actionbar({
   trail?: ReactNode;
 }) {
   const { navigateTo } = useDeviceUiNavigation();
-  const { isVirtualKeyboardEnabled, setVirtualKeyboardEnabled } = useHidStore();
+  const isVirtualKeyboardEnabled = useHidStore(state => state.isVirtualKeyboardEnabled);
+  const setVirtualKeyboardEnabled = useHidStore(state => state.setVirtualKeyboardEnabled);
   const isPhone = usePhoneLayout();
   const {
     setDisableVideoFocusTrap,
