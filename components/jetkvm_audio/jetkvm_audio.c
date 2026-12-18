@@ -246,7 +246,8 @@ esp_err_t jetkvm_audio_prepare_usb(void)
     esp_opus_enc_config_t config = ESP_OPUS_ENC_CONFIG_DEFAULT();
     config.sample_rate = 48000; config.channel = 1; config.bits_per_sample = 16;
     config.bitrate = 64000; config.frame_duration = ESP_OPUS_ENC_FRAME_DURATION_20_MS;
-    config.application_mode = ESP_OPUS_ENC_APPLICATION_AUDIO; config.complexity = 3;
+    config.application_mode = ESP_OPUS_ENC_APPLICATION_AUDIO;
+    config.complexity = 1;
     int input_size = 0;
     esp_err_t error = ESP_ERR_NO_MEM;
     if (esp_opus_enc_open(&config, sizeof(config), &s_encoder) != ESP_AUDIO_ERR_OK) goto done;
@@ -258,10 +259,10 @@ esp_err_t jetkvm_audio_prepare_usb(void)
     s_encoded = heap_caps_malloc(s_encoded_capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_packets = heap_caps_calloc(PACKET_SLOTS, sizeof(packet_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_pcm || !s_encoded || !s_packets) goto done;
-    /* The H.264 owner occupies CPU1. On CPU0, audio must preempt HTTP stats
-     * serialization (priority 5) to keep its 42 ms receive FIFO from filling.
-     * Encoding is bounded to two frames per burst; TCP/IP retains priority. */
-    if (xTaskCreatePinnedToCoreWithCaps(audio_task, "usb_audio", JETKVM_AUDIO_STACK_BYTES, NULL, 6, &s_task, 0,
+    /* Priority 6 preempts HTTP stats (5) to keep the 42 ms USB RX FIFO from
+     * filling while yielding to TCP/IP and SDIO; tskNO_AFFINITY lets encoding
+     * run on whichever core is free when SDIO/TCP bursts saturate CPU0. */
+    if (xTaskCreatePinnedToCoreWithCaps(audio_task, "usb_audio", JETKVM_AUDIO_STACK_BYTES, NULL, 6, &s_task, tskNO_AFFINITY,
                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) goto done;
     error = ESP_OK;
 done:
