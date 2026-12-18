@@ -37,12 +37,11 @@ index 5dc2ba7..dbfb837 100644
 -		heap_caps_free(task_buffer);
 -		task_created = pdFALSE;
 -	}
-+	task_created = xTaskCreatePinnedToCoreWithCaps(
++	task_created = xTaskCreateWithCaps(
 +			(void (*)(void *))start_routine, tname, tstack_size, sr_arg,
-+			tprio, thread_handle, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++			tprio, thread_handle, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
  #else
--	task_created = xTaskCreate((void (*)(void *))start_routine, tname, tstack_size, sr_arg, tprio, thread_handle);
-+	task_created = xTaskCreatePinnedToCore((void (*)(void *))start_routine, tname, tstack_size, sr_arg, tprio, thread_handle, 0);
+ 	task_created = xTaskCreate((void (*)(void *))start_routine, tname, tstack_size, sr_arg, tprio, thread_handle);
  #endif
 @@ -214,7 +201,11 @@ int hosted_thread_cancel(void *thread_handle)
  

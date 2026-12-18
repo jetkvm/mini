@@ -228,7 +228,24 @@ endif()
 include(cmake/apply_managed_component_patch.cmake)
 apply_managed_component_patch(patches/network_provisioning-1.2.4-cjson-free.patch)
 apply_managed_component_patch(patches/esp_hosted-2.12.3-explicit-lifecycle.patch)
-apply_managed_component_patch(patches/esp_hosted-2.12.3-psram-task-lifecycle.patch)
+# The pin-core0 patch below edits lines that psram-task-lifecycle adds, so with
+# both applied only the pin-core0 patch reverse-checks.
+find_package(Git REQUIRED QUIET)
+execute_process(
+    COMMAND "${GIT_EXECUTABLE}" apply --reverse --check --whitespace=nowarn
+            --ignore-space-change --ignore-whitespace
+            "${CMAKE_SOURCE_DIR}/patches/esp_hosted-2.12.3-pin-core0.patch"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    RESULT_VARIABLE _esp_hosted_pin_core0_reverse
+    OUTPUT_QUIET
+    ERROR_QUIET
+)
+if(_esp_hosted_pin_core0_reverse EQUAL 0)
+    message(STATUS "Managed-component patch already applied: patches/esp_hosted-2.12.3-psram-task-lifecycle.patch (under pin-core0)")
+else()
+    apply_managed_component_patch(patches/esp_hosted-2.12.3-psram-task-lifecycle.patch)
+endif()
+apply_managed_component_patch(patches/esp_hosted-2.12.3-pin-core0.patch)
 apply_managed_component_patch(patches/esp_hosted-2.12.3-sdio-rx-double-buf-ownership.patch)
 # An SDIO buffer that the internal DMA heap cannot give waits for memory
 # instead of asserting (sdio_drv.c rxbuff, sendbuf).
