@@ -68,7 +68,7 @@ import { doRpcHidHandshake, useHidRpc } from "@hooks/useHidRpc";
 import { useHostMediaStore } from "@hooks/useHostMedia";
 import { syncUsbDevices } from "@hooks/useUsbDevices";
 import type { UsbDeviceConfig } from "@components/UsbDeviceSetting";
-import useKeyboard from "@hooks/useKeyboard";
+import useKeyboard, { handleKeyboardMessage } from "@hooks/useKeyboard";
 import { registerTestHandlers, cleanupTestHooks } from "@/test/testHooks";
 import { useSignaling } from "@/webrtc/signaling";
 
@@ -362,8 +362,7 @@ export default function KvmIdRoute() {
   // Keyboard handler for E2E tests
   const { handleKeyPress, pauseKeepAlive } = useKeyboard();
 
-  // Mouse handler for E2E tests
-  const { reportAbsMouseEvent, reportWheelEvent } = useHidRpc();
+  const { reportAbsMouseEvent, reportWheelEvent } = useHidRpc(handleKeyboardMessage);
 
   const [hasUpdated, setHasUpdated] = useState(false);
   const { navigateTo } = useDeviceUiNavigation();

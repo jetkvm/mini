@@ -1,16 +1,27 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useResizeObserver } from "usehooks-ts";
 import { KeyboardOffIcon } from "@solar-icons/react/linear/keyboard-off";
 import { AnimatePresence, motion } from "framer-motion";
 
 import { cx } from "@/cva.config";
 import { isMac, isWindows } from "@/utils";
+import { isOnDevice } from "@/main";
 import useGuestClipboard, { takesClipboardChord } from "@hooks/useGuestClipboard";
 import useGuestFileDrop from "@hooks/useGuestFileDrop";
 import useKeyboard from "@hooks/useKeyboard";
 import useKeyboardLayout from "@hooks/useKeyboardLayout";
 import useTypeByCharacter from "@hooks/useTypeByCharacter";
-import useMouse from "@hooks/useMouse";
+import useMouse, { type MouseMotion } from "@hooks/useMouse";
+import { listenForMouseMotion } from "@hooks/mouseMotion";
 import { useDevicePixelRatio } from "@hooks/useDevicePixelRatio";
 import {
   RpcVideoState,
@@ -471,7 +482,10 @@ export default function WebRTCVideo({
 
   const relMouseMoveHandler = useMemo(() => getRelMouseMoveHandler(), [getRelMouseMoveHandler]);
 
-  const mouseWheelHandler = useMemo(() => getMouseWheelHandler(), [getMouseWheelHandler]);
+  // Resizing the video or changing wheel settings must not drop queued
+  // pointer lock movement. Read the latest handlers without resubscribing.
+  const absoluteMotion = useEffectEvent(absMouseMoveHandler);
+  const mouseWheelHandler = useEffectEvent(getMouseWheelHandler());
 
   // A click or key on the video is a user gesture: use it to start audio when
   // the autoplay policy blocked it, instead of asking for a second click.
@@ -823,30 +837,40 @@ export default function WebRTCVideo({
     ],
   );
 
-  // Setup Mouse Events
-  useEffect(
+  const cancelPendingPosition = useRef<(() => void) | undefined>(undefined);
+
+  // Pixel offsets from the old video size no longer map to the same point.
+  // Pointer lock deltas are independent of the video size.
+  useLayoutEffect(() => {
+    cancelPendingPosition.current?.();
+  }, [absMouseMoveHandler]);
+
+  // Discard queued movement when the channel, video source, mode or
+  // input authority changes, before a timer can use the new handlers.
+  useLayoutEffect(
     function setMouseModeEventListeners() {
       const videoElmRefValue = videoElm.current;
       if (!videoElmRefValue) return;
 
       const isRelativeMouseMode = mouseMode === "relative";
-      const sendMouse = (e: PointerEvent | MouseEvent) => {
-        if (isRelativeMouseMode || document.pointerLockElement) {
-          relMouseMoveHandler(e);
-          return;
-        }
-        if ("pointerType" in e && e.pointerType === "touch") return;
-        absMouseMoveHandler(e);
-      };
-
-      const mouseHandler = (e: MouseEvent) => {
+      const mouseHandler = (
+        e: MouseEvent,
+        sample: MouseMotion = e,
+        locked = !!document.pointerLockElement,
+      ) => {
         const agent = useAgentStore.getState();
         if (agentWatching(agent) && !dragInProgressRef.current) {
           if (e.type === "pointerdown") agent.noteBlockedInput();
           return;
         }
+        if (isRelativeMouseMode || locked) {
+          dragInProgressRef.current = e.buttons !== 0;
+          relMouseMoveHandler(sample);
+          return;
+        }
+        if ("pointerType" in e && e.pointerType === "touch") return;
         dragInProgressRef.current = e.buttons !== 0;
-        sendMouse(e);
+        absoluteMotion(sample);
       };
 
       const wheelHandler = (e: WheelEvent) => {
@@ -858,7 +882,11 @@ export default function WebRTCVideo({
       const abortController = new AbortController();
       const signal = abortController.signal;
 
-      videoElmRefValue.addEventListener("mousemove", mouseHandler, { signal });
+      cancelPendingPosition.current = listenForMouseMotion(videoElmRefValue, mouseHandler, {
+        signal,
+        mode: mouseMode,
+        localControl: isOnDevice && !watching,
+      });
       videoElmRefValue.addEventListener("pointerdown", mouseHandler, { signal });
       videoElmRefValue.addEventListener("pointerup", mouseHandler, { signal });
       videoElmRefValue.addEventListener("wheel", wheelHandler, {
@@ -894,9 +922,7 @@ export default function WebRTCVideo({
             }
 
             if (agentWatching(useAgentStore.getState())) return;
-            if (isPointerLockPossible && !isPointerLockActive && !document.pointerLockElement) {
-              requestPointerLock();
-            }
+            void requestPointerLock();
           },
           { signal },
         );
@@ -922,19 +948,18 @@ export default function WebRTCVideo({
       videoElmRefValue.addEventListener("auxclick", preventXButtonNav, { signal });
 
       return () => {
+        cancelPendingPosition.current = undefined;
         abortController.abort();
       };
     },
     [
       hdmiError,
-      isPointerLockActive,
-      isPointerLockPossible,
       requestPointerLock,
-      absMouseMoveHandler,
       relMouseMoveHandler,
-      mouseWheelHandler,
       resetMousePosition,
       mouseMode,
+      videoSource,
+      watching,
     ],
   );
 
@@ -1186,7 +1211,10 @@ export default function WebRTCVideo({
                       <VideoTouch
                         video={videoElm}
                         enabled={mouseMode === "absolute" && !isOcrMode && !watching}
-                        send={absMouseMoveHandler}
+                        send={sample => {
+                          cancelPendingPosition.current?.();
+                          absMouseMoveHandler(sample);
+                        }}
                         scroll={scrollBy}
                       />
                       <AgentVideoOverlay />
