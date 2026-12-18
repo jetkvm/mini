@@ -814,10 +814,10 @@ static void test_terminal_slow_browser(void)
     total += sizeof(chunk);
     assert(osvc_session_holding(&s_session));
     /* Each message the browser takes wakes the service task, whose tick
-     * offers the held output again; three make room for it. */
+     * offers the held output again; six 8 KiB slices make room for it. */
     const unsigned wakes = s_service_pending;
-    assert(pump(2U) == 2U);
-    assert(s_service_pending == wakes + 2U);
+    assert(pump(5U) == 5U);
+    assert(s_service_pending == wakes + 5U);
     osvc_session_tick(&s_session);
     assert(osvc_session_holding(&s_session));
     assert(pump(1U) == 1U);

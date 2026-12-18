@@ -560,8 +560,9 @@ static bool channel_output(osvc_channels_t *t, osvc_channel_t *c,
         const uint8_t *data;
         size_t length = ring_peek(&term->output, &data);
         if (length > 0U) {
-            const size_t slice_max = (8U * 1024U) < OSVC_CHANNEL_MESSAGE_MAX ?
-                                         (8U * 1024U) :
+            const size_t slice_max = OSVC_TERMINAL_OUTPUT_SLICE_MAX <
+                                             OSVC_CHANNEL_MESSAGE_MAX ?
+                                         OSVC_TERMINAL_OUTPUT_SLICE_MAX :
                                          OSVC_CHANNEL_MESSAGE_MAX;
             out->data = data;
             out->length = length < slice_max ? length : slice_max;

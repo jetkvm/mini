@@ -47,6 +47,8 @@ extern "C" {
 #define OSVC_TERMINAL_OUTPUT_BYTES OSVC_TERMINAL_OUTPUT_WINDOW
 /* The largest message to the browser. */
 #define OSVC_CHANNEL_MESSAGE_MAX (16U * 1024U)
+/* Largest terminal output slice per peer-loop pass to bound latency. */
+#define OSVC_TERMINAL_OUTPUT_SLICE_MAX (8U * 1024U)
 /* Output the browser took goes back to the sender as terminal.credit in
  * steps of at least this much. */
 #define OSVC_TERMINAL_CREDIT_STEP OSVC_CHANNEL_MESSAGE_MAX
