@@ -108,6 +108,9 @@ static uint8_t s_tf_upload_dma_bounce[TF_UPLOAD_DMA_BOUNCE_BYTES]
     __attribute__((aligned(TF_UPLOAD_DMA_ALIGNMENT)));
 
 #define HTTP_READAHEAD_BYTES (64U * 1024U)
+#define TF_READAHEAD_SLOTS 2U
+#define TF_READAHEAD_SLOT_BYTES (128U * 1024U)
+#define TF_READAHEAD_BYTES (TF_READAHEAD_SLOTS * TF_READAHEAD_SLOT_BYTES)
 
 typedef struct {
     bool initialized;
@@ -128,6 +131,7 @@ typedef struct {
     uint8_t *http_cache;
     uint64_t http_cache_offset;
     size_t http_cache_length;
+    uint8_t *tf_cache;
     FIL upload;
     bool upload_open;
     bool upload_close_pending;
@@ -158,6 +162,8 @@ typedef struct {
     jetkvm_virtual_media_upload_io_stats_t upload_io_stats;
 #if JETKVM_TF_MSC_PREFETCH
     TaskHandle_t prefetch_task;
+    SemaphoreHandle_t prefetch_slot_mutex;
+    StaticSemaphore_t prefetch_slot_mutex_storage;
     bool prefetch_job_pending;
     bool prefetch_ready;
     uint32_t prefetch_generation;
@@ -169,6 +175,18 @@ typedef struct {
     size_t prefetch_ready_size;
     int64_t prefetch_job_scheduled_us;
     int64_t prefetch_ready_us;
+    bool tf_cache_active;
+    uint32_t tf_cache_medium_gen;
+    uint32_t tf_cache_gen;
+    uint64_t tf_cache_image_size;
+    uint64_t tf_slot_offset[TF_READAHEAD_SLOTS];
+    size_t tf_slot_size[TF_READAHEAD_SLOTS];
+    bool tf_slot_ready[TF_READAHEAD_SLOTS];
+    bool tf_slot_job_pending;
+    uint8_t tf_slot_job_index;
+    uint32_t tf_slot_job_generation;
+    uint64_t tf_slot_job_offset;
+    size_t tf_slot_job_size;
 #if JETKVM_TF_UPLOAD_COPY_PIPELINE
     /* Uploads make read-ahead idle for the owner-token lifetime. Reuse that
      * already-budgeted worker to fill the alternate half of the same 32 KiB
@@ -1404,6 +1422,22 @@ static esp_err_t storage_read_locked(uint64_t offset, void *buffer, size_t size,
 }
 
 #if JETKVM_TF_MSC_PREFETCH
+static _Atomic uint32_t s_medium_generation;
+
+static void prefetch_slot_lock(void)
+{
+    if (s_ctx.prefetch_slot_mutex != NULL) {
+        (void)xSemaphoreTake(s_ctx.prefetch_slot_mutex, portMAX_DELAY);
+    }
+}
+
+static void prefetch_slot_unlock(void)
+{
+    if (s_ctx.prefetch_slot_mutex != NULL) {
+        (void)xSemaphoreGive(s_ctx.prefetch_slot_mutex);
+    }
+}
+
 static void prefetch_invalidate_locked(void)
 {
     s_ctx.prefetch_generation++;
@@ -1412,6 +1446,15 @@ static void prefetch_invalidate_locked(void)
     s_ctx.prefetch_ready_size = 0U;
     s_ctx.prefetch_job_scheduled_us = 0;
     s_ctx.prefetch_ready_us = 0;
+    prefetch_slot_lock();
+    s_ctx.tf_cache_gen++;
+    s_ctx.tf_cache_active = false;
+    s_ctx.tf_slot_job_pending = false;
+    for (size_t i = 0U; i < TF_READAHEAD_SLOTS; ++i) {
+        s_ctx.tf_slot_ready[i] = false;
+        s_ctx.tf_slot_size[i] = 0U;
+    }
+    prefetch_slot_unlock();
 }
 
 #if JETKVM_TF_UPLOAD_COPY_PIPELINE
@@ -1496,6 +1539,49 @@ static void prefetch_schedule_locked(uint64_t offset)
         return;
     }
     uint64_t available = capacity - offset;
+    if (s_ctx.tf_cache != NULL && s_ctx.prefetch_slot_mutex != NULL) {
+        if (offset >= s_ctx.image_size) {
+            return;
+        }
+        const uint64_t image_avail = s_ctx.image_size - offset;
+        size_t target_size = image_avail < TF_READAHEAD_SLOT_BYTES ?
+                                 (size_t)image_avail :
+                                 TF_READAHEAD_SLOT_BYTES;
+        bool wake = false;
+        prefetch_slot_lock();
+        s_ctx.tf_cache_active = true;
+        s_ctx.tf_cache_medium_gen = atomic_load(&s_medium_generation);
+        s_ctx.tf_cache_image_size = s_ctx.image_size;
+        bool covered = false;
+        for (size_t i = 0U; i < TF_READAHEAD_SLOTS; ++i) {
+            if (s_ctx.tf_slot_ready[i] &&
+                offset >= s_ctx.tf_slot_offset[i] &&
+                offset - s_ctx.tf_slot_offset[i] < s_ctx.tf_slot_size[i]) {
+                covered = true;
+                break;
+            }
+        }
+        if (!covered &&
+            !(s_ctx.tf_slot_job_pending && s_ctx.tf_slot_job_offset == offset)) {
+            uint8_t slot = 0U;
+            if (s_ctx.tf_slot_ready[0] && !s_ctx.tf_slot_ready[1]) {
+                slot = 1U;
+            } else if (s_ctx.tf_slot_ready[0] && s_ctx.tf_slot_ready[1]) {
+                slot = s_ctx.tf_slot_offset[0] < s_ctx.tf_slot_offset[1] ? 0U : 1U;
+            }
+            s_ctx.tf_slot_job_index = slot;
+            s_ctx.tf_slot_job_offset = offset;
+            s_ctx.tf_slot_job_size = target_size;
+            s_ctx.tf_slot_job_generation = s_ctx.tf_cache_gen;
+            s_ctx.tf_slot_job_pending = true;
+            wake = true;
+        }
+        prefetch_slot_unlock();
+        if (wake) {
+            xTaskNotifyGive(s_ctx.prefetch_task);
+        }
+        return;
+    }
     size_t target_size = available < sizeof(s_tf_upload_dma_bounce) ?
                              (size_t)available :
                              sizeof(s_tf_upload_dma_bounce);
@@ -1544,6 +1630,66 @@ static void tf_prefetch_task(void *argument)
                 (void)ulTaskNotifyTake(pdTRUE, TF_PREFETCH_MUTEX_POLL_TICKS);
             }
             int64_t lock_acquired_us = esp_timer_get_time();
+            bool slot_job = false;
+            uint8_t slot_index = 0U;
+            uint64_t slot_offset = 0U;
+            size_t slot_size = 0U;
+            uint32_t slot_gen = 0U;
+            uint8_t *slot_buf = NULL;
+            if (s_ctx.tf_cache != NULL && s_ctx.prefetch_slot_mutex != NULL) {
+                prefetch_slot_lock();
+                if (s_ctx.tf_slot_job_pending &&
+                    s_ctx.tf_slot_job_index < TF_READAHEAD_SLOTS &&
+                    s_ctx.tf_slot_job_size > 0U &&
+                    s_ctx.tf_slot_job_size <= TF_READAHEAD_SLOT_BYTES) {
+                    slot_job = true;
+                    slot_index = s_ctx.tf_slot_job_index;
+                    slot_offset = s_ctx.tf_slot_job_offset;
+                    slot_size = s_ctx.tf_slot_job_size;
+                    slot_gen = s_ctx.tf_slot_job_generation;
+                    s_ctx.tf_slot_job_pending = false;
+                    s_ctx.tf_slot_ready[slot_index] = false;
+                    slot_buf =
+                        s_ctx.tf_cache +
+                        (size_t)slot_index * TF_READAHEAD_SLOT_BYTES;
+                }
+                prefetch_slot_unlock();
+            }
+            if (slot_job) {
+                if (s_ctx.image_open &&
+                    s_ctx.source == JETKVM_VIRTUAL_MEDIA_SOURCE_STORAGE &&
+                    s_ctx.upload_owner_token ==
+                        JETKVM_VIRTUAL_MEDIA_UPLOAD_TOKEN_INVALID &&
+                    slot_buf != NULL) {
+                    UINT read_size = 0U;
+                    uint32_t seek_us = 0U;
+                    uint32_t read_us = 0U;
+                    esp_err_t error = storage_read_locked(
+                        slot_offset, slot_buf, slot_size,
+                        &read_size, &seek_us, &read_us);
+                    uint32_t elapsed_us =
+                        (uint32_t)(esp_timer_get_time() - lock_acquired_us);
+                    s_ctx.io_stats.prefetch_jobs++;
+                    s_ctx.io_stats.prefetch_total_us += elapsed_us;
+                    s_ctx.io_stats.prefetch_seek_us += seek_us;
+                    s_ctx.io_stats.prefetch_read_us += read_us;
+                    s_ctx.io_stats.prefetch_bytes += read_size;
+                    if (elapsed_us > s_ctx.io_stats.prefetch_max_us) {
+                        s_ctx.io_stats.prefetch_max_us = elapsed_us;
+                    }
+                    prefetch_slot_lock();
+                    if (error == ESP_OK && slot_gen == s_ctx.tf_cache_gen) {
+                        s_ctx.tf_slot_offset[slot_index] = slot_offset;
+                        s_ctx.tf_slot_size[slot_index] = slot_size;
+                        s_ctx.tf_slot_ready[slot_index] = true;
+                    } else if (error != ESP_OK) {
+                        s_ctx.io_stats.prefetch_errors++;
+                    }
+                    prefetch_slot_unlock();
+                }
+                unlock_context();
+                continue;
+            }
             if (!s_ctx.prefetch_job_pending) {
                 unlock_context();
                 break;
@@ -2102,6 +2248,10 @@ esp_err_t jetkvm_virtual_media_init(void)
     ESP_RETURN_ON_FALSE(s_ctx.mutex != NULL, ESP_ERR_NO_MEM, TAG,
                         "failed to create mutex");
 #if JETKVM_TF_MSC_PREFETCH
+    if (s_ctx.prefetch_slot_mutex == NULL) {
+        s_ctx.prefetch_slot_mutex = xSemaphoreCreateMutexStatic(
+            &s_ctx.prefetch_slot_mutex_storage);
+    }
 #if JETKVM_TF_UPLOAD_COPY_PIPELINE
     if (s_ctx.upload_copy_done == NULL) {
         atomic_init(&s_ctx.upload_copy_state, TF_UPLOAD_COPY_IDLE);
@@ -2315,10 +2465,6 @@ jetkvm_virtual_media_format_result_t jetkvm_virtual_media_format_exfat(
     unlock_context();
     return JETKVM_VIRTUAL_MEDIA_FORMAT_COMPLETED;
 }
-
-/* Names the medium: every mount, and every unmount that closes an image,
- * advances it, under the context lock. */
-static _Atomic uint32_t s_medium_generation;
 
 uint32_t jetkvm_virtual_media_medium_generation(void)
 {
@@ -2566,6 +2712,11 @@ esp_err_t jetkvm_virtual_media_mount(const char *filename,
     }
 #if JETKVM_TF_MSC_PREFETCH
     prefetch_invalidate_locked();
+    if (s_ctx.tf_cache == NULL) {
+        s_ctx.tf_cache = heap_caps_aligned_alloc(
+            TF_UPLOAD_DMA_ALIGNMENT, TF_READAHEAD_BYTES,
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
 #endif
     atomic_fetch_add(&s_medium_generation, 1U);
     s_ctx.image_open = true;
@@ -2760,6 +2911,19 @@ static esp_err_t unmount_medium(const uint32_t *medium_generation)
         s_ctx.http_cache_offset = 0U;
         s_ctx.http_cache_length = 0U;
     }
+    if (s_ctx.tf_cache != NULL) {
+        uint8_t *old_cache = NULL;
+#if JETKVM_TF_MSC_PREFETCH
+        prefetch_slot_lock();
+#endif
+        old_cache = s_ctx.tf_cache;
+        s_ctx.tf_cache = NULL;
+#if JETKVM_TF_MSC_PREFETCH
+        s_ctx.tf_cache_active = false;
+        prefetch_slot_unlock();
+#endif
+        heap_caps_free(old_cache);
+    }
     if (s_ctx.image_open) {
         atomic_fetch_add(&s_medium_generation, 1U);
     }
@@ -2826,12 +2990,77 @@ static void pace_http_read_locked(size_t size)
         now_us + (int64_t)size * 1000000 / HTTP_READ_PACE_BYTES_PER_S;
 }
 
+#if JETKVM_TF_MSC_PREFETCH
+static bool try_tf_slot_hit(uint32_t medium_generation, uint64_t offset,
+                            void *buffer, size_t size, bool *wake_prefetch)
+{
+    bool hit = false;
+    *wake_prefetch = false;
+    if (size == 0U || s_ctx.prefetch_slot_mutex == NULL) {
+        return false;
+    }
+    prefetch_slot_lock();
+    if (s_ctx.tf_cache != NULL && s_ctx.tf_cache_active &&
+        medium_generation == s_ctx.tf_cache_medium_gen &&
+        offset <= s_ctx.tf_cache_image_size &&
+        size <= s_ctx.tf_cache_image_size - offset) {
+        for (uint8_t s = 0U; s < TF_READAHEAD_SLOTS; ++s) {
+            if (s_ctx.tf_slot_ready[s] &&
+                offset >= s_ctx.tf_slot_offset[s] &&
+                offset - s_ctx.tf_slot_offset[s] <= s_ctx.tf_slot_size[s] &&
+                size <= s_ctx.tf_slot_size[s] -
+                            (size_t)(offset - s_ctx.tf_slot_offset[s])) {
+                const uint8_t *src =
+                    s_ctx.tf_cache +
+                    (size_t)s * TF_READAHEAD_SLOT_BYTES +
+                    (size_t)(offset - s_ctx.tf_slot_offset[s]);
+                memcpy(buffer, src, size);
+                const uint64_t next_off =
+                    s_ctx.tf_slot_offset[s] + s_ctx.tf_slot_size[s];
+                const uint8_t other = (uint8_t)(s ^ 1U);
+                if (next_off < s_ctx.tf_cache_image_size &&
+                    !(s_ctx.tf_slot_ready[other] &&
+                      s_ctx.tf_slot_offset[other] == next_off) &&
+                    !(s_ctx.tf_slot_job_pending &&
+                      s_ctx.tf_slot_job_offset == next_off)) {
+                    const uint64_t avail =
+                        s_ctx.tf_cache_image_size - next_off;
+                    s_ctx.tf_slot_job_index = other;
+                    s_ctx.tf_slot_job_offset = next_off;
+                    s_ctx.tf_slot_job_size =
+                        avail < TF_READAHEAD_SLOT_BYTES ?
+                            (size_t)avail :
+                            TF_READAHEAD_SLOT_BYTES;
+                    s_ctx.tf_slot_job_generation = s_ctx.tf_cache_gen;
+                    s_ctx.tf_slot_job_pending = true;
+                    *wake_prefetch = true;
+                }
+                hit = true;
+                break;
+            }
+        }
+    }
+    prefetch_slot_unlock();
+    return hit;
+}
+#endif
+
 esp_err_t jetkvm_virtual_media_read(uint32_t medium_generation,
                                    uint64_t offset, void *buffer, size_t size)
 {
     ESP_RETURN_ON_FALSE(buffer != NULL || size == 0U, ESP_ERR_INVALID_ARG,
                         TAG, "buffer null");
     int64_t call_started_us = esp_timer_get_time();
+#if JETKVM_TF_MSC_PREFETCH
+    bool wake_prefetch = false;
+    if (try_tf_slot_hit(medium_generation, offset, buffer, size,
+                        &wake_prefetch)) {
+        if (wake_prefetch && s_ctx.prefetch_task != NULL) {
+            xTaskNotifyGive(s_ctx.prefetch_task);
+        }
+        return ESP_OK;
+    }
+#endif
     ESP_RETURN_ON_ERROR(lock_context(), TAG, "failed to lock");
     uint32_t lock_wait_us =
         (uint32_t)(esp_timer_get_time() - call_started_us);
@@ -2940,7 +3169,15 @@ esp_err_t jetkvm_virtual_media_read(uint32_t medium_generation,
         }
     } else if (s_ctx.source == JETKVM_VIRTUAL_MEDIA_SOURCE_STORAGE) {
 #if JETKVM_TF_MSC_PREFETCH
-        if (prefetch_eligible && s_ctx.prefetch_ready &&
+        if (try_tf_slot_hit(medium_generation, offset, buffer, readable,
+                            &wake_prefetch)) {
+            read_size = (UINT)readable;
+            s_ctx.io_stats.prefetch_hits++;
+            s_ctx.io_stats.prefetch_hit_bytes += read_size;
+            if (wake_prefetch && s_ctx.prefetch_task != NULL) {
+                xTaskNotifyGive(s_ctx.prefetch_task);
+            }
+        } else if (prefetch_eligible && s_ctx.prefetch_ready &&
             s_ctx.prefetch_ready_offset == offset &&
             s_ctx.prefetch_ready_size >= size) {
             int64_t copy_started_us = esp_timer_get_time();
@@ -4195,6 +4432,19 @@ static void remove_storage_locked(void)
         s_ctx.filename[0] = '\0';
         s_ctx.image_size = 0U;
         s_ctx.mode = JETKVM_VIRTUAL_MEDIA_MODE_CDROM;
+    }
+    if (s_ctx.tf_cache != NULL) {
+        uint8_t *old_cache = NULL;
+#if JETKVM_TF_MSC_PREFETCH
+        prefetch_slot_lock();
+#endif
+        old_cache = s_ctx.tf_cache;
+        s_ctx.tf_cache = NULL;
+#if JETKVM_TF_MSC_PREFETCH
+        s_ctx.tf_cache_active = false;
+        prefetch_slot_unlock();
+#endif
+        heap_caps_free(old_cache);
     }
     if (s_ctx.upload_open) {
         ESP_LOGW(TAG, "TF card removed: ended the upload to %s",
