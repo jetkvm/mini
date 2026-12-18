@@ -26,6 +26,11 @@ void jetkvm_video_get_encode_stats(webrtc_transport_video_encode_t *encode);
 void jetkvm_video_get_hdmi_receiver_stats(
     webrtc_transport_hdmi_receiver_t *receiver);
 
+/* The bridge fault records of the video debugging information
+ * (hdmi_bridge_diag.h), each line after a newline. Returns the length, or -1
+ * when capacity is too small. Callable from any task. */
+int jetkvm_video_format_bridge_diag(char *output, size_t capacity);
+
 /* Allocates the video buffers for the device's lifetime: six capture slots
  * and the H.264 DB buffer of the largest mode (about 21.8 MB of PSRAM). Call
  * once at boot, before other long-lived PSRAM owners and before

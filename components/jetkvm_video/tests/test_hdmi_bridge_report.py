@@ -52,11 +52,18 @@ production = "".join([
     video[video.index("static portMUX_TYPE s_hdmi_receiver_mux"):
           video.index("static void video_update_hdmi_connection(")],
     function(video, "void jetkvm_video_get_hdmi_receiver_stats("),
+    re.search(r"^static hdmi_bridge_diag_t s_bridge_diag;\n", video, re.M)[0],
     function(bridge, "esp_err_t tc_setup_lost("),
     function(video, "static void video_count_bridge_setup("),
     function(video, "static esp_err_t hdmi_bridge_reset("),
     function(video, "static void hdmi_bridge_fault("),
     function(video, "static void hdmi_bridge_setup_check("),
+    function(video, "static bool hdmi_bridge_diag_probe("),
+    function(video, "static int64_t hdmi_bridge_diag_now("),
+    function(video, "static void hdmi_bridge_diag_sleep("),
+    function(video, "static void hdmi_bridge_observe("),
+    function(video, "static void hdmi_bridge_record_reset("),
+    function(video, "int jetkvm_video_format_bridge_diag("),
     function(adapters, "static int hdmi_bridge_log_status("),
 ])
 
@@ -66,8 +73,10 @@ preamble = r'''
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "hdmi_bridge_fault.h"
+#include "hdmi_bridge_diag.h"
 #include "tc358743_regs.h"
 typedef int esp_err_t;
 #define ESP_OK 0
@@ -76,6 +85,7 @@ typedef int esp_err_t;
 #define FIFOCTL_AFTER_RESET 0x0010
 #define TAG "test"
 #define ESP_LOGE(tag, ...) ((void)(tag))
+#define ESP_LOGW(tag, ...) ((void)(tag))
 typedef int portMUX_TYPE;
 #define portMUX_INITIALIZER_UNLOCKED 0
 #define portENTER_CRITICAL(mux) ((void)(mux))
@@ -88,6 +98,8 @@ static const char *esp_err_to_name(esp_err_t error)
 }
 static int64_t now_us;
 static int64_t esp_timer_get_time(void) { return now_us; }
+#define pdMS_TO_TICKS(ms) (ms)
+static void vTaskDelay(uint32_t ms) { now_us += (int64_t)ms * 1000; }
 
 typedef struct {
     uint32_t fifo_level;
@@ -97,11 +109,21 @@ typedef struct {
     jetkvm_hdmi_bridge_t bridge;
     hdmi_bridge_fault_t bridge_fault;
     uint32_t bridge_silent_checks;
+    bool bridge_reset_answered;
+    uint32_t bridge_polls;
+    void *cam;
 } app_ctx_t;
+static int gpio_get_level(int pin) { (void)pin; return 1; }
+static bool video_temp_read(int32_t *decicelsius)
+{
+    *decicelsius = 451;
+    return true;
+}
 
 /* The chip: its FIFOCTL register, and whether it answers on I2C. */
 static uint32_t fifoctl;
 static bool answers = true;
+static uint32_t fifoctl_value(void) { return fifoctl; }
 static esp_err_t tc_read_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg,
                              int size, uint32_t *value)
 {
@@ -109,6 +131,15 @@ static esp_err_t tc_read_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg,
     assert(reg == FIFOCTL && size == 2);
     if (!answers) return ESP_ERR_TIMEOUT;
     *value = fifoctl;
+    return ESP_OK;
+}
+static esp_err_t tc_read_chipid_fifoctl(jetkvm_hdmi_bridge_t *ctx,
+                                        uint16_t *chipid, uint16_t *fifoctl)
+{
+    (void)ctx;
+    if (!answers) return ESP_ERR_TIMEOUT;
+    *chipid = 0;
+    *fifoctl = (uint16_t)fifoctl_value();
     return ESP_OK;
 }
 static void tc_hw_reset(jetkvm_hdmi_bridge_t *ctx)
@@ -155,8 +186,10 @@ static void run_until(int64_t end_us)
             hdmi_bridge_setup_check(&ctx, &next_check_us);
             continue;
         }
+        hdmi_bridge_observe(&ctx);
         if (!hdmi_bridge_fault_setup_due(&ctx.bridge_fault, now_us)) continue;
         const esp_err_t ret = hdmi_bridge_reset(&ctx);
+        hdmi_bridge_record_reset(ctx.bridge_reset_answered, ret == ESP_OK);
         hdmi_bridge_fault_setup_done(&ctx.bridge_fault, now_us, ret == ESP_OK);
         if (ret == ESP_OK) ctx.bridge_silent_checks = 0;
     }
@@ -171,6 +204,17 @@ static void expect(const char *expected)
     assert(written > 0 && (size_t)written < sizeof(text));
     if (strcmp(text, expected) != 0) {
         fprintf(stderr, "at %" PRId64 " us:\n%s\nexpected:\n%s\n", now_us, text, expected);
+        assert(false);
+    }
+}
+
+static void expect_diag(const char *expected)
+{
+    char text[4096];
+    const int written = jetkvm_video_format_bridge_diag(text, sizeof(text));
+    assert(written > 0 && (size_t)written < sizeof(text));
+    if (!strstr(text, expected)) {
+        fprintf(stderr, "at %" PRId64 " us:\n%s\nexpected in it:\n%s\n", now_us, text, expected);
         assert(false);
     }
 }
@@ -206,27 +250,45 @@ int main(void)
            "hdmi-bridge-last-fault: uptime-s=10 age-s=2 "
            "error=ESP_ERR_INVALID_STATE "
            "reason=\"the bridge has its reset values\"");
+    expect_diag("\nhdmi-bridge-polls: video=0 video-failed=0 idle=120 "
+                "idle-failed=0\n"
+                "hdmi-bridge-fault-1: uptime-s=10 age-s=2 "
+                "reason=\"the bridge has its reset values\" "
+                "error=ESP_ERR_INVALID_STATE video=off temp-c=45.1 sda=1 "
+                "scl=1 resetn=1 before-reset=answered-50ms chipid=0x0000 "
+                "fifoctl=0x0010 setup=lost after-reset=ok up-after-resets=1");
 
-    /* The chip stops answering at 200 s; the third silent check, at 202 s,
-     * raises the fault. Setups at 202, 203, 205 and 210 s fail; the chip
-     * answers again from 215 s, so the one at 220 s works. */
+    /* The chip stops answering at 200 s; the checks of 3 s, the last at
+     * 202.9 s, raise the fault. After the window of 3 s without a reset,
+     * setups at 205.9, 206.9, 208.9 and 213.9 s fail; the chip answers again
+     * from 215 s, so the one at 223.9 s works. */
     run_until(S(200));
     answers = false;
     run_until(S(215));
     expect("\nhdmi-bridge: setups=2 fault-resets=5\n"
-           "hdmi-bridge-last-fault: uptime-s=202 age-s=13 "
+           "hdmi-bridge-last-fault: uptime-s=202 age-s=12 "
            "error=ESP_ERR_TIMEOUT reason=\"no answer\"");
+    expect_diag("\nhdmi-bridge-fault-2: uptime-s=202 age-s=12 "
+                "reason=\"no answer\" error=ESP_ERR_TIMEOUT video=off "
+                "temp-c=45.1 sda=1 scl=1 resetn=1 before-reset=silent-3000ms "
+                "after-reset=no-answer,no-answer,no-answer,no-answer "
+                "up-after-resets=no");
     answers = true;
     run_until(S(230));
     expect("\nhdmi-bridge: setups=3 fault-resets=6\n"
-           "hdmi-bridge-last-fault: uptime-s=202 age-s=28 "
+           "hdmi-bridge-last-fault: uptime-s=202 age-s=27 "
            "error=ESP_ERR_TIMEOUT reason=\"no answer\"");
+    expect_diag(" faults=2 shown=2 at-once-kept=0 at-once-lost=1 "
+                "later-kept=0 later-lost=0 silent=1\n");
+    expect_diag(" after-reset=no-answer,no-answer,no-answer,no-answer,ok "
+                "up-after-resets=5");
+    expect_diag(" idle-failed=30\n");
 
     /* A reset of the health check, without a fault: one more setup. */
     assert(!ctx.bridge_fault.faulted);
     assert(hdmi_bridge_reset(&ctx) == ESP_OK);
     expect("\nhdmi-bridge: setups=4 fault-resets=6\n"
-           "hdmi-bridge-last-fault: uptime-s=202 age-s=28 "
+           "hdmi-bridge-last-fault: uptime-s=202 age-s=27 "
            "error=ESP_ERR_TIMEOUT reason=\"no answer\"");
     puts("HDMI bridge report: lost setup, silent bridge, failed and working "
          "setups, health-check reset: PASS");

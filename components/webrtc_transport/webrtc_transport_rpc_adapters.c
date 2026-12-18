@@ -28,6 +28,7 @@
 #include "jetkvm_microphone.h"
 #include "jetkvm_settings.h"
 #include "jetkvm_usb_service.h"
+#include "jetkvm_video.h"
 #include "jetkvm_video_quality.h"
 #include "jetkvm_virtual_media.h"
 #include "jetkvm_wol.h"
@@ -896,10 +897,15 @@ bool rpc_get_video_log_status_adapter(
     if (written < 0 || (size_t)written >= output_capacity) {
         return false;
     }
-    const size_t left = output_capacity - (size_t)written;
+    size_t left = output_capacity - (size_t)written;
     const int bridge_written =
         hdmi_bridge_log_status(output + written, left, &receiver);
-    return bridge_written >= 0 && (size_t)bridge_written < left;
+    if (bridge_written < 0 || (size_t)bridge_written >= left) {
+        return false;
+    }
+    left -= (size_t)bridge_written;
+    return jetkvm_video_format_bridge_diag(
+               output + written + bridge_written, left) >= 0;
 }
 
 jetkvm_video_codec_change_result_t
