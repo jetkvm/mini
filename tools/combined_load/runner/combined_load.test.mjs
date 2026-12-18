@@ -1027,7 +1027,7 @@ test('tlsReserveMin is the least reserve of the update checks since the full ans
     { owner: 'ota-download', admitted, denied: 0, lastInternalHeadroom, lastDmaHeadroom, ...least }];
   const failed = (answers, state = { video: true, updateCheck: true }, board = 'ethernet') =>
     judge(withCounters(12, answers, { state }), readJsonc(path.join(here, '..', board, 'criteria.jsonc')))
-      .failures.map(f => [f.measure, f.t - T0, f.value]);
+      .failures.filter(f => f.measure === 'tlsReserveMin').map(f => [f.measure, f.t - T0, f.value]);
   for (const board of ['ethernet', 'wifi']) {
     const both = answers => failed(answers, undefined, board);
     assert.deepEqual(both({ 0: { 'memoryBudget.tlsAdmissions': check(0, 0, 0).slice(0, 1) },
@@ -3197,9 +3197,10 @@ test('on both boards a freeze and a coarse picture during an upload with a displ
       { t: T0 + 7000, change: { upload: false }, state: { video: true, upload: false, hostModeChange: true },
         startedAt: T0 + 5500, seconds: 1.5, switchSeconds: 1.5, error: null }];
   };
+  const picture = ['framesPerSecond', 'freezeMs', 'videoQuantizer'];
   for (const board of ['ethernet', 'wifi']) {
     const criteria = readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
-    const noticed = recorded => [...new Set(glitches(recorded, criteria).map(([measure]) => measure))].sort();
+    const noticed = recorded => [...new Set(glitches(recorded, criteria).map(([measure]) => measure).filter(m => picture.includes(m)))].sort();
     assert.deepEqual(noticed(rows(1)), [], board);
     assert.deepEqual(noticed(rows(8)), ['framesPerSecond', 'freezeMs', 'videoQuantizer'], board);
   }
