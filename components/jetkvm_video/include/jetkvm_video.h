@@ -135,12 +135,20 @@ typedef struct {
     /* While OS Services sends the video: how long OS Services may wait for
      * a still picture. */
     uint16_t settle_ms;
+    /* Maximum output image size in pixels; 0 uses the default 1280x720. */
+    uint16_t max_width;
+    uint16_t max_height;
+    /* 0 uses default quality 80 with retry 50; 1..100 uses that quality only. */
+    uint8_t jpeg_quality;
 } jetkvm_video_screenshot_request_t;
 
 #define JETKVM_VIDEO_SCREENSHOT_COLD_START_MS 8000U
 /* The largest screenshot. */
 #define JETKVM_VIDEO_SCREENSHOT_MAX_WIDTH 1280U
 #define JETKVM_VIDEO_SCREENSHOT_MAX_HEIGHT 720U
+#define JETKVM_VIDEO_SCREENSHOT_FULL_MAX_WIDTH 1920U
+#define JETKVM_VIDEO_SCREENSHOT_FULL_MAX_HEIGHT 1920U
+#define JETKVM_VIDEO_SCREENSHOT_SIG_BYTES 576U
 /* The largest JPEG that a screenshot of OS Services can have. */
 #define JETKVM_VIDEO_GUEST_SCREENSHOT_MAX_BYTES (1024U * 1024U)
 
@@ -164,6 +172,8 @@ typedef struct {
     /* With fingerprint_only, a hash of the scaled picture of this request:
      * equal for equal pictures, so it changes when the screen changes. */
     uint32_t fingerprint;
+    bool has_signature;
+    uint8_t signature[JETKVM_VIDEO_SCREENSHOT_SIG_BYTES];
     /* NULL when the request asked for no JPEG. Free with
      * jetkvm_video_screenshot_free(). */
     uint8_t *jpeg;
@@ -171,6 +181,10 @@ typedef struct {
     /* OS Services made the screenshot from its video. */
     bool guest;
 } jetkvm_video_screenshot_t;
+
+uint32_t jetkvm_video_screenshot_signature_diff_permille(
+    const uint8_t a[JETKVM_VIDEO_SCREENSHOT_SIG_BYTES],
+    const uint8_t b[JETKVM_VIDEO_SCREENSHOT_SIG_BYTES]);
 
 /* Scales the next captured frame with the PPA and encodes it with the
  * hardware JPEG encoder. Blocks; callable from any task, one call at a time.

@@ -46,6 +46,30 @@ curl http://jetkvm.local/api/rpc \
 
 Send one request object for each call. Batch requests are not supported. A request body has a maximum of 64 KiB.
 
+### Run a sequence of actions (`runActions`)
+
+Use `runActions` over `POST /api/rpc` (Control role) to execute 1 to 32 input, wait, and screenshot steps in one call:
+
+```sh
+curl http://jetkvm.local/api/rpc \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -d '{"jsonrpc":"2.0","id":3,"method":"runActions","params":{"coordinate_space":"full","actions":[{"type":"click","x":100,"y":1050},{"type":"key_down","key":"alt"},{"type":"press_key","keys":"tab"},{"type":"key_up","key":"alt"},{"type":"wait_for_screen","mode":"stable","timeout_ms":3000}]}}'
+```
+
+Supported step types: `type_text`, `press_key`, `key_down`, `key_up` (omit `key` or pass `"all"` to release all held keys), `click`, `move_mouse`, `scroll`, `wait_ms` (0 to 30000 ms), `wait_for_screen`, and `screenshot`.
+
+- `coordinate_space`: `"default"` (default screenshot pixels) or `"full"` (full source screen pixels, reaching all 1080 lines on 1080p). You can also pass both `image_width` and `image_height` (1 to 7680) to map coordinates from a custom-sized image across the full screen.
+- `wait_for_screen` accepts an optional `on_timeout`: `"stop"` (default) or `"continue"`. With `"stop"`, a timeout records the step (`timed_out: true`), stops the batch, releases held keys and mouse buttons, and returns HTTP 504 with JSON-RPC error `-32006` and `stopped_at`, `completed`, `total`, and `results` in `error.data`. With `"continue"`, the step completes with `timed_out: true` and the batch keeps running.
+- All steps, keys, UTF-8/layout characters, coordinates, and regions are validated upfront before step 1 runs.
+- On exit—whether the batch completes, fails on a step, or aborts because a person takes control—the Mini releases all held keys and mouse buttons.
+- If a person uses the keyboard/mouse or takes control during the batch, `runActions` stops immediately with HTTP 409 and error `-32005`, returning `stopped_at`, `completed`, `total`, and per-step `results` in `error.data`.
+- `stopped_at` is the 1-based number of the step that did not complete (the first step is 1). Each `results[].step` uses that same number, and so do the error messages: a timeout on the 2nd of 3 steps says `step 2 of 3` and sets `stopped_at` to 2. `completed` is how many steps finished before the batch stopped.
+- Over JSON-RPC, `runActions` returns screenshot metadata only (`width`, `height`, `screen_width`, `screen_height`, `bytes`, and wait fields) because a JSON-RPC reply is limited to 128 KiB. To get the JPEG image, use MCP `run_actions`. That image is the frame from the last `screenshot` step, at that step's size and quality, including when later steps run. A later `wait_for_screen` does not replace it. If the batch has no `screenshot` step, the image is the last `wait_for_screen` JPEG. Only one JPEG is kept.
+
+### Keyboard reports (`keyboardReport`)
+
+`keyboardReport` takes a `modifier` byte (`0` to `255`) and a `keys` array of `0` to `6` USB HID keycodes (`0` to `255`). Shorter arrays are zero-padded to 6 key slots; `{"modifier":0,"keys":[]}` releases all held keys and modifiers. Firmware 0.5.25 and earlier required `keys` to contain exactly 6 items (`[0,0,0,0,0,0]`).
+
 ## Take a screenshot
 
 `GET /api/screenshot` returns the screen of the connected computer as a JPEG image. A browser does not have to be connected. The call needs the View role.
@@ -56,7 +80,7 @@ curl http://jetkvm.local/api/screenshot \
   -o screen.jpg
 ```
 
-The image is at most 1280 by 720 pixels and keeps the aspect ratio of the screen. A 1920 by 1080 screen gives an image of 1200 by 670 pixels. To read small text, get a part of the screen. A smaller part has more detail:
+The image is at most 1280 by 720 pixels and keeps the aspect ratio of the screen. A 1920 by 1080 screen gives an image of 1200 by 670 pixels. Pass `size=full` for full resolution up to 1920 by 1920 pixels; on a 1920 by 1080 screen this returns 1920 by 1080 pixels and preserves all 1080 lines. Pass `quality` from 1 to 100 to set the JPEG quality instead of the default (80, with a retry at 50 if the output exceeds the buffer). To read small text, get a part of the screen. A smaller part has more detail:
 
 ```sh
 curl "http://jetkvm.local/api/screenshot?region=600,0,300,168" \
@@ -64,7 +88,26 @@ curl "http://jetkvm.local/api/screenshot?region=600,0,300,168" \
   -o part.jpg
 ```
 
-`region` is `x,y,width,height` in pixels of the screenshot.
+`region` is `x,y,width,height` in pixels of the default screenshot, also when combined with `size=full` (which raises the crop output limit to 1920 by 1920 pixels).
+
+To wait before returning the screenshot, pass `wait=change` (return once the screen or `region` changes) or `wait=stable` (return once it stops changing for `stable_ms`):
+
+```sh
+curl "http://jetkvm.local/api/screenshot?wait=change&timeout_ms=10000&threshold=1" \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -o screen.jpg
+```
+
+- `wait`: `change` or `stable`. Leave out to take a screenshot immediately.
+- `timeout_ms`: maximum wait time in milliseconds, from 0 to 30000 (default 5000).
+- `stable_ms`: quiet time required for `wait=stable` in milliseconds, from 0 to 30000 (default 300).
+- `threshold`: minimum percentage of 32×18 luma cells that must differ, from 0 to 100 (default 1; `0` checks the exact frame fingerprint).
+
+On timeout, `GET /api/screenshot?wait=...` returns HTTP 200 with `Content-Type: application/json` and `{"changed":false,"timed_out":true}`.
+
+The Mini runs one API call at a time, so a wait holds every other API call (including input) until it returns. Keep `timeout_ms` short. The baseline is taken when the call starts, so `wait=change` only sees a change that happens after that. To wait for the result of an action, use the `wait` option of the input tool or a `wait_for_screen` step in `run_actions` / `runActions`, not a separate call.
+
+A 200 JPEG response includes `X-Screen-Width`, `X-Screen-Height`, `X-Image-Width`, and `X-Image-Height` headers with the source screen dimensions and the returned JPEG dimensions.
 
 If video capture is off, the Mini starts it for the call. That first call can take some seconds. Capture stops 30 seconds after the last call.
 
@@ -72,7 +115,7 @@ While a person has the web UI open on a 1920 by 1080 screen, each screenshot of 
 
 The call returns status 503 when the computer sends no picture, for example when it is off or asleep, while the Mini installs an update, and at the moment a person connects to the web UI.
 
-While OS Services sends the video, the screenshot comes from OS Services, and the call can take some seconds. OS Services 0.4.7 and later can send screenshots. An earlier release of OS Services also gives status 503. To get screenshots in that case, turn off **Video** in the OS Services settings.
+While OS Services sends the video, the screenshot comes from OS Services, and the call can take some seconds. OS Services screenshots remain capped at 1280 by 720 pixels. OS Services 0.4.7 and later can send screenshots. An earlier release of OS Services also gives status 503. To get screenshots in that case, turn off **Video** in the OS Services settings.
 
 ## Connect an AI agent
 
@@ -92,6 +135,7 @@ The role of the token sets the tools that the agent gets.
 | Tool | Role | The agent can |
 |---|---|---|
 | `screenshot` | View | See the screen. |
+| `wait_for_screen` | View | Wait for the screen (or a region) to change or stabilize, then see the screen. |
 | `zoom` | View | See a part of the screen in more detail, to read small text. |
 | `click` | Control | Click, double-click, or right-click at a point. |
 | `move_mouse` | Control | Move the pointer to a point. |
@@ -101,6 +145,7 @@ The role of the token sets the tools that the agent gets.
 | `paste_text` | Control | Paste text through the clipboard. Needs OS Services. |
 | `copy_text` | Control | Get the clipboard text as exact characters. Needs OS Services. |
 | `press_key` | Control | Press a key or a key combination, for example `ctrl+c`. |
+| `run_actions` | Control | Run a batch of up to 32 input, key hold/release, wait, and screenshot steps in one call. |
 | `power` | Control | Wake the computer from sleep through USB. |
 | `mount_image` | Control | Connect a disk image from a URL as a virtual USB drive. |
 | `unmount_image` | Control | Remove the virtual USB drive. |
@@ -108,13 +153,76 @@ The role of the token sets the tools that the agent gets.
 | `list_methods` | Admin | List the methods of `/api/rpc`. |
 | `call_method` | Admin | Call a method of `/api/rpc`. |
 
-- All coordinates are pixels in the image from `screenshot`.
+- All coordinates are pixels in the default screenshot from `screenshot`. `screenshot` accepts optional `size` (`"full"` for up to 1920 by 1920 pixels) and `quality` (integer 1 to 100); when `size: "full"` returns a larger image, that image is for reading only—`click`, `move_mouse`, `drag`, `scroll`, and `zoom` still take pixels of the default screenshot, so multiply `x` by `default width / image width` and `y` by `default height / image height` (printed by the tool) before using a point from it.
+- `wait_for_screen` accepts optional `mode` (`"change"` or `"stable"`, default `"change"`), `timeout_ms` (0 to 30000, default 5000), `stable_ms` (0 to 30000, default 300), `threshold` (0 to 100, default 1), `region` (`"x,y,width,height"` in default screenshot pixels), `size` (`"full"`), and `quality` (1 to 100). On timeout it returns `{"changed":false,"timed_out":true}` without an image. Because the Mini runs one API call at a time, `wait_for_screen` holds every other API call (including input) until it returns—keep `timeout_ms` short. Its baseline is taken when the call starts, so `mode: "change"` only sees changes after that; to wait for the result of an action, use the `wait` option of the input tool or a `wait_for_screen` step in `run_actions` / `runActions`, not a separate `wait_for_screen` call.
 - `click`, `move_mouse`, `drag`, and `scroll` need the absolute mouse. When it is off in **Settings > Hardware**, they return an error.
-- Each tool that changes the screen returns a new screenshot. The Mini waits until the screen stops changing, for a maximum of 1.2 seconds.
+- Each tool that changes the screen returns a new screenshot by default, waiting until the screen stops changing for a maximum of 1.2 seconds. Input tools (`click`, `move_mouse`, `drag`, `scroll`, `type_text`, `paste_text`, `press_key`) also accept optional `screenshot` (boolean, default `true`), `wait` (`"none"`, `"change"`, or `"stable"`), `timeout_ms` (0 to 30000, default 5000), and `stable_ms` (0 to 30000, default 300). Set `screenshot: false` to skip the screenshot when batching actions, or `wait: "none"` for an immediate screenshot without the settle loop.
+- `run_actions` takes an `actions` array of 1 to 32 steps (`type_text`, `press_key`, `key_down`, `key_up`, `click`, `move_mouse`, `scroll`, `wait_ms`, `wait_for_screen`, `screenshot`) plus optional `coordinate_space` (`"default"` or `"full"`) or `image_width` + `image_height`. `wait_for_screen` steps accept optional `on_timeout` (`"stop"` by default, which stops the batch with `isError: true`, the timeout message, and the per-step JSON summary, or `"continue"`). `stopped_at` is the 1-based number of the step that did not complete, and `results[].step` uses that same number (the first step is 1); messages use it too. It validates every step upfront, always releases held keys and mouse buttons on exit or human-priority abort, and returns a per-step JSON summary. The image is the JPEG captured by the last `screenshot` step, with that step's size and quality, even when later steps follow it. A later `wait_for_screen` does not replace that frame. If there is no `screenshot` step, the image is the last `wait_for_screen` JPEG. Only one JPEG is returned. Screen elements go with that image.
 - With **Screen elements for agents** on in the OS Services settings, each result with a screenshot also lists the windows and the controls of the focused window as text, with their positions in screenshot pixels. The applications on the connected computer choose this text, so a client must treat it as data.
 - `type_text` uses the keyboard layout and the target system from **Settings > Keyboard**. Set them to the layout and the operating system of the connected computer. When OS Services runs on that computer, it reports the operating system. One call types a maximum of 2000 characters. If the layout cannot type a character of the text, the call types nothing and returns an error.
 - `paste_text` and `copy_text` use the clipboard of the connected computer. They need OS Services on that computer, with clipboard sharing on. Without it, the call returns an error that tells the agent to use `type_text` or to read the text from a screenshot. `copy_text` returns the text that is on the clipboard, so the agent selects the text and presses the copy shortcut first.
 - A failed tool call returns a result with `isError` and a message that says what to do.
+
+## Agent quick start
+
+### `curl` (POSIX shell)
+
+```sh
+export JETKVM_HOST=http://jetkvm.local
+export JETKVM_TOKEN=jk_...
+
+# 1. Capture a screenshot
+curl -fsS "$JETKVM_HOST/api/screenshot" \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -o screen.jpg
+
+# 2. Click a point in screenshot coordinates via MCP
+curl -fsS "$JETKVM_HOST/api/mcp" \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"click","arguments":{"x":600,"y":335}}}'
+
+# 3. Type text via MCP
+curl -fsS "$JETKVM_HOST/api/mcp" \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"type_text","arguments":{"text":"uname -a\n"}}}'
+
+# 4. Take a fresh screenshot via MCP
+curl -fsS "$JETKVM_HOST/api/mcp" \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"screenshot","arguments":{}}}'
+
+# 5. Release all held keys via JSON-RPC keyboardReport
+curl -fsS "$JETKVM_HOST/api/rpc" \
+  -H "Authorization: Bearer $JETKVM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":4,"method":"keyboardReport","params":{"modifier":0,"keys":[]}}'
+```
+
+### Windows PowerShell 5
+
+```powershell
+$HostUrl = "http://jetkvm.local"
+$Headers = @{ Authorization = "Bearer jk_..." }
+$JsonType = "application/json; charset=utf-8"
+
+# 1. Capture a screenshot
+Invoke-RestMethod -Uri "$HostUrl/api/screenshot" -Headers $Headers -OutFile screen.jpg
+
+# 2. Click a point in screenshot coordinates via MCP
+$clickBody = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"click","arguments":{"x":600,"y":335}}}'
+Invoke-RestMethod -Method Post -Uri "$HostUrl/api/mcp" -Headers $Headers -ContentType $JsonType -Body $clickBody
+
+# 3. Type text via MCP
+$typeBody = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"type_text","arguments":{"text":"whoami\n"}}}'
+Invoke-RestMethod -Method Post -Uri "$HostUrl/api/mcp" -Headers $Headers -ContentType $JsonType -Body $typeBody
+
+# 4. Take a fresh screenshot via MCP
+$shotBody = '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"screenshot","arguments":{}}}'
+Invoke-RestMethod -Method Post -Uri "$HostUrl/api/mcp" -Headers $Headers -ContentType $JsonType -Body $shotBody
+```
 
 ## Roles
 
@@ -146,6 +254,7 @@ A failed call has an `error` object with a `code` and a `message`. The message s
 | 200 | -32602 | A parameter of the method is not valid. |
 | 200 | -32603 | The method failed. The cause is in `data`. |
 | 503 | -32603 | No screenshot is available, or the Mini is busy with other API calls. The message gives the cause. |
+| 504 | -32006 | A wait_for_screen step of runActions timed out and the batch stopped (on_timeout "stop"). `error.data` has the step results. |
 
 ## Rules
 
@@ -176,13 +285,13 @@ The methods are the methods of the web UI. They follow the firmware version, and
 
 ## Differences from the JetKVM
 
-- The Mini has no power control extension, no serial console extension, and no shell of its own. The MCP server has no `serial` and `shell` tools, and `power` has the `wake` action only.
+- The Mini has no power control extension, no serial console extension, and no shell of its own. The MCP server has no `serial` and `shell` tools, and `power` has the `wake` action only. The JetKVM ATX/DC power and serial extension RPC methods are not present on the Mini and return `-32601` (`Method not found`): `getATXState`, `setATXPowerAction`, `getDCPowerState`, `setDCPowerState`, `setDCRestoreState`, `getActiveExtension`, `setActiveExtension`, `getSerialSettings`, and `setSerialSettings`.
 - The Mini runs one API call at a time. While a `terminal` call waits for output, the other calls wait.
 - The Mini limits the rate of the output that `terminal` reads. The JetKVM does not.
 - `list_methods` gives the method names without their parameters.
 - The Mini keeps a maximum of 16 tokens.
 - A screenshot from the HDMI capture is the screen scaled by a whole number of eighths, so its size can be smaller than 1280 by 720 for a screen of that shape.
-- A screenshot from the HDMI capture can lack a maximum of 14 screen pixels at the right edge and at the bottom edge. For a 1920 by 1080 screen, the last 8 lines are absent.
+- A default screenshot from the HDMI capture can lack a maximum of 14 screen pixels at the right edge and at the bottom edge. For a 1920 by 1080 screen, the last 8 lines are absent at the default size; `size=full` preserves all 1080 lines.
 - For a 1680 by 1050 screen, a screenshot from the HDMI capture returns status 503 while a person has the web UI open. Other screen sizes do not have this limit.
 - A screenshot from OS Services can have a maximum of 1 MiB. A larger one returns status 503.
 - `setUsbDebuggingState` works only in the web UI.
@@ -203,7 +312,7 @@ components/jetkvm_api/tests/test_api_reference.py --update
 
 ### Control
 
-`absMouseReport`, `cancelStorageDownload`, `checkMountUrl`, `getKeyboardMacros`, `getWakeOnLanDevices`, `guestClipboardGet`, `guestClipboardSet`, `keyboardReport`, `keypressReport`, `mountBuiltinInstaller`, `mountWithHTTP`, `mountWithStorage`, `relMouseReport`, `runKeyboardMacro`, `sendWOLMagicPacket`, `setJigglerState`, `startStorageDownload`, `unmountImage`, `wakeHost`, `wheelReport`
+`absMouseReport`, `cancelStorageDownload`, `checkMountUrl`, `getKeyboardMacros`, `getWakeOnLanDevices`, `guestClipboardGet`, `guestClipboardSet`, `keyboardReport`, `keypressReport`, `mountBuiltinInstaller`, `mountWithHTTP`, `mountWithStorage`, `relMouseReport`, `runActions`, `runKeyboardMacro`, `sendWOLMagicPacket`, `setJigglerState`, `startStorageDownload`, `unmountImage`, `wakeHost`, `wheelReport`
 
 ### Admin
 

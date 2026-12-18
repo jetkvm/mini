@@ -26,12 +26,32 @@ static void expect_view(uint16_t w, uint16_t h, unsigned eighths,
            plan.encode_height == encode_height);
 }
 
+static void expect_view_for(uint16_t w, uint16_t h, uint16_t max_w,
+                            uint16_t max_h, unsigned eighths,
+                            unsigned source_width, unsigned source_height,
+                            unsigned width, unsigned height,
+                            unsigned encode_width, unsigned encode_height)
+{
+    video_screenshot_plan_t plan;
+    assert(video_screenshot_plan_for(w, h, 0, 0, 0, 0, max_w, max_h, &plan));
+    assert(plan.source_x == 0 && plan.source_y == 0);
+    assert(plan.source_width == source_width &&
+           plan.source_height == source_height);
+    assert(plan.scale_eighths == eighths);
+    assert(plan.width == width && plan.height == height);
+    assert(plan.encode_width == encode_width &&
+           plan.encode_height == encode_height);
+}
+
 /* What the PPA and the encoder need, and the largest scale that fits. */
-static void check_plan(uint16_t fw, uint16_t fh, uint16_t x, uint16_t y,
-                       uint16_t w, uint16_t h)
+static void check_plan_for(uint16_t fw, uint16_t fh, uint16_t x, uint16_t y,
+                           uint16_t w, uint16_t h, uint16_t max_w,
+                           uint16_t max_h)
 {
     video_screenshot_plan_t p;
-    bool ok = video_screenshot_plan(fw, fh, x, y, w, h, &p);
+    bool ok = video_screenshot_plan_for(fw, fh, x, y, w, h, max_w, max_h, &p);
+    const unsigned limit_w = max_w ? max_w : VIDEO_SCREENSHOT_MAX_WIDTH;
+    const unsigned limit_h = max_h ? max_h : VIDEO_SCREENSHOT_MAX_HEIGHT;
     if (w != 0 && (h == 0 || x + w > fw || y + h > fh)) {
         assert(!ok);
         return;
@@ -63,9 +83,9 @@ static void check_plan(uint16_t fw, uint16_t fh, uint16_t x, uint16_t y,
     }
     assert(p.width % 2 == 0 && p.height % 2 == 0);
     assert(p.width >= 2 && p.height >= 2);
-    assert(p.width <= 1280 && p.height <= 720);
+    assert(p.width <= limit_w && p.height <= limit_h);
     assert(p.encode_width % 16 == 0 && p.encode_height % 16 == 0);
-    assert(p.encode_width <= 1280 && p.encode_height <= 720);
+    assert(p.encode_width <= limit_w && p.encode_height <= limit_h);
     assert(p.width <= p.encode_width && p.encode_width - p.width < 16);
     assert(p.height <= p.encode_height && p.encode_height - p.height < 16);
     const unsigned sw = p.source_width * k / 8, sh = p.source_height * k / 8;
@@ -76,11 +96,18 @@ static void check_plan(uint16_t fw, uint16_t fh, uint16_t x, uint16_t y,
     assert(p.source_width % 16 * k % 16 == 0);
     assert(p.source_height % 16 * k % 16 == 0);
     assert((size_t)p.encode_width * p.encode_height * 3 / 2 <=
-           VIDEO_SCREENSHOT_PICTURE_MAX_BYTES);
+           (size_t)limit_w * limit_h * 3 / 2);
     if (k < 8) {
-        assert((right - left) * (k + 1) / 8 > 1280 ||
-               (bottom - top) * (k + 1) / 8 > 720);
+        assert((right - left) * (k + 1) / 8 > limit_w ||
+               (bottom - top) * (k + 1) / 8 > limit_h);
     }
+}
+
+static void check_plan(uint16_t fw, uint16_t fh, uint16_t x, uint16_t y,
+                       uint16_t w, uint16_t h)
+{
+    check_plan_for(fw, fh, x, y, w, h, VIDEO_SCREENSHOT_MAX_WIDTH,
+                   VIDEO_SCREENSHOT_MAX_HEIGHT);
 }
 
 static void test_plan(void)
@@ -93,11 +120,32 @@ static void test_plan(void)
     expect_view(640, 480, 8, 640, 480, 640, 480);
     expect_view(3840, 2160, 2, 960, 540, 960, 544);
 
+    expect_view_for(1920, 1080, VIDEO_SCREENSHOT_FULL_MAX_WIDTH,
+                    VIDEO_SCREENSHOT_FULL_MAX_HEIGHT, 8, 1920, 1080,
+                    1920, 1080, 1920, 1088);
+    expect_view_for(2560, 1440, VIDEO_SCREENSHOT_FULL_MAX_WIDTH,
+                    VIDEO_SCREENSHOT_FULL_MAX_HEIGHT, 6, 2560, 1440,
+                    1920, 1080, 1920, 1088);
+    expect_view_for(3840, 2160, VIDEO_SCREENSHOT_FULL_MAX_WIDTH,
+                    VIDEO_SCREENSHOT_FULL_MAX_HEIGHT, 4, 3840, 2160,
+                    1920, 1080, 1920, 1088);
+    expect_view_for(1920, 1200, VIDEO_SCREENSHOT_FULL_MAX_WIDTH,
+                    VIDEO_SCREENSHOT_FULL_MAX_HEIGHT, 8, 1920, 1200,
+                    1920, 1200, 1920, 1200);
+    expect_view_for(1920, 1080, 0, 0, 5, 1920, 1072, 1200, 670, 1200, 672);
+
     video_screenshot_plan_t p;
     assert(video_screenshot_plan(1920, 1080, 101, 51, 99, 49, &p));
     assert(p.source_x == 100 && p.source_y == 50);
     assert(p.source_width == 100 && p.source_height == 50);
     assert(p.scale_eighths == 8 && p.width == 100 && p.height == 50);
+
+    assert(video_screenshot_plan_for(1920, 1080, 100, 50, 1600, 900,
+                                     VIDEO_SCREENSHOT_FULL_MAX_WIDTH,
+                                     VIDEO_SCREENSHOT_FULL_MAX_HEIGHT, &p));
+    assert(p.scale_eighths == 8 && p.source_width == 1600 &&
+           p.source_height == 900 && p.width == 1600 && p.height == 900 &&
+           p.encode_width == 1600 && p.encode_height == 912);
 
     assert(!video_screenshot_plan(1920, 1080, 1900, 0, 21, 10, &p));
     assert(!video_screenshot_plan(1920, 1080, 0, 1070, 10, 11, &p));
@@ -116,6 +164,8 @@ static void test_plan(void)
     for (size_t f = 0; f < sizeof(frames) / sizeof(frames[0]); f++) {
         const uint16_t fw = frames[f][0], fh = frames[f][1];
         check_plan(fw, fh, 0, 0, 0, 0);
+        check_plan_for(fw, fh, 0, 0, 0, 0, VIDEO_SCREENSHOT_FULL_MAX_WIDTH,
+                       VIDEO_SCREENSHOT_FULL_MAX_HEIGHT);
         srand(1234 + (unsigned)f);
         for (int i = 0; i < 20000; i++) {
             uint16_t x = (uint16_t)(rand() % (fw + 8));
@@ -123,10 +173,16 @@ static void test_plan(void)
             uint16_t w = (uint16_t)(rand() % (fw + 8));
             uint16_t h = (uint16_t)(rand() % (fh + 8));
             check_plan(fw, fh, x, y, w, h);
+            check_plan_for(fw, fh, x, y, w, h, VIDEO_SCREENSHOT_FULL_MAX_WIDTH,
+                           VIDEO_SCREENSHOT_FULL_MAX_HEIGHT);
         }
     }
     for (unsigned w = 2; w <= 2600; w++) {
         check_plan(2600, 1500, 0, 0, (uint16_t)w, (uint16_t)(w * 9 / 16 + 1));
+        check_plan_for(2600, 1500, 0, 0, (uint16_t)w,
+                       (uint16_t)(w * 9 / 16 + 1),
+                       VIDEO_SCREENSHOT_FULL_MAX_WIDTH,
+                       VIDEO_SCREENSHOT_FULL_MAX_HEIGHT);
     }
 }
 
@@ -221,14 +277,128 @@ static void test_jpeg_set_size(void)
     assert(video_screenshot_jpeg_set_size(no_soi, sizeof(no_soi), 2, 2) == 0);
 }
 
+static void fill_oyuv(uint8_t *pixels, uint32_t w, uint32_t h, uint32_t ew,
+                      uint32_t eh, uint8_t y, uint8_t c)
+{
+    const size_t line = (size_t)ew * 3U / 2U;
+    memset(pixels, 0xaa, line * eh);
+    for (uint32_t row = 0; row < h; row++) {
+        uint8_t *dst = pixels + (size_t)row * line;
+        for (uint32_t p = 0; p < w / 2U; p++) {
+            dst[3U * p] = c;
+            dst[3U * p + 1U] = y;
+            dst[3U * p + 2U] = y;
+        }
+    }
+}
+
+static void test_luma_signature(void)
+{
+    uint8_t sig_a[VIDEO_SCREENSHOT_SIG_CELLS];
+    uint8_t sig_b[VIDEO_SCREENSHOT_SIG_CELLS];
+
+    /* 1200x670 frame with 1200x672 encode dimensions (1080p default view). */
+    enum { W = 1200, H = 670, EW = 1200, EH = 672, LINE = EW * 3 / 2 };
+    uint8_t *frame_a = malloc((size_t)LINE * EH);
+    uint8_t *frame_b = malloc((size_t)LINE * EH);
+    assert(frame_a && frame_b);
+
+    fill_oyuv(frame_a, W, H, EW, EH, 100, 128);
+    memcpy(frame_b, frame_a, (size_t)LINE * EH);
+    video_screenshot_luma_signature(frame_a, W, H, EW, sig_a);
+    video_screenshot_luma_signature(frame_b, W, H, EW, sig_b);
+    assert(sig_a[0] == 100 && sig_a[VIDEO_SCREENSHOT_SIG_CELLS - 1] == 100);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 0);
+
+    /* +/-2 luma noise is below per-cell delta threshold. */
+    for (uint32_t row = 0; row < H; row++) {
+        uint8_t *dst = frame_b + (size_t)row * LINE;
+        for (uint32_t p = 0; p < W / 2U; p++) {
+            dst[3U * p + 1U] = (uint8_t)(100 + ((row + p) % 2 ? 2 : -2));
+            dst[3U * p + 2U] = (uint8_t)(100 + ((row + p) % 2 ? -2 : 2));
+        }
+    }
+    video_screenshot_luma_signature(frame_b, W, H, EW, sig_b);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 0);
+
+    /* Padding rows past height and padding bytes past width are ignored. */
+    memcpy(frame_b, frame_a, (size_t)LINE * EH);
+    memset(frame_b + (size_t)H * LINE, 0xff, (size_t)(EH - H) * LINE);
+    video_screenshot_luma_signature(frame_b, W, H, EW, sig_b);
+    assert(memcmp(sig_a, sig_b, sizeof(sig_a)) == 0);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 0);
+
+    /* Partial UI change in top-left quadrant (~25% of cells). */
+    memcpy(frame_b, frame_a, (size_t)LINE * EH);
+    for (uint32_t row = 0; row < H / 2U; row++) {
+        uint8_t *dst = frame_b + (size_t)row * LINE;
+        for (uint32_t p = 0; p < W / 4U; p++) {
+            dst[3U * p + 1U] = 220;
+            dst[3U * p + 2U] = 220;
+        }
+    }
+    video_screenshot_luma_signature(frame_b, W, H, EW, sig_b);
+    const uint32_t quad_diff = video_screenshot_luma_diff_permille(sig_a, sig_b);
+    assert(quad_diff >= 200 && quad_diff <= 300);
+
+    /* Single-cell change reports at least 1 permille. */
+    memcpy(sig_b, sig_a, sizeof(sig_a));
+    sig_b[0] = (uint8_t)(sig_a[0] + VIDEO_SCREENSHOT_SIG_CELL_DELTA);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) >= 1);
+    sig_b[0] = (uint8_t)(sig_a[0] + VIDEO_SCREENSHOT_SIG_CELL_DELTA - 1U);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 0);
+
+    /* Full inversion reports 1000 permille. */
+    fill_oyuv(frame_a, W, H, EW, EH, 0, 128);
+    fill_oyuv(frame_b, W, H, EW, EH, 255, 128);
+    video_screenshot_luma_signature(frame_a, W, H, EW, sig_a);
+    video_screenshot_luma_signature(frame_b, W, H, EW, sig_b);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 1000);
+
+    free(frame_a);
+    free(frame_b);
+
+    /* Tiny frames (2x2 and 6x4) with horizontal and vertical padding. */
+    enum { TEW = 16, TEH = 16, TLINE = TEW * 3 / 2 };
+    uint8_t tiny_a[TLINE * TEH];
+    uint8_t tiny_b[TLINE * TEH];
+
+    fill_oyuv(tiny_a, 2, 2, TEW, TEH, 40, 10);
+    fill_oyuv(tiny_b, 2, 2, TEW, TEH, 40, 240);
+    for (uint32_t row = 0; row < TEH; row++) {
+        for (uint32_t x = 3; x < TLINE; x++) {
+            tiny_b[row * TLINE + x] = 0xff;
+        }
+    }
+    video_screenshot_luma_signature(tiny_a, 2, 2, TEW, sig_a);
+    video_screenshot_luma_signature(tiny_b, 2, 2, TEW, sig_b);
+    assert(sig_a[0] == 40 && sig_a[VIDEO_SCREENSHOT_SIG_CELLS - 1] == 40);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 0);
+
+    fill_oyuv(tiny_b, 2, 2, TEW, TEH, 200, 128);
+    video_screenshot_luma_signature(tiny_b, 2, 2, TEW, sig_b);
+    assert(video_screenshot_luma_diff_permille(sig_a, sig_b) == 1000);
+
+    fill_oyuv(tiny_a, 6, 4, TEW, TEH, 80, 128);
+    memcpy(tiny_b, tiny_a, sizeof(tiny_a));
+    tiny_b[0 * TLINE + 1] = 240;
+    tiny_b[0 * TLINE + 2] = 240;
+    video_screenshot_luma_signature(tiny_a, 6, 4, TEW, sig_a);
+    video_screenshot_luma_signature(tiny_b, 6, 4, TEW, sig_b);
+    const uint32_t small_diff =
+        video_screenshot_luma_diff_permille(sig_a, sig_b);
+    assert(small_diff > 0 && small_diff < 1000);
+}
+
 int main(void)
 {
     test_plan();
     test_pad();
     test_fingerprint();
     test_jpeg_set_size();
+    test_luma_signature();
     puts("screenshot: fit to 1280x720 in eighths, even crops, MCU encode "
-         "size, edge padding, fingerprint, SOF0 size: PASS");
+         "size, edge padding, fingerprint, SOF0 size, luma signature: PASS");
 }
 '''
 

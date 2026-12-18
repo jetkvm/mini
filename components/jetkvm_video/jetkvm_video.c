@@ -92,6 +92,8 @@
  * change uses the first slots it needs and never frees or requests them. */
 #define VIDEO_POOL_CAPTURE_SLOTS    CSI_FRAME_BUFFER_COUNT_DIRECT_HIGH_RATE
 #define VIDEO_POOL_CAPTURE_SLOT_BYTES (FRAME_WIDTH_MAX * FRAME_HEIGHT_MAX * 3 / 2)
+#define VIDEO_POOL_SPARE_SCRATCH_BYTES \
+    ((size_t)FRAME_WIDTH_MAX * ((FRAME_HEIGHT_MAX + 15U) & ~15U) * 3U / 2U)
 #define CSI_BUFFER_INVALID_INDEX    0xff
 #define DIRECT_H264_INVALID_INDEX  (-1)
 #define DIRECT_H264_DRAIN_MS       3000
@@ -2945,7 +2947,7 @@ FORCE_INLINE_ATTR bool screenshot_offer_capture(app_ctx_t *ctx,
         .scratch = spare ?
             ctx->capture_buffers[VIDEO_POOL_CAPTURE_SLOTS - 1U] :
             slot + frame_bytes,
-        .scratch_bytes = spare ? ctx->capture_buffers_capacity :
+        .scratch_bytes = spare ? VIDEO_POOL_SPARE_SCRATCH_BYTES :
             (frame_bytes < ctx->capture_buffers_capacity ?
                 ctx->capture_buffers_capacity - frame_bytes : 0U),
         .scratch_in_buffer = !spare,
@@ -5701,8 +5703,10 @@ esp_err_t jetkvm_video_reserve_buffers(void)
     }
     /* DMA-capable PSRAM. Not zeroed: CSI overwrites each frame it hands on. */
     for (size_t i = 0; i < VIDEO_POOL_CAPTURE_SLOTS; i++) {
+        const size_t slot_bytes = (i + 1U == VIDEO_POOL_CAPTURE_SLOTS) ?
+            VIDEO_POOL_SPARE_SCRATCH_BYTES : VIDEO_POOL_CAPTURE_SLOT_BYTES;
         s_video_pool.capture[i] = heap_caps_aligned_alloc(
-            alignment, VIDEO_POOL_CAPTURE_SLOT_BYTES,
+            alignment, slot_bytes,
             MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
         if (s_video_pool.capture[i] == NULL) {
             ret = ESP_ERR_NO_MEM;

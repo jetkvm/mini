@@ -1,8 +1,10 @@
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "jetkvm_api_core.h"
+#include "jetkvm_api_actions.h"
 
 static const int64_t NOW = 1800000000;
 
@@ -201,6 +203,9 @@ static void test_method_roles(void)
     assert(jetkvm_api_method_is_input("runKeyboardMacro"));
     assert(refused(JETKVM_API_ROLE_VIEW, "runKeyboardMacro", &error));
     assert(!refused(JETKVM_API_ROLE_CONTROL, "runKeyboardMacro", &error));
+    assert(jetkvm_api_method_is_input("runActions"));
+    assert(refused(JETKVM_API_ROLE_VIEW, "runActions", &error));
+    assert(!refused(JETKVM_API_ROLE_CONTROL, "runActions", &error));
     assert(jetkvm_api_method_is_input("keypressReport"));
     assert(!jetkvm_api_method_is_input("wakeHost"));
     assert(jetkvm_api_role_parse("webui") == JETKVM_API_ROLE_NONE);
@@ -347,6 +352,139 @@ static void test_region_text(void)
     assert(!jetkvm_api_region_parse("1,2,3,4px", &region));
 }
 
+static void test_screenshot_params(void)
+{
+    bool full = true;
+    assert(jetkvm_api_screenshot_size_parse(NULL, &full) && !full);
+    full = true;
+    assert(jetkvm_api_screenshot_size_parse("", &full) && !full);
+    assert(jetkvm_api_screenshot_size_parse("full", &full) && full);
+    assert(!jetkvm_api_screenshot_size_parse("FULL", &full));
+    assert(!jetkvm_api_screenshot_size_parse("default", &full));
+    assert(!jetkvm_api_screenshot_size_parse("full ", &full));
+    assert(!jetkvm_api_screenshot_size_parse(" full", &full));
+    assert(!jetkvm_api_screenshot_size_parse("half", &full));
+
+    uint8_t quality = 99U;
+    assert(jetkvm_api_screenshot_quality_parse(NULL, &quality) &&
+           quality == 0U);
+    quality = 99U;
+    assert(jetkvm_api_screenshot_quality_parse("", &quality) && quality == 0U);
+    assert(jetkvm_api_screenshot_quality_parse("1", &quality) && quality == 1U);
+    assert(jetkvm_api_screenshot_quality_parse("50", &quality) &&
+           quality == 50U);
+    assert(jetkvm_api_screenshot_quality_parse("80", &quality) &&
+           quality == 80U);
+    assert(jetkvm_api_screenshot_quality_parse("100", &quality) &&
+           quality == 100U);
+    assert(!jetkvm_api_screenshot_quality_parse("0", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("101", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("-1", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("+80", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse(" 80", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("80 ", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("80.0", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("80px", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("abc", &quality));
+    assert(!jetkvm_api_screenshot_quality_parse("999999999999999999999",
+                                                &quality));
+}
+
+static void test_wait_params(void)
+{
+    jetkvm_api_wait_mode_t mode = JETKVM_API_WAIT_CHANGE;
+    assert(jetkvm_api_wait_mode_parse(NULL, false, &mode) &&
+           mode == JETKVM_API_WAIT_NONE);
+    mode = JETKVM_API_WAIT_STABLE;
+    assert(jetkvm_api_wait_mode_parse("", false, &mode) &&
+           mode == JETKVM_API_WAIT_NONE);
+    assert(jetkvm_api_wait_mode_parse("change", false, &mode) &&
+           mode == JETKVM_API_WAIT_CHANGE);
+    assert(jetkvm_api_wait_mode_parse("stable", false, &mode) &&
+           mode == JETKVM_API_WAIT_STABLE);
+    assert(!jetkvm_api_wait_mode_parse("none", false, &mode));
+    assert(jetkvm_api_wait_mode_parse("none", true, &mode) &&
+           mode == JETKVM_API_WAIT_NONE);
+    assert(!jetkvm_api_wait_mode_parse("Change", true, &mode));
+    assert(!jetkvm_api_wait_mode_parse("STABLE", true, &mode));
+    assert(!jetkvm_api_wait_mode_parse(" change", true, &mode));
+    assert(!jetkvm_api_wait_mode_parse("change ", true, &mode));
+    assert(!jetkvm_api_wait_mode_parse("other", true, &mode));
+
+    uint32_t value = 0U;
+    assert(jetkvm_api_uint_range_parse(NULL, 0U, 30000U, 5000U, &value) &&
+           value == 5000U);
+    assert(jetkvm_api_uint_range_parse("", 0U, 30000U, 300U, &value) &&
+           value == 300U);
+    assert(jetkvm_api_uint_range_parse("0", 0U, 30000U, 5000U, &value) &&
+           value == 0U);
+    assert(jetkvm_api_uint_range_parse("30000", 0U, 30000U, 5000U, &value) &&
+           value == 30000U);
+    assert(jetkvm_api_uint_range_parse("1234", 10U, 30000U, 5000U, &value) &&
+           value == 1234U);
+    assert(!jetkvm_api_uint_range_parse("9", 10U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("30001", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("-1", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("+10", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse(" 10", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("10 ", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("10ms", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("10.0", 0U, 30000U, 5000U, &value));
+    assert(!jetkvm_api_uint_range_parse("999999999999999999999", 0U, 30000U,
+                                        5000U, &value));
+
+    uint16_t permille = 0U;
+    assert(jetkvm_api_threshold_parse(NULL, &permille) &&
+           permille == JETKVM_API_WAIT_THRESHOLD_DEFAULT_PERMILLE);
+    assert(jetkvm_api_threshold_parse("", &permille) &&
+           permille == JETKVM_API_WAIT_THRESHOLD_DEFAULT_PERMILLE);
+    assert(jetkvm_api_threshold_parse("0", &permille) && permille == 0U);
+    assert(jetkvm_api_threshold_parse("0.0", &permille) && permille == 0U);
+    assert(jetkvm_api_threshold_parse("0.04", &permille) && permille == 0U);
+    assert(jetkvm_api_threshold_parse("0.05", &permille) && permille == 1U);
+    assert(jetkvm_api_threshold_parse("0.5", &permille) && permille == 5U);
+    assert(jetkvm_api_threshold_parse("1", &permille) && permille == 10U);
+    assert(jetkvm_api_threshold_parse("1.0", &permille) && permille == 10U);
+    assert(jetkvm_api_threshold_parse("2.5", &permille) && permille == 25U);
+    assert(jetkvm_api_threshold_parse("12.34", &permille) && permille == 123U);
+    assert(jetkvm_api_threshold_parse("12.35", &permille) && permille == 124U);
+    assert(jetkvm_api_threshold_parse("99.95", &permille) &&
+           permille == 1000U);
+    assert(jetkvm_api_threshold_parse("100", &permille) && permille == 1000U);
+    assert(jetkvm_api_threshold_parse("100.000", &permille) &&
+           permille == 1000U);
+    assert(!jetkvm_api_threshold_parse("100.01", &permille));
+    assert(!jetkvm_api_threshold_parse("100.1", &permille));
+    assert(!jetkvm_api_threshold_parse("101", &permille));
+    assert(!jetkvm_api_threshold_parse("-1", &permille));
+    assert(!jetkvm_api_threshold_parse("+1", &permille));
+    assert(!jetkvm_api_threshold_parse(".5", &permille));
+    assert(!jetkvm_api_threshold_parse("1.", &permille));
+    assert(!jetkvm_api_threshold_parse("1..0", &permille));
+    assert(!jetkvm_api_threshold_parse(" 1", &permille));
+    assert(!jetkvm_api_threshold_parse("1 ", &permille));
+    assert(!jetkvm_api_threshold_parse("NaN", &permille));
+    assert(!jetkvm_api_threshold_parse("inf", &permille));
+    assert(!jetkvm_api_threshold_parse("1e2", &permille));
+    assert(!jetkvm_api_threshold_parse("abc", &permille));
+    assert(!jetkvm_api_threshold_parse("999999999999999999999", &permille));
+
+    assert(jetkvm_api_threshold_from_double(0.0, &permille) && permille == 0U);
+    assert(jetkvm_api_threshold_from_double(0.05, &permille) && permille == 1U);
+    assert(jetkvm_api_threshold_from_double(0.5, &permille) && permille == 5U);
+    assert(jetkvm_api_threshold_from_double(1.0, &permille) && permille == 10U);
+    assert(jetkvm_api_threshold_from_double(2.5, &permille) && permille == 25U);
+    assert(jetkvm_api_threshold_from_double(100.0, &permille) &&
+           permille == 1000U);
+    assert(!jetkvm_api_threshold_from_double(-0.01, &permille));
+    assert(!jetkvm_api_threshold_from_double(-1.0, &permille));
+    assert(!jetkvm_api_threshold_from_double(100.01, &permille));
+    assert(!jetkvm_api_threshold_from_double(101.0, &permille));
+    assert(!jetkvm_api_threshold_from_double((double)NAN, &permille));
+    assert(!jetkvm_api_threshold_from_double((double)INFINITY, &permille));
+    assert(!jetkvm_api_threshold_from_double(-(double)INFINITY, &permille));
+}
+
 static bool key_usage(const char *name, uint8_t *usage)
 {
     static const struct { const char *name; uint8_t usage; } keys[] = {
@@ -405,6 +543,377 @@ static void test_key_combinations(void)
     assert(!jetkvm_api_key_combination("a+b+c+d+e+f+g", key_usage, &modifier,
                                        keys, reason, sizeof(reason)));
     assert(strstr(reason, "at most 6 keys") != NULL);
+}
+
+static bool reject_tilde_text(const char *text, size_t size, void *ctx,
+                              char *reason, size_t capacity)
+{
+    (void)ctx;
+    if (memchr(text, '~', size) != NULL) {
+        snprintf(reason, capacity, "character ~ cannot be typed");
+        return false;
+    }
+    return true;
+}
+
+static bool parse_actions_json(const char *json,
+                               jetkvm_api_text_validate_fn validate,
+                               jetkvm_api_action_batch_t *batch,
+                               char *reason, size_t capacity)
+{
+    cJSON *parsed = cJSON_Parse(json);
+    assert(parsed != NULL);
+    bool ok = jetkvm_api_actions_parse(parsed, key_usage, validate, NULL,
+                                       batch, reason, capacity);
+    cJSON_Delete(parsed);
+    return ok;
+}
+
+static void test_action_points(void)
+{
+    const jetkvm_api_screen_t cropped = {
+        .source_width = 1920, .source_height = 1080,
+        .shown_width = 1920, .shown_height = 1072,
+        .view_width = 1200, .view_height = 670,
+    };
+    jetkvm_api_point_t pt;
+    assert(jetkvm_api_action_point(&cropped, JETKVM_API_COORD_DEFAULT, 0, 0,
+                                   1199, 669, &pt));
+    assert(pt.screen_x == 1919 && pt.screen_y == 1071);
+    assert(!jetkvm_api_action_point(&cropped, JETKVM_API_COORD_DEFAULT, 0, 0,
+                                    1200, 0, &pt));
+
+    assert(jetkvm_api_action_point(&cropped, JETKVM_API_COORD_FULL, 0, 0,
+                                   0, 0, &pt));
+    assert(pt.screen_x == 0 && pt.screen_y == 0);
+    assert(jetkvm_api_action_point(&cropped, JETKVM_API_COORD_FULL, 0, 0,
+                                   1919, 1079, &pt));
+    assert(pt.screen_x == 1919 && pt.screen_y == 1079);
+    assert(pt.hid_x == 32758 && pt.hid_y == 32751);
+    assert(!jetkvm_api_action_point(&cropped, JETKVM_API_COORD_FULL, 0, 0,
+                                    1920, 0, &pt));
+    assert(!jetkvm_api_action_point(&cropped, JETKVM_API_COORD_FULL, 0, 0,
+                                    0, 1080, &pt));
+
+    assert(jetkvm_api_action_point(&cropped, JETKVM_API_COORD_DEFAULT, 640,
+                                   360, 0, 0, &pt));
+    assert(pt.screen_x == 1 && pt.screen_y == 1);
+    assert(jetkvm_api_action_point(&cropped, JETKVM_API_COORD_DEFAULT, 640,
+                                   360, 639, 359, &pt));
+    assert(pt.screen_x == 1918 && pt.screen_y == 1078);
+    assert(!jetkvm_api_action_point(&cropped, JETKVM_API_COORD_DEFAULT, 640,
+                                    360, 640, 0, &pt));
+    assert(!jetkvm_api_action_point(&cropped, JETKVM_API_COORD_DEFAULT, 640,
+                                    0, 0, 0, &pt));
+    assert(!jetkvm_api_action_point(&cropped, JETKVM_API_COORD_DEFAULT, -1,
+                                    360, 0, 0, &pt));
+}
+
+static void test_key_hold(void)
+{
+    jetkvm_api_key_hold_t hold = { 0 };
+    assert(!jetkvm_api_key_hold_active(&hold));
+
+    const uint8_t k_a[6] = { 0x04 };
+    const uint8_t k_bc[6] = { 0x05, 0x06 };
+    const uint8_t k_def[6] = { 0x07, 0x08, 0x09 };
+    const uint8_t k_g[6] = { 0x0a };
+    assert(jetkvm_api_key_hold_down(&hold, 0x01, k_a));
+    assert(hold.dirty && jetkvm_api_key_hold_active(&hold));
+    assert(hold.modifier == 0x01 && hold.keys[0] == 0x04 && hold.keys[1] == 0);
+
+    assert(jetkvm_api_key_hold_down(&hold, 0x04, k_a));
+    assert(hold.modifier == 0x05 && hold.keys[0] == 0x04 && hold.keys[1] == 0);
+
+    assert(jetkvm_api_key_hold_down(&hold, 0x00, k_bc));
+    assert(jetkvm_api_key_hold_down(&hold, 0x00, k_def));
+    assert(hold.keys[5] == 0x09);
+
+    assert(!jetkvm_api_key_hold_down(&hold, 0x02, k_g));
+    assert(hold.modifier == 0x05 && hold.keys[5] == 0x09);
+
+    jetkvm_api_key_hold_up(&hold, 0x01, k_bc);
+    assert(hold.modifier == 0x04);
+    assert(hold.keys[0] == 0x04 && hold.keys[1] == 0x07 &&
+           hold.keys[2] == 0x08 && hold.keys[3] == 0x09 &&
+           hold.keys[4] == 0 && hold.keys[5] == 0);
+
+    jetkvm_api_key_hold_clear(&hold);
+    assert(!jetkvm_api_key_hold_active(&hold));
+    assert(hold.modifier == 0 && hold.keys[0] == 0);
+}
+
+static void test_actions_parse(void)
+{
+    jetkvm_api_action_batch_t batch;
+    char reason[256];
+
+    static const char all_types[] =
+        "{"
+        "\"coordinate_space\":\"full\","
+        "\"image_width\":1920,\"image_height\":1080,"
+        "\"actions\":["
+        "  {\"type\":\"type_text\",\"text\":\"hello\\n\"},"
+        "  {\"type\":\"press_key\",\"keys\":\"ctrl+c\",\"repeat\":3},"
+        "  {\"type\":\"key_down\",\"key\":\"alt\"},"
+        "  {\"type\":\"key_down\",\"keys\":\"shift+a\"},"
+        "  {\"type\":\"key_up\",\"key\":\"a\"},"
+        "  {\"type\":\"key_up\",\"key\":\"all\"},"
+        "  {\"type\":\"key_up\"},"
+        "  {\"type\":\"click\",\"x\":100,\"y\":200,\"button\":\"right\",\"count\":2},"
+        "  {\"type\":\"move_mouse\",\"x\":10,\"y\":20},"
+        "  {\"type\":\"scroll\",\"x\":50,\"y\":60,\"direction\":\"down\",\"amount\":5},"
+        "  {\"type\":\"wait_ms\",\"ms\":250},"
+        "  {\"type\":\"wait_for_screen\",\"mode\":\"stable\",\"timeout_ms\":4000,"
+        "   \"stable_ms\":400,\"threshold\":2.5,\"region\":\"0,0,100,100\","
+        "   \"size\":\"full\",\"quality\":90},"
+        "  {\"type\":\"screenshot\",\"region\":\"10,20,300,200\",\"size\":\"full\",\"quality\":75}"
+        "]"
+        "}";
+    cJSON *parsed = cJSON_Parse(all_types);
+    assert(parsed != NULL);
+    assert(jetkvm_api_actions_parse(parsed, key_usage, reject_tilde_text, NULL,
+                                    &batch, reason, sizeof(reason)));
+    assert(batch.coord_space == JETKVM_API_COORD_FULL);
+    assert(batch.image_width == 1920 && batch.image_height == 1080);
+    assert(batch.count == 13U && batch.needs_pointer && batch.needs_screen);
+    assert(batch.steps[0].type == JETKVM_API_ACTION_TYPE_TEXT &&
+           batch.steps[0].data.type_text.characters == 6U);
+    assert(batch.steps[1].type == JETKVM_API_ACTION_PRESS_KEY &&
+           batch.steps[1].data.press_key.modifier == 0x01 &&
+           batch.steps[1].data.press_key.keys[0] == 0x06 &&
+           batch.steps[1].data.press_key.repeat == 3);
+    assert(batch.steps[2].type == JETKVM_API_ACTION_KEY_DOWN &&
+           batch.steps[2].data.key_down.modifier == 0x04);
+    assert(batch.steps[3].type == JETKVM_API_ACTION_KEY_DOWN &&
+           batch.steps[3].data.key_down.modifier == 0x02 &&
+           batch.steps[3].data.key_down.keys[0] == 0x04);
+    assert(batch.steps[4].type == JETKVM_API_ACTION_KEY_UP &&
+           !batch.steps[4].data.key_up.release_all &&
+           batch.steps[4].data.key_up.keys[0] == 0x04);
+    assert(batch.steps[5].data.key_up.release_all);
+    assert(batch.steps[6].data.key_up.release_all);
+    assert(batch.steps[7].data.click.button_mask == 2U &&
+           batch.steps[7].data.click.count == 2);
+    assert(batch.steps[8].data.move_mouse.x == 10 &&
+           batch.steps[8].data.move_mouse.y == 20);
+    assert(batch.steps[9].data.scroll.wheel_y == -1 &&
+           batch.steps[9].data.scroll.amount == 5);
+    assert(batch.steps[10].data.wait_ms.ms == 250U);
+    assert(batch.steps[11].data.wait_for_screen.mode == JETKVM_API_WAIT_STABLE &&
+           batch.steps[11].data.wait_for_screen.on_timeout ==
+               JETKVM_API_ON_TIMEOUT_STOP &&
+           batch.steps[11].data.wait_for_screen.timeout_ms == 4000U &&
+           batch.steps[11].data.wait_for_screen.stable_ms == 400U &&
+           batch.steps[11].data.wait_for_screen.threshold_permille == 25U &&
+           batch.steps[11].data.wait_for_screen.has_region &&
+           batch.steps[11].data.wait_for_screen.full_size &&
+           batch.steps[11].data.wait_for_screen.quality == 90U);
+    assert(batch.steps[12].data.screenshot.has_region &&
+           batch.steps[12].data.screenshot.full_size &&
+           batch.steps[12].data.screenshot.quality == 75U);
+    cJSON_Delete(parsed);
+
+    assert(parse_actions_json(
+        "{\"actions\":["
+        "{\"type\":\"wait_for_screen\"},"
+        "{\"type\":\"wait_for_screen\",\"on_timeout\":\"stop\"},"
+        "{\"type\":\"wait_for_screen\",\"on_timeout\":\"continue\"}]}",
+        NULL, &batch, reason, sizeof(reason)));
+    assert(batch.count == 3U);
+    assert(batch.steps[0].data.wait_for_screen.on_timeout ==
+           JETKVM_API_ON_TIMEOUT_STOP);
+    assert(batch.steps[1].data.wait_for_screen.on_timeout ==
+           JETKVM_API_ON_TIMEOUT_STOP);
+    assert(batch.steps[2].data.wait_for_screen.on_timeout ==
+           JETKVM_API_ON_TIMEOUT_CONTINUE);
+
+    assert(parse_actions_json(
+        "{\"actions\":[{\"type\":\"press_key\",\"keys\":\"enter\"}]}",
+        NULL, &batch, reason, sizeof(reason)));
+    assert(!batch.needs_pointer && !batch.needs_screen &&
+           batch.coord_space == JETKVM_API_COORD_DEFAULT);
+
+    assert(!parse_actions_json("[]", NULL, &batch, reason, sizeof(reason)));
+    assert(!parse_actions_json("{}", NULL, &batch, reason, sizeof(reason)));
+    assert(!parse_actions_json("{\"actions\":[]}", NULL, &batch, reason,
+                               sizeof(reason)));
+    assert(!parse_actions_json(
+        "{\"coordinate_space\":\"half\",\"actions\":[{\"type\":\"wait_ms\",\"ms\":1}]}",
+        NULL, &batch, reason, sizeof(reason)));
+    assert(!parse_actions_json(
+        "{\"image_width\":1920,\"actions\":[{\"type\":\"wait_ms\",\"ms\":1}]}",
+        NULL, &batch, reason, sizeof(reason)));
+    assert(!parse_actions_json(
+        "{\"image_width\":0,\"image_height\":1080,\"actions\":[{\"type\":\"wait_ms\",\"ms\":1}]}",
+        NULL, &batch, reason, sizeof(reason)));
+    assert(!parse_actions_json(
+        "{\"image_width\":7681,\"image_height\":1080,\"actions\":[{\"type\":\"wait_ms\",\"ms\":1}]}",
+        NULL, &batch, reason, sizeof(reason)));
+
+    cJSON *too_many = cJSON_CreateObject();
+    cJSON *arr = cJSON_AddArrayToObject(too_many, "actions");
+    for (int i = 0; i < 33; ++i) {
+        cJSON *step = cJSON_CreateObject();
+        cJSON_AddStringToObject(step, "type", "wait_ms");
+        cJSON_AddNumberToObject(step, "ms", 1);
+        cJSON_AddItemToArray(arr, step);
+    }
+    assert(!jetkvm_api_actions_parse(too_many, key_usage, NULL, NULL, &batch,
+                                     reason, sizeof(reason)));
+    cJSON_Delete(too_many);
+
+    assert(!parse_actions_json(
+        "{\"actions\":["
+        "{\"type\":\"wait_ms\",\"ms\":10},"
+        "{\"type\":\"press_key\",\"keys\":\"enter\"},"
+        "{\"type\":\"type_text\",\"text\":\"bad~char\"}]}",
+        reject_tilde_text, &batch, reason, sizeof(reason)));
+    assert(strstr(reason, "step 3:") != NULL);
+
+    cJSON *bad_utf8 = cJSON_CreateObject();
+    cJSON *u_arr = cJSON_AddArrayToObject(bad_utf8, "actions");
+    cJSON *u_step = cJSON_CreateObject();
+    cJSON_AddStringToObject(u_step, "type", "type_text");
+    cJSON_AddStringToObject(u_step, "text", "ok\xff");
+    cJSON_AddItemToArray(u_arr, u_step);
+    assert(!jetkvm_api_actions_parse(bad_utf8, key_usage, NULL, NULL, &batch,
+                                     reason, sizeof(reason)));
+    cJSON_Delete(bad_utf8);
+
+    char too_long[JETKVM_API_ACTION_MAX_TYPE_TEXT + 2U];
+    memset(too_long, 'a', sizeof(too_long) - 1U);
+    too_long[sizeof(too_long) - 1U] = '\0';
+    cJSON *long_obj = cJSON_CreateObject();
+    cJSON *l_arr = cJSON_AddArrayToObject(long_obj, "actions");
+    cJSON *l_step = cJSON_CreateObject();
+    cJSON_AddStringToObject(l_step, "type", "type_text");
+    cJSON_AddStringToObject(l_step, "text", too_long);
+    cJSON_AddItemToArray(l_arr, l_step);
+    assert(!jetkvm_api_actions_parse(long_obj, key_usage, NULL, NULL, &batch,
+                                     reason, sizeof(reason)));
+    cJSON_Delete(long_obj);
+
+    static const char *const bad_steps[] = {
+        "{\"actions\":[123]}",
+        "{\"actions\":[{\"type\":\"nope\"}]}",
+        "{\"actions\":[{\"type\":\"type_text\",\"text\":\"\"}]}",
+        "{\"actions\":[{\"type\":\"press_key\",\"keys\":\"badkey\"}]}",
+        "{\"actions\":[{\"type\":\"press_key\",\"keys\":\"enter\",\"repeat\":0}]}",
+        "{\"actions\":[{\"type\":\"press_key\",\"keys\":\"enter\",\"repeat\":51}]}",
+        "{\"actions\":[{\"type\":\"key_down\",\"key\":\"\"}]}",
+        "{\"actions\":[{\"type\":\"key_up\",\"key\":1}]}",
+        "{\"actions\":[{\"type\":\"key_up\",\"key\":\"unknown\"}]}",
+        "{\"actions\":[{\"type\":\"click\",\"x\":-1,\"y\":0}]}",
+        "{\"actions\":[{\"type\":\"click\",\"x\":1,\"y\":1,\"button\":\"side\"}]}",
+        "{\"actions\":[{\"type\":\"click\",\"x\":1,\"y\":1,\"count\":4}]}",
+        "{\"actions\":[{\"type\":\"move_mouse\",\"x\":1.5,\"y\":2}]}",
+        "{\"actions\":[{\"type\":\"scroll\",\"x\":1,\"y\":1,\"direction\":\"diag\"}]}",
+        "{\"actions\":[{\"type\":\"scroll\",\"x\":1,\"y\":1,\"direction\":\"up\",\"amount\":31}]}",
+        "{\"actions\":[{\"type\":\"wait_ms\",\"ms\":-1}]}",
+        "{\"actions\":[{\"type\":\"wait_ms\",\"ms\":30001}]}",
+        "{\"actions\":[{\"type\":\"wait_for_screen\",\"mode\":\"none\"}]}",
+        "{\"actions\":[{\"type\":\"wait_for_screen\",\"on_timeout\":\"ignore\"}]}",
+        "{\"actions\":[{\"type\":\"wait_for_screen\",\"on_timeout\":\"\"}]}",
+        "{\"actions\":[{\"type\":\"wait_for_screen\",\"on_timeout\":123}]}",
+        "{\"actions\":[{\"type\":\"wait_for_screen\",\"on_timeout\":true}]}",
+        "{\"actions\":[{\"type\":\"wait_for_screen\",\"timeout_ms\":30001}]}",
+        "{\"actions\":[{\"type\":\"wait_for_screen\",\"threshold\":101}]}",
+        "{\"actions\":[{\"type\":\"wait_for_screen\",\"region\":\"1,2,3\"}]}",
+        "{\"actions\":[{\"type\":\"wait_for_screen\",\"size\":\"half\"}]}",
+        "{\"actions\":[{\"type\":\"wait_for_screen\",\"quality\":0}]}",
+        "{\"actions\":[{\"type\":\"screenshot\",\"quality\":101}]}",
+    };
+    for (size_t i = 0U; i < sizeof(bad_steps) / sizeof(bad_steps[0]); ++i) {
+        assert(!parse_actions_json(bad_steps[i], NULL, &batch, reason,
+                                   sizeof(reason)));
+        assert(strstr(reason, "step 1:") != NULL);
+    }
+
+    const size_t timed_out_index = 1U;
+    const unsigned stopped_at = jetkvm_api_action_step_number(timed_out_index);
+    jetkvm_api_error_t timeout_err = { 0 };
+    jetkvm_api_action_timeout_error(stopped_at, 3U, 1500U, &timeout_err);
+    assert(timeout_err.status == 504);
+    assert(timeout_err.code == JETKVM_API_ERROR_SCREEN_TIMEOUT);
+    assert(timeout_err.code == -32006);
+    assert(stopped_at == 2U);
+    assert(jetkvm_api_action_step_number(0U) == 1U);
+    unsigned message_step = 0U;
+    unsigned message_total = 0U;
+    assert(sscanf(timeout_err.message, "step %u of %u",
+                  &message_step, &message_total) == 2);
+    assert(message_step == stopped_at);
+    assert(message_total == 3U);
+    assert(strcmp(timeout_err.message,
+                  "step 2 of 3 (wait_for_screen) timed out after 1500 ms; "
+                  "the batch stopped") == 0);
+}
+
+static unsigned kept_frame(const jetkvm_api_action_type_t *steps, size_t count,
+                           size_t *kept_index)
+{
+    jetkvm_api_returned_image_hold_t hold = { 0 };
+    unsigned frame = 0U;
+    unsigned kept = 0U;
+    *kept_index = 0U;
+    for (size_t i = 0U; i < count; ++i) {
+        if (!jetkvm_api_returned_image_captures(&hold, steps[i])) {
+            continue;
+        }
+        frame++;
+        kept = frame;
+        *kept_index = i;
+        jetkvm_api_returned_image_note(&hold, steps[i], i);
+    }
+    assert(hold.step_index == *kept_index || kept == 0U);
+    return kept;
+}
+
+static void test_returned_image_follows_the_screenshot_step(void)
+{
+    size_t kept_index = 0U;
+    const jetkvm_api_action_type_t after_screenshot[] = {
+        JETKVM_API_ACTION_PRESS_KEY,
+        JETKVM_API_ACTION_WAIT_FOR_SCREEN,
+        JETKVM_API_ACTION_SCREENSHOT,
+        JETKVM_API_ACTION_PRESS_KEY,
+        JETKVM_API_ACTION_WAIT_FOR_SCREEN,
+    };
+    assert(kept_frame(after_screenshot, 5U, &kept_index) == 2U);
+    assert(kept_index == 2U);
+
+    jetkvm_api_returned_image_hold_t hold = { 0 };
+    assert(jetkvm_api_returned_image_captures(&hold,
+                                              JETKVM_API_ACTION_WAIT_FOR_SCREEN));
+    jetkvm_api_returned_image_note(&hold, JETKVM_API_ACTION_SCREENSHOT, 2U);
+    assert(hold.source == JETKVM_API_RETURNED_IMAGE_SCREENSHOT);
+    assert(!jetkvm_api_returned_image_captures(
+        &hold, JETKVM_API_ACTION_WAIT_FOR_SCREEN));
+    assert(jetkvm_api_returned_image_captures(&hold,
+                                              JETKVM_API_ACTION_SCREENSHOT));
+
+    const jetkvm_api_action_type_t two_shots[] = {
+        JETKVM_API_ACTION_SCREENSHOT,
+        JETKVM_API_ACTION_WAIT_FOR_SCREEN,
+        JETKVM_API_ACTION_SCREENSHOT,
+    };
+    assert(kept_frame(two_shots, 3U, &kept_index) == 2U);
+    assert(kept_index == 2U);
+
+    const jetkvm_api_action_type_t waits_only[] = {
+        JETKVM_API_ACTION_WAIT_FOR_SCREEN,
+        JETKVM_API_ACTION_PRESS_KEY,
+        JETKVM_API_ACTION_WAIT_FOR_SCREEN,
+    };
+    assert(kept_frame(waits_only, 3U, &kept_index) == 2U);
+    assert(kept_index == 2U);
+
+    const jetkvm_api_action_type_t no_image[] = {
+        JETKVM_API_ACTION_PRESS_KEY,
+        JETKVM_API_ACTION_WAIT_MS,
+    };
+    assert(kept_frame(no_image, 2U, &kept_index) == 0U);
 }
 
 static void test_action_text(void)
@@ -752,7 +1261,13 @@ int main(void)
     test_screen_regions();
     test_screen_view_area();
     test_region_text();
+    test_screenshot_params();
+    test_wait_params();
     test_key_combinations();
+    test_action_points();
+    test_key_hold();
+    test_actions_parse();
+    test_returned_image_follows_the_screenshot_step();
     test_action_text();
     test_terminal_text();
     test_stream_returns_the_output_when_it_stops();
