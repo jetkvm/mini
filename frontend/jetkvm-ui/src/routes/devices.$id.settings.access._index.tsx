@@ -24,6 +24,7 @@ import { LocalDevice } from "./devices.$id";
 export interface TLSState {
   mode: "self-signed" | "custom" | "disabled";
   applied?: boolean;
+  forceHttps?: boolean;
   certificate?: string;
   privateKey?: string;
 }
@@ -109,6 +110,8 @@ export default function SettingsAccessIndexRoute() {
   const tls = useCapability("tls");
   const [tlsCert, setTlsCert] = useState<string>("");
   const [tlsKey, setTlsKey] = useState<string>("");
+  const [forceHttps, setForceHttps] = useState<boolean | null>(null);
+  const [isSavingForceHttps, setIsSavingForceHttps] = useState(false);
   const extraHostnames = useCapability("extra_hostnames");
   const [hostnames, setHostnames] = useState<string>("");
   // Unknown until the device answers; a failed read must not show "Off".
@@ -144,10 +147,38 @@ export default function SettingsAccessIndexRoute() {
       const tlsState = resp.result as TLSState;
 
       setTlsMode(tlsState.mode);
+      setForceHttps(typeof tlsState.forceHttps === "boolean" ? tlsState.forceHttps : null);
       if (tlsState.certificate) setTlsCert(tlsState.certificate);
       if (tlsState.privateKey) setTlsKey(tlsState.privateKey);
     });
   }, [send]);
+
+  const changeForceHttps = async (enabled: boolean) => {
+    setIsSavingForceHttps(true);
+    const sent = await send(
+      "setTLSState",
+      { state: { forceHttps: enabled } },
+      (resp: JsonRpcResponse) => {
+        setIsSavingForceHttps(false);
+        if ("error" in resp) {
+          notifications.error(
+            m.access_failed_update_tls({
+              error: resp.error.data || resp.error.message || m.unknown_error(),
+            }),
+          );
+          return;
+        }
+        setForceHttps(enabled);
+        notifications.success(m.access_tls_updated());
+      },
+    );
+    if (!sent) {
+      setIsSavingForceHttps(false);
+      notifications.error(
+        m.access_failed_update_tls({ error: m.advanced_usb_debugging_not_connected() }),
+      );
+    }
+  };
 
   const getExtraHostnames = useCallback(() => {
     send("getExtraHostnames", {}, (resp: JsonRpcResponse) => {
@@ -305,6 +336,20 @@ export default function SettingsAccessIndexRoute() {
                   />
                 </div>
               </NestedSettingsGroup>
+            )}
+
+            {tls && forceHttps !== null && (
+              <SettingsItem
+                title={m.access_force_https_title()}
+                description={m.access_force_https_description()}
+              >
+                <Checkbox
+                  aria-label={m.access_force_https_title()}
+                  checked={forceHttps}
+                  disabled={isSavingForceHttps}
+                  onChange={e => void changeForceHttps(e.target.checked)}
+                />
+              </SettingsItem>
             )}
 
             <SettingsItem
