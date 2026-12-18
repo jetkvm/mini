@@ -558,7 +558,7 @@ void jetkvm_access_set_https_port(uint16_t port)
     atomic_store(&s_https_port, port);
 }
 
-static void redirect_https(httpd_req_t *req, unsigned port)
+static void redirect_https(httpd_req_t *req, uint16_t port)
 {
     char host[256], checked[256];
     if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) {
@@ -581,7 +581,7 @@ static void redirect_https(httpd_req_t *req, unsigned port)
     }
     char authority[264];
     if (port == 443) snprintf(authority, sizeof(authority), "%s", host);
-    else snprintf(authority, sizeof(authority), "%s:%u", host, port);
+    else snprintf(authority, sizeof(authority), "%s:%u", host, (unsigned)port);
     char location[sizeof(authority) + CONFIG_HTTPD_MAX_URI_LEN + 10];
     int length = snprintf(location, sizeof(location), "https://%s%s", authority, req->uri);
     if (length < 0 || (size_t)length >= sizeof(location)) {
@@ -607,7 +607,7 @@ esp_err_t jetkvm_access_check_host(httpd_req_t *req)
         (void)shutdown(httpd_req_to_sockfd(req), SHUT_RDWR);
         return ESP_ERR_INVALID_STATE;
     }
-    unsigned port = atomic_load(&s_https_port);
+    uint16_t port = atomic_load(&s_https_port);
     if (port && atomic_load(&s_force_https) && !secure_connection(req)) {
         redirect_https(req, port);
         return ESP_ERR_INVALID_STATE;
