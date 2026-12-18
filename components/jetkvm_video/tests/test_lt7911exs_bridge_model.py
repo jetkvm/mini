@@ -868,6 +868,20 @@ static void withdrawal_left_over_is_made_with_the_same_edid(void)
     CHECK(source_was_offered(edid_b));
 }
 
+static void withdrawal_by_the_caller_settles_the_one_left_over(void)
+{
+    set_up_bridge();
+    const p4_edid_descriptor_t edid = descriptor(edid_b);
+    model_mute_command(LT_CMD_INPUT_OFFER, 0, 1);
+    CHECK(lt7911exs_program_edid(&ctx, &edid) != ESP_OK);
+    CHECK(lt7911exs_set_hpd_output(&ctx, false) == ESP_OK);
+    CHECK(lt7911exs_set_hpd_output(&ctx, true) == ESP_OK);
+    CHECK(source_was_offered(edid_b));
+    model_mute_command(LT_CMD_INPUT_OFFER, MODEL_ALWAYS, MODEL_ALWAYS);
+    CHECK(lt7911exs_program_edid(&ctx, &edid) == ESP_OK);
+    CHECK(source_was_offered(edid_b));
+}
+
 static void edid_already_offered_leaves_the_source_alone(void)
 {
     set_up_bridge();
@@ -1034,6 +1048,7 @@ static const struct {
     SCENARIO(failed_edid_at_setup_is_reported),
     SCENARIO(offer_left_over_is_made_with_the_same_edid),
     SCENARIO(withdrawal_left_over_is_made_with_the_same_edid),
+    SCENARIO(withdrawal_by_the_caller_settles_the_one_left_over),
     SCENARIO(edid_already_offered_leaves_the_source_alone),
     SCENARIO(restore_after_firmware_restart_is_retried),
     SCENARIO(restore_keeps_a_hidden_input_withdrawn),

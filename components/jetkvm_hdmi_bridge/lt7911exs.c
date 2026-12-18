@@ -301,6 +301,8 @@ void lt7911exs_attach(jetkvm_hdmi_bridge_t *ctx)
     lt_int_setup();
 }
 
+static bool s_pulse_owed;
+
 static void lt_pulse_reset(jetkvm_hdmi_bridge_t *ctx)
 {
     ESP_LOGW(ctx->log_tag, "pulsing bridge RESETN");
@@ -310,6 +312,7 @@ static void lt_pulse_reset(jetkvm_hdmi_bridge_t *ctx)
     /* The bridge loads its firmware from flash before it answers. */
     vTaskDelay(pdMS_TO_TICKS(LT_BOOT_MS));
     lt7911exs_input_bridge_reset();
+    s_pulse_owed = false;
 }
 
 /* A reset drops the source's link, so the bridge gets one only when it does
@@ -470,7 +473,6 @@ static uint8_t s_edid[256];
 static size_t s_edid_size;
 static bool s_restore_pending;
 static bool s_offer_wanted;
-static bool s_pulse_owed;
 
 static esp_err_t lt_edid_present(jetkvm_hdmi_bridge_t *ctx, const char *label);
 
@@ -480,7 +482,11 @@ esp_err_t lt7911exs_set_hpd_output(jetkvm_hdmi_bridge_t *ctx, bool advertised)
     if (advertised && s_restore_pending) {
         return lt_edid_present(ctx, "(again, bridge restarted)");
     }
-    return lt7911exs_input_advertise(ctx->log_tag, advertised);
+    const esp_err_t error = lt7911exs_input_advertise(ctx->log_tag, advertised);
+    if (!advertised && error == ESP_OK) {
+        s_pulse_owed = false;
+    }
+    return error;
 }
 
 esp_err_t lt7911exs_initial_setup(jetkvm_hdmi_bridge_t *ctx, uint32_t refclk_hz,
