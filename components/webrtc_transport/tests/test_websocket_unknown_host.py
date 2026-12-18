@@ -115,20 +115,16 @@ static esp_err_t receive(websocket_client_t *client,const uint8_t *wire) {
 int main(void) {
  websocket_listener_t owner={.server=7};
  websocket_client_t client={.owner=&owner,.access_epoch=3,.fd=9,.session_id=5,.generation=2,.host="rack.wl.lan"};
- /* A ping keeps the socket and checks no name. */
  admitted=false;
  assert(receive(&client,(const uint8_t *)"ping")==ESP_OK && pongs==1 && !closed && !checked_host);
- /* While the Host is taken, an offer and a candidate go to the session. */
  admitted=true;
  assert(receive(&client,offer)==ESP_OK && sessions==1 && submitted[WEBRTC_SIGNAL_SDP]==1 && !closed);
  assert(!strcmp(checked_host,"rack.wl.lan"));
  assert(receive(&client,candidate)==ESP_OK && submitted[WEBRTC_SIGNAL_CANDIDATE]==1 && !closed);
- /* Then the name ends: a candidate closes with 4421 and is not submitted. */
  admitted=false;
  assert(receive(&client,candidate)==ESP_OK);
  assert(close_code==4421 && close_reason==WS_CLOSE_UNKNOWN_HOST && closed==1);
  assert(submitted[WEBRTC_SIGNAL_CANDIDATE]==1);
- /* An offer on another such socket starts no session. */
  close_code=0;closed=0;
  assert(receive(&client,offer)==ESP_OK);
  assert(close_code==4421 && closed==1 && sessions==1 && submitted[WEBRTC_SIGNAL_SDP]==1);

@@ -435,10 +435,6 @@ static bool lease_name_is(const char *requested, const char *name, const char *d
     else snprintf(joined, sizeof(joined), "%s", name);
     return normalize_host_name(joined, normalized) && strcasecmp(requested, normalized) == 0;
 }
-/* The names of the DHCPv4 lease, as upstream appendDHCPHostNames() and its
- * hostname with the DNS domain: the host name of option 12, that name in the
- * domain of option 15 when it has no dot, and the device's hostname in that
- * domain. Unlike the device's own names, not also with ".local". */
 static bool lease_host_name(const char *requested)
 {
     char host[JETKVM_ACCESS_HOST_NAME_CAPACITY], domain[JETKVM_ACCESS_HOST_NAME_CAPACITY];
@@ -448,7 +444,6 @@ static bool lease_host_name(const char *requested)
     return lease_name_is(requested, host, NULL) || (short_host && lease_name_is(requested, normalized, domain)) ||
         lease_name_is(requested, hostname, domain);
 }
-/* `host` is the value of a Host header, which this cuts into its parts. */
 static bool host_allowed(int fd, char *host)
 {
     char *name = host, *rest;

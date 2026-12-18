@@ -302,8 +302,6 @@ static size_t own_names(char (*names)[JETKVM_ACCESS_HOST_NAME_CAPACITY], size_t 
     for (; count < capacity && count < 2; ++count) strcpy(names[count], own[count]);
     return count;
 }
-/* The DHCPv4 lease as jetkvm_network_lease_names() gives it: options 12 and
- * 15 as the server sent them, and the hostname that the Mini sent. */
 static bool lease_bound;
 static const char *lease_host = "", *lease_domain = "", *lease_hostname = "";
 static bool lease_names(char host[JETKVM_ACCESS_HOST_NAME_CAPACITY], char domain[JETKVM_ACCESS_HOST_NAME_CAPACITY],
@@ -875,10 +873,6 @@ int main(void) {
     check_host("kvm.lab.example", false);
     reboot_runtime(); start_access();
     assert(jetkvm_access_get_extra_host_names(names, JETKVM_ACCESS_EXTRA_HOST_NAMES) == 0);
-    /* The names of the DHCPv4 lease (upstream appendDHCPHostNames): the host
-     * name of option 12, that name in the domain of option 15 when it has no
-     * dot, and the Mini's hostname in that domain. Each exactly: no ".local",
-     * no other name in the domain, not the domain itself. */
     assert(jetkvm_access_register((void *)1, &device) == ESP_OK);
     jetkvm_access_set_lease_names(lease_names);
     set_lease("Rack2", "wl.lan.", "jetkvm-mini");
@@ -886,16 +880,12 @@ int main(void) {
     check_host("rack2.local", false); check_host("wl.lan", false); check_host("other.wl.lan", false);
     check_host("rack2.wl.lan.local", false); check_host("jetkvm-mini.wl.lan.local", false);
     check_host("rack2.wl", false);
-    /* A host name with a dot is a whole name: the domain is not added. */
     set_lease("rack2.wl.lan.", "wl.lan", "");
     check_host("rack2.wl.lan", true); check_host("rack2.wl.lan.wl.lan", false); check_host("rack2", false);
     set_lease("Rack2.", "wl.lan", "");
     check_host("rack2.wl.lan", true); check_host("rack2", true);
-    /* Without option 15 there is no name in a domain. */
     set_lease("rack2", "", "jetkvm-mini");
     check_host("rack2", true); check_host("rack2.", true); check_host("jetkvm-mini.", false);
-    /* Values the Host check does not take as a name. A bad host name leaves
-     * the hostname in the domain; a bad domain leaves the host name alone. */
     const char *bad_hosts[] = {"*.wl.lan", "rack:80", "a..b", "-rack", "rack/other", "rack_2", "rack 2",
         "10.1.1.1"};
     for (size_t i = 0; i < sizeof(bad_hosts) / sizeof(bad_hosts[0]); ++i) {
@@ -908,7 +898,6 @@ int main(void) {
     check_host("rack", true); check_host("rack.wl.lan", false); check_host("jetkvm-mini.wl.lan", false);
     check_host("rack.wl.lan other.example", false);
     set_lease("rack", "wl..lan", ""); check_host("rack", true); check_host("rack.wl..lan", false);
-    /* A joined name of 128 or more characters is no host name. */
     char long_host[64], long_domain[JETKVM_ACCESS_HOST_NAME_CAPACITY], joined[200];
     memset(long_host, 'h', 63); long_host[63] = 0;
     memset(long_domain, 'd', 63); long_domain[63] = 0;
@@ -921,14 +910,11 @@ int main(void) {
     long_domain[127] = 0;
     set_lease("rack", long_domain, "jetkvm-mini");
     snprintf(joined, sizeof(joined), "rack.%s", long_domain); check_host(joined, false);
-    /* The names end with the lease. */
     set_lease("rack2", "wl.lan", "jetkvm-mini");
     check_host("rack2.wl.lan", true);
     lease_bound = false;
     check_host("rack2", false); check_host("rack2.wl.lan", false); check_host("jetkvm-mini.wl.lan", false);
     check_host("mini", true);
-    /* The signaling socket checks its upgrade's Host again with each offer
-     * and candidate: a name of the lease is taken while the lease holds. */
     set_lease("rack2", "wl.lan", "");
     assert(jetkvm_access_admits_host(1, "rack2.wl.lan:80"));
     lease_bound = false;

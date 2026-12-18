@@ -168,11 +168,9 @@ static void close_revoked_client(websocket_client_t *client)
     close_client(client);
 }
 
-/* The Host check took the name of the socket at the upgrade. Without a
- * password the name can stop being one of the device's: a DHCP lease ended,
- * or the name left the list. An offer or a candidate then closes the socket
- * with 4421 (upstream signalingStatusUnknownHost), and the page loads again
- * to show the 421 page. */
+/* Without a password, the Host of the upgrade can stop being a name of the
+ * device: a DHCP lease ended, or the name left the list. Close code 4421 is
+ * upstream's signalingStatusUnknownHost; the page loads again on it. */
 static bool close_unknown_host(websocket_client_t *client)
 {
     if (jetkvm_access_admits_host(client->fd, client->host)) return false;

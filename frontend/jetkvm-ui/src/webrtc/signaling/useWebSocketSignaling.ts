@@ -301,7 +301,9 @@ export const useWebSocketSignaling: SignalingHook = ({
   }, []);
 
   const networkReconnectNotBefore = useRef(0);
-  // Stop retrying on takeover, login expiry, or loss of the current hostname.
+  // A takeover (the message, or close code 4001), an expired login (close
+  // code 4003) and an unknown host (close code 4421) end the session; any
+  // other close reconnects.
   const willReconnect = (event: CloseEvent) =>
     !sessionSupersededRef.current && ![4001, 4003, 4421].includes(event.code);
 
@@ -332,7 +334,6 @@ export const useWebSocketSignaling: SignalingHook = ({
         endVersionCheck();
         retirePeer(willReconnect(event) ? "connecting" : "closed");
         if (event.code === 4421) {
-          // A page request shows the device's instructions for an unknown host.
           window.location.reload();
           return;
         }

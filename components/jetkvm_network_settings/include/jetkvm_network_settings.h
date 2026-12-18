@@ -62,12 +62,9 @@ const char *jetkvm_network_settings_set(const jetkvm_network_settings_t *setting
 const char *jetkvm_network_renew_dhcp(void *ctx);
 void jetkvm_network_snapshot(jetkvm_network_state_t *state);
 
-/*
- * DHCP options 12 (host name) and 15 (domain name) of the DHCPv4 server.
- * A value is kept as the server sent it without NUL bytes at its end, or ""
- * when the reply did not have the option once, had a NUL byte in it before
- * its end or had more than JETKVM_NETWORK_LEASE_NAME_CAPACITY - 1 bytes.
- */
+/* DHCP options 12 (host name) and 15 (domain name) of one reply. An option
+ * that the reply has twice can be one value in parts (RFC 3396) and gives no
+ * name, as does a value with a NUL byte before its end. */
 #define JETKVM_NETWORK_LEASE_NAME_CAPACITY 128U
 typedef struct {
     const void *client;
@@ -76,27 +73,19 @@ typedef struct {
     char host[JETKVM_NETWORK_LEASE_NAME_CAPACITY];
     char domain[JETKVM_NETWORK_LEASE_NAME_CAPACITY];
 } jetkvm_network_lease_reply_t;
-/* Option 12 or 15 of a reply to transaction `xid` of the DHCP client
- * `client`. A reply to another transaction or client first forgets the
- * options of the one before. lwIP keeps the transaction of the DISCOVER for
- * the REQUEST and for each renewal, so the transaction does not tell the
- * acknowledgement of a renewal from the one before it: the bind takes the
- * options with jetkvm_network_lease_reply_take(). */
+/* lwIP keeps the transaction ID of the DISCOVER for the REQUEST and for each
+ * renewal, so `xid` does not tell the acknowledgement of a renewal from the
+ * one before it: the bind must take the options with
+ * jetkvm_network_lease_reply_take(). */
 void jetkvm_network_lease_reply_option(jetkvm_network_lease_reply_t *reply, const void *client,
                                        uint32_t xid, uint8_t option, const uint8_t *value,
                                        size_t length);
-/* The host and domain of the reply to `xid` of `client`, or "" for both
- * when the last reply was another one. True when either is not "". The
- * reply is empty after, so the next acknowledgement starts without them. */
 bool jetkvm_network_lease_reply_take(jetkvm_network_lease_reply_t *reply,
                                      const void *client, uint32_t xid,
                                      char host[JETKVM_NETWORK_LEASE_NAME_CAPACITY],
                                      char domain[JETKVM_NETWORK_LEASE_NAME_CAPACITY]);
-/* The names of the DHCPv4 lease that the interface holds now: options 12
- * and 15 of the server's acknowledgement, and `hostname`, the host name the
- * device sent. False, with "" for each, while no lease is bound: after the
- * lease expires or is released, the link or the interface goes down, static
- * settings apply, or a new lease came without either option. */
+/* False, with "" for each, while no DHCPv4 lease is bound. Safe from any
+ * task. */
 bool jetkvm_network_lease_names(char host[JETKVM_NETWORK_LEASE_NAME_CAPACITY],
                                 char domain[JETKVM_NETWORK_LEASE_NAME_CAPACITY],
                                 char hostname[JETKVM_NETWORK_LEASE_NAME_CAPACITY]);

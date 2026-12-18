@@ -19,8 +19,6 @@ const mime = {
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
 };
-// The requests that the server refuses as a device whose Host check does not
-// take the name of the page: "page" for a page load only, "all" for each.
 let refuseHost = null;
 const hostRefusalTitle = "This KVM does not answer to this name";
 const server = createServer(async (req, res) => {

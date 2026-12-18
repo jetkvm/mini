@@ -321,13 +321,9 @@ static void apply_worker(void *arg)
     vTaskDeleteWithCaps(NULL);
 }
 
-/*
- * Options 12 and 15 of the reply that lwIP parses now (s_lease_reply), and
- * the names of the bound lease (s_lease). lwIP calls the option hook and the
- * interface callback with its core lock held, which orders their writes;
- * s_lease_lock guards s_lease against the HTTP task, which reads it for the
- * Host check.
- */
+/* lwIP calls the option hook and the interface callback with its core lock
+ * held, which orders their writes. s_lease_lock guards s_lease against the
+ * HTTP task, which reads it for the Host check. */
 static jetkvm_network_lease_reply_t s_lease_reply;
 static uint8_t s_lease_option[UINT8_MAX];
 static struct {
@@ -339,8 +335,8 @@ static struct {
 static portMUX_TYPE s_lease_lock = portMUX_INITIALIZER_UNLOCKED;
 NETIF_DECLARE_EXT_CALLBACK(s_lease_callback)
 
-/* CONFIG_LWIP_HOOK_DHCP_EXTRA_OPTION_CUSTOM: each option of a reply that
- * lwIP does not parse itself. Only the states that take an acknowledgement. */
+/* CONFIG_LWIP_HOOK_DHCP_EXTRA_OPTION_CUSTOM. An OFFER has the options too,
+ * so only the states that wait for an acknowledgement count. */
 void lwip_dhcp_on_extra_option(struct dhcp *dhcp, uint8_t state, uint8_t option, uint8_t len,
                                struct pbuf *p, uint16_t offset)
 {
@@ -360,17 +356,17 @@ static void copy_lease_name(char destination[JETKVM_NETWORK_LEASE_NAME_CAPACITY]
 }
 /* dhcp_bind() sets the address after it enters BOUND, and lwIP reports each
  * address it sets with LWIP_NSC_IPV4_ADDR_VALID, also an unchanged one at a
- * renewal. Then s_lease_reply has the options of the acknowledgement, and
- * the bind takes them: a renewal has the transaction of the first request,
- * so only this tells its acknowledgement from the one before. Every way a
- * lease ends removes the address or takes the link or the interface down. */
+ * renewal. A renewal has the transaction ID of the first request, so the
+ * bind takes the options. netif_set_down() calls this before it clears the
+ * interface's up flag, so the event's own state counts. */
 static void lease_netif_changed(struct netif *netif, netif_nsc_reason_t reason,
                                 const netif_ext_callback_args_t *args)
 {
-    (void)args;
     struct dhcp *dhcp = netif_dhcp_data(netif);
     const bool valid = (reason & LWIP_NSC_IPV4_ADDR_VALID) && !(reason & LWIP_NSC_NETIF_REMOVED);
-    const bool held = netif_is_up(netif) && netif_is_link_up(netif) &&
+    const bool down = ((reason & LWIP_NSC_STATUS_CHANGED) && args && !args->status_changed.state) ||
+                      ((reason & LWIP_NSC_LINK_CHANGED) && args && !args->link_changed.state);
+    const bool held = !down && netif_is_up(netif) && netif_is_link_up(netif) &&
                       !ip4_addr_isany_val(*netif_ip4_addr(netif)) && !(reason & LWIP_NSC_NETIF_REMOVED);
     portENTER_CRITICAL(&s_lease_lock);
     if ((valid && dhcp) || (!held && s_lease.netif == netif)) {

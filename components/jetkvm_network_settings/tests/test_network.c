@@ -74,7 +74,6 @@ static void test_lease_clock(void)
     assert(jetkvm_network_lease_expiry(&clock, 300, false, 1, 1000000, wall) == wall + 299);
 }
 
-/* Options 12 and 15 of one DHCP reply, as the lwIP option hook passes them. */
 static void lease_option(jetkvm_network_lease_reply_t *reply, const void *client, uint32_t xid,
                          uint8_t option, const char *value)
 {
@@ -90,9 +89,7 @@ static void test_lease_reply_names(void)
     lease_option(&reply, &client, 7, 15, "wl.lan");
     assert(jetkvm_network_lease_reply_take(&reply, &client, 7, host, domain));
     assert(!strcmp(host, "rack2") && !strcmp(domain, "wl.lan"));
-    /* lwIP renews with the transaction of the first request. The
-     * acknowledgement of a renewal has its own options: the same names
-     * again, another host name, and none when the server sends none. */
+    /* lwIP renews with the transaction ID of the first request. */
     lease_option(&reply, &client, 7, 12, "rack2");
     lease_option(&reply, &client, 7, 15, "wl.lan");
     assert(jetkvm_network_lease_reply_take(&reply, &client, 7, host, domain));
@@ -101,14 +98,12 @@ static void test_lease_reply_names(void)
     assert(jetkvm_network_lease_reply_take(&reply, &client, 7, host, domain));
     assert(!strcmp(host, "rack3") && !domain[0]);
     assert(!jetkvm_network_lease_reply_take(&reply, &client, 7, host, domain) && !host[0] && !domain[0]);
-    /* The options must be of the client's last transaction. */
     lease_option(&reply, &client, 7, 12, "rack2");
     assert(!jetkvm_network_lease_reply_take(&reply, &client, 8, host, domain) && !host[0] && !domain[0]);
     lease_option(&reply, &client, 7, 12, "rack2");
     assert(!jetkvm_network_lease_reply_take(&reply, &other, 7, host, domain));
     lease_option(&reply, &client, 7, 12, "rack2");
     assert(!jetkvm_network_lease_reply_take(&reply, NULL, 7, host, domain));
-    /* A reply of the next transaction forgets the options of the one before. */
     lease_option(&reply, &client, 8, 15, "wl.lan");
     lease_option(&reply, &client, 9, 12, "rack2");
     assert(jetkvm_network_lease_reply_take(&reply, &client, 9, host, domain));
@@ -116,8 +111,6 @@ static void test_lease_reply_names(void)
     lease_option(&reply, &client, 9, 12, "rack2");
     lease_option(&reply, &other, 9, 15, "other.lan");
     assert(!jetkvm_network_lease_reply_take(&reply, &client, 9, host, domain));
-    /* An option twice in one reply, a NUL byte, an empty value and a value
-     * too long for a host name each give no name. */
     lease_option(&reply, &client, 10, 12, "rack2");
     lease_option(&reply, &client, 10, 12, "evil");
     lease_option(&reply, &client, 10, 15, "wl.lan");
@@ -141,10 +134,8 @@ static void test_lease_reply_names(void)
     assert(strlen(host) == JETKVM_NETWORK_LEASE_NAME_CAPACITY - 1 && !domain[0]);
     jetkvm_network_lease_reply_option(&reply, &client, 13, 12, raw, sizeof(raw));
     assert(!jetkvm_network_lease_reply_take(&reply, &client, 13, host, domain));
-    /* lwIP passes a value it could not copy as length 0. */
     jetkvm_network_lease_reply_option(&reply, &client, 14, 12, raw, 0);
     assert(!jetkvm_network_lease_reply_take(&reply, &client, 14, host, domain));
-    /* Other options change nothing. */
     lease_option(&reply, &client, 15, 12, "rack2");
     lease_option(&reply, &client, 15, 81, "evil");
     assert(jetkvm_network_lease_reply_take(&reply, &client, 15, host, domain) && !strcmp(host, "rack2"));
