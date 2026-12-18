@@ -142,7 +142,7 @@ static int remove_bufs(buf_mngr_t *mngr)
                 break;
             }
         }
-        remove_size += cur->alloc_size;
+        remove_size += cur->size;
         mngr->remove_tsn = cur->tsn;
         if (cur->abandon) {
             update_abandon_info(mngr, cur);
@@ -432,6 +432,7 @@ int buf_mngr_insert_abandon(buf_mngr_t *mngr, buf_list_t *pre, uint32_t start_ts
             return -2;
         }
         cur->tsn = start_tsn;
+        cur->size = 0;
         cur->used = 0;
         cur->abandon = 1;
         cur->next = NULL;
@@ -555,7 +556,7 @@ int buf_mngr_add_reliable(buf_mngr_t *mngr, bool reliable, bool is_end, uint32_t
     item->packet_id = packet_id;
     item->used = 1;
     mngr->filled = 1;
-    mngr->fill_size += item->alloc_size;
+    mngr->fill_size += item->size;
     if (!mngr->tail) {
         mngr->tail = item;
         mngr->head = item;
@@ -563,7 +564,7 @@ int buf_mngr_add_reliable(buf_mngr_t *mngr, bool reliable, bool is_end, uint32_t
         mngr->min_tsn = tsn;
         item->next = NULL;
         item->pre = NULL;
-        mngr->fill_size = item->alloc_size;
+        mngr->fill_size = item->size;
         UNLOCK(mngr);
         return 0;
     }
@@ -856,6 +857,26 @@ void buf_mngr_print(buf_mngr_t *mngr)
     }
     printf("\n");
     UNLOCK(mngr);
+}
+
+bool buf_mngr_try_advance_empty(buf_mngr_t *mngr, uint32_t tsn)
+{
+    LOCK(mngr);
+    if (mngr->head != NULL) {
+        UNLOCK(mngr);
+        return false;
+    }
+    mngr->max_tsn = tsn;
+    mngr->min_tsn = tsn + 1U;
+    mngr->remove_tsn = tsn;
+    mngr->removed = 1;
+    mngr->filled = 1;
+    mngr->fill_size = 0;
+    if (mngr->need_forward) {
+        mngr->last_ack = tsn;
+    }
+    UNLOCK(mngr);
+    return true;
 }
 
 bool buf_mngr_is_expected(buf_mngr_t *mngr, uint32_t *arr, int num)

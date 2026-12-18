@@ -221,7 +221,7 @@ static void test_reused_buffer_counts_its_chunk(void)
     peer_sctp_buffer_t free_buffer = {.data = malloc(CHUNK), .allocated_size = CHUNK};
     buffers.free_list = &free_buffer;
     transmit(0);
-    assert(vendor_calls == 1 && free_buffer.allocated_size == 200U && free_buffer.data);
+    assert(vendor_calls == 1 && free_buffer.allocated_size == CHUNK && free_buffer.data);
     const uint8_t short_chunk[16] = {0, 0, 0, 15, 0xff, 0xff, 0xfe, 0x01};
     assert(jetkvm_sctp_receive_data(&sctp, short_chunk, 0) < 0 && vendor_calls == 1);
     free(free_buffer.data);

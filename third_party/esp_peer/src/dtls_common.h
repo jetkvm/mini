@@ -767,6 +767,9 @@ int dtls_srtp_read(dtls_srtp_t *dtls_srtp, unsigned char *buf, size_t len)
         measure_stop("ssl_read");
         if (ret > 0) {
             read_bytes += ret;
+            if (mbedtls_ssl_get_bytes_avail(&dtls_srtp->ssl) == 0) {
+                break;
+            }
             continue;
         } else if (ret == 0 || ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY ||
                    ret == MBEDTLS_ERR_SSL_CLIENT_RECONNECT) {

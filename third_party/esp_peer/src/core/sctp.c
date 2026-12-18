@@ -1668,9 +1668,6 @@ LOCAL int check_send_one_frame(sctp_t *sctp, sctp_stream_t *in_stream, sctp_fram
     else send_frames = all_frame;
     if (send_frames) {
         send_all_frames(sctp, send_frames);
-        measure_start("Ack");
-        sctp_do_sack(sctp);
-        measure_stop("Ack");
     }
     return 0;
 }
@@ -1690,6 +1687,21 @@ int jetkvm_vendor_packet_hdlr(sctp_t *sctp, sctp_data_chunk_t *data_chunk, int a
         return -1;
     }
     int size = add_only ? 0 : recv_chunk.length - sizeof(sctp_data_chunk_t);
+    if (!add_only && size > 0 && (recv_chunk.payload_type & 3) == 3 &&
+        recv_chunk.tsn == sctp->acked_tsn + 1U && stream->frames == NULL &&
+        (stream->un_ordered || !stream->frame_sent ||
+         recv_chunk.seq_num == (uint16_t)(stream->last_sent_seq + 1U)) &&
+        buf_mngr_try_advance_empty(sctp->recv_buf_mngr, recv_chunk.tsn)) {
+        sctp->acked_tsn = recv_chunk.tsn;
+        if (stream->reliable) {
+            stream->frame_sent = true;
+            stream->last_sent_seq = recv_chunk.seq_num;
+        }
+        if (sctp->cfg.on_message) {
+            sctp->cfg.on_message(recv_chunk.ppid, stream->stream_id, buffer, size, sctp->cfg.ctx);
+        }
+        return 0;
+    }
     int ret = buf_mngr_add_reliable(sctp->recv_buf_mngr, stream->reliable, recv_chunk.payload_type & 1,
         recv_chunk.tsn, recv_chunk.si, 0, buffer, size);
     if (ret > 0) return 0;

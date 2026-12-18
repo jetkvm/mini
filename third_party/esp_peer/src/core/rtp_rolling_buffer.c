@@ -10,7 +10,6 @@
 
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/ringbuf.h"
 #include "freertos/semphr.h"
 
 #define WAIT_FOREVER portMAX_DELAY
@@ -27,27 +26,21 @@ typedef struct {
 } rolling_packet_info_t;
 
 typedef struct {
-    RingbufHandle_t fifo;
+    uint8_t *pool;
     rolling_packet_info_t *packet_info;
     SemaphoreHandle_t lock;
     SemaphoreHandle_t release_sem;
+    uint32_t pool_size;
+    uint32_t write_pos;
     uint16_t packet_count;
     uint16_t meta_size;
-    uint32_t pool_size;
     uint16_t max_resend_limit;
     uint16_t packet_start;
     uint16_t packet_filled;
     bool freed;
 } rolling_buff_t;
 
-_Static_assert(sizeof(rolling_packet_info_t) == 16, "vendor packet info size");
-_Static_assert(offsetof(rolling_packet_info_t, meta_data) == 16, "vendor metadata offset");
-_Static_assert(sizeof(rolling_buff_t) == 32, "vendor rolling state size");
-_Static_assert(offsetof(rolling_buff_t, packet_count) == 16, "vendor packet count offset");
-_Static_assert(offsetof(rolling_buff_t, packet_filled) == 28, "vendor packet fill offset");
-_Static_assert(offsetof(rolling_buff_t, freed) == 30, "vendor freed offset");
-
-static rolling_packet_info_t *get_packet_info(rolling_buff_t *rolling, uint16_t idx)
+static inline rolling_packet_info_t *get_packet_info(rolling_buff_t *rolling, uint16_t idx)
 {
     uint8_t *packet_info = (uint8_t *)rolling->packet_info;
     return (rolling_packet_info_t *)(packet_info + idx * (sizeof(rolling_packet_info_t) + rolling->meta_size));
@@ -55,19 +48,46 @@ static rolling_packet_info_t *get_packet_info(rolling_buff_t *rolling, uint16_t 
 
 static rolling_packet_info_t *search_packet(rolling_buff_t *rolling, uint32_t uuid, uint16_t *packet_idx)
 {
-    uint16_t idx = rolling->packet_start;
-    for (uint16_t i = 0; i < rolling->packet_filled; i++) {
+    uint16_t filled = rolling->packet_filled;
+    if (filled == 0) {
+        return NULL;
+    }
+    uint16_t count = rolling->packet_count;
+    uint16_t idx = (rolling->packet_start + filled - 1) % count;
+    for (uint16_t i = 0; i < filled; i++) {
         rolling_packet_info_t *packet_info = get_packet_info(rolling, idx);
         if (packet_info->uuid == uuid) {
             *packet_idx = idx;
             return packet_info;
         }
-        idx++;
-        if (idx >= rolling->packet_count) {
-            idx -= rolling->packet_count;
-        }
+        idx = (idx == 0) ? (count - 1) : (idx - 1);
     }
     return NULL;
+}
+
+static bool evict_oldest_locked(rolling_buff_t *rolling)
+{
+    uint16_t rp = rolling->packet_start;
+    rolling_packet_info_t *packet_info = get_packet_info(rolling, rp);
+    if (packet_info->using) {
+        give(rolling->lock);
+        take(rolling->release_sem);
+        if (rolling->freed) {
+            return false;
+        }
+        take(rolling->lock);
+        if (rolling->packet_filled == 0) {
+            return true;
+        }
+        rp = rolling->packet_start;
+    }
+    uint16_t next = rp + 1;
+    if (next >= rolling->packet_count) {
+        next = 0;
+    }
+    rolling->packet_start = next;
+    rolling->packet_filled--;
+    return true;
 }
 
 rtp_rolling_buf_handle_t rtp_rolling_buffer_create(rtp_rolling_buf_cfg_t *cfg)
@@ -83,11 +103,11 @@ rtp_rolling_buf_handle_t rtp_rolling_buffer_create(rtp_rolling_buf_cfg_t *cfg)
             break;
         }
         uint32_t pool_size = cfg->pool_size ? cfg->pool_size : 400 * 1024;
-        rolling->fifo = xRingbufferCreateWithCaps(pool_size, RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM);
-        if (!rolling->fifo) {
-            rolling->fifo = xRingbufferCreateWithCaps(pool_size, RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_INTERNAL);
+        rolling->pool = heap_caps_malloc(pool_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!rolling->pool) {
+            rolling->pool = heap_caps_malloc(pool_size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         }
-        if (!rolling->fifo) {
+        if (!rolling->pool) {
             break;
         }
         rolling->release_sem = xSemaphoreCreateBinary();
@@ -101,6 +121,7 @@ rtp_rolling_buf_handle_t rtp_rolling_buffer_create(rtp_rolling_buf_cfg_t *cfg)
         rolling->meta_size = cfg->meta_size;
         rolling->packet_count = packet_count;
         rolling->pool_size = pool_size;
+        rolling->write_pos = 0;
         rolling->max_resend_limit = cfg->max_resend_limit ? cfg->max_resend_limit : 3;
         return rolling;
     } while (0);
@@ -119,52 +140,57 @@ int rtp_rolling_buffer_insert(rtp_rolling_buf_handle_t handle, uint32_t uuid,
         return -1;
     }
     take(rolling->lock);
-    bool queue_enough = rolling->packet_filled < rolling->packet_count;
-    bool fifo_enough = xRingbufferGetCurFreeSize(rolling->fifo) >= size;
-    int ret = -1;
-    while (rolling->packet_filled && (!queue_enough || !fifo_enough)) {
-        uint16_t rp = rolling->packet_start;
-        rolling_packet_info_t *packet_info = get_packet_info(rolling, rp);
-        if (packet_info->using) {
-            give(rolling->lock);
-            take(rolling->release_sem);
-            if (rolling->freed) {
+    if (rolling->packet_filled == 0) {
+        rolling->write_pos = 0;
+    }
+    if (rolling->write_pos + size > rolling->pool_size) {
+        while (rolling->packet_filled > 0) {
+            rolling_packet_info_t *head = get_packet_info(rolling, rolling->packet_start);
+            uint32_t head_off = (uint32_t)(head->data - rolling->pool);
+            if (head_off < rolling->write_pos) {
+                break;
+            }
+            if (!evict_oldest_locked(rolling)) {
                 return -1;
             }
-            take(rolling->lock);
         }
-        size_t item_size;
-        void *item = xRingbufferReceive(rolling->fifo, &item_size, WAIT_FOREVER);
-        if (item) {
-            vRingbufferReturnItem(rolling->fifo, item);
-        }
-        rolling->packet_start = (rp + 1) % rolling->packet_count;
-        rolling->packet_filled--;
-        fifo_enough = xRingbufferGetCurFreeSize(rolling->fifo) >= size;
-        queue_enough = true;
+        rolling->write_pos = 0;
     }
-    if (queue_enough && fifo_enough) {
-        void *item = NULL;
-        xRingbufferSendAcquire(rolling->fifo, &item, size, WAIT_FOREVER);
-        if (item) {
-            memcpy(item, data, size);
-            uint16_t wp = (rolling->packet_start + rolling->packet_filled) % rolling->packet_count;
-            rolling_packet_info_t *packet_info = get_packet_info(rolling, wp);
-            packet_info->uuid = uuid;
-            if (meta_data && rolling->meta_size) {
-                memcpy(packet_info->meta_data, meta_data, rolling->meta_size);
-            }
-            rolling->packet_filled++;
-            xRingbufferSendComplete(rolling->fifo, item);
-            packet_info->data = item;
-            packet_info->size = size;
-            packet_info->using = false;
-            packet_info->resend_count = 0;
-            ret = 0;
+    while (rolling->packet_filled > 0) {
+        bool slot_full = rolling->packet_filled >= rolling->packet_count;
+        rolling_packet_info_t *head = get_packet_info(rolling, rolling->packet_start);
+        uint32_t head_off = (uint32_t)(head->data - rolling->pool);
+        bool overlaps = head_off >= rolling->write_pos &&
+                        head_off < rolling->write_pos + (uint32_t)size;
+        if (!slot_full && !overlaps) {
+            break;
+        }
+        if (!evict_oldest_locked(rolling)) {
+            return -1;
         }
     }
+    uint8_t *item = rolling->pool + rolling->write_pos;
+    memcpy(item, data, size);
+    rolling->write_pos += (uint32_t)size;
+    if (rolling->write_pos >= rolling->pool_size) {
+        rolling->write_pos = 0;
+    }
+    uint16_t wp = rolling->packet_start + rolling->packet_filled;
+    if (wp >= rolling->packet_count) {
+        wp -= rolling->packet_count;
+    }
+    rolling_packet_info_t *packet_info = get_packet_info(rolling, wp);
+    packet_info->uuid = uuid;
+    if (meta_data && rolling->meta_size) {
+        memcpy(packet_info->meta_data, meta_data, rolling->meta_size);
+    }
+    packet_info->data = item;
+    packet_info->size = (int)size;
+    packet_info->using = false;
+    packet_info->resend_count = 0;
+    rolling->packet_filled++;
     give(rolling->lock);
-    return ret;
+    return 0;
 }
 
 int rtp_rolling_buffer_acquire(rtp_rolling_buf_handle_t handle, uint32_t uuid,
@@ -231,9 +257,9 @@ void rtp_rolling_buffer_destroy(rtp_rolling_buf_handle_t handle)
         media_lib_free(rolling->packet_info);
         rolling->packet_info = NULL;
     }
-    if (rolling->fifo) {
-        vRingbufferDeleteWithCaps(rolling->fifo);
-        rolling->fifo = NULL;
+    if (rolling->pool) {
+        heap_caps_free(rolling->pool);
+        rolling->pool = NULL;
     }
     media_lib_free(rolling);
 }

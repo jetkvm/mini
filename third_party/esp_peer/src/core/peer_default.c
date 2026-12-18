@@ -1588,19 +1588,23 @@ LOCAL int peer_recv_streams(peer_t *pc)
         if (peer_tracing) printf("recv %d %02x\n", pc->agent_ret, pc->agent_buf[0]);
         measure_start("Process");
         if (dtls_srtp_probe(pc->agent_buf)) {
-            measure_start("srtp_read");
-            int ret = dtls_srtp_read(pc->dtls_srtp, pc->dtls_buf, sizeof(pc->dtls_buf));
-            measure_stop("srtp_read");
-            if (ret > 0) {
-                sctp_check_data(pc->sctp, pc->dtls_buf, ret);
-                pc->data_recv_size += ret;
-                measure_start("sctp_in");
-                if (pc->sctp) sctp_incoming_data(pc->sctp, pc->dtls_buf, ret);
-                measure_stop("sctp_in");
-            } else if (ret < 0) {
-                if (ret == -0x7880) return -1;
-                return 0;
-            }
+            do {
+                measure_start("srtp_read");
+                int ret = dtls_srtp_read(pc->dtls_srtp, pc->dtls_buf, sizeof(pc->dtls_buf));
+                measure_stop("srtp_read");
+                if (ret > 0) {
+                    sctp_check_data(pc->sctp, pc->dtls_buf, ret);
+                    pc->data_recv_size += ret;
+                    measure_start("sctp_in");
+                    if (pc->sctp) sctp_incoming_data(pc->sctp, pc->dtls_buf, ret);
+                    measure_stop("sctp_in");
+                } else if (ret < 0) {
+                    if (ret == -0x7880) return -1;
+                    return 0;
+                } else {
+                    break;
+                }
+            } while (pc->agent_ret > 0);
         } else if (rtp_packet_validate(pc->agent_buf, pc->agent_ret)) {
             if (rtcp_probe(pc->agent_buf, pc->agent_ret)) {
                 measure_start("srtp_decrypt");
