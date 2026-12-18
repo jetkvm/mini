@@ -25,3 +25,4 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -pthread \
 "${gate_binary}"
 python3 "${component_dir}/tests/test_upload_buffering_static.py"
 python3 "${component_dir}/tests/test_upload_allocation.py"
+python3 "${component_dir}/tests/test_storage_export.py"

@@ -21,7 +21,7 @@ export const MEMORY_FEATURES = {
   wireguard: { switches: ['wireguard'], tasks: ['jk_wireguard'] },
   osServices: { switches: ['osServices'], tasks: ['os_services', 'osvc_update', 'jk_guest_rpc'] },
   storage: { switches: ['upload', 'httpMountDisk', 'httpMountCdrom', 'httpsMountDisk', 'tfMountDisk', 'tfMountCdrom'],
-    tasks: ['http_upload', 'tf_upload_write', 'usb_msc_read', 'jk_media_rpc'] },
+    tasks: ['http_upload', 'tf_export', 'tf_upload_write', 'usb_msc_read', 'jk_media_rpc'] },
   update: { switches: ['updateCheck', 'ota'], tasks: ['jk_update_rpc', 'jetkvm_ota'] },
 };
 const keptMeasure = feature => `${feature}MemoryKeptBytes`;

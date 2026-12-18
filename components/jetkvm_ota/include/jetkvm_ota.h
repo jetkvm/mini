@@ -185,6 +185,8 @@ esp_err_t jetkvm_ota_try_update(const char *app_constraint,
                                 bool reset_config);
 
 bool jetkvm_ota_is_update_pending(void);
+bool jetkvm_ota_storage_export_begin(void);
+void jetkvm_ota_storage_export_end(void);
 
 /**
  * A download that must not run alongside a firmware install: the OS Services

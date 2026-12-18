@@ -332,6 +332,9 @@ bool rpc_get_virtual_media_state_adapter(
     output->card_present = state.card_present;
     output->card_generation = state.card_generation;
     output->filesystem_mounted = state.filesystem_mounted;
+    output->exporting = state.exporting;
+    output->export_available = state.filesystem_mounted && !state.image_mounted &&
+                               !state.exporting && !state.upload_active;
     output->mounted = state.image_mounted;
     output->source =
         state.source == JETKVM_VIRTUAL_MEDIA_SOURCE_HTTP ?
@@ -505,6 +508,8 @@ rpc_format_virtual_media_storage_adapter(jetkvm_control_storage_space_t *space,
         return JETKVM_CONTROL_STORAGE_FORMAT_NO_CARD;
     case JETKVM_VIRTUAL_MEDIA_FORMAT_IMAGE_MOUNTED:
         return JETKVM_CONTROL_STORAGE_FORMAT_IMAGE_MOUNTED;
+    case JETKVM_VIRTUAL_MEDIA_FORMAT_EXPORT_ACTIVE:
+        return JETKVM_CONTROL_STORAGE_FORMAT_BUSY;
     case JETKVM_VIRTUAL_MEDIA_FORMAT_UPLOAD_ACTIVE:
         return JETKVM_CONTROL_STORAGE_FORMAT_UPLOAD_ACTIVE;
     default:

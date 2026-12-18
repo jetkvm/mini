@@ -3207,6 +3207,7 @@ int main(void)
             .initialized = true,
             .card_present = true,
             .filesystem_mounted = true,
+            .export_available = true,
             .mounted = true,
             .mode = JETKVM_CONTROL_VIRTUAL_MEDIA_MODE_CDROM,
             .filename = "installer.iso",
@@ -3688,16 +3689,24 @@ int main(void)
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"getStorageState\",\"id\":5001}",
-        "{\"jsonrpc\":\"2.0\",\"id\":5001,\"result\":{\"initialized\":true,\"cardPresent\":true,\"cardGeneration\":0,\"filesystemMounted\":true}}");
+        "{\"jsonrpc\":\"2.0\",\"id\":5001,\"result\":{\"initialized\":true,\"cardPresent\":true,\"cardGeneration\":0,\"filesystemMounted\":true,\"exporting\":false,\"exportAvailable\":true}}");
+    observed_ota.update_pending = true;
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"getStorageState\",\"id\":5001}",
+        "{\"jsonrpc\":\"2.0\",\"id\":5001,\"result\":{\"initialized\":true,\"cardPresent\":true,\"cardGeneration\":0,\"filesystemMounted\":true,\"exporting\":false,\"exportAvailable\":false}}");
+    observed_ota.update_pending = false;
+    observed_virtual_media.state.export_available = false;
     observed_virtual_media.state.card_present = false;
     observed_virtual_media.state.card_generation = 1U;
     observed_virtual_media.state.filesystem_mounted = false;
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"getStorageState\",\"id\":5002}",
-        "{\"jsonrpc\":\"2.0\",\"id\":5002,\"result\":{\"initialized\":true,\"cardPresent\":false,\"cardGeneration\":1,\"filesystemMounted\":false}}");
+        "{\"jsonrpc\":\"2.0\",\"id\":5002,\"result\":{\"initialized\":true,\"cardPresent\":false,\"cardGeneration\":1,\"filesystemMounted\":false,\"exporting\":false,\"exportAvailable\":false}}");
     observed_virtual_media.state.card_present = true;
     observed_virtual_media.state.filesystem_mounted = true;
+    observed_virtual_media.state.export_available = true;
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"formatStorage\",\"params\":{},\"id\":5003}",

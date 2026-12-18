@@ -16,6 +16,7 @@ typedef enum {
     JETKVM_VIRTUAL_MEDIA_FORMAT_IMAGE_MOUNTED,
     /** An upload or a download writes to the card. */
     JETKVM_VIRTUAL_MEDIA_FORMAT_UPLOAD_ACTIVE,
+    JETKVM_VIRTUAL_MEDIA_FORMAT_EXPORT_ACTIVE,
     /** The card did not take the new filesystem. */
     JETKVM_VIRTUAL_MEDIA_FORMAT_FAILED,
 } jetkvm_virtual_media_format_result_t;

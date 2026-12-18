@@ -399,6 +399,8 @@ typedef struct {
     /* Advances each time a card leaves the slot. */
     uint32_t card_generation;
     bool filesystem_mounted;
+    bool exporting;
+    bool export_available;
     bool mounted;
     jetkvm_control_virtual_media_source_t source;
     jetkvm_control_virtual_media_mode_t mode;

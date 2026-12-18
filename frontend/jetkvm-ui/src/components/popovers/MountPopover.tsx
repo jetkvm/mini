@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { TrashIcon } from "@phosphor-icons/react/Trash";
 import { UploadSimpleIcon } from "@phosphor-icons/react/UploadSimple";
 import { GlobalIcon } from "@solar-icons/react/linear/global";
 
@@ -11,7 +10,12 @@ import { Combobox, type ComboboxOption } from "@components/Combobox";
 import { SiArchlinux, SiDebian, SiFedora, SiOpensuse, SiUbuntu } from "@components/Icons";
 import { ConfirmDialog } from "@components/ConfirmDialog";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
-import { SplitButtonCaret, SplitButtonGroup, SplitButtonPrimary } from "@components/SplitButton";
+import {
+  SplitButtonCaret,
+  SplitButtonGroup,
+  type SplitButtonMenuItem,
+  SplitButtonPrimary,
+} from "@components/SplitButton";
 import {
   RemoteVirtualMediaState,
   useCapability,
@@ -46,6 +50,8 @@ interface StorageState {
   cardPresent: boolean;
   cardGeneration: number;
   filesystemMounted: boolean;
+  exporting?: boolean;
+  exportAvailable?: boolean;
 }
 
 interface StorageDownload {
@@ -113,8 +119,14 @@ const errorText = (resp: { error: { data?: unknown; message: string } }) =>
 
 function parseStorageState(value: unknown): StorageState | null {
   if (typeof value !== "object" || value === null) return null;
-  const { initialized, cardPresent, cardGeneration, filesystemMounted } =
-    value as Partial<StorageState>;
+  const {
+    initialized,
+    cardPresent,
+    cardGeneration,
+    filesystemMounted,
+    exporting,
+    exportAvailable,
+  } = value as Partial<StorageState>;
   if (
     typeof initialized !== "boolean" ||
     typeof cardPresent !== "boolean" ||
@@ -123,7 +135,14 @@ function parseStorageState(value: unknown): StorageState | null {
   ) {
     return null;
   }
-  return { initialized, cardPresent, cardGeneration, filesystemMounted };
+  return {
+    initialized,
+    cardPresent,
+    cardGeneration,
+    filesystemMounted,
+    exporting: exporting === true,
+    exportAvailable: typeof exportAvailable === "boolean" ? exportAvailable : undefined,
+  };
 }
 
 const isStorageReady = (state: StorageState | null) =>
@@ -249,7 +268,9 @@ function CardStatus({
           ? { label: m.mount_tf_card_not_detected(), color: "bg-amber-500" }
           : !state.filesystemMounted
             ? { label: m.mount_tf_card_filesystem_unavailable(), color: "bg-amber-500" }
-            : { label: m.mount_tf_card_ready(), color: "bg-green-500" };
+            : state.exporting
+              ? { label: m.mount_downloading(), color: "bg-accent-ink" }
+              : { label: m.mount_tf_card_ready(), color: "bg-green-500" };
 
   const format = () => {
     if (!canFormat || disabled || formatting) return;
@@ -267,6 +288,7 @@ function CardStatus({
       if (
         !current?.initialized ||
         !current.cardPresent ||
+        current.exporting ||
         current.cardGeneration !== state.cardGeneration ||
         current.filesystemMounted !== state.filesystemMounted
       ) {
@@ -611,7 +633,8 @@ export default function MountPopover() {
   };
 
   const storageReady = !removableStorage || isStorageReady(storageState);
-  const transferring = uploader.upload !== null || download !== null;
+  const transferring =
+    uploader.upload !== null || download !== null || storageState?.exporting === true;
   const total = space ? space.bytesUsed + space.bytesFree : 0;
   const source =
     mounted?.source === "HTTP"
@@ -730,7 +753,7 @@ export default function MountPopover() {
                       />
                     )}
                     {files?.map(file => {
-                      const incomplete = file.name.endsWith(INCOMPLETE);
+                      const incomplete = file.name.toLowerCase().endsWith(INCOMPLETE);
                       const mode = modeOf(file.name);
                       const other: Mode = mode === "Disk" ? "CDROM" : "Disk";
                       const mountAs = (as: Mode) =>
@@ -738,10 +761,31 @@ export default function MountPopover() {
                           filename: file.name,
                           mode: as,
                         });
+                      const actions: SplitButtonMenuItem[] = [];
+                      if (!incomplete) {
+                        actions.push({
+                          label: m.mount_as({ mode: modeLabel(other) }),
+                          onClick: () => mountAs(other),
+                        });
+                        if (isOnDevice && storageState?.exportAvailable !== undefined) {
+                          actions.push({
+                            label: m.mount_button_start_download(),
+                            disabled: !storageState.exportAvailable,
+                            onClick: () => {
+                              const query = new URLSearchParams({
+                                filename: file.name,
+                                generation: String(storageState.cardGeneration),
+                              });
+                              window.open(`/storage/files/download?${query}`, "_blank", "noopener");
+                            },
+                          });
+                        }
+                      }
+                      actions.push({ label: m.delete(), onClick: () => setDeleting(file.name) });
                       return (
                         <li
                           key={file.name}
-                          className="group flex items-center justify-between gap-x-3 px-3.5 py-2.5"
+                          className="flex items-center justify-between gap-x-3 px-3.5 py-2.5"
                         >
                           <div className="min-w-0">
                             <div className={rowTitle} title={file.name}>
@@ -769,45 +813,20 @@ export default function MountPopover() {
                               />
                             </div>
                           ) : (
-                            <div className="flex shrink-0 items-center gap-x-1.5">
-                              <div className="opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
-                                <Button
-                                  size="XS"
-                                  theme="blank"
-                                  aria-label={m.delete()}
-                                  LeadingIcon={TrashIcon}
-                                  disabled={busy !== null || transferring}
-                                  onClick={() => setDeleting(file.name)}
-                                />
-                              </div>
-                              {incomplete ? (
-                                <Button
-                                  size="XS"
-                                  theme="light"
-                                  text={m.mount_resume_upload()}
-                                  disabled={busy !== null || transferring}
-                                  onClick={() => pickFile(file.name)}
-                                />
-                              ) : (
-                                <SplitButtonGroup>
-                                  <SplitButtonPrimary
-                                    label={m.mount_button_mount()}
-                                    loading={busy === file.name}
-                                    disabled={busy !== null || transferring}
-                                    onClick={() => mountAs(mode)}
-                                  />
-                                  <SplitButtonCaret
-                                    disabled={busy !== null || transferring}
-                                    menuItems={[
-                                      {
-                                        label: m.mount_as({ mode: modeLabel(other) }),
-                                        onClick: () => mountAs(other),
-                                      },
-                                    ]}
-                                  />
-                                </SplitButtonGroup>
-                              )}
-                            </div>
+                            <SplitButtonGroup>
+                              <SplitButtonPrimary
+                                label={
+                                  incomplete ? m.mount_resume_upload() : m.mount_button_mount()
+                                }
+                                loading={busy === file.name}
+                                disabled={busy !== null || transferring}
+                                onClick={() => (incomplete ? pickFile(file.name) : mountAs(mode))}
+                              />
+                              <SplitButtonCaret
+                                disabled={busy !== null || transferring}
+                                menuItems={actions}
+                              />
+                            </SplitButtonGroup>
                           )}
                         </li>
                       );
@@ -879,7 +898,7 @@ export default function MountPopover() {
                   />
                   <SplitButtonCaret
                     size="SM"
-                    disabled={!parsedUrl || busy !== null}
+                    disabled={!parsedUrl || busy !== null || transferring}
                     menuItems={[
                       ...(["CDROM", "Disk"] as const).map(as => ({
                         label: m.mount_as({ mode: modeLabel(as) }),

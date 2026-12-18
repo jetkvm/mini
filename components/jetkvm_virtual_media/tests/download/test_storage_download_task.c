@@ -75,6 +75,7 @@ static jetkvm_storage_download_state_t run_download(void)
     assert(jetkvm_storage_download_start("https://example.test/os.iso", "os.iso", error,
                                          sizeof(error)) == ESP_OK);
     assert(s_task != NULL);
+    assert(!jetkvm_storage_download_reserve_export());
     TaskFunction_t task = s_task;
     s_task = NULL;
     task(s_task_argument);
@@ -221,6 +222,12 @@ static void test_cancel_that_cannot_delete(void)
 
 int main(void)
 {
+    char message[128] = "";
+    assert(jetkvm_storage_download_reserve_export());
+    assert(!jetkvm_storage_download_reserve_export());
+    assert(jetkvm_storage_download_start("https://example.test/os.iso", "os.iso",
+                                         message, sizeof(message)) == ESP_ERR_INVALID_STATE);
+    jetkvm_storage_download_release_export();
     assert(!jetkvm_storage_download_cancel());
     test_cancel_during_transfer();
     test_cancel_after_last_byte();

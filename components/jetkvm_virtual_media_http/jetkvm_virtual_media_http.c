@@ -27,9 +27,11 @@
 #include "jetkvm_virtual_media.h"
 #include "lwip/sockets.h"
 #include "sdkconfig.h"
+#include "storage_export.h"
 #include "soc/emac_reg.h"
 #include "soc/soc.h"
 
+#define EXPORT_URI "/storage/files/download"
 #define UPLOAD_URI "/storage/upload"
 #define UPLOAD_START_URI "/storage/upload/start"
 #define STORAGE_FILES_URI "/storage/files"
@@ -1291,42 +1293,47 @@ static esp_err_t upload_handler_sync(httpd_req_t *request, uint32_t access_epoch
 typedef struct {
     httpd_req_t *request;
     uint32_t access_epoch;
-} async_upload_t;
+} async_transfer_t;
 
-static void async_upload_worker(void *argument)
+static void async_transfer_worker(void *argument)
 {
-    async_upload_t *upload = argument;
-    int fd = httpd_req_to_sockfd(upload->request);
-    httpd_resp_set_hdr(upload->request, "Connection", "close");
-    (void)upload_handler_sync(upload->request, upload->access_epoch);
+    async_transfer_t *transfer = argument;
+    int fd = httpd_req_to_sockfd(transfer->request);
+    httpd_resp_set_hdr(transfer->request, "Connection", "close");
+    if (transfer->request->method == HTTP_GET) {
+        storage_export_send(transfer->request, transfer->access_epoch);
+    } else {
+        (void)upload_handler_sync(transfer->request, transfer->access_epoch);
+    }
     /* Keep the gate until the descriptor is shut down. Completion wakes
      * HTTPD, which may immediately close/reuse it for another client. */
     (void)shutdown(fd, SHUT_RDWR);
-    (void)httpd_req_async_handler_complete(upload->request);
+    (void)httpd_req_async_handler_complete(transfer->request);
     http_upload_gate_close();
-    free(upload);
+    free(transfer);
     vTaskDeleteWithCaps(NULL);
 }
-static esp_err_t upload_handler(httpd_req_t *request)
+static esp_err_t transfer_handler(httpd_req_t *request)
 {
-    async_upload_t *upload = calloc(1, sizeof(*upload));
-    if (!upload) return send_json_and_close(request, "500 Internal Server Error", "{\"error\":\"Upload memory unavailable\"}");
-    upload->access_epoch = jetkvm_access_request_epoch(request);
-    if (!http_upload_gate_open(request->handle, upload->access_epoch,
+    async_transfer_t *transfer = calloc(1, sizeof(*transfer));
+    if (!transfer) return send_json_and_close(request, "500 Internal Server Error", "{\"error\":\"Transfer memory unavailable\"}");
+    transfer->access_epoch = jetkvm_access_request_epoch(request);
+    if (!http_upload_gate_open(request->handle, transfer->access_epoch,
                                jetkvm_access_epoch_valid)) {
-        free(upload);
-        return send_json_and_close(request, "409 Conflict", "{\"error\":\"Upload in progress\"}");
+        free(transfer);
+        return send_json_and_close(request, "409 Conflict", "{\"error\":\"Transfer in progress\"}");
     }
-    esp_err_t err = httpd_req_async_handler_begin(request, &upload->request);
-    if (err == ESP_OK && xTaskCreateWithCaps(async_upload_worker, "http_upload", 8192, upload, 4, NULL,
+    esp_err_t err = httpd_req_async_handler_begin(request, &transfer->request);
+    const char *name = request->method == HTTP_GET ? "tf_export" : "http_upload";
+    if (err == ESP_OK && xTaskCreateWithCaps(async_transfer_worker, name, 8192, transfer, 4, NULL,
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
-        (void)httpd_req_async_handler_complete(upload->request);
+        (void)httpd_req_async_handler_complete(transfer->request);
         err = ESP_ERR_NO_MEM;
     }
     if (err != ESP_OK) {
         http_upload_gate_close();
-        free(upload);
-        return send_json_and_close(request, "500 Internal Server Error", "{\"error\":\"Upload worker unavailable\"}");
+        free(transfer);
+        return send_json_and_close(request, "500 Internal Server Error", "{\"error\":\"Transfer worker unavailable\"}");
     }
     return ESP_OK;
 }
@@ -1610,14 +1617,20 @@ esp_err_t jetkvm_virtual_media_http_register(httpd_handle_t server)
         return ESP_ERR_INVALID_ARG;
     }
     esp_err_t result = register_handler(
-        server, UPLOAD_URI, HTTP_POST, upload_handler);
+        server, UPLOAD_URI, HTTP_POST, transfer_handler);
     if (result != ESP_OK) {
+        return result;
+    }
+    result = register_handler(server, EXPORT_URI, HTTP_GET, transfer_handler);
+    if (result != ESP_OK) {
+        (void)httpd_unregister_uri_handler(server, UPLOAD_URI, HTTP_POST);
         return result;
     }
 #if CONFIG_JETKVM_VIRTUAL_MEDIA_HTTP_DIAGNOSTIC_DISCARD
     result = register_handler(
         server, HTTP_DISCARD_URI, HTTP_POST, http_discard_handler);
     if (result != ESP_OK) {
+        (void)httpd_unregister_uri_handler(server, EXPORT_URI, HTTP_GET);
         (void)httpd_unregister_uri_handler(server, UPLOAD_URI, HTTP_POST);
         return result;
     }
@@ -1682,6 +1695,7 @@ esp_err_t jetkvm_virtual_media_http_register(httpd_handle_t server)
         (void)httpd_unregister_uri_handler(
             server, HTTP_DISCARD_URI, HTTP_POST);
 #endif
+        (void)httpd_unregister_uri_handler(server, EXPORT_URI, HTTP_GET);
         (void)httpd_unregister_uri_handler(server, UPLOAD_URI, HTTP_POST);
         return result;
     }
@@ -1745,6 +1759,10 @@ esp_err_t jetkvm_virtual_media_http_unregister(httpd_handle_t server)
         first = result;
     }
 #endif
+    result = httpd_unregister_uri_handler(server, EXPORT_URI, HTTP_GET);
+    if (first == ESP_OK && result != ESP_OK) {
+        first = result;
+    }
     result = httpd_unregister_uri_handler(server, UPLOAD_URI, HTTP_POST);
     return first != ESP_OK ? first : result;
 }

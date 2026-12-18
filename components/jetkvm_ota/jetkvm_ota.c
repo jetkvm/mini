@@ -147,6 +147,7 @@ static struct {
     int64_t next_auto_update_us;
     /* A firmware install runs; no side download may start. */
     bool installing;
+    bool storage_export;
     bool side_active;
     void (*side_stop)(void *ctx);
     void *side_ctx;
@@ -982,7 +983,8 @@ static void run_update(const ota_request_t *request)
 
 static bool auto_update_due(void)
 {
-    if (!s_ota.config.auto_update_enabled || s_ota.state.updating) {
+    if (!s_ota.config.auto_update_enabled || s_ota.state.updating ||
+        s_ota.storage_export) {
         return false;
     }
     if (esp_timer_get_time() < s_ota.next_auto_update_us) {
@@ -1268,7 +1270,7 @@ esp_err_t jetkvm_ota_try_update(const char *app_constraint,
         return ESP_ERR_INVALID_STATE;
     }
     xSemaphoreTake(s_ota.lock, portMAX_DELAY);
-    if (s_ota.state.updating || s_ota.request.pending) {
+    if (s_ota.state.updating || s_ota.request.pending || s_ota.storage_export) {
         xSemaphoreGive(s_ota.lock);
         return ESP_ERR_INVALID_STATE;
     }
@@ -1293,13 +1295,32 @@ esp_err_t jetkvm_ota_try_update(const char *app_constraint,
     return ESP_OK;
 }
 
+bool jetkvm_ota_storage_export_begin(void)
+{
+    if (!s_ota.lock) return false;
+    xSemaphoreTake(s_ota.lock, portMAX_DELAY);
+    const bool ready = !s_ota.request.pending && !s_ota.state.updating &&
+                       !s_ota.storage_export && !s_ota.side_active && !s_ota.stopping;
+    if (ready) s_ota.storage_export = true;
+    xSemaphoreGive(s_ota.lock);
+    return ready;
+}
+
+void jetkvm_ota_storage_export_end(void)
+{
+    xSemaphoreTake(s_ota.lock, portMAX_DELAY);
+    s_ota.storage_export = false;
+    xSemaphoreGive(s_ota.lock);
+}
+
 bool jetkvm_ota_side_download_begin(void (*stop)(void *ctx), void *ctx)
 {
     if (s_ota.lock == NULL) {
         return true;
     }
     xSemaphoreTake(s_ota.lock, portMAX_DELAY);
-    const bool admitted = !s_ota.installing && !s_ota.side_active;
+    const bool admitted = !s_ota.installing && !s_ota.side_active &&
+                          !s_ota.storage_export;
     if (admitted) {
         s_ota.side_stop = stop;
         s_ota.side_ctx = ctx;

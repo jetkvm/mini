@@ -58,6 +58,7 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static EXT_RAM_BSS_ATTR jetkvm_storage_download_state_t s_state;
 static jetkvm_storage_download_hooks_t s_hooks;
 static bool s_running;
+static bool s_exporting;
 /* Set by jetkvm_storage_download_cancel while s_running; the task reads it
  * before each read from the server. */
 static bool s_cancel;
@@ -77,6 +78,22 @@ void jetkvm_storage_download_get_state(jetkvm_storage_download_state_t *state)
     }
     portENTER_CRITICAL(&s_lock);
     *state = s_state;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+bool jetkvm_storage_download_reserve_export(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    const bool ready = !s_running && !s_exporting;
+    if (ready) s_exporting = true;
+    portEXIT_CRITICAL(&s_lock);
+    return ready;
+}
+
+void jetkvm_storage_download_release_export(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    s_exporting = false;
     portEXIT_CRITICAL(&s_lock);
 }
 
@@ -612,7 +629,7 @@ esp_err_t jetkvm_storage_download_start(const char *url, const char *filename,
     snprintf(request->filename, sizeof(request->filename), "%s", filename);
 
     portENTER_CRITICAL(&s_lock);
-    bool busy = s_running;
+    bool busy = s_running || s_exporting;
     if (!busy) {
         s_running = true;
         s_cancel = false;

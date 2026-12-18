@@ -47,6 +47,8 @@ typedef struct {
      * same card_present tell whether they describe the same card. */
     uint32_t card_generation;
     bool filesystem_mounted;
+    bool exporting;
+    bool upload_active;
     bool image_mounted;
     jetkvm_virtual_media_source_t source;
     jetkvm_virtual_media_mode_t mode;
@@ -207,6 +209,12 @@ typedef struct {
  * an upload or download to it, and is unmounted.
  */
 esp_err_t jetkvm_virtual_media_init(void);
+
+esp_err_t jetkvm_virtual_media_export_open(
+    const char *filename, const uint32_t *generation, uint64_t *size,
+    bool (*cancelled)(void *ctx), void *ctx);
+esp_err_t jetkvm_virtual_media_export_read(void *data, size_t length);
+void jetkvm_virtual_media_export_close(void);
 
 /**
  * Erase the detected TF card: create a fresh exFAT filesystem with

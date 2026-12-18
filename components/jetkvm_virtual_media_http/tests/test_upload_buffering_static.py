@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Static contracts for line-rate HTTP-to-TF upload buffering."""
 
+import re
 from pathlib import Path
 
 
@@ -193,7 +194,11 @@ assert "default n" in discard_kconfig
 assert "depends on JETKVM_VIRTUAL_MEDIA_HTTP_LOCAL_CONTROL" in discard_kconfig
 
 # Both authenticated listeners reserve space for diagnostics and optional discard.
-assert "config->max_uri_handlers = 33;" in WEBRTC_HTTP
+capacity = int(re.search(r"config->max_uri_handlers\s*=\s*(\d+);", WEBRTC_HTTP)[1])
+media_routes = len(re.findall(r"\bregister_handler\(\s*server,", SOURCE))
+transport_routes = len(re.findall(r"\bregister_uri\(\s*server,", WEBRTC_HTTP))
+auth, device, websocket, api, web_app = 6, 5, 1, 3, 3
+assert capacity >= media_routes + transport_routes + auth + device + websocket + api + web_app
 
 # A build-local receive-window A/B must change both lwIP and the physical/
 # logical HTTP admission lease, and expose all three effective values in stats.

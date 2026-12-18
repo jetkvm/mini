@@ -141,6 +141,8 @@ bool rpc_get_storage_state(const jetkvm_control_context_t *context,
             dispatch, JETKVM_VIRTUAL_MEDIA_CHANGE_UNAVAILABLE,
             "failed to read storage state");
     }
+    const jetkvm_ota_context_t *ota = ota_context(context);
+    const bool updating = ota->is_update_pending && ota->is_update_pending(ota->ctx);
     cJSON *result = cJSON_CreateObject();
     if (!result ||
         !cJSON_AddBoolToObject(result, "initialized", state.initialized) ||
@@ -148,7 +150,10 @@ bool rpc_get_storage_state(const jetkvm_control_context_t *context,
         !cJSON_AddNumberToObject(result, "cardGeneration",
                                  (double)state.card_generation) ||
         !cJSON_AddBoolToObject(result, "filesystemMounted",
-                              state.filesystem_mounted)) {
+                              state.filesystem_mounted) ||
+        !cJSON_AddBoolToObject(result, "exporting", state.exporting) ||
+        !cJSON_AddBoolToObject(result, "exportAvailable",
+                              state.export_available && !updating)) {
         cJSON_Delete(result);
         return false;
     }

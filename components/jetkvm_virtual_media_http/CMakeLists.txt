@@ -39,11 +39,11 @@ if(JETKVM_HTTP_UPLOAD_INTERNAL_DIRECT AND NOT JETKVM_TF_HTTP_PSRAM_DIRECT)
 endif()
 
 idf_component_register(
-    SRCS "jetkvm_virtual_media_http.c" "http_upload_gate.c"
+    SRCS "jetkvm_virtual_media_http.c" "http_upload_gate.c" "storage_export.c"
     INCLUDE_DIRS "include"
     REQUIRES jetkvm_access esp_http_server esp_timer espressif__cjson heap soc
              jetkvm_memory_policy jetkvm_virtual_media
-    PRIV_REQUIRES jetkvm_board_config sdmmc
+    PRIV_REQUIRES jetkvm_board_config sdmmc jetkvm_ota esp-tls
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE

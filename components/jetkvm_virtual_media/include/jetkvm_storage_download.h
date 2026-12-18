@@ -69,6 +69,9 @@ typedef struct {
     void *video_pause_ctx;
 } jetkvm_storage_download_hooks_t;
 
+bool jetkvm_storage_download_reserve_export(void);
+void jetkvm_storage_download_release_export(void);
+
 /** Install the hooks before the first download starts. */
 void jetkvm_storage_download_set_hooks(
     const jetkvm_storage_download_hooks_t *hooks);
