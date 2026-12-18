@@ -8,7 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -103,10 +102,7 @@ rtp_rolling_buf_handle_t rtp_rolling_buffer_create(rtp_rolling_buf_cfg_t *cfg)
             break;
         }
         uint32_t pool_size = cfg->pool_size ? cfg->pool_size : 400 * 1024;
-        rolling->pool = heap_caps_malloc(pool_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!rolling->pool) {
-            rolling->pool = heap_caps_malloc(pool_size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-        }
+        rolling->pool = media_lib_malloc(pool_size);
         if (!rolling->pool) {
             break;
         }
@@ -258,7 +254,7 @@ void rtp_rolling_buffer_destroy(rtp_rolling_buf_handle_t handle)
         rolling->packet_info = NULL;
     }
     if (rolling->pool) {
-        heap_caps_free(rolling->pool);
+        media_lib_free(rolling->pool);
         rolling->pool = NULL;
     }
     media_lib_free(rolling);
