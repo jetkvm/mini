@@ -290,6 +290,7 @@ typedef struct {
     uint8_t configuration_string;
     bool mass_storage;
     uint8_t mass_storage_string;
+    uint8_t mass_storage_interface;
     /* The audio function has the speaker stream (`audio`), the microphone
      * stream, or both. Its first interface is the audio control interface. */
     bool audio;
@@ -1090,6 +1091,18 @@ static esp_err_t build_configuration_descriptor(
         offset += sizeof(descriptor);
     }
 
+    if (bank->mass_storage) {
+        const uint16_t endpoint_size = high_speed ? 512U : 64U;
+        const uint8_t descriptor[] = {
+            TUD_MSC_DESCRIPTOR(
+                bank->mass_storage_interface,
+                bank->mass_storage_string,
+                ENDPOINT_MSC, (0x80U | ENDPOINT_MSC), endpoint_size),
+        };
+        memcpy(destination + offset, descriptor, sizeof(descriptor));
+        offset += sizeof(descriptor);
+    }
+
     if (bank->os_services) {
         const uint16_t endpoint_size = high_speed ? 512U : 64U;
         const uint8_t descriptor[] = {
@@ -1103,18 +1116,6 @@ static esp_err_t build_configuration_descriptor(
         };
         _Static_assert(sizeof(descriptor) == OS_SERVICES_DESC_LEN,
                        "OS Services descriptor size");
-        memcpy(destination + offset, descriptor, sizeof(descriptor));
-        offset += sizeof(descriptor);
-    }
-
-    if (bank->mass_storage) {
-        const uint16_t endpoint_size = high_speed ? 512U : 64U;
-        const uint8_t descriptor[] = {
-            TUD_MSC_DESCRIPTOR(
-                (uint8_t)(bank->interface_count - 1U),
-                bank->mass_storage_string,
-                ENDPOINT_MSC, (0x80U | ENDPOINT_MSC), endpoint_size),
-        };
         memcpy(destination + offset, descriptor, sizeof(descriptor));
         offset += sizeof(descriptor);
     }
@@ -1149,8 +1150,8 @@ static uint8_t camera_in_endpoint(const hid_descriptor_bank_t *bank)
 }
 
 /* The interface numbers and the configuration length with the functions
- * after HID, in the order of the descriptor: audio, camera, OS Services,
- * mass storage. */
+ * after HID, in the order of the descriptor: audio, camera, mass storage,
+ * OS Services. */
 static void layout_functions(hid_descriptor_bank_t *bank)
 {
     bank->interface_count = bank->hid_interface_count;
@@ -1166,14 +1167,15 @@ static void layout_functions(hid_descriptor_bank_t *bank)
         bank->interface_count += 2U;
         bank->configuration_length += JETKVM_USB_CAMERA_DESC_LEN;
     }
+    bank->mass_storage_interface = bank->interface_count;
+    if (bank->mass_storage) {
+        bank->interface_count++;
+        bank->configuration_length += TUD_MSC_DESC_LEN;
+    }
     bank->os_services_interface = JETKVM_USB_HID_INTERFACE_DISABLED;
     if (bank->os_services) {
         bank->os_services_interface = bank->interface_count++;
         bank->configuration_length += OS_SERVICES_DESC_LEN;
-    }
-    if (bank->mass_storage) {
-        bank->interface_count++;
-        bank->configuration_length += TUD_MSC_DESC_LEN;
     }
 }
 

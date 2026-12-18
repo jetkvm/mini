@@ -12,6 +12,7 @@ SOURCE = (COMPONENT / "jetkvm_usb_hid.c").read_text()
 TINYUSB = ROOT / "managed_components/espressif__tinyusb/src"
 DEVICES = ("keyboard", "absolute_mouse", "relative_mouse", "mass_storage",
            "audio", "microphone", "camera", "os_services")
+INTERFACE_ORDER = (0x03, 0x01, 0x0E, 0x08, 0xFF)
 
 
 def between(start, end):
@@ -124,6 +125,7 @@ def descriptors(data):
 def check(name, data, high_speed):
     assert data[1] == 2 and data[2] | data[3] << 8 == len(data), name
     interfaces = []
+    classes = []
     endpoints = []
     camera_endpoint = None
     camera_input_header = None
@@ -141,6 +143,7 @@ def check(name, data, high_speed):
                 hid_endpoints.append((number, descriptor[4], []))
             if alternate == 0:
                 interfaces.append(number)
+                classes.append(klass)
                 if functions and klass == functions[-1][2] and \
                         functions[-1][0] <= number:
                     functions[-1][3].append(number)
@@ -157,6 +160,7 @@ def check(name, data, high_speed):
                 descriptor[2] == 0x01:
             camera_input_header = descriptor[6]
     assert interfaces == list(range(data[4])), (name, interfaces, data[4])
+    assert classes == sorted(classes, key=INTERFACE_ORDER.index), (name, classes)
     for number, count, addresses in hid_endpoints:
         assert len(addresses) == count, (name, number, count, addresses)
         assert addresses[0] & 0x80, (name, number, addresses)
@@ -174,7 +178,7 @@ def check(name, data, high_speed):
                   if address & 0x80 and klass != 0x0E}
         assert camera_endpoint == 0x80 | min(set(range(1, 8)) - others), (name, camera_endpoint, others)
         assert camera_input_header == camera_endpoint, name
-    return camera_endpoint is not None, set(in_numbers)
+    return camera_endpoint is not None, set(in_numbers), classes
 
 
 with tempfile.TemporaryDirectory() as directory:
@@ -209,12 +213,14 @@ for line in run.stdout.splitlines():
     name = "+".join(d for i, d in enumerate(DEVICES) if devices & 1 << i) or "none"
     assert error == 0, (name, error)
     full, high = bytes.fromhex(fields[2]), bytes.fromhex(fields[3])
-    camera, _ = check(name + " full speed", full, False)
-    _, in_numbers = check(name + " high speed", high, True)
+    camera, _, classes = check(name + " full speed", full, False)
+    _, in_numbers, _ = check(name + " high speed", high, True)
     assert camera == bool(devices & 64), name
-    built[devices] = in_numbers
+    built[devices] = in_numbers, classes
 
 assert sorted(built) == list(range(256))
-assert built[255] == set(range(1, 8)), built[255]
-print(f"Configuration descriptors: all {len(built)} combinations parse and fit "
-      f"IN endpoints 1 to 7: PASS")
+assert built[255][0] == set(range(1, 8)), built[255]
+assert built[255][1] == [0x03] * 3 + [0x01] * 3 + [0x0E] * 2 + [0x08, 0xFF], built[255]
+assert built[8 | 128][1] == [0x08, 0xFF], built[8 | 128]
+print(f"Configuration descriptors: all {len(built)} combinations parse, fit "
+      f"IN endpoints 1 to 7 and put mass storage before OS Services: PASS")
