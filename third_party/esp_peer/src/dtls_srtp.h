@@ -228,6 +228,11 @@ int dtls_srtp_write(dtls_srtp_t *dtls_srtp, const uint8_t *buf, size_t len);
 int dtls_srtp_read(dtls_srtp_t *dtls_srtp, uint8_t *buf, size_t len);
 
 /**
+ * @brief  Check whether mbedTLS still holds buffered DTLS data or records
+ */
+bool dtls_srtp_has_pending(dtls_srtp_t *dtls_srtp);
+
+/**
  * @brief  Verify whether packet is DTLS packet
  *
  * @param[in]  buf  Buffer to check

@@ -792,6 +792,17 @@ int dtls_srtp_read(dtls_srtp_t *dtls_srtp, unsigned char *buf, size_t len)
     return ret;
 }
 
+bool dtls_srtp_has_pending(dtls_srtp_t *dtls_srtp)
+{
+    if (!dtls_srtp) {
+        return false;
+    }
+    media_lib_mutex_lock(dtls_srtp->lock, MEDIA_LIB_MAX_LOCK_TIME);
+    bool pending = mbedtls_ssl_check_pending(&dtls_srtp->ssl) != 0;
+    media_lib_mutex_unlock(dtls_srtp->lock);
+    return pending;
+}
+
 bool dtls_srtp_probe(uint8_t *buf)
 {
     if (buf == NULL) {

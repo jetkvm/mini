@@ -171,11 +171,11 @@ int rtp_rolling_buffer_insert(rtp_rolling_buf_handle_t handle, uint32_t uuid,
     if (rolling->write_pos >= rolling->pool_size) {
         rolling->write_pos = 0;
     }
-    uint16_t wp = rolling->packet_start + rolling->packet_filled;
+    uint32_t wp = (uint32_t)rolling->packet_start + rolling->packet_filled;
     if (wp >= rolling->packet_count) {
         wp -= rolling->packet_count;
     }
-    rolling_packet_info_t *packet_info = get_packet_info(rolling, wp);
+    rolling_packet_info_t *packet_info = get_packet_info(rolling, (uint16_t)wp);
     packet_info->uuid = uuid;
     if (meta_data && rolling->meta_size) {
         memcpy(packet_info->meta_data, meta_data, rolling->meta_size);

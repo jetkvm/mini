@@ -1604,7 +1604,7 @@ LOCAL int peer_recv_streams(peer_t *pc)
                 } else {
                     break;
                 }
-            } while (pc->agent_ret > 0);
+            } while (pc->agent_ret > 0 || dtls_srtp_has_pending(pc->dtls_srtp));
         } else if (rtp_packet_validate(pc->agent_buf, pc->agent_ret)) {
             if (rtcp_probe(pc->agent_buf, pc->agent_ret)) {
                 measure_start("srtp_decrypt");
