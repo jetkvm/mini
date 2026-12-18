@@ -187,6 +187,11 @@ typedef struct {
     uint32_t tf_slot_job_generation;
     uint64_t tf_slot_job_offset;
     size_t tf_slot_job_size;
+    uint64_t tf_fast_calls;
+    uint64_t tf_fast_bytes;
+    uint64_t tf_fast_total_us;
+    uint64_t tf_fast_copy_us;
+    uint32_t tf_fast_max_us;
 #if JETKVM_TF_UPLOAD_COPY_PIPELINE
     /* Uploads make read-ahead idle for the owner-token lifetime. Reuse that
      * already-budgeted worker to fill the alternate half of the same 32 KiB
@@ -2664,6 +2669,23 @@ bool jetkvm_virtual_media_upload_claimed(void)
     return claimed;
 }
 
+static void reset_io_stats_locked(void)
+{
+    memset(&s_ctx.io_stats, 0, sizeof(s_ctx.io_stats));
+    memset(&s_ctx.write_io_stats, 0, sizeof(s_ctx.write_io_stats));
+#if JETKVM_TF_MSC_PREFETCH
+    if (s_ctx.prefetch_slot_mutex != NULL) {
+        prefetch_slot_lock();
+        s_ctx.tf_fast_calls = 0U;
+        s_ctx.tf_fast_bytes = 0U;
+        s_ctx.tf_fast_total_us = 0U;
+        s_ctx.tf_fast_copy_us = 0U;
+        s_ctx.tf_fast_max_us = 0U;
+        prefetch_slot_unlock();
+    }
+#endif
+}
+
 esp_err_t jetkvm_virtual_media_mount(const char *filename,
                                     jetkvm_virtual_media_mode_t mode)
 {
@@ -2725,8 +2747,7 @@ esp_err_t jetkvm_virtual_media_mount(const char *filename,
     s_ctx.source = JETKVM_VIRTUAL_MEDIA_SOURCE_STORAGE;
     s_ctx.mode = mode;
     s_ctx.image_size = (uint64_t)info.fsize;
-    memset(&s_ctx.io_stats, 0, sizeof(s_ctx.io_stats));
-    memset(&s_ctx.write_io_stats, 0, sizeof(s_ctx.write_io_stats));
+    reset_io_stats_locked();
     snprintf(s_ctx.filename, sizeof(s_ctx.filename), "%s", filename);
     s_ctx.url[0] = '\0';
     unlock_context();
@@ -2837,8 +2858,7 @@ esp_err_t jetkvm_virtual_media_mount_http(
     s_ctx.source = JETKVM_VIRTUAL_MEDIA_SOURCE_HTTP;
     s_ctx.mode = mode;
     s_ctx.image_size = info.size;
-    memset(&s_ctx.io_stats, 0, sizeof(s_ctx.io_stats));
-    memset(&s_ctx.write_io_stats, 0, sizeof(s_ctx.write_io_stats));
+    reset_io_stats_locked();
     s_ctx.filename[0] = '\0';
     snprintf(s_ctx.url, sizeof(s_ctx.url), "%s", trimmed);
     unlock_context();
@@ -2867,8 +2887,7 @@ esp_err_t jetkvm_virtual_media_mount_builtin_installer(void)
     s_ctx.source = JETKVM_VIRTUAL_MEDIA_SOURCE_BUILTIN;
     s_ctx.mode = JETKVM_VIRTUAL_MEDIA_MODE_CDROM;
     s_ctx.image_size = jetkvm_builtin_installer_image.size;
-    memset(&s_ctx.io_stats, 0, sizeof(s_ctx.io_stats));
-    memset(&s_ctx.write_io_stats, 0, sizeof(s_ctx.write_io_stats));
+    reset_io_stats_locked();
     snprintf(s_ctx.filename, sizeof(s_ctx.filename), "%s",
              JETKVM_VIRTUAL_MEDIA_BUILTIN_INSTALLER_FILENAME);
     s_ctx.url[0] = '\0';
@@ -2992,7 +3011,9 @@ static void pace_http_read_locked(size_t size)
 
 #if JETKVM_TF_MSC_PREFETCH
 static bool try_tf_slot_hit(uint32_t medium_generation, uint64_t offset,
-                            void *buffer, size_t size, bool *wake_prefetch)
+                            void *buffer, size_t size,
+                            int64_t fast_call_started_us,
+                            bool *wake_prefetch)
 {
     bool hit = false;
     *wake_prefetch = false;
@@ -3014,7 +3035,9 @@ static bool try_tf_slot_hit(uint32_t medium_generation, uint64_t offset,
                     s_ctx.tf_cache +
                     (size_t)s * TF_READAHEAD_SLOT_BYTES +
                     (size_t)(offset - s_ctx.tf_slot_offset[s]);
+                int64_t copy_started_us = esp_timer_get_time();
                 memcpy(buffer, src, size);
+                int64_t copy_done_us = esp_timer_get_time();
                 const uint64_t next_off =
                     s_ctx.tf_slot_offset[s] + s_ctx.tf_slot_size[s];
                 const uint8_t other = (uint8_t)(s ^ 1U);
@@ -3035,6 +3058,21 @@ static bool try_tf_slot_hit(uint32_t medium_generation, uint64_t offset,
                     s_ctx.tf_slot_job_pending = true;
                     *wake_prefetch = true;
                 }
+                if (fast_call_started_us >= 0) {
+                    uint32_t copy_elapsed_us =
+                        copy_done_us >= copy_started_us ?
+                            (uint32_t)(copy_done_us - copy_started_us) : 0U;
+                    uint32_t call_elapsed_us =
+                        copy_done_us >= fast_call_started_us ?
+                            (uint32_t)(copy_done_us - fast_call_started_us) : 0U;
+                    s_ctx.tf_fast_calls++;
+                    s_ctx.tf_fast_bytes += size;
+                    s_ctx.tf_fast_copy_us += copy_elapsed_us;
+                    s_ctx.tf_fast_total_us += call_elapsed_us;
+                    if (call_elapsed_us > s_ctx.tf_fast_max_us) {
+                        s_ctx.tf_fast_max_us = call_elapsed_us;
+                    }
+                }
                 hit = true;
                 break;
             }
@@ -3054,7 +3092,7 @@ esp_err_t jetkvm_virtual_media_read(uint32_t medium_generation,
 #if JETKVM_TF_MSC_PREFETCH
     bool wake_prefetch = false;
     if (try_tf_slot_hit(medium_generation, offset, buffer, size,
-                        &wake_prefetch)) {
+                        call_started_us, &wake_prefetch)) {
         if (wake_prefetch && s_ctx.prefetch_task != NULL) {
             xTaskNotifyGive(s_ctx.prefetch_task);
         }
@@ -3170,8 +3208,11 @@ esp_err_t jetkvm_virtual_media_read(uint32_t medium_generation,
     } else if (s_ctx.source == JETKVM_VIRTUAL_MEDIA_SOURCE_STORAGE) {
 #if JETKVM_TF_MSC_PREFETCH
         if (try_tf_slot_hit(medium_generation, offset, buffer, readable,
-                            &wake_prefetch)) {
+                            -1, &wake_prefetch)) {
             read_size = (UINT)readable;
+            if (readable < size) {
+                memset((uint8_t *)buffer + readable, 0, size - readable);
+            }
             s_ctx.io_stats.prefetch_hits++;
             s_ctx.io_stats.prefetch_hit_bytes += read_size;
             if (wake_prefetch && s_ctx.prefetch_task != NULL) {
@@ -3401,6 +3442,22 @@ esp_err_t jetkvm_virtual_media_get_io_stats(
                         "I/O stats output null");
     ESP_RETURN_ON_ERROR(lock_context(), TAG, "failed to lock");
     *stats = s_ctx.io_stats;
+#if JETKVM_TF_MSC_PREFETCH
+    if (s_ctx.prefetch_slot_mutex != NULL) {
+        prefetch_slot_lock();
+        stats->calls += s_ctx.tf_fast_calls;
+        stats->bytes_requested += s_ctx.tf_fast_bytes;
+        stats->bytes_read += s_ctx.tf_fast_bytes;
+        stats->total_us += s_ctx.tf_fast_total_us;
+        stats->prefetch_hits += s_ctx.tf_fast_calls;
+        stats->prefetch_hit_bytes += s_ctx.tf_fast_bytes;
+        stats->prefetch_copy_us += s_ctx.tf_fast_copy_us;
+        if (s_ctx.tf_fast_max_us > stats->max_us) {
+            stats->max_us = s_ctx.tf_fast_max_us;
+        }
+        prefetch_slot_unlock();
+    }
+#endif
     unlock_context();
     return ESP_OK;
 }
