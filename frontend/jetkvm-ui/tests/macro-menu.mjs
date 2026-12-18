@@ -223,6 +223,17 @@ try {
   );
   await unmount();
 
+  await mount("bar", { macros: [lock], keyboardOpen: false });
+  await page.evaluate(() => (window.forwarded = []));
+  await page.getByRole("button", { name: "Lock" }).click();
+  await page.keyboard.press("Enter");
+  assert.deepEqual(
+    await page.evaluate(() => ({ forwarded: window.forwarded, ran: window.ran.length })),
+    { forwarded: ["Enter"], ran: 1 },
+    "bar: Enter after a mouse click on a macro reaches the document key handler and runs nothing",
+  );
+  await unmount();
+
   await mount("settings", { macros: [lock, cad] });
   const presets = page.getByRole("button", { name: /^(Ctrl|Alt|Win)\+/ });
   assert.deepEqual(

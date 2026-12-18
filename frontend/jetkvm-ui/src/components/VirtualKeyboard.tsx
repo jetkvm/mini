@@ -611,7 +611,7 @@ function KeyboardWrapper() {
             )}
           >
             <h2 className="sr-only">{m.virtual_keyboard_header()}</h2>
-            <div className="flex min-w-0 flex-1">
+            <div className={cx("flex min-w-0 flex-1", detached && "pr-10")}>
               <MacroStrip executeMacro={executeMacro} />
             </div>
             <div className="-mr-1 flex shrink-0 items-center gap-x-0.5">
