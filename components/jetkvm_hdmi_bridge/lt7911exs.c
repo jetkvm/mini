@@ -470,6 +470,7 @@ static uint8_t s_edid[256];
 static size_t s_edid_size;
 static bool s_restore_pending;
 static bool s_offer_wanted;
+static bool s_pulse_owed;
 
 static esp_err_t lt_edid_present(jetkvm_hdmi_bridge_t *ctx, const char *label);
 
@@ -535,7 +536,8 @@ static esp_err_t lt_edid_load(const char *log_tag, bool *changed)
  * not) leaves a source alone that has the input. The firmware starts with
  * its input withdrawn, so after a start of the bridge the source sees it
  * for the first time once the EDID is in place. A caller that withdrew the
- * input (lt7911exs_set_hpd_output) keeps it withdrawn. */
+ * input (lt7911exs_set_hpd_output) keeps it withdrawn. A source that has
+ * the input and did not see it withdrawn after a new EDID is owed that. */
 static esp_err_t lt_edid_present(jetkvm_hdmi_bridge_t *ctx, const char *label)
 {
     bool changed = false;
@@ -543,10 +545,14 @@ static esp_err_t lt_edid_present(jetkvm_hdmi_bridge_t *ctx, const char *label)
     ESP_LOGI(ctx->log_tag, "%u-byte EDID %s: %s", (unsigned)s_edid_size, label,
              changed ? "loaded" : "in use already");
     esp_err_t error = ESP_OK;
-    if (s_offer_wanted && (changed || lt7911exs_input_withdrawn())) {
+    if (changed && !lt7911exs_input_withdrawn()) {
+        s_pulse_owed = true;
+    }
+    if (s_offer_wanted && (s_pulse_owed || lt7911exs_input_withdrawn())) {
         if (!lt7911exs_input_withdrawn()) {
             error = lt7911exs_input_advertise(ctx->log_tag, false);
             if (error == ESP_OK) {
+                s_pulse_owed = false;
                 /* Long enough for the source to take the input as gone. */
                 vTaskDelay(pdMS_TO_TICKS(TC_HPD_LOW_MIN_MS));
             }
@@ -823,6 +829,7 @@ bool lt7911exs_take_events(jetkvm_hdmi_bridge_t *ctx)
          * is back on its built-in EDID, which the source may have read
          * already. */
         s_tx_config = 0;
+        s_pulse_owed = false;
         s_restore_pending = s_edid_size != 0;
     }
     const esp_err_t cleared = lt7911exs_command(LT_CMD_INT_CLEAR, causes);
