@@ -20,6 +20,7 @@ extern "C" {
 #define JETKVM_CLOUD_APP_URL_CAPACITY 513U
 #define JETKVM_CLOUD_TOKEN_CAPACITY 1025U
 #define JETKVM_CLOUD_IDENTITY_CAPACITY 384U
+#define JETKVM_CLOUD_OIDC_ISSUER_CAPACITY 256U
 
 #define JETKVM_DEFAULT_CLOUD_URL "https://api.jetkvm.com"
 #define JETKVM_DEFAULT_CLOUD_APP_URL "https://app.jetkvm.com"
@@ -30,6 +31,8 @@ typedef struct {
     char cloud_app_url[JETKVM_CLOUD_APP_URL_CAPACITY];
     char cloud_token[JETKVM_CLOUD_TOKEN_CAPACITY];
     char google_identity[JETKVM_CLOUD_IDENTITY_CAPACITY];
+    /* Empty means Google. */
+    char oidc_issuer[JETKVM_CLOUD_OIDC_ISSUER_CAPACITY];
 } jetkvm_cloud_config_t;
 
 /** Populate upstream-compatible JetKVM cloud defaults without registration. */
@@ -46,10 +49,15 @@ esp_err_t jetkvm_cloud_config_set_urls(
     jetkvm_cloud_config_t *config,
     const char *cloud_url, const char *cloud_app_url);
 
-/** Atomically update the permanent bearer token and its verified aud:sub owner. */
+/** True for an http(s) URL with a host, without user info, query or fragment. */
+bool jetkvm_cloud_config_oidc_issuer_valid(const char *issuer);
+
+/** Atomically update the permanent bearer token, its verified client:sub
+ *  owner and the owner's OIDC issuer (empty for Google). */
 esp_err_t jetkvm_cloud_config_set_registration(
     jetkvm_cloud_config_t *config,
-    const char *cloud_token, const char *google_identity);
+    const char *cloud_token, const char *google_identity,
+    const char *oidc_issuer);
 
 /** Remove local registration secrets while retaining configured cloud URLs. */
 void jetkvm_cloud_config_clear_registration(jetkvm_cloud_config_t *config);

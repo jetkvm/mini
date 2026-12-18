@@ -53,6 +53,7 @@ typedef struct {
     uint32_t active_change_epoch;
     uint32_t active_generation;
     char active_identity[JETKVM_CLOUD_IDENTITY_CAPACITY];
+    char active_issuer[JETKVM_CLOUD_OIDC_ISSUER_CAPACITY];
     jetkvm_cloud_service_stats_t stats;
 
     atomic_uint lifecycle;
@@ -147,6 +148,7 @@ static bool oidc_status_is_retryable(jetkvm_oidc_status_t status)
 {
     switch (status) {
     case JETKVM_OIDC_INVALID_JWKS:
+    case JETKVM_OIDC_INVALID_DISCOVERY:
     case JETKVM_OIDC_JWKS_UNAVAILABLE:
     case JETKVM_OIDC_CLOCK_NOT_READY:
     case JETKVM_OIDC_BUSY:
@@ -161,6 +163,18 @@ static bool oidc_status_is_retryable(jetkvm_oidc_status_t status)
     }
 }
 
+typedef struct {
+    char issuer[JETKVM_CLOUD_OIDC_ISSUER_CAPACITY];
+    char saved_identity[JETKVM_CLOUD_IDENTITY_CAPACITY];
+    char identity[JETKVM_CLOUD_IDENTITY_CAPACITY];
+} session_check_t;
+
+static void session_check_free(session_check_t *check)
+{
+    secure_zero(check, sizeof(*check));
+    jetkvm_memory_policy_control_free(check);
+}
+
 static jetkvm_cloud_identity_validation_t validate_session_identity(
     const char *oidc_google, size_t token_length, void *ctx)
 {
@@ -171,10 +185,20 @@ static jetkvm_cloud_identity_validation_t validate_session_identity(
         return JETKVM_CLOUD_IDENTITY_INVALID;
     }
 
+    /* Kept off the cloud worker's stack, which also runs the TLS handshake of
+     * a key fetch. */
+    session_check_t *check =
+        jetkvm_memory_policy_control_alloc(sizeof(*check));
+    if (!check) {
+        return JETKVM_CLOUD_IDENTITY_RETRYABLE;
+    }
     jetkvm_oidc_validator_t *oidc = NULL;
     bool preliminarily_current = false;
     xSemaphoreTake(service->lock, portMAX_DELAY);
     oidc = service->oidc;
+    memcpy(check->issuer, service->active_issuer, sizeof(check->issuer));
+    memcpy(check->saved_identity, service->active_identity,
+           sizeof(check->saved_identity));
     preliminarily_current =
         oidc && jetkvm_cloud_service_policy_offer_current(
                     service->active_change_epoch, current_change_epoch(),
@@ -184,28 +208,31 @@ static jetkvm_cloud_identity_validation_t validate_session_identity(
                     service->client != NULL);
     xSemaphoreGive(service->lock);
     if (!preliminarily_current) {
+        session_check_free(check);
         return JETKVM_CLOUD_IDENTITY_INVALID;
     }
 
     /* Session validation may fetch the key set over HTTPS and always checks
-     * an RSA signature. The fetch is one TLS connection, so it takes a
-     * connection's reservation; the signature check alone takes no internal
-     * RAM. */
+     * an RSA signature. The fetch is one TLS connection, or two one after
+     * the other for an issuer other than Google (discovery, then keys), so
+     * it takes one connection's reservation; the signature check alone takes
+     * no internal RAM. */
     jetkvm_memory_policy_reservation_t oidc_memory = {0};
     if (!jetkvm_memory_policy_reserve_tls(
             "cloud-session-oidc", &oidc_memory)) {
         ESP_LOGW(TAG, "cloud offer OIDC deferred: TLS memory unavailable");
+        session_check_free(check);
         return JETKVM_CLOUD_IDENTITY_RETRYABLE;
     }
 
-    char identity[JETKVM_CLOUD_IDENTITY_CAPACITY] = { 0 };
     jetkvm_oidc_status_t status = jetkvm_oidc_validate_session(
-        oidc, oidc_google, identity, sizeof(identity));
+        oidc, oidc_google, check->issuer, check->saved_identity,
+        check->identity, sizeof(check->identity));
     jetkvm_memory_policy_release(&oidc_memory);
     if (status != JETKVM_OIDC_OK) {
         ESP_LOGW(TAG, "cloud offer OIDC rejected: %s",
                  jetkvm_oidc_status_name(status));
-        secure_zero(identity, sizeof(identity));
+        session_check_free(check);
         return oidc_status_is_retryable(status)
                    ? JETKVM_CLOUD_IDENTITY_RETRYABLE
                    : JETKVM_CLOUD_IDENTITY_INVALID;
@@ -233,10 +260,10 @@ static jetkvm_cloud_identity_validation_t validate_session_identity(
                                  memory_order_acquire),
             service->client != NULL) &&
         jetkvm_cloud_service_policy_identity_equal(
-            identity, service->active_identity,
+            check->identity, service->active_identity,
             sizeof(service->active_identity));
     xSemaphoreGive(service->lock);
-    secure_zero(identity, sizeof(identity));
+    session_check_free(check);
     return accepted ? JETKVM_CLOUD_IDENTITY_VALID :
                       JETKVM_CLOUD_IDENTITY_INVALID;
 }
@@ -297,6 +324,8 @@ static jetkvm_cloud_client_handle_t detach_client(
         s_service.active_generation = 0U;
         secure_zero(s_service.active_identity,
                     sizeof(s_service.active_identity));
+        secure_zero(s_service.active_issuer,
+                    sizeof(s_service.active_issuer));
     }
     xSemaphoreGive(s_service.lock);
     return client;
@@ -344,6 +373,8 @@ static esp_err_t start_client_for_snapshot(
         s_service.active_generation = generation;
         memcpy(s_service.active_identity, config->google_identity,
                sizeof(s_service.active_identity));
+        memcpy(s_service.active_issuer, config->oidc_issuer,
+               sizeof(s_service.active_issuer));
         published = true;
     }
     xSemaphoreGive(s_service.lock);
@@ -536,6 +567,7 @@ static esp_err_t begin_start(jetkvm_oidc_validator_t *oidc)
     s_service.active_generation = 0U;
     secure_zero(s_service.active_identity,
                 sizeof(s_service.active_identity));
+    secure_zero(s_service.active_issuer, sizeof(s_service.active_issuer));
     memset(&s_service.stats, 0, sizeof(s_service.stats));
     s_service.stats.started = true;
     atomic_store_explicit(&s_service.stop_requested, false,

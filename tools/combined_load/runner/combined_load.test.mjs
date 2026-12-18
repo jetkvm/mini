@@ -2795,14 +2795,14 @@ for (const secure of [true, false]) {
       });
       assert.equal((await open('Bearer wrong')).answer, '');
       assert.equal(cloud.connected(), false);
-      assert.deepEqual(cloud.asked(), { keyFetches: 1, tokenExchanges: 1, sockets: 0, appVersion: null });
+      assert.deepEqual(cloud.asked(), { keyFetches: 1, discoveries: 0, tokenExchanges: 1, sockets: 0, appVersion: null });
       const dropped = await open(`Bearer ${secretToken}`);
       const closed = new Promise(resolve => dropped.socket.once('close', resolve));
       cloud.drop();
       await closed;
       assert.equal(cloud.connected(), false);
       const { socket, answer } = await open(`Bearer ${secretToken}`);
-      assert.deepEqual(cloud.asked(), { keyFetches: 1, tokenExchanges: 1, sockets: 2, appVersion: '1.2.3-mini' });
+      assert.deepEqual(cloud.asked(), { keyFetches: 1, discoveries: 0, tokenExchanges: 1, sockets: 2, appVersion: '1.2.3-mini' });
       assert.match(answer, /^HTTP\/1\.1 101 /);
       assert.match(answer, /Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK\+xOo=/);
       assert.equal(cloud.connected(), true);
@@ -2818,6 +2818,37 @@ for (const secure of [true, false]) {
     }
   });
 }
+
+test('the fake cloud names another issuer in the token answer, serves its discovery document and key set, and signs its logins with it', async () => {
+  const port = await freePort();
+  const cloud = startFakeCloud(`http://127.0.0.1:${port}/oidc/jwks`, { tls: false });
+  try {
+    const issuer = `${cloud.url}/issuer/`;
+    cloud.useIssuer(issuer);
+    const adoption = cloud.adoption();
+    const { oidcIssuer } = JSON.parse((await ask(`${cloud.url}/devices/token`, { method: 'POST', body: JSON.stringify({ tempToken: adoption.token }) })).body);
+    assert.equal(oidcIssuer, issuer);
+    const discovery = JSON.parse((await ask(`${cloud.url}/issuer/.well-known/openid-configuration`)).body);
+    assert.deepEqual(discovery, { issuer, jwks_uri: `${cloud.url}/issuer/jwks` });
+    const { keys } = JSON.parse((await ask(discovery.jwks_uri)).body);
+    const [head, claims, signature] = adoption.oidcGoogle.split('.');
+    assert.equal(JSON.parse(Buffer.from(claims, 'base64url')).iss, issuer);
+    assert.ok(verify('sha256', Buffer.from(`${head}.${claims}`), createPublicKey({ key: keys[0], format: 'jwk' }),
+      Buffer.from(signature, 'base64url')));
+    assert.equal(JSON.parse(Buffer.from(cloud.login({ sub: 'other' }).split('.')[1], 'base64url')).sub, 'other');
+    assert.deepEqual(cloud.asked(), { keyFetches: 1, discoveries: 1, tokenExchanges: 1, sockets: 0, appVersion: null });
+
+    cloud.useIssuer('https://accounts.google.com');
+    assert.equal((await ask(`${cloud.url}/issuer/.well-known/openid-configuration`)).status, 404);
+    cloud.useIssuer(null);
+    const google = cloud.adoption();
+    assert.equal(JSON.parse(Buffer.from(google.oidcGoogle.split('.')[1], 'base64url')).iss, 'https://accounts.google.com');
+    const answer = JSON.parse((await ask(`${cloud.url}/devices/token`, { method: 'POST', body: JSON.stringify({ tempToken: google.token }) })).body);
+    assert.equal('oidcIssuer' in answer, false);
+  } finally {
+    cloud.close();
+  }
+});
 
 test('the fake cloud passes a session\'s offer and candidate to the Mini, and the Mini\'s answer and candidate to the browser', async () => {
   const port = await freePort();
