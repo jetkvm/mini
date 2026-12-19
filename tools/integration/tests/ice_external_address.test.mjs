@@ -132,6 +132,14 @@ test('an answer to a page opened at an address that is not on the Mini also offe
 
   const own = candidates(await answerFor(url, url.hostname, cookie, offer));
   const hosts = own.filter(candidate => candidate.type === 'host' && ipv4(candidate.address));
+  if (process.env.JETKVM_ICE_UDP_MIN && process.env.JETKVM_ICE_UDP_MAX) {
+    const min = Number(process.env.JETKVM_ICE_UDP_MIN);
+    const max = Number(process.env.JETKVM_ICE_UDP_MAX);
+    for (const candidate of own.filter(candidate => candidate.type === 'host')) {
+      assert.ok(candidate.port >= min && candidate.port <= max,
+        `host candidate port ${candidate.port} is within ${min}-${max}`);
+    }
+  }
   assert.ok(hosts.length > 0, `the answer has an IPv4 host candidate: ${JSON.stringify(own)}`);
   assert.deepEqual(own.filter(candidate => candidate.type === 'srflx'), [], 'the Mini\'s own address adds no candidate');
 

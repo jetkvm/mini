@@ -401,8 +401,12 @@ PRIVATE int agent_binding_while_allocate(agent_t *agent,const char *username,con
 
 PRIVATE int agent_create_bind_addr(agent_t *agent,esp_peer_addr_t *serv_addr,const char *username,const char *credential) {
  if(agent->stun_sock.fd<=0) {
-  udp_socket_open(&agent->stun_sock,agent->ipv6_support);
-  esp_peer_addr_t bind_addr={0};udp_socket_bind(&agent->stun_sock,&bind_addr);
+  if (udp_socket_open(&agent->stun_sock,agent->ipv6_support)!=0) return -1;
+  esp_peer_addr_t bind_addr={0};
+  if (udp_socket_bind(&agent->stun_sock,&bind_addr)!=0) {
+   udp_socket_close(&agent->stun_sock);
+   return -1;
+  }
   udp_blocking_timeout(&agent->stun_sock,agent->recv_timeout?agent->recv_timeout:150);
  }
  if(!serv_addr)return 0;
@@ -1282,16 +1286,16 @@ int agent_add_tcp_stun_server(agent_handle_t agent,const char *urls,const char *
 
 void agent_gather_candidate(agent_handle_t agent,const char *urls,const char *username,const char *credential) {
  char *port;char hostname[64];esp_peer_addr_t resolved_addr;
- agent_create_bind_addr(agent,NULL,NULL,NULL);
+ if (agent_create_bind_addr(agent,NULL,NULL,NULL)!=0) return;
  if(!agent->relay_only && !agent->local_candidates_count) {
   esp_peer_addr_t host_addr;
   if(!force_tcp_only && !(force_ipv6_only && agent->ipv6_support)) {
-   udp_get_local_address(&agent->stun_sock,false,&host_addr);
-   if(agent_create_host_addr(agent,host_addr.port,&host_addr)==0)agent_add_local_candidate(agent,ICE_CANDIDATE_TYPE_HOST,&host_addr);
+   if(udp_get_local_address(&agent->stun_sock,false,&host_addr)==0 &&
+      agent_create_host_addr(agent,host_addr.port,&host_addr)==0)agent_add_local_candidate(agent,ICE_CANDIDATE_TYPE_HOST,&host_addr);
   }
   if(!force_tcp_only && agent->ipv6_support) {
-   udp_get_local_address(&agent->stun_sock,true,&host_addr);
-   if(agent_create_host_addr(agent,host_addr.port,&host_addr)==0)agent_add_local_candidate(agent,ICE_CANDIDATE_TYPE_HOST,&host_addr);
+   if(udp_get_local_address(&agent->stun_sock,true,&host_addr)==0 &&
+      agent_create_host_addr(agent,host_addr.port,&host_addr)==0)agent_add_local_candidate(agent,ICE_CANDIDATE_TYPE_HOST,&host_addr);
    else LOGW("No IPV6 address found");
   }
   agent_gather_tcp_host_candidate(agent);
