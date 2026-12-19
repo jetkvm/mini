@@ -260,9 +260,10 @@ esp_err_t jetkvm_audio_prepare_usb(void)
     s_packets = heap_caps_calloc(PACKET_SLOTS, sizeof(packet_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_pcm || !s_encoded || !s_packets) goto done;
     /* Keep Opus encoding on CPU0 so it never evicts CPU1's webrtc_peer/video
-     * L1 cache, and run it at priority 19 (above tcpip=18, below SDIO=22) so
-     * heavy Wi-Fi traffic cannot stall its 42 ms USB audio FIFO. */
-    if (xTaskCreatePinnedToCoreWithCaps(audio_task, "usb_audio", JETKVM_AUDIO_STACK_BYTES, NULL, 19, &s_task, 0,
+     * L1 cache, and run it at priority 18 (equal to tcpip=18, below SDIO=22) so
+     * FreeRTOS time-slicing guarantees a 10 ms turn during heavy Wi-Fi traffic
+     * without preempting tcpip mid-packet for HID/control traffic. */
+    if (xTaskCreatePinnedToCoreWithCaps(audio_task, "usb_audio", JETKVM_AUDIO_STACK_BYTES, NULL, 18, &s_task, 0,
                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) goto done;
     error = ESP_OK;
 done:

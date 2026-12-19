@@ -291,10 +291,10 @@ esp_err_t jetkvm_microphone_prepare_usb(void)
     if (!s_ring || !s_pcm || !s_received || !s_pushed || !s_packets) {
         goto done;
     }
-    /* Same core and priority as the speaker's encoder: CPU0 above tcpip=18,
-     * below SDIO=22, so Wi-Fi bursts cannot cause microphone underruns. */
+    /* Keep the microphone decoder on CPU0 at priority 6: above HTTP/TinyUSB,
+     * below HID bridge (7) and TCP/IP (18) so camera+mic+audio keeps low HID latency. */
     if (xTaskCreatePinnedToCoreWithCaps(microphone_task, "usb_microphone",
-                                        STACK_BYTES, NULL, 19, &s_task, 0,
+                                        STACK_BYTES, NULL, 6, &s_task, 0,
                                         caps) != pdPASS) {
         s_task = NULL;
         goto done;

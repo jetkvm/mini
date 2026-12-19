@@ -233,7 +233,7 @@ RETRY:
             if (retry_count == 0) {
                 /* Wait one Wi-Fi TXOP for sdio_write on CPU0 to drain the
                  * 8-slot TX queue without paying a full 10 ms tick stall. */
-                esp_rom_delay_us(1500);
+                esp_rom_delay_us(1000);
             } else {
                 vTaskDelay(1);
             }
