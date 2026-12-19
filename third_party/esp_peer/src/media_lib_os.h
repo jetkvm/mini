@@ -26,6 +26,10 @@ void* media_lib_malloc(size_t size);
 
 void* media_lib_calloc(size_t nmemb, size_t size);
 
+void* media_lib_malloc_internal(size_t size);
+
+void* media_lib_calloc_internal(size_t nmemb, size_t size);
+
 void* media_lib_realloc(void *ptr, size_t size);
 
 void media_lib_free(void *ptr);

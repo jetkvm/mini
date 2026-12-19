@@ -19,22 +19,8 @@
 
 #include "dtls_srtp.h"
 
-#ifdef ESP_PLATFORM
-#include "esp_heap_caps.h"
-static void *peer_internal_calloc(size_t n, size_t size)
-{
-    void *p = heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    return p ? p : media_lib_calloc(n, size);
-}
-static void *peer_internal_malloc(size_t size)
-{
-    void *p = heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    return p ? p : media_lib_malloc(size);
-}
-#else
-#define peer_internal_calloc(n, size) media_lib_calloc((n), (size))
-#define peer_internal_malloc(size) media_lib_malloc((size))
-#endif
+#define peer_internal_calloc(n, size) media_lib_calloc_internal((n), (size))
+#define peer_internal_malloc(size) media_lib_malloc_internal((size))
 
 /* Module-private state recovered from the reference object. */
 typedef struct {

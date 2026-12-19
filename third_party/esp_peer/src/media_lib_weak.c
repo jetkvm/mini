@@ -27,6 +27,16 @@ void* WEAK media_lib_calloc(size_t nmemb, size_t size)
     return calloc(nmemb, size);
 }
 
+void* WEAK media_lib_malloc_internal(size_t size)
+{
+    return media_lib_malloc(size);
+}
+
+void* WEAK media_lib_calloc_internal(size_t nmemb, size_t size)
+{
+    return media_lib_calloc(nmemb, size);
+}
+
 void* WEAK media_lib_realloc(void *ptr, size_t size)
 {
     return realloc(ptr, size);

@@ -387,3 +387,30 @@ void *media_lib_realloc(void *pointer, size_t size)
     }
     return memory;
 }
+
+void *media_lib_malloc_internal(size_t size)
+{
+    if (size == 0U) {
+        return NULL;
+    }
+    if (atomic_load_explicit(&s_arena_base, memory_order_acquire) != 0U) {
+        return media_lib_malloc(size);
+    }
+    void *memory = heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    return memory != NULL ? memory : media_lib_malloc(size);
+}
+
+void *media_lib_calloc_internal(size_t count, size_t size)
+{
+    if (count != 0U && size > SIZE_MAX / count) {
+        atomic_fetch_add_explicit(&s_allocation_failures, 1U,
+                                  memory_order_relaxed);
+        return NULL;
+    }
+    const size_t bytes = count * size;
+    void *memory = media_lib_malloc_internal(bytes);
+    if (memory != NULL) {
+        memset(memory, 0, bytes);
+    }
+    return memory;
+}
