@@ -18,6 +18,7 @@
 #include <netdb.h>
 #ifndef __linux__
 #include "esp_netif.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #endif
@@ -229,7 +230,13 @@ RETRY:
     if (ret < 0) {
         if ((errno == ENOBUFS || errno == 12) && retry_count < 2) {
 #ifndef __linux__
-            vTaskDelay(1);
+            if (retry_count == 0) {
+                /* sdio_write drains the 8-slot Wi-Fi TX queue on CPU0 in under
+                 * 500 us; avoid a full 10 ms tick stall on the first retry. */
+                esp_rom_delay_us(500);
+            } else {
+                vTaskDelay(1);
+            }
 #else
             media_lib_thread_sleep(2);
 #endif

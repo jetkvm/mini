@@ -2981,7 +2981,7 @@ void jetkvm_virtual_media_resume_io(void)
 /* While video frames are being sent, pace HTTP image reads so network and TLS
  * work does not starve video or DMA headroom; without video, run unpaced. */
 #define HTTP_READ_PACE_BYTES_PER_S \
-    (JETKVM_BOARD_WIFI ? (1024 * 1024) : (2048 * 1024))
+    (JETKVM_BOARD_WIFI ? (960 * 1024) : (2048 * 1024))
 #define VIDEO_FRAME_RECENT_MS 1000U
 
 static _Atomic uint32_t s_video_frame_ms;

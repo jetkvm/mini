@@ -259,11 +259,11 @@ esp_err_t jetkvm_audio_prepare_usb(void)
     s_encoded = heap_caps_malloc(s_encoded_capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_packets = heap_caps_calloc(PACKET_SLOTS, sizeof(packet_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_pcm || !s_encoded || !s_packets) goto done;
-    /* Pin Opus encoding to CPU1 at priority 6 (below webrtc_peer=9,
-     * hdmi_capture, and direct_h264=7) so it never preempts HID or video while
-     * avoiding starvation when CPU0 is saturated by SDIO, TinyUSB, and
-     * OS Services bulk transfers. */
-    if (xTaskCreatePinnedToCoreWithCaps(audio_task, "usb_audio", JETKVM_AUDIO_STACK_BYTES, NULL, 6, &s_task, 1,
+    /* The H.264 owner occupies CPU1, and lazy FPU/PIE context switching pins
+     * an unpinned Opus task to whichever core executes its first vector op.
+     * Keep audio pinned to CPU0 at priority 6 so it preempts HTTP stats (5)
+     * to keep its 42 ms receive FIFO from filling while TCP/IP retains priority. */
+    if (xTaskCreatePinnedToCoreWithCaps(audio_task, "usb_audio", JETKVM_AUDIO_STACK_BYTES, NULL, 6, &s_task, 0,
                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) goto done;
     error = ESP_OK;
 done:
