@@ -6,6 +6,7 @@
 #include "control_protocol_internal.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *safe_string(const char *value, const char *fallback)
@@ -211,16 +212,21 @@ bool rpc_get_video_log_status(
         dispatch->error_data = "Video debugging information unavailable";
         return true;
     }
-    char status[JETKVM_CONTROL_VIDEO_LOG_STATUS_CAPACITY] = { 0 };
-    if (!context->get_video_log_status(
-            status, sizeof(status), context->video_log_status_ctx) ||
-        memchr(status, '\0', sizeof(status)) == NULL) {
+    char *status = calloc(1, JETKVM_CONTROL_VIDEO_LOG_STATUS_CAPACITY);
+    if (!status ||
+        !context->get_video_log_status(
+            status, JETKVM_CONTROL_VIDEO_LOG_STATUS_CAPACITY,
+            context->video_log_status_ctx) ||
+        memchr(status, '\0', JETKVM_CONTROL_VIDEO_LOG_STATUS_CAPACITY) ==
+            NULL) {
+        free(status);
         dispatch->error_code = -32603;
         dispatch->error_message = "Internal error";
         dispatch->error_data = "Video debugging information unavailable";
         return true;
     }
     dispatch->result = cJSON_CreateString(status);
+    free(status);
     return dispatch->result != NULL;
 }
 

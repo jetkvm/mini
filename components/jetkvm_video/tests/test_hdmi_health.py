@@ -48,6 +48,8 @@ production = "\n".join([
               re.M).group(0),
     video[video.index("static portMUX_TYPE s_hdmi_receiver_mux"):
           video.index("static void video_update_hdmi_connection(")],
+    re.search(r"^static hdmi_bridge_diag_t s_bridge_diag;$", video,
+              re.M).group(0),
     function(video, "static void video_count_bridge_setup("),
     function(video, "static esp_err_t hdmi_bridge_reset("),
     function(video, "static void hdmi_bridge_fault("),
@@ -63,6 +65,7 @@ preamble = r'''
 #include <stdio.h>
 #include <string.h>
 #include "hdmi_bridge_fault.h"
+#include "hdmi_bridge_diag.h"
 #include "hdmi_hpd_retry.h"
 #include "hdmi_health.h"
 typedef int esp_err_t;
@@ -97,7 +100,19 @@ typedef struct {
     video_metrics_t metrics;
     bool h264_mode_refused;
     hdmi_bridge_fault_t bridge_fault;
+    uint32_t bridge_silent_checks;
+    bool bridge_reset_answered;
+    void *cam;
 } app_ctx_t;
+#define TC358743_I2C_SDA 2
+#define TC358743_I2C_SCL 5
+#define TC358743_RST 32
+static int gpio_get_level(int pin) { (void)pin; return 1; }
+static bool video_temp_read(int32_t *decicelsius)
+{
+    (void)decicelsius;
+    return false;
+}
 
 static int64_t now_us;
 static int64_t esp_timer_get_time(void) { return now_us; }

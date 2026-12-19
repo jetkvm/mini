@@ -167,6 +167,8 @@ esp_err_t tc_get_sys_status(jetkvm_hdmi_bridge_t *ctx, uint8_t *sys_status);
  * it, and tc_set_fifo_level() writes it again for a mode with a short line.
  * On an I2C error, lost is left unchanged. Capture-owner task only. */
 esp_err_t tc_setup_lost(jetkvm_hdmi_bridge_t *ctx, bool *lost);
+esp_err_t tc_read_chipid_fifoctl(jetkvm_hdmi_bridge_t *ctx, uint16_t *chipid,
+                                 uint16_t *fifoctl);
 esp_err_t tc_get_detected_timings(jetkvm_hdmi_bridge_t *ctx,
                                   tc358743_timings_t *timings);
 

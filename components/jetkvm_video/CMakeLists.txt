@@ -16,6 +16,7 @@ idf_component_register(
         esp_driver_gpio
         esp_driver_i2c
         esp_driver_isp
+        esp_driver_tsens
         esp_hw_support
         esp_psram
         esp_system

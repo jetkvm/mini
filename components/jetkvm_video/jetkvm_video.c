@@ -22,6 +22,7 @@
 #include "driver/gpio.h"
 #include "driver/isp.h"
 #include "driver/i2c_master.h"
+#include "driver/temperature_sensor.h"
 #include "esp_h264_enc_single_hw.h"
 #include "esp_h264_alloc.h"
 #include "esp_cam_ctlr.h"
@@ -64,6 +65,7 @@
 #include "video_screenshot.h"
 #include "hdmi_hpd_retry.h"
 #include "hdmi_bridge_fault.h"
+#include "hdmi_bridge_diag.h"
 #include "hdmi_health.h"
 #include "webrtc_transport.h"
 
@@ -169,9 +171,11 @@
 #define CSI_FRAME_SYNC_TIMEOUT_US   50000
 #define ACTIVE_TIMING_CHECK_MS      500
 #define HDMI_CONNECTION_CHECK_MS    500
-#define HDMI_BRIDGE_SETUP_CHECK_MS  1000
-/* Checks in a row without an answer before the bridge counts as faulted. */
-#define HDMI_BRIDGE_SILENT_CHECKS   3
+#define HDMI_BRIDGE_SETUP_CHECK_MS  100
+/* From the first of the checks in a row without an answer to the one that
+ * raises the fault. A check against a bus held low takes the 1 s I2C
+ * timeout, so the limit is a time and not a count. */
+#define HDMI_BRIDGE_SILENT_US       (INT64_C(2000) * 1000)
 #define VIDEO_STATS_INTERVAL_US     (2 * 1000 * 1000)
 #define VIDEO_HEAP_INTERVAL_US      (30 * 1000 * 1000)
 #define VIDEO_TIMING_WINDOW_SAMPLES 96
@@ -376,6 +380,9 @@ typedef struct {
     esp_ldo_channel_handle_t mipi_ldo;
     hdmi_bridge_fault_t bridge_fault;
     uint32_t bridge_silent_checks;
+    int64_t bridge_silent_since_us;
+    bool bridge_reset_answered;
+    uint32_t bridge_polls;
     esp_cam_ctlr_handle_t cam;
     void *frame_buffer;
     size_t frame_buffer_size;
@@ -3274,6 +3281,51 @@ static esp_err_t csi_destroy(app_ctx_t *ctx)
     return first_error != ESP_OK ? first_error : transport_ret;
 }
 
+/* Under s_hdmi_receiver_mux. */
+static hdmi_bridge_diag_t s_bridge_diag;
+static temperature_sensor_handle_t s_temp_sensor;
+
+static void video_temp_init(void)
+{
+    const temperature_sensor_config_t config =
+        TEMPERATURE_SENSOR_CONFIG_DEFAULT(20, 100);
+    esp_err_t ret = temperature_sensor_install(&config, &s_temp_sensor);
+    if (ret == ESP_OK) {
+        ret = temperature_sensor_enable(s_temp_sensor);
+    }
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "die temperature sensor unavailable: %s",
+                 esp_err_to_name(ret));
+        s_temp_sensor = NULL;
+    }
+}
+
+static bool video_temp_read(int32_t *decicelsius)
+{
+    float celsius = 0;
+    if (s_temp_sensor == NULL ||
+        temperature_sensor_get_celsius(s_temp_sensor, &celsius) != ESP_OK) {
+        return false;
+    }
+    *decicelsius = (int32_t)(celsius * 10.0f + (celsius < 0 ? -0.5f : 0.5f));
+    return true;
+}
+
+int jetkvm_video_format_bridge_diag(char *output, size_t capacity)
+{
+    hdmi_bridge_diag_t *copy = malloc(sizeof(*copy));
+    if (copy == NULL) {
+        return -1;
+    }
+    portENTER_CRITICAL(&s_hdmi_receiver_mux);
+    *copy = s_bridge_diag;
+    portEXIT_CRITICAL(&s_hdmi_receiver_mux);
+    const int written = hdmi_bridge_diag_format(output, capacity, copy,
+                                                esp_timer_get_time());
+    free(copy);
+    return written;
+}
+
 static void video_count_bridge_setup(bool after_fault, esp_err_t result)
 {
     portENTER_CRITICAL(&s_hdmi_receiver_mux);
@@ -3290,12 +3342,16 @@ static esp_err_t hdmi_bridge_reset(app_ctx_t *ctx)
 {
     tc_hw_reset(&ctx->bridge);
     esp_err_t ret = tc_probe_chip(&ctx->bridge);
+    ctx->bridge_reset_answered = ret == ESP_OK;
     if (ret == ESP_OK) {
         ret = tc_initial_setup(
             &ctx->bridge, TC358743_REFCLK_HZ,
             p4_edid_descriptor(p4_edid_control_applied_preset()));
     } else {
         ESP_LOGE(TAG, "bridge probe after reset: %s", esp_err_to_name(ret));
+    }
+    if (ret == ESP_OK) {
+        ctx->bridge_silent_checks = 0;
     }
     video_count_bridge_setup(ctx->bridge_fault.faulted, ret);
     return ret;
@@ -5063,12 +5119,23 @@ static void hdmi_bridge_fault(app_ctx_t *ctx, const char *what, esp_err_t error)
 {
     const int64_t now_us = esp_timer_get_time();
     if (hdmi_bridge_fault_raise(&ctx->bridge_fault, now_us)) {
-        ESP_LOGE(TAG, "HDMI bridge fault %" PRIu32 ": %s: %s",
-                 ctx->bridge_fault.faults, what, esp_err_to_name(error));
+        hdmi_bridge_diag_sample_t at = {
+            .video = ctx->cam != NULL,
+            .sda = (uint8_t)gpio_get_level(TC358743_I2C_SDA),
+            .scl = (uint8_t)gpio_get_level(TC358743_I2C_SCL),
+            .resetn = (uint8_t)gpio_get_level(TC358743_RST),
+        };
+        at.temp_valid = video_temp_read(&at.temp_decicelsius);
+        ESP_LOGE(TAG, "HDMI bridge fault %" PRIu32 ": %s: %s video=%d sda=%u "
+                 "scl=%u resetn=%u",
+                 ctx->bridge_fault.faults, what, esp_err_to_name(error),
+                 at.video, at.sda, at.scl, at.resetn);
         portENTER_CRITICAL(&s_hdmi_receiver_mux);
         s_hdmi_receiver.bridge_fault_reason = what;
         s_hdmi_receiver.bridge_fault_error = error;
         s_hdmi_receiver.bridge_fault_us = now_us;
+        hdmi_bridge_diag_fault(&s_bridge_diag, now_us, what,
+                               esp_err_to_name(error), &at);
         portEXIT_CRITICAL(&s_hdmi_receiver_mux);
     }
 }
@@ -5085,8 +5152,21 @@ static void hdmi_bridge_setup_check(app_ctx_t *ctx, int64_t *next_check_us)
     *next_check_us = now_us + HDMI_BRIDGE_SETUP_CHECK_MS * INT64_C(1000);
     bool lost = false;
     const esp_err_t ret = tc_setup_lost(&ctx->bridge, &lost);
+    int32_t temp = 0;
+    const bool temp_due = ctx->bridge_polls++ % 10 == 0;
+    const bool temp_valid = temp_due && video_temp_read(&temp);
+    portENTER_CRITICAL(&s_hdmi_receiver_mux);
+    hdmi_bridge_diag_poll(&s_bridge_diag, ctx->cam != NULL, ret == ESP_OK);
+    if (temp_due) {
+        s_bridge_diag.temp_valid = temp_valid;
+        s_bridge_diag.temp_decicelsius = temp;
+    }
+    portEXIT_CRITICAL(&s_hdmi_receiver_mux);
     if (ret != ESP_OK) {
-        if (++ctx->bridge_silent_checks >= HDMI_BRIDGE_SILENT_CHECKS) {
+        if (ctx->bridge_silent_checks++ == 0) {
+            ctx->bridge_silent_since_us = now_us;
+        }
+        if (now_us - ctx->bridge_silent_since_us >= HDMI_BRIDGE_SILENT_US) {
             hdmi_bridge_fault(ctx, "no answer", ret);
         }
         return;
@@ -5095,6 +5175,86 @@ static void hdmi_bridge_setup_check(app_ctx_t *ctx, int64_t *next_check_us)
     if (lost) {
         hdmi_bridge_fault(ctx, "the bridge has its reset values",
                           ESP_ERR_INVALID_STATE);
+    }
+}
+
+static bool hdmi_bridge_diag_probe(void *arg, uint16_t *chipid,
+                                   uint16_t *fifoctl, bool *setup_kept)
+{
+    app_ctx_t *ctx = arg;
+    if (tc_read_chipid_fifoctl(&ctx->bridge, chipid, fifoctl) != ESP_OK) {
+        return false;
+    }
+    *setup_kept = *fifoctl == ctx->bridge.fifo_level;
+    return true;
+}
+
+static int64_t hdmi_bridge_diag_now(void *arg)
+{
+    (void)arg;
+    return esp_timer_get_time();
+}
+
+static void hdmi_bridge_diag_sleep(void *arg, uint32_t ms)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(ms));
+}
+
+/* Before the first reset after a fault: whether the bridge answers again
+ * by itself, and with its setup or its reset values. */
+static void hdmi_bridge_observe(app_ctx_t *ctx)
+{
+    portENTER_CRITICAL(&s_hdmi_receiver_mux);
+    const bool pending = hdmi_bridge_diag_window_pending(&s_bridge_diag);
+    const int64_t fault_us = pending ?
+        hdmi_bridge_diag_newest(&s_bridge_diag)->fault_us : 0;
+    portEXIT_CRITICAL(&s_hdmi_receiver_mux);
+    if (!pending) {
+        return;
+    }
+    const hdmi_bridge_diag_window_t window = hdmi_bridge_diag_observe(
+        fault_us, hdmi_bridge_diag_probe, hdmi_bridge_diag_now,
+        hdmi_bridge_diag_sleep, ctx);
+    if (window.state == HDMI_BRIDGE_DIAG_WINDOW_ANSWERED) {
+        ESP_LOGW(TAG, "HDMI bridge answered %" PRId64 " ms after the fault "
+                 "without a reset: chipid=0x%04x fifoctl=0x%04x setup=%s",
+                 window.answer_ms, window.chipid, window.fifoctl,
+                 window.setup_kept ? "kept" : "lost");
+    } else {
+        ESP_LOGW(TAG, "HDMI bridge silent for %" PRId64 " ms after the fault "
+                 "(%" PRIu32 " probes)", HDMI_BRIDGE_DIAG_WINDOW_US / 1000,
+                 window.failed_probes);
+    }
+    portENTER_CRITICAL(&s_hdmi_receiver_mux);
+    hdmi_bridge_diag_window_done(&s_bridge_diag, &window);
+    portEXIT_CRITICAL(&s_hdmi_receiver_mux);
+}
+
+static void hdmi_bridge_record_reset(bool answered, bool worked)
+{
+    portENTER_CRITICAL(&s_hdmi_receiver_mux);
+    hdmi_bridge_diag_reset(&s_bridge_diag,
+                           worked ? HDMI_BRIDGE_DIAG_RESET_OK :
+                           answered ? HDMI_BRIDGE_DIAG_RESET_SETUP_FAILED :
+                                      HDMI_BRIDGE_DIAG_RESET_NO_ANSWER);
+    portEXIT_CRITICAL(&s_hdmi_receiver_mux);
+}
+
+/* A wait of the capture loop that keeps the setup check running. */
+static void hdmi_bridge_poll_wait(app_ctx_t *ctx, int64_t *next_check_us,
+                                  uint32_t ms)
+{
+    const int64_t end_us = esp_timer_get_time() + (int64_t)ms * 1000;
+    while (esp_timer_get_time() < end_us) {
+        vTaskDelay(pdMS_TO_TICKS(HDMI_BRIDGE_SETUP_CHECK_MS));
+        if (__atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE)) {
+            continue;
+        }
+        hdmi_bridge_setup_check(ctx, next_check_us);
+        if (ctx->bridge_fault.faulted) {
+            return;
+        }
     }
 }
 
@@ -5217,6 +5377,7 @@ static void hdmi_capture_task(void *arg)
     ESP_ERROR_CHECK(direct_encode_task_created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_LOGI(TAG, "csi_cm: direct hardware YUV422 -> O_UYY_E_VYY ready");
 
+    video_temp_init();
     ESP_LOGI(TAG, "init:gpio");
     tc_gpio_init();
     ESP_LOGI(TAG, "init:hwreset");
@@ -5267,6 +5428,7 @@ static void hdmi_capture_task(void *arg)
                 ESP_ERROR_CHECK(csi_destroy(&ctx));
             }
             hdmi_health_pause(&health);
+            hdmi_bridge_observe(&ctx);
             if (!hdmi_bridge_fault_setup_due(&ctx.bridge_fault,
                                              esp_timer_get_time())) {
                 vTaskDelay(pdMS_TO_TICKS(50));
@@ -5276,6 +5438,8 @@ static void hdmi_capture_task(void *arg)
             if (reset_ret == ESP_OK) {
                 reset_ret = guest_display_after_bridge_setup(&ctx);
             }
+            hdmi_bridge_record_reset(ctx.bridge_reset_answered,
+                                     reset_ret == ESP_OK);
             const int64_t reset_done_us = esp_timer_get_time();
             hdmi_bridge_fault_setup_done(&ctx.bridge_fault, reset_done_us,
                                          reset_ret == ESP_OK);
@@ -5638,7 +5802,7 @@ static void hdmi_capture_task(void *arg)
                 ESP_LOGE(TAG, "HDMI recovery pulse: HPD low failed");
                 (void)tc_set_hpd_output(&ctx.bridge, true);
             }
-            vTaskDelay(pdMS_TO_TICKS(1000));
+            hdmi_bridge_poll_wait(&ctx, &next_bridge_setup_check_us, 1000);
             continue;
         }
 
@@ -5667,7 +5831,7 @@ static void hdmi_capture_task(void *arg)
             ESP_ERROR_CHECK(csi_destroy(&ctx));
             webrtc_transport_set_refused_mode(detected.width, detected.height,
                                               detected.fps);
-            vTaskDelay(pdMS_TO_TICKS(1000));
+            hdmi_bridge_poll_wait(&ctx, &next_bridge_setup_check_us, 1000);
             continue;
         }
 
@@ -5677,7 +5841,7 @@ static void hdmi_capture_task(void *arg)
             ret = tc_try_candidates(&ctx, &detected);
             if (ret != ESP_OK) {
                 ESP_LOGW(TAG, "all candidates failed: %s", esp_err_to_name(ret));
-                vTaskDelay(pdMS_TO_TICKS(1000));
+                hdmi_bridge_poll_wait(&ctx, &next_bridge_setup_check_us, 1000);
                 continue;
             }
             continue;

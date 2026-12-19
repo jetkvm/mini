@@ -908,6 +908,20 @@ esp_err_t tc_setup_lost(jetkvm_hdmi_bridge_t *ctx, bool *lost)
     return ret;
 }
 
+esp_err_t tc_read_chipid_fifoctl(jetkvm_hdmi_bridge_t *ctx, uint16_t *chipid,
+                                 uint16_t *fifoctl)
+{
+    uint32_t id = 0;
+    uint32_t fifo = 0;
+    ESP_RETURN_ON_ERROR(tc_read_reg(ctx, CHIPID, 2, &id), ctx->log_tag,
+                        "chip id read failed");
+    ESP_RETURN_ON_ERROR(tc_read_reg(ctx, FIFOCTL, 2, &fifo), ctx->log_tag,
+                        "fifoctl read failed");
+    *chipid = (uint16_t)id;
+    *fifoctl = (uint16_t)fifo;
+    return ESP_OK;
+}
+
 esp_err_t tc_get_sys_status(jetkvm_hdmi_bridge_t *ctx, uint8_t *sys_status)
 {
     uint32_t status = 0;
