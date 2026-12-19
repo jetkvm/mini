@@ -171,6 +171,14 @@ export default function SettingsAccessIndexRoute() {
         setForceHttps(enabled);
         notifications.success(m.access_tls_updated());
       },
+      {
+        ms: 10_000,
+        onTimeout: () => {
+          setIsSavingForceHttps(false);
+          notifications.error(m.access_failed_update_tls({ error: m.unknown_error() }));
+          getTLSState();
+        },
+      },
     );
     if (!sent) {
       setIsSavingForceHttps(false);
