@@ -2151,9 +2151,14 @@ void send_guest_channel_output(transport_ctx_t *ctx, int64_t now_us)
     if (more) {
         /* A full send buffer or the budget: a later loop tries again. */
         atomic_store(&ctx->guest_output_pending, true);
-        if (send_ctx.bytes_sent > 0U &&
-            send_ctx.bytes_sent <= GUEST_OUTPUT_CONTROL_MAX_BYTES) {
-            notify_peer_task(ctx);
+        if (send_ctx.bytes_sent > 0U) {
+            if (cooldown_us <= 0) {
+                notify_peer_task(ctx);
+            } else if (ctx->guest_output_wake_timer != NULL) {
+                (void)esp_timer_stop(ctx->guest_output_wake_timer);
+                (void)esp_timer_start_once(ctx->guest_output_wake_timer,
+                                           (uint64_t)cooldown_us);
+            }
         }
     }
 }

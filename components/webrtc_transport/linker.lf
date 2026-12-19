@@ -14,6 +14,8 @@ entries:
     .text.webrtc_transport_reserve_access_unit+
     .text.webrtc_transport_commit_access_unit+
     .text.webrtc_transport_take_sync_idr_request+
+    .text.rtp_get_encoded_size+
+    .text.rtp_transform+
 
 [scheme:webrtc_au_hot]
 entries:
@@ -23,3 +25,8 @@ entries:
 archive: libwebrtc_transport.a
 entries:
     webrtc_transport (webrtc_au_hot)
+    playout_delay (noflash_text)
+    network_timing_wrappers (noflash_text)
+    network_timing (noflash_text)
+    peer_udp_timeout_override (noflash_text)
+    guest_channels (noflash_text)

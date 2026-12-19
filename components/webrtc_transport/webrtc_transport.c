@@ -2666,6 +2666,11 @@ static void count_idle_runs(void)
     }
 }
 
+static void guest_output_wake_timer_cb(void *arg)
+{
+    notify_peer_task((transport_ctx_t *)arg);
+}
+
 static void peer_task(void *arg)
 {
     transport_ctx_t *ctx = arg;
@@ -2865,8 +2870,10 @@ static void peer_task(void *arg)
             (void)esp_peer_main_loop(ctx->peer);
             uint32_t attempts_left = 0U;
             const bool refused = webrtc_peer_udp_rx_slice_end(&attempts_left);
-            (void)receive_rest_after_key(ctx, refused, attempts_left,
-                                         &keyboard_after_receive_us);
+            if (receive_rest_after_key(ctx, refused, attempts_left,
+                                       &keyboard_after_receive_us)) {
+                notify_peer_task(ctx);
+            }
             keyboard_after_receive_us += publish_keyboard_change(ctx);
             frame_after_receive_us += send_frame_between_steps(ctx);
         }
@@ -2919,6 +2926,9 @@ static void peer_task(void *arg)
         portEXIT_CRITICAL(&ctx->lock);
     }
 
+    if (ctx->guest_output_wake_timer != NULL) {
+        (void)esp_timer_stop(ctx->guest_output_wake_timer);
+    }
     close_peer(ctx);
     rpc_worker_cancel_replies();
     flush_inbound(ctx);
@@ -2971,6 +2981,18 @@ esp_err_t webrtc_transport_start(void)
         ctx->initializing = false;
         portEXIT_CRITICAL(&ctx->lock);
         return cert_err;
+    }
+
+    const esp_timer_create_args_t wake_timer_args = {
+        .callback = guest_output_wake_timer_cb,
+        .arg = ctx,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "guest_out_wake",
+        .skip_unhandled_events = true,
+    };
+    if (esp_timer_create(&wake_timer_args, &ctx->guest_output_wake_timer) != ESP_OK) {
+        ESP_LOGE(TAG, "failed to create guest output wake timer");
+        goto no_mem;
     }
 
     ctx->rpc_scratch = heap_caps_aligned_alloc(
@@ -3092,6 +3114,11 @@ start_failed:
     return ESP_FAIL;
 
 no_mem:
+    if (ctx->guest_output_wake_timer) {
+        (void)esp_timer_stop(ctx->guest_output_wake_timer);
+        (void)esp_timer_delete(ctx->guest_output_wake_timer);
+        ctx->guest_output_wake_timer = NULL;
+    }
     if (ctx->inbound_queue) {
         vQueueDelete(ctx->inbound_queue);
         ctx->inbound_queue = NULL;
@@ -3245,6 +3272,11 @@ static esp_err_t webrtc_transport_stop_internal(bool startup_failure)
     }
     flush_outbound(ctx);
     flush_inbound(ctx);
+    if (ctx->guest_output_wake_timer) {
+        (void)esp_timer_stop(ctx->guest_output_wake_timer);
+        (void)esp_timer_delete(ctx->guest_output_wake_timer);
+        ctx->guest_output_wake_timer = NULL;
+    }
     if (ctx->inbound_queue) {
         vQueueDelete(ctx->inbound_queue);
         ctx->inbound_queue = NULL;

@@ -2520,9 +2520,11 @@ static uint32_t video_estimate(osvc_session_t *s,
         !network->adaptive ? s->video_rate.ceiling_kbps :
         network->cut       ? network->estimate_kbps :
                              max_u32(network->estimate_kbps, s->video_rate.kbps);
-    return s->video_pressure_intervals < OSVC_VIDEO_PRESSURE_INTERVALS ?
-               estimate :
-               min_u32(estimate, carried_kbps(s, network->sent_kbps, mfps));
+    if (s->video_pressure_intervals < OSVC_VIDEO_PRESSURE_INTERVALS ||
+        network->sent_kbps * 2U < s->video_rate.kbps) {
+        return estimate;
+    }
+    return min_u32(estimate, carried_kbps(s, network->sent_kbps, mfps));
 }
 
 /* Adapts the targets (os_services_video_rate.h): to the receiver feedback

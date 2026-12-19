@@ -19,6 +19,23 @@
 
 #include "dtls_srtp.h"
 
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+static void *peer_internal_calloc(size_t n, size_t size)
+{
+    void *p = heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    return p ? p : media_lib_calloc(n, size);
+}
+static void *peer_internal_malloc(size_t size)
+{
+    void *p = heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    return p ? p : media_lib_malloc(size);
+}
+#else
+#define peer_internal_calloc(n, size) media_lib_calloc((n), (size))
+#define peer_internal_malloc(size) media_lib_malloc((size))
+#endif
+
 /* Module-private state recovered from the reference object. */
 typedef struct {
     esp_peer_rtp_transform_cb_t cb;
@@ -630,6 +647,13 @@ LOCAL int check_rtp_transformer_capacity(peer_t *pc, peer_rtp_transformer_t *tra
 {
     if (new_size <= transformer->encoded_capacity) return 0;
     if (new_size > 1428) return ESP_PEER_ERR_NO_MEM;
+    if (transformer->encoded_data == NULL) {
+        uint8_t *buffer = peer_internal_malloc(1428);
+        if (!buffer) return ESP_PEER_ERR_NO_MEM;
+        transformer->encoded_data = buffer;
+        transformer->encoded_capacity = 1428;
+        return 0;
+    }
     uint32_t capacity=new_size*3/2;
     if (capacity>1428) capacity=1428;
     uint8_t *buffer=media_lib_realloc(transformer->encoded_data,capacity);
@@ -1227,7 +1251,7 @@ LOCAL int peer_open(esp_peer_cfg_t *cfg, esp_peer_handle_t *handle)
     if (!cfg || !handle || !verify_config(cfg)) {
         return ESP_PEER_ERR_INVALID_ARG;
     }
-    peer_t *pc = media_lib_calloc(1, sizeof(peer_t));
+    peer_t *pc = peer_internal_calloc(1, sizeof(peer_t));
     if (!pc) {
         return ESP_PEER_ERR_NO_MEM;
     }

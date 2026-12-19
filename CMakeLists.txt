@@ -315,6 +315,7 @@ endif()
 apply_managed_component_patch(patches/esp_libsrtp-1.0.0-aes-ctr-block-xor.patch)
 apply_managed_component_patch(patches/esp_libsrtp-1.0.0-hmac-fused-finish.patch)
 apply_managed_component_patch(patches/esp_libsrtp-1.0.0-hmac-polling-update.patch)
+apply_managed_component_patch(patches/esp_libsrtp-1.0.0-hmac-single-session.patch)
 include(cmake/configure_srtp_send_opts.cmake)
 apply_managed_component_patch(patches/esp_websocket_client-1.8.0-external-task-stack.patch)
 

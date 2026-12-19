@@ -1941,7 +1941,7 @@ static esp_err_t msc_reader_start(void)
     if (s_msc_reader.stack_mutex != NULL && s_msc_reader.data != NULL &&
         xTaskCreatePinnedToCoreWithCaps(
             msc_reader_task, "usb_msc_read", MSC_READER_STACK_BYTES, NULL,
-            MSC_READER_PRIORITY, &s_msc_reader.task, tskNO_AFFINITY,
+            MSC_READER_PRIORITY, &s_msc_reader.task, 0,
             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS) {
         return ESP_OK;
     }

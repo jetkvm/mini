@@ -28,6 +28,17 @@
 #include "utils.h"
 #include "peer_platform.h"
 #include "sctp.h"
+
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+static void *sctp_internal_calloc(size_t n, size_t size)
+{
+    void *p = heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    return p ? p : media_lib_calloc(n, size);
+}
+#else
+#define sctp_internal_calloc(n, size) media_lib_calloc((n), (size))
+#endif
 #include <stdio.h>
 #include <stdatomic.h>
 #include "lwip/def.h"
@@ -964,7 +975,7 @@ void sctp_destroy(sctp_handle_t h)
 
 sctp_handle_t sctp_create(sctp_cfg_t *cfg)
 {
-    sctp_t *sctp = media_lib_calloc(1, sizeof(sctp_t));
+    sctp_t *sctp = sctp_internal_calloc(1, sizeof(sctp_t));
     if (sctp == NULL) return NULL;
     do {
         media_lib_mutex_create(&sctp->lock);

@@ -21,6 +21,7 @@
 
 #include "esp_peer.h"
 #include "esp_peer_default.h"
+#include "esp_timer.h"
 
 #include "jetkvm_memory_policy.h"
 #include "controlled_session_policy.h"
@@ -320,6 +321,7 @@ typedef struct {
     int64_t camera_frame_start_us;
     int64_t guest_output_next_poll_us;
     int64_t guest_output_not_before_us;
+    esp_timer_handle_t guest_output_wake_timer;
 
     /* peer_on_data is invoked synchronously by esp_peer_main_loop(), and that
      * loop has exactly one owner: peer_task.  A transport-lifetime scratch is
