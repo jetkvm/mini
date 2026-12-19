@@ -427,9 +427,12 @@ test('Force HTTPS redirects only while the HTTPS listener is active', { timeout:
   const path = '/device/status?force_https_test=1';
   const plain = () => fetch(new URL(path, mini.url), { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
   const force = enabled => ({ state: { forceHttps: enabled } });
-  assert.equal((await mini.rpc('getTLSState')).forceHttps, false);
-  assert.equal((await plain()).status, 200);
+  const originalForceHttps = (await mini.rpc('getTLSState')).forceHttps;
+  assert.equal(typeof originalForceHttps, 'boolean');
   try {
+    await mini.rpc('setTLSState', force(false));
+    assert.equal((await mini.rpc('getTLSState')).forceHttps, false);
+    assert.equal((await plain()).status, 200);
     await mini.rpc('setTLSState', force(true));
     assert.equal((await mini.rpc('getTLSState')).forceHttps, true);
     assert.equal((await plain()).status, 200);
@@ -442,6 +445,6 @@ test('Force HTTPS redirects only while the HTTPS listener is active', { timeout:
     await until(bench.closed, now => now, 20);
     assert.equal((await plain()).status, 200);
   } finally {
-    await mini.rpc('setTLSState', force(false));
+    await mini.rpc('setTLSState', force(originalForceHttps));
   }
 });
