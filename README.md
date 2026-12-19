@@ -74,7 +74,9 @@ Once it boots, open the address shown on the device's display in a browser.
 
 By default the network stack allocates UDP ports automatically. To restrict
 local ICE UDP sockets in a custom build, set these values in
-`sdkconfig.defaults` (or in the build's Kconfig configuration):
+`sdkconfig.defaults` for a fresh configuration. For an existing configuration,
+use `idf.py menuconfig` with the same build-directory and board arguments
+as your build command; saved `sdkconfig` values override defaults:
 
 ```ini
 CONFIG_WEBRTC_TRANSPORT_UDP_PORT_MIN=49152
