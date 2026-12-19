@@ -18,6 +18,8 @@
 #include <netdb.h>
 #ifndef __linux__
 #include "esp_netif.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #endif
 #include "esp_log.h"
 #include "udp.h"
@@ -226,17 +228,12 @@ RETRY:
     measure_stop("sendto");
     if (ret < 0) {
         if ((errno == ENOBUFS || errno == 12) && retry_count < 2) {
-            media_lib_thread_sleep(20);
-            fd_set write_set;
-            struct timeval tv = { .tv_usec = 5000 };
-            FD_ZERO(&write_set);
-            FD_SET(fd, &write_set);
+#ifndef __linux__
+            vTaskDelay(1);
+#else
+            media_lib_thread_sleep(2);
+#endif
             retry_count++;
-            if ((ret = select(fd + 1, NULL, &write_set, NULL, &tv)) < 0) {
-                ESP_LOGE(TAG, "Failed to select: %s", strerror(errno));
-                udp_dec_user(udp_socket);
-                return -1;
-            }
             goto RETRY;
         }
         // Special return value so that can retry

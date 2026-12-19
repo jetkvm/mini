@@ -291,10 +291,10 @@ esp_err_t jetkvm_microphone_prepare_usb(void)
     if (!s_ring || !s_pcm || !s_received || !s_pushed || !s_packets) {
         goto done;
     }
-    /* The same core and priority as the speaker's encoder: above HTTP, under
-     * TCP/IP. */
+    /* Same core and priority as the speaker's encoder: CPU1 below video/peer
+     * tasks, off CPU0 so USB/SDIO bursts cannot cause microphone underruns. */
     if (xTaskCreatePinnedToCoreWithCaps(microphone_task, "usb_microphone",
-                                        STACK_BYTES, NULL, 6, &s_task, 0,
+                                        STACK_BYTES, NULL, 6, &s_task, 1,
                                         caps) != pdPASS) {
         s_task = NULL;
         goto done;

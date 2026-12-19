@@ -328,8 +328,10 @@ static bool start_worker(void)
     s_datagrams = xQueueCreate(DATAGRAMS_MAX, sizeof(datagram_t));
     /* The worker writes no flash, so its stack, which the key exchange needs,
      * is in PSRAM, as that of the Tailscale client's WireGuard task. */
+    /* Pin below webrtc_peer/video/audio on CPU1 so WireGuard crypto runs in
+     * parallel with CPU0 SDIO/TLS/USB I/O without preempting HID or media. */
     if (s_datagrams && xTaskCreatePinnedToCoreWithCaps(worker, "jk_wireguard", 8192, NULL, 4,
-            &s_task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS) return true;
+            &s_task, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS) return true;
     if (s_datagrams) vQueueDelete(s_datagrams);
     s_datagrams = NULL;
     s_task = NULL;

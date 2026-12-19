@@ -132,9 +132,6 @@ CONFIG_LWIP_MAX_SOCKETS=32
 # lwIP ends the oldest connection when it has no TCP control block left, so
 # the sockets must not be able to use them up.
 CONFIG_LWIP_MAX_ACTIVE_TCP=32
-# Keep lwIP's priority-18 tcpip thread on core 0 so Wi-Fi/HTTP/WireGuard packet
-# processing never preempts core 1's webrtc_peer task or evicts its L1 cache.
-CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 # Larger OS Services USB bulk transfer buffers live in PSRAM (0 internal RAM)
 # and halve TinyUSB bulk transfer and cache-sync overhead for osVideo, terminal,
 # and file transfers.
