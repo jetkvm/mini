@@ -53,7 +53,7 @@ typedef struct { const char *uri; int method; esp_err_t (*handler)(httpd_req_t *
 #define MALLOC_CAP_SPIRAM 4
 #define eSetValueWithOverwrite 1
 #define configTICK_RATE_HZ 100
-#define CONFIG_HTTPD_MAX_URI_LEN 512
+#define CONFIG_HTTPD_MAX_URI_LEN 8192
 #define HTTP_POST 1
 #define HTTP_GET 2
 #define HTTP_PUT 3
@@ -204,7 +204,7 @@ static void heap_caps_free(void *ptr) { free(ptr); }
 static httpd_uri_t routes[16];
 static unsigned route_count;
 static char response[2048], response_status[64], response_cookie[192], response_type[64];
-static char response_location[1024];
+static char response_location[CONFIG_HTTPD_MAX_URI_LEN + 274];
 static bool response_close; static esp_err_t last_result;
 static esp_err_t httpd_register_uri_handler(void *server, const httpd_uri_t *route) {
     (void)server; assert(route_count < 16); routes[route_count++] = *route; return 0;
@@ -790,6 +790,14 @@ int main(void) {
     host_header = "[2001:db8::10]:80";
     assert(request("/device?x=1", HTTP_GET, "", NULL, NULL) == 307);
     assert(!strcmp(response_location, "https://[2001:db8::10]/device?x=1"));
+    /* Use the firmware's actual URI limit, rather than a small host-only limit. */
+    char long_uri[CONFIG_HTTPD_MAX_URI_LEN];
+    memset(long_uri, 'a', sizeof(long_uri) - 1);
+    memcpy(long_uri, "/device?x=", sizeof("/device?x=") - 1);
+    long_uri[sizeof(long_uri) - 1] = '\0';
+    assert(request(long_uri, HTTP_GET, "", NULL, NULL) == 307);
+    assert(!strncmp(response_location, "https://[2001:db8::10]", sizeof("https://[2001:db8::10]") - 1));
+    assert(!strcmp(response_location + sizeof("https://[2001:db8::10]") - 1, long_uri));
     host_header = "mini.local:80";
     assert(request("/auth/login-local", HTTP_POST, "{\"password\":\"12345678\"}", NULL, NULL) == 307 && response_close);
     assert(!strcmp(response_location, "https://mini.local/auth/login-local"));

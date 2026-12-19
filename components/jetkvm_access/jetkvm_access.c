@@ -582,17 +582,26 @@ static void redirect_https(httpd_req_t *req, uint16_t port)
     char authority[264];
     if (port == 443) snprintf(authority, sizeof(authority), "%s", host);
     else snprintf(authority, sizeof(authority), "%s:%u", host, (unsigned)port);
-    char location[sizeof(authority) + CONFIG_HTTPD_MAX_URI_LEN + 10];
-    int length = snprintf(location, sizeof(location), "https://%s%s", authority, req->uri);
-    if (length < 0 || (size_t)length >= sizeof(location)) {
+    /* The configured URI limit alone can exceed the HTTP task stack.
+     * Allocate only the actual redirect length and keep it alive through send. */
+    int length = snprintf(NULL, 0, "https://%s%s", authority, req->uri);
+    if (length < 0 || (size_t)length >= sizeof(authority) + CONFIG_HTTPD_MAX_URI_LEN + 10) {
         (void)json_error(req, "414 URI Too Long", "Invalid redirect target");
         return;
     }
+    size_t size = (size_t)length + 1;
+    char *location = malloc(size);
+    if (!location) {
+        (void)json_error(req, "500 Internal Server Error", "Redirect allocation failed");
+        return;
+    }
+    snprintf(location, size, "https://%s%s", authority, req->uri);
     httpd_resp_set_status(req, "307 Temporary Redirect");
     httpd_resp_set_hdr(req, "Location", location);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     if (rejection_closes(req)) httpd_resp_set_hdr(req, "Connection", "close");
     (void)httpd_resp_sendstr(req, "");
+    free(location);
 }
 
 esp_err_t jetkvm_access_check_host(httpd_req_t *req)
