@@ -1017,6 +1017,18 @@ static esp_err_t build_configuration_descriptor(
     };
     memcpy(destination, header, sizeof(header));
     size_t offset = sizeof(header);
+    const bool high_speed = interval == HID_HS_POLL_INTERVAL;
+
+    if (bank->mass_storage) {
+        const uint16_t endpoint_size = high_speed ? 512U : 64U;
+        const uint8_t descriptor[] = {
+            TUD_MSC_DESCRIPTOR(
+                0, bank->mass_storage_string,
+                ENDPOINT_MSC, (0x80U | ENDPOINT_MSC), endpoint_size),
+        };
+        memcpy(destination + offset, descriptor, sizeof(descriptor));
+        offset += sizeof(descriptor);
+    }
 
     for (hid_function_t function = HID_FUNCTION_KEYBOARD;
          function < HID_FUNCTION_COUNT; ++function) {
@@ -1028,7 +1040,6 @@ static esp_err_t build_configuration_descriptor(
             destination + offset, function, interface_number, interval);
     }
 
-    const bool high_speed = interval == HID_HS_POLL_INTERVAL;
     if (bank->audio || bank->microphone) {
         const uint8_t streams = (uint8_t)(bank->audio + bank->microphone);
         const uint8_t category = !bank->microphone ? AUDIO_FUNC_DESKTOP_SPEAKER :
@@ -1107,18 +1118,6 @@ static esp_err_t build_configuration_descriptor(
         offset += sizeof(descriptor);
     }
 
-    if (bank->mass_storage) {
-        const uint16_t endpoint_size = high_speed ? 512U : 64U;
-        const uint8_t descriptor[] = {
-            TUD_MSC_DESCRIPTOR(
-                (uint8_t)(bank->interface_count - 1U),
-                bank->mass_storage_string,
-                ENDPOINT_MSC, (0x80U | ENDPOINT_MSC), endpoint_size),
-        };
-        memcpy(destination + offset, descriptor, sizeof(descriptor));
-        offset += sizeof(descriptor);
-    }
-
     return offset == bank->configuration_length ? ESP_OK : ESP_FAIL;
 }
 
@@ -1148,13 +1147,14 @@ static uint8_t camera_in_endpoint(const hid_descriptor_bank_t *bank)
     return 0;
 }
 
-/* The interface numbers and the configuration length with the functions
- * after HID, in the order of the descriptor: audio, camera, OS Services,
- * mass storage. */
 static void layout_functions(hid_descriptor_bank_t *bank)
 {
     bank->interface_count = bank->hid_interface_count;
     bank->configuration_length = bank->hid_configuration_length;
+    if (bank->mass_storage) {
+        bank->interface_count++;
+        bank->configuration_length += TUD_MSC_DESC_LEN;
+    }
     bank->audio_interface = bank->interface_count;
     if (bank->audio || bank->microphone) {
         const uint8_t streams = (uint8_t)(bank->audio + bank->microphone);
@@ -1170,10 +1170,6 @@ static void layout_functions(hid_descriptor_bank_t *bank)
     if (bank->os_services) {
         bank->os_services_interface = bank->interface_count++;
         bank->configuration_length += OS_SERVICES_DESC_LEN;
-    }
-    if (bank->mass_storage) {
-        bank->interface_count++;
-        bank->configuration_length += TUD_MSC_DESC_LEN;
     }
 }
 
@@ -1253,26 +1249,26 @@ static esp_err_t build_descriptor_bank(
         bank->string_storage[STRING_CONFIGURATION][0] != '\0' ?
             STRING_CONFIGURATION : 0U;
 
-    bank->configuration_length = TUD_CONFIG_DESC_LEN;
+    bank->mass_storage = configuration->mass_storage;
+    bank->mass_storage_string = STRING_MSC_CDROM;
+    bank->hid_configuration_length = TUD_CONFIG_DESC_LEN;
     for (hid_function_t function = HID_FUNCTION_KEYBOARD;
          function < HID_FUNCTION_COUNT; ++function) {
         if (!descriptor_function_enabled(configuration, function)) {
             continue;
         }
-        const uint8_t index = bank->interface_count++;
-        bank->interface_by_function[function] = index;
-        bank->instance_by_function[function] = index;
-        bank->function_by_instance[index] = function;
-        bank->configuration_length += descriptor_length_for_function(function);
+        /* TinyUSB numbers HID instances from zero even when the drive
+         * occupies USB interface zero. */
+        const uint8_t instance = bank->hid_interface_count++;
+        bank->interface_by_function[function] = instance + bank->mass_storage;
+        bank->instance_by_function[function] = instance;
+        bank->function_by_instance[instance] = function;
+        bank->hid_configuration_length += descriptor_length_for_function(function);
     }
-    bank->hid_interface_count = bank->interface_count;
-    bank->hid_configuration_length = bank->configuration_length;
     bank->audio = configuration->audio;
     bank->microphone = configuration->microphone;
     bank->camera = configuration->camera;
     bank->os_services = configuration->os_services;
-    bank->mass_storage = configuration->mass_storage;
-    bank->mass_storage_string = STRING_MSC_CDROM;
     if (bank->camera) {
         bank->camera_endpoint = camera_in_endpoint(bank);
     }

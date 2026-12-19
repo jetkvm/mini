@@ -14,7 +14,7 @@ This component owns the target-facing USB device on the ESP32-P4 USB 2.0 high-sp
 
 The device has these HID functions in this order: boot keyboard (with an LED OUT endpoint), absolute mouse with wheel, and boot relative mouse. Each can be disabled. The browser's mouse mode changes no USB function: absolute input goes to the absolute mouse, and relative input, also pointer lock, goes to the relative mouse. Relative input while the relative mouse is off is dropped.
 
-Interface and TinyUSB instance numbers are assigned densely in that order, and every report path resolves the saved function-to-instance map, so a disabled function never redirects reports into the next one. Wheel input goes to the absolute mouse when it is on, and `jetkvm_usb_hid_mouse_move()` (the jiggler) to the relative mouse when it is on.
+With the drive enabled, mass storage takes USB interface 0 and the first HID function takes interface 1. Without the drive, HID starts at interface 0. TinyUSB counts only HID functions when it assigns HID instances, starting at 0 in both cases. Every report path uses the saved function-to-instance map. Wheel input goes to the absolute mouse when it is on, and `jetkvm_usb_hid_mouse_move()` (the jiggler) to the relative mouse when it is on.
 
 The host keeps a button state for each mouse, so input on one mouse first releases the buttons that the other has down. Each mouse records the buttons that its last input asked for, and apart from them whether TinyUSB took a report with a button down. A move sends the first, and a release checks the second, so a release that timed out is sent again and a press that timed out is not.
 

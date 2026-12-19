@@ -87,6 +87,9 @@ int main(int argc, char **argv)
         const esp_err_t error = build_descriptor_bank(&s_bank, &configuration);
         printf("%u %d", devices, error);
         if (error == ESP_OK) {
+            print_hex(s_bank.interface_by_function, HID_FUNCTION_COUNT);
+            print_hex(s_bank.instance_by_function, HID_FUNCTION_COUNT);
+            print_hex(s_bank.function_by_instance, HID_INSTANCE_CAPACITY);
             print_hex(s_bank.full_speed_configuration, s_bank.configuration_length);
             print_hex(s_bank.high_speed_configuration, s_bank.configuration_length);
         }
@@ -121,9 +124,11 @@ def descriptors(data):
         offset += length
 
 
-def check(name, data, high_speed):
+def check(name, data, high_speed, devices, interface_by_function,
+          instance_by_function, function_by_instance):
     assert data[1] == 2 and data[2] | data[3] << 8 == len(data), name
     interfaces = []
+    classes = []
     endpoints = []
     camera_endpoint = None
     camera_input_header = None
@@ -141,6 +146,7 @@ def check(name, data, high_speed):
                 hid_endpoints.append((number, descriptor[4], []))
             if alternate == 0:
                 interfaces.append(number)
+                classes.append(klass)
                 if functions and klass == functions[-1][2] and \
                         functions[-1][0] <= number:
                     functions[-1][3].append(number)
@@ -157,6 +163,26 @@ def check(name, data, high_speed):
                 descriptor[2] == 0x01:
             camera_input_header = descriptor[6]
     assert interfaces == list(range(data[4])), (name, interfaces, data[4])
+    drive = bool(devices & 8)
+    enabled = [i for i in range(3) if devices & (1 << i)]
+    audio_streams = (devices & 0x30).bit_count()
+    expected = [0x08] * drive + [0x03] * len(enabled)
+    if audio_streams:
+        expected += [0x01] * (audio_streams + 1)
+    if devices & 64:
+        expected += [0x0e, 0x0e]
+    if devices & 128:
+        expected.append(0xff)
+    assert classes == expected, (name, classes, expected)
+    assert len(hid_endpoints) == len(enabled), name
+    for instance, function in enumerate(enabled):
+        number, _, addresses = hid_endpoints[instance]
+        assert addresses[0] == (0x81, 0x82, 0x83)[function], (name, addresses)
+        assert number == interface_by_function[function], name
+        assert instance_by_function[function] == instance, name
+        assert function_by_instance[instance] == function, name
+    for function in set(range(3)) - set(enabled):
+        assert interface_by_function[function] == instance_by_function[function] == 0xff, name
     for number, count, addresses in hid_endpoints:
         assert len(addresses) == count, (name, number, count, addresses)
         assert addresses[0] & 0x80, (name, number, addresses)
@@ -208,9 +234,9 @@ for line in run.stdout.splitlines():
     devices, error = int(fields[0]), int(fields[1])
     name = "+".join(d for i, d in enumerate(DEVICES) if devices & 1 << i) or "none"
     assert error == 0, (name, error)
-    full, high = bytes.fromhex(fields[2]), bytes.fromhex(fields[3])
-    camera, _ = check(name + " full speed", full, False)
-    _, in_numbers = check(name + " high speed", high, True)
+    *mapping, full, high = map(bytes.fromhex, fields[2:])
+    camera, _ = check(name + " full speed", full, False, devices, *mapping)
+    _, in_numbers = check(name + " high speed", high, True, devices, *mapping)
     assert camera == bool(devices & 64), name
     built[devices] = in_numbers
 
