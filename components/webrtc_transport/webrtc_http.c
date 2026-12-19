@@ -946,6 +946,7 @@ static void tls_listener_work(void *argument)
         work->err = httpd_ssl_listen(s_server, &config);
         if (work->err == ESP_OK) work->port = config.port_secure;
     }
+    jetkvm_access_set_https_port(work->port);
     xSemaphoreGive(work->done);
 }
 /* tls NULL closes the HTTPS port, as the mode "disabled" does. */

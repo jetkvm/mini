@@ -30,6 +30,8 @@
     "access_failed_update_cloud_url": "Failed to update cloud URL: {error}",
     "access_failed_update_extra_hostnames": "Failed to update names: {error}",
     "access_failed_update_tls": "Failed to update TLS settings: {error}",
+    "access_force_https_description": "Redirect HTTP to HTTPS while HTTPS is running. HTTP remains available if HTTPS fails to start.",
+    "access_force_https_title": "Force HTTPS",
     "access_github_link": "GitHub",
     "access_https_description": "Encrypts the connection between your browser and this JetKVM.",
     "access_https_mode_title": "HTTPS",

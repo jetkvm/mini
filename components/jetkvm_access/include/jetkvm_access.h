@@ -19,6 +19,9 @@ void jetkvm_access_unlock(void);
 /* The server's requests of both ports: a request is of the HTTPS port, and
  * its Origin must be https://, when its connection has a transport context. */
 esp_err_t jetkvm_access_attach(httpd_handle_t server);
+bool jetkvm_access_get_force_https(void);
+bool jetkvm_access_set_force_https(bool enabled);
+void jetkvm_access_set_https_port(uint16_t port);
 void jetkvm_access_detach(httpd_handle_t server);
 esp_err_t jetkvm_access_register(httpd_handle_t server, const httpd_uri_t *uri);
 #define JETKVM_ACCESS_HOST_NAME_CAPACITY 128U

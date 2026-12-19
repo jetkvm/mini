@@ -1243,6 +1243,8 @@ typedef struct {
     bool (*set)(const char *mode, const char *certificate, const char *private_key,
                 char *error, size_t capacity, void *ctx);
     void *ctx;
+    bool (*get_force_https)(void);
+    bool (*set_force_https)(bool enabled);
 } jetkvm_tls_context_t;
 void jetkvm_control_set_default_tls_context(const jetkvm_tls_context_t *context);
 

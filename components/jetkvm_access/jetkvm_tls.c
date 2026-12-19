@@ -1,5 +1,6 @@
 #define MBEDTLS_ALLOW_PRIVATE_ACCESS
 #include "jetkvm_tls.h"
+#include "jetkvm_access.h"
 #include "jetkvm_control.h"
 #include <stdatomic.h>
 #include <stdio.h>
@@ -318,7 +319,8 @@ esp_err_t jetkvm_tls_init(esp_err_t (*apply)(const jetkvm_tls_config_t *))
     s_mutex = xSemaphoreCreateMutex();
     if (!s_mutex) { destroy(s_config); s_config = NULL; return ESP_ERR_NO_MEM; }
     s_apply = apply;
-    const jetkvm_tls_context_t rpc = {.get = get_state, .set = set_state};
+    const jetkvm_tls_context_t rpc = {.get = get_state, .set = set_state,
+        .get_force_https = jetkvm_access_get_force_https, .set_force_https = jetkvm_access_set_force_https};
     jetkvm_control_set_default_tls_context(&rpc);
     return ESP_OK;
 }
