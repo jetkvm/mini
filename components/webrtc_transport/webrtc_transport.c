@@ -2840,7 +2840,7 @@ static void peer_task(void *arg)
              * their blocking receive behavior. */
             webrtc_peer_udp_rx_slice_begin(
                 signaling_needs_receive_fairness || media_connected,
-                media_connected ? 12U : 1U);
+                media_connected ? 24U : 1U);
             int ret = esp_peer_main_loop(ctx->peer);
             uint32_t attempts_left = 0U;
             const bool refused = webrtc_peer_udp_rx_slice_end(&attempts_left);
@@ -2866,7 +2866,7 @@ static void peer_task(void *arg)
              * for its turn. A service video pass keeps the receive before
              * its frame; with a second one here its frames waited, and
              * service video of 2160 lines fell from 23 to 17 fps. */
-            webrtc_peer_udp_rx_slice_begin(true, 12U);
+            webrtc_peer_udp_rx_slice_begin(true, 24U);
             (void)esp_peer_main_loop(ctx->peer);
             uint32_t attempts_left = 0U;
             const bool refused = webrtc_peer_udp_rx_slice_end(&attempts_left);

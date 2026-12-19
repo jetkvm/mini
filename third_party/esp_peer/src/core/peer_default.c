@@ -1251,7 +1251,7 @@ LOCAL int peer_open(esp_peer_cfg_t *cfg, esp_peer_handle_t *handle)
     if (!cfg || !handle || !verify_config(cfg)) {
         return ESP_PEER_ERR_INVALID_ARG;
     }
-    peer_t *pc = peer_internal_calloc(1, sizeof(peer_t));
+    peer_t *pc = media_lib_calloc(1, sizeof(peer_t));
     if (!pc) {
         return ESP_PEER_ERR_NO_MEM;
     }

@@ -45,10 +45,6 @@ archive: libespressif__esp_libsrtp.a
 entries:
     aes_icm_mbedtls (noflash_text)
     hmac_esp_sha1 (noflash_text)
-    srtp (noflash_text)
-    rdbx (noflash_text)
-    cipher (noflash_text)
-    auth (noflash_text)
 
 [mapping:jetkvm_hal_security_iram]
 archive: libesp_hal_security.a
@@ -74,15 +70,3 @@ archive: libesp_peer.a
 entries:
     utils (noflash_text)
     rtp (noflash_text)
-    rtp_rolling_buffer (noflash_text)
-    buf_mngr (noflash_text)
-    udp (noflash_text)
-    sctp:sctp_outgoing_data (noflash_text)
-    sctp:sctp_incoming_data (noflash_text)
-    sctp:sctp_do_sack (noflash_text)
-    sctp:sctp_main_loop (noflash_text)
-    sctp:sctp_outgoing_reliable (noflash_text)
-    sctp:sctp_outgoing_hdlr (noflash_text)
-    sctp:sctp_outgoing_hdlr_ex (noflash_text)
-    sctp:sctp_direct_data_hdlr (noflash_text)
-    sctp:sctp_check_data (noflash_text)

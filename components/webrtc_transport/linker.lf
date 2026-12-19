@@ -26,7 +26,3 @@ archive: libwebrtc_transport.a
 entries:
     webrtc_transport (webrtc_au_hot)
     playout_delay (noflash_text)
-    network_timing_wrappers (noflash_text)
-    network_timing (noflash_text)
-    peer_udp_timeout_override (noflash_text)
-    guest_channels (noflash_text)

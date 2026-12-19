@@ -2138,14 +2138,15 @@ void send_guest_channel_output(transport_ctx_t *ctx, int64_t now_us)
         .close = guest_close,
         .ctx = &send_ctx,
     };
+    const size_t budget = service_video ? GUEST_OUTPUT_BUDGET : (12U * 1024U);
     const int64_t start_us = esp_timer_get_time();
     const bool more = guest_channels_send(&ctx->guest_channels, &handler,
-                                          &peer, GUEST_OUTPUT_BUDGET);
+                                          &peer, budget);
     const int64_t end_us = esp_timer_get_time();
     const int64_t elapsed_us = end_us - start_us;
     const int64_t cooldown_us =
         send_ctx.bytes_sent > GUEST_OUTPUT_CONTROL_MAX_BYTES ?
-            (service_video ? (elapsed_us * 3) / 4 : elapsed_us / 3) :
+            (service_video ? elapsed_us / 2 : elapsed_us / 6) :
             0;
     ctx->guest_output_not_before_us = end_us + cooldown_us;
     if (more) {
