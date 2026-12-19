@@ -45,12 +45,9 @@ archive: libespressif__esp_libsrtp.a
 entries:
     aes_icm_mbedtls (noflash_text)
     hmac_esp_sha1 (noflash_text)
-
-[mapping:jetkvm_hal_security_iram]
-archive: libesp_hal_security.a
-entries:
-    aes_hal (noflash_text)
-    sha_hal (noflash_text)
+    srtp:srtp_protect (noflash_text)
+    srtp:srtp_get_stream (noflash_text)
+    rdbx:srtp_rdbx_estimate_index (noflash_text)
 
 [mapping:jetkvm_crypto_iram]
 archive: libtfpsacrypto.a

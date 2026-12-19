@@ -16,6 +16,7 @@ MANAGED = ROOT / "managed_components/espressif__esp_libsrtp"
 SOURCE = Path("libsrtp/crypto/cipher/aes_icm_mbedtls.c")
 BASE_PATCH = ROOT / "patches/esp_libsrtp-1.0.0-mbedtls-aes-icm.patch"
 PATCH = ROOT / "patches/esp_libsrtp-1.0.0-aes-ctr-block-xor.patch"
+PIPELINE_PATCH = ROOT / "patches/esp_libsrtp-1.0.0-aes-ctr-pipeline.patch"
 
 
 def run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -362,8 +363,12 @@ class AesCtrBlockTest(unittest.TestCase):
             before = (component / SOURCE).read_bytes()
             run("git", "apply", "--check", str(PATCH), cwd=directory)
             run("git", "apply", str(PATCH), cwd=directory)
+            run("git", "apply", "--check", str(PIPELINE_PATCH), cwd=directory)
+            run("git", "apply", str(PIPELINE_PATCH), cwd=directory)
             self.assertEqual((component / SOURCE).read_bytes(),
                              (MANAGED / SOURCE).read_bytes())
+            run("git", "apply", "--reverse", "--check", str(PIPELINE_PATCH), cwd=directory)
+            run("git", "apply", "--reverse", str(PIPELINE_PATCH), cwd=directory)
             run("git", "apply", "--reverse", "--check", str(PATCH), cwd=directory)
             run("git", "apply", "--reverse", str(PATCH), cwd=directory)
             self.assertEqual((component / SOURCE).read_bytes(), before)

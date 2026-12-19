@@ -19,8 +19,10 @@ PATCH_DIR = ROOT / "patches"
 PATCH = PATCH_DIR / "esp_libsrtp-1.0.0-esp-hw-noalloc-hmac-sha1.patch"
 AES_PATCH = PATCH_DIR / "esp_libsrtp-1.0.0-mbedtls-aes-icm.patch"
 AES_BLOCK_PATCH = PATCH_DIR / "esp_libsrtp-1.0.0-aes-ctr-block-xor.patch"
+AES_PIPELINE_PATCH = PATCH_DIR / "esp_libsrtp-1.0.0-aes-ctr-pipeline.patch"
 HMAC_FINISH_PATCH = PATCH_DIR / "esp_libsrtp-1.0.0-hmac-fused-finish.patch"
 HMAC_POLLING_PATCH = PATCH_DIR / "esp_libsrtp-1.0.0-hmac-polling-update.patch"
+HMAC_SINGLE_SESSION_PATCH = PATCH_DIR / "esp_libsrtp-1.0.0-hmac-single-session.patch"
 MBEDTLS_HMAC_PATCH = PATCH_DIR / "esp_libsrtp-1.0.0-mbedtls-hmac-sha1.patch"
 MANAGED = ROOT / "managed_components" / "espressif__esp_libsrtp"
 
@@ -73,6 +75,7 @@ class HardwareHmacPatchTest(unittest.TestCase):
             _run("git", "apply", "--check", str(AES_PATCH), cwd=root)
             _run("git", "apply", str(AES_PATCH), cwd=root)
             _run("git", "apply", str(AES_BLOCK_PATCH), cwd=root)
+            _run("git", "apply", str(AES_PIPELINE_PATCH), cwd=root)
 
             source_path = (
                 component / "libsrtp/crypto/cipher/aes_icm_mbedtls.c"
@@ -96,6 +99,7 @@ class HardwareHmacPatchTest(unittest.TestCase):
                 ).read_bytes(),
             )
 
+            _run("git", "apply", "--reverse", str(AES_PIPELINE_PATCH), cwd=root)
             _run("git", "apply", "--reverse", str(AES_BLOCK_PATCH), cwd=root)
             _run("git", "apply", "--reverse", "--check", str(AES_PATCH), cwd=root)
             _run("git", "apply", "--reverse", str(AES_PATCH), cwd=root)
@@ -110,7 +114,8 @@ class HardwareHmacPatchTest(unittest.TestCase):
             _run("git", "apply", str(PATCH), cwd=root)
             _run("git", "apply", str(HMAC_FINISH_PATCH), cwd=root)
             _run("git", "apply", str(HMAC_POLLING_PATCH), cwd=root)
-            _run("git", "apply", "--reverse", "--check", str(HMAC_POLLING_PATCH), cwd=root)
+            _run("git", "apply", str(HMAC_SINGLE_SESSION_PATCH), cwd=root)
+            _run("git", "apply", "--reverse", "--check", str(HMAC_SINGLE_SESSION_PATCH), cwd=root)
 
             cmake = (component / "CMakeLists.txt").read_text()
             self.assertIn("libsrtp/crypto/hash/hmac_esp_sha1.c", cmake)
@@ -122,6 +127,7 @@ class HardwareHmacPatchTest(unittest.TestCase):
                 (MANAGED / "libsrtp/crypto/hash/hmac_esp_sha1.c").read_bytes(),
             )
 
+            _run("git", "apply", "--reverse", str(HMAC_SINGLE_SESSION_PATCH), cwd=root)
             _run("git", "apply", "--reverse", str(HMAC_POLLING_PATCH), cwd=root)
             _run("git", "apply", "--reverse", "--check", str(HMAC_FINISH_PATCH), cwd=root)
             _run("git", "apply", "--reverse", str(HMAC_FINISH_PATCH), cwd=root)

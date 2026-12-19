@@ -1,0 +1,136 @@
+diff --git a/managed_components/espressif__esp_libsrtp/libsrtp/crypto/cipher/aes_icm_mbedtls.c b/managed_components/espressif__esp_libsrtp/libsrtp/crypto/cipher/aes_icm_mbedtls.c
+--- a/managed_components/espressif__esp_libsrtp/libsrtp/crypto/cipher/aes_icm_mbedtls.c
++++ b/managed_components/espressif__esp_libsrtp/libsrtp/crypto/cipher/aes_icm_mbedtls.c
+@@ -55,6 +55,122 @@
+ #include "cipher_types.h"
+ #include "cipher_test_cases.h"
+ 
++#ifndef JETKVM_SRTP_AES_CTR_PIPELINE
++#define JETKVM_SRTP_AES_CTR_PIPELINE 0
++#endif
++
++#if JETKVM_SRTP_AES_CTR_PIPELINE && defined(ESP_PLATFORM)
++#include "hal/aes_ll.h"
++
++static inline __attribute__((always_inline)) void srtp_esp_aes_inc_counter(
++    uint8_t counter[16])
++{
++    for (int i = 15; i >= 0; i--) {
++        if (++counter[i] != 0) {
++            break;
++        }
++    }
++}
++
++static inline __attribute__((always_inline)) void srtp_esp_aes_xor_words_pipe(
++    const uint8_t *src, const v128_t *stream, uint8_t *dst)
++{
++    for (size_t i = 0; i < 4; ++i) {
++        uint32_t word;
++        memcpy(&word, src + 4 * i, sizeof(word));
++        word ^= stream->v32[i];
++        memcpy(dst + 4 * i, &word, sizeof(word));
++    }
++}
++
++static IRAM_ATTR int srtp_esp_aes_crypt_ctr_pipelined(
++    srtp_aes_icm_ctx_t *c,
++    const uint8_t *src,
++    size_t src_len,
++    uint8_t *dst)
++{
++    size_t n = c->nc_off;
++    size_t remaining = src_len;
++
++    while (n != 0 && remaining != 0) {
++        *dst++ = (uint8_t)(*src++ ^ c->stream_block.v8[n]);
++        n = (n + 1U) & 0x0fU;
++        remaining--;
++    }
++
++    if (remaining != 0) {
++        esp_aes_acquire_hardware();
++        c->ctx->key_in_hardware = 0;
++        aes_ll_set_mode(ESP_AES_ENCRYPT, c->ctx->key_bytes);
++        c->ctx->key_in_hardware =
++            aes_ll_write_key(c->ctx->key, c->ctx->key_bytes / 4U);
++        if (c->ctx->key_in_hardware != c->ctx->key_bytes) {
++            esp_aes_release_hardware();
++            memset(dst, 0, remaining);
++            return -1;
++        }
++
++        aes_ll_write_block(c->counter.v8);
++        aes_ll_start_transform();
++        srtp_esp_aes_inc_counter(c->counter.v8);
++
++        if ((((uintptr_t)src | (uintptr_t)dst) & 3U) == 0) {
++            while (remaining > 16) {
++                while (aes_ll_get_state() != ESP_AES_STATE_IDLE) {
++                }
++                aes_ll_read_block(c->stream_block.v8);
++                aes_ll_write_block(c->counter.v8);
++                aes_ll_start_transform();
++                srtp_esp_aes_inc_counter(c->counter.v8);
++                srtp_esp_aes_xor_words_pipe(__builtin_assume_aligned(src, 4),
++                                            &c->stream_block,
++                                            __builtin_assume_aligned(dst, 4));
++                src += 16;
++                dst += 16;
++                remaining -= 16;
++            }
++        } else {
++            while (remaining > 16) {
++                while (aes_ll_get_state() != ESP_AES_STATE_IDLE) {
++                }
++                aes_ll_read_block(c->stream_block.v8);
++                aes_ll_write_block(c->counter.v8);
++                aes_ll_start_transform();
++                srtp_esp_aes_inc_counter(c->counter.v8);
++                srtp_esp_aes_xor_words_pipe(src, &c->stream_block, dst);
++                src += 16;
++                dst += 16;
++                remaining -= 16;
++            }
++        }
++
++        while (aes_ll_get_state() != ESP_AES_STATE_IDLE) {
++        }
++        aes_ll_read_block(c->stream_block.v8);
++        if (remaining >= 16) {
++            if ((((uintptr_t)src | (uintptr_t)dst) & 3U) == 0) {
++                srtp_esp_aes_xor_words_pipe(__builtin_assume_aligned(src, 4),
++                                            &c->stream_block,
++                                            __builtin_assume_aligned(dst, 4));
++            } else {
++                srtp_esp_aes_xor_words_pipe(src, &c->stream_block, dst);
++            }
++            remaining -= 16;
++        } else {
++            while (remaining != 0) {
++                *dst++ = (uint8_t)(*src++ ^ c->stream_block.v8[n]);
++                n++;
++                remaining--;
++            }
++        }
++        esp_aes_release_hardware();
++    }
++
++    c->nc_off = n;
++    return 0;
++}
++#endif
++
+ srtp_debug_module_t srtp_mod_aes_icm = {
+     false,            /* debugging is off by default */
+     "aes icm mbedtls" /* printable module name       */
+@@ -90,6 +206,9 @@
+     size_t src_len,
+     uint8_t *dst)
+ {
++#if JETKVM_SRTP_AES_CTR_PIPELINE && defined(ESP_PLATFORM)
++    return srtp_esp_aes_crypt_ctr_pipelined(c, src, src_len, dst);
++#endif
+     size_t n = c->nc_off;
+     size_t remaining = src_len;
+ 

@@ -1,7 +1,7 @@
 diff --git a/managed_components/espressif__esp_libsrtp/libsrtp/crypto/hash/hmac_esp_sha1.c b/managed_components/espressif__esp_libsrtp/libsrtp/crypto/hash/hmac_esp_sha1.c
 --- a/managed_components/espressif__esp_libsrtp/libsrtp/crypto/hash/hmac_esp_sha1.c
 +++ b/managed_components/espressif__esp_libsrtp/libsrtp/crypto/hash/hmac_esp_sha1.c
-@@ -67,6 +67,15 @@
+@@ -67,6 +67,19 @@
  #error "hmac_esp_sha1.c requires the lock-free core SHA context model"
  #endif
  
@@ -12,12 +12,16 @@ diff --git a/managed_components/espressif__esp_libsrtp/libsrtp/crypto/hash/hmac_
 +#if JETKVM_SRTP_HMAC_SINGLE_SESSION
 +#include "sha/sha_core.h"
 +#include "hal/sha_hal.h"
++#ifdef ESP_PLATFORM
++#include <stdlib.h>
++#include "hal/sha_ll.h"
++#endif
 +#endif
 +
  typedef struct {
      /* All contexts must remain in internal DMA-capable memory.  In particular,
       * esp_sha1_update() may pass ctx->buffer to esp_sha_dma() when a partial
-@@ -75,6 +84,11 @@
+@@ -75,6 +88,11 @@
      esp_sha1_context outer_seed;
      esp_sha1_context work;
      uint8_t digest[SHA1_DIGEST_SIZE];
@@ -29,15 +33,48 @@ diff --git a/managed_components/espressif__esp_libsrtp/libsrtp/crypto/hash/hmac_
  } srtp_hmac_esp_sha1_ctx_t;
  
  srtp_debug_module_t srtp_mod_hmac = {
-@@ -137,6 +151,92 @@
+@@ -137,6 +155,156 @@
      return srtp_err_status_ok;
  }
  
 +#if JETKVM_SRTP_HMAC_SINGLE_SESSION
-+static inline void srtp_hmac_esp_sha1_feed_blocks(const uint8_t *data,
-+                                                  size_t len,
-+                                                  uint8_t *tail,
-+                                                  size_t *tail_len)
++#ifdef ESP_PLATFORM
++static inline __attribute__((always_inline)) void srtp_sha1_ll_block(
++    const void *block)
++{
++    while (sha_ll_busy()) {
++    }
++    sha_ll_fill_text_block(block, SHA1_BLOCK_SIZE / 4U);
++    sha_ll_continue_block(SHA1);
++}
++
++static inline __attribute__((always_inline)) void srtp_sha1_ll_write_state(
++    void *digest_state)
++{
++    while (sha_ll_busy()) {
++    }
++    sha_ll_write_digest(SHA1, digest_state, SHA1_DIGEST_SIZE / 4U);
++}
++
++static inline __attribute__((always_inline)) void srtp_sha1_ll_read_state(
++    void *digest_state)
++{
++    uint32_t *words = (uint32_t *)digest_state;
++    sha_ll_load(SHA1);
++    while (sha_ll_busy()) {
++    }
++    sha_ll_read_digest(SHA1, digest_state, SHA1_DIGEST_SIZE / 4U);
++    if ((words[0] | words[1] | words[2] | words[3] | words[4]) == 0U) {
++        abort();
++    }
++}
++#endif
++
++static inline __attribute__((always_inline)) void srtp_hmac_esp_sha1_feed_blocks(
++    const uint8_t *data,
++    size_t len,
++    uint8_t *tail,
++    size_t *tail_len)
 +{
 +    if (len == 0) {
 +        return;
@@ -50,8 +87,12 @@ diff --git a/managed_components/espressif__esp_libsrtp/libsrtp/crypto/hash/hmac_
 +            return;
 +        }
 +        memcpy(tail + *tail_len, data, take);
++#ifdef ESP_PLATFORM
++        srtp_sha1_ll_block(tail);
++#else
 +        esp_sha_block(SHA1, tail, false);
 +        sha_hal_wait_idle();
++#endif
 +        data += take;
 +        len -= take;
 +        *tail_len = 0;
@@ -62,8 +103,12 @@ diff --git a/managed_components/espressif__esp_libsrtp/libsrtp/crypto/hash/hmac_
 +            memcpy(tail, block, SHA1_BLOCK_SIZE);
 +            block = tail;
 +        }
++#ifdef ESP_PLATFORM
++        srtp_sha1_ll_block(block);
++#else
 +        esp_sha_block(SHA1, block, false);
 +        sha_hal_wait_idle();
++#endif
 +        data += SHA1_BLOCK_SIZE;
 +        len -= SHA1_BLOCK_SIZE;
 +    }
@@ -86,31 +131,54 @@ diff --git a/managed_components/espressif__esp_libsrtp/libsrtp/crypto/hash/hmac_
 +    size_t used = 0;
 +
 +    esp_sha_acquire_hardware();
++#ifdef ESP_PLATFORM
++    while (sha_ll_busy()) {
++    }
++    sha_ll_set_mode(SHA1);
++    srtp_sha1_ll_write_state(state->inner_seed.state);
++#else
 +    esp_sha_set_mode(SHA1);
 +    esp_sha_write_digest_state(SHA1, state->inner_seed.state);
++#endif
 +    srtp_hmac_esp_sha1_feed_blocks(msg, msg_len, buf, &used);
 +    srtp_hmac_esp_sha1_feed_blocks(suffix, suffix_len, buf, &used);
 +    buf[used++] = 0x80;
 +    memset(buf + used, 0, SHA1_BLOCK_SIZE - used);
 +    if (used > SHA1_BLOCK_SIZE - 8) {
++#ifdef ESP_PLATFORM
++        srtp_sha1_ll_block(buf);
++#else
 +        esp_sha_block(SHA1, buf, false);
 +        sha_hal_wait_idle();
++#endif
 +        memset(buf, 0, SHA1_BLOCK_SIZE);
 +    }
 +    PUT_UINT32_BE((uint32_t)(total_bits >> 32), buf, SHA1_BLOCK_SIZE - 8);
 +    PUT_UINT32_BE((uint32_t)total_bits, buf, SHA1_BLOCK_SIZE - 4);
++#ifdef ESP_PLATFORM
++    srtp_sha1_ll_block(buf);
++    srtp_sha1_ll_read_state(state->digest);
++
++    srtp_sha1_ll_write_state(state->outer_seed.state);
++#else
 +    esp_sha_block(SHA1, buf, false);
 +    esp_sha_read_digest_state(SHA1, state->digest);
 +
 +    esp_sha_write_digest_state(SHA1, state->outer_seed.state);
++#endif
 +    memcpy(buf, state->digest, SHA1_DIGEST_SIZE);
 +    buf[SHA1_DIGEST_SIZE] = 0x80;
 +    memset(buf + SHA1_DIGEST_SIZE + 1, 0,
 +           SHA1_BLOCK_SIZE - SHA1_DIGEST_SIZE - 1);
 +    PUT_UINT32_BE((SHA1_BLOCK_SIZE + SHA1_DIGEST_SIZE) * 8,
 +                  buf, SHA1_BLOCK_SIZE - 4);
++#ifdef ESP_PLATFORM
++    srtp_sha1_ll_block(buf);
++    srtp_sha1_ll_read_state(state->digest);
++#else
 +    esp_sha_block(SHA1, buf, false);
 +    esp_sha_read_digest_state(SHA1, state->digest);
++#endif
 +    esp_sha_release_hardware();
 +
 +    state->deferred_msg = NULL;
@@ -122,7 +190,7 @@ diff --git a/managed_components/espressif__esp_libsrtp/libsrtp/crypto/hash/hmac_
  static srtp_err_status_t srtp_hmac_esp_sha1_start(void *statev)
  {
      srtp_hmac_esp_sha1_ctx_t *state =
-@@ -146,7 +246,13 @@
+@@ -146,7 +314,13 @@
          return srtp_err_status_bad_param;
      }
  
@@ -136,7 +204,7 @@ diff --git a/managed_components/espressif__esp_libsrtp/libsrtp/crypto/hash/hmac_
      return srtp_err_status_ok;
  }
  
-@@ -181,6 +287,11 @@
+@@ -181,6 +355,11 @@
      }
  
      memcpy(&state->work, &state->inner_seed, sizeof(state->work));
@@ -148,7 +216,7 @@ diff --git a/managed_components/espressif__esp_libsrtp/libsrtp/crypto/hash/hmac_
      status = srtp_err_status_ok;
  
  out:
-@@ -270,6 +381,29 @@
+@@ -270,6 +449,29 @@
          return srtp_err_status_bad_param;
      }
  
@@ -178,7 +246,7 @@ diff --git a/managed_components/espressif__esp_libsrtp/libsrtp/crypto/hash/hmac_
      debug_print(srtp_mod_hmac, "input: %s",
                  srtp_octet_string_hex_string(message, msg_octets));
  
-@@ -348,6 +482,22 @@
+@@ -348,6 +550,22 @@
          (srtp_hmac_esp_sha1_ctx_t *)statev;
      srtp_err_status_t status = srtp_err_status_auth_fail;
  
