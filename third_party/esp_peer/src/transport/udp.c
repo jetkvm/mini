@@ -228,12 +228,12 @@ RETRY:
     ret = sendto(fd, buf, len, 0, (struct sockaddr *)&addr_storage, addr_len);
     measure_stop("sendto");
     if (ret < 0) {
-        if ((errno == ENOBUFS || errno == 12) && retry_count < 2) {
+        if ((errno == ENOBUFS || errno == 12) && retry_count < 3) {
 #ifndef __linux__
             if (retry_count == 0) {
-                /* sdio_write drains the 8-slot Wi-Fi TX queue on CPU0 in under
-                 * 500 us; avoid a full 10 ms tick stall on the first retry. */
-                esp_rom_delay_us(500);
+                /* Wait one Wi-Fi TXOP for sdio_write on CPU0 to drain the
+                 * 8-slot TX queue without paying a full 10 ms tick stall. */
+                esp_rom_delay_us(1500);
             } else {
                 vTaskDelay(1);
             }
