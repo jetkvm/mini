@@ -282,22 +282,23 @@ function useVideoFacts(peerConnection: RTCPeerConnection | null, connected: bool
 // A computer in display sleep or system sleep sends no HDMI signal until it
 // wakes. Only the first session of a page load wakes it: a later signal loss
 // can be a reboot, and an open page must not keep a computer awake.
-let autoWakeDecided = false;
+let autoWakeState: "open" | "sending" | "done" = "open";
 
 function useAutoWake(rpcOpen: boolean) {
   const { send } = useJsonRpc();
   const live = useDiagnosisStore(state => state.live);
 
   useEffect(() => {
-    if (autoWakeDecided || !live) return;
+    if (autoWakeState !== "open" || !live) return;
     const decision = autoWake(live);
-    if (decision === "later" || (decision === "wake" && !rpcOpen)) return;
-    autoWakeDecided = true;
-    if (decision === "wake") {
-      send("wakeHost", {}, (resp: JsonRpcResponse) => {
-        if ("error" in resp) console.error("Failed to wake host", resp.error);
-      });
-    }
+    if (decision === "never") autoWakeState = "done";
+    if (decision !== "wake" || !rpcOpen) return;
+    autoWakeState = "sending";
+    void send("wakeHost", {}, (resp: JsonRpcResponse) => {
+      if ("error" in resp) console.error("Failed to wake host", resp.error);
+    }).then(sent => {
+      autoWakeState = sent ? "done" : "open";
+    });
   }, [rpcOpen, live, send]);
 }
 
