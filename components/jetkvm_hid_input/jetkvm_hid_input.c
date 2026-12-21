@@ -50,7 +50,6 @@
 #define WAKE_KEY_MODIFIER_BIT (1U << (WAKE_KEY - 0xe0U))
 #define WAKE_RESUME_WAIT_MS 5000U
 #define WAKE_RESUME_POLL_MS 10U
-#define WAKE_RELEASE_ATTEMPTS 10U
 
 _Static_assert(JETKVM_USB_HID_DESCRIPTOR_STRING_CAPACITY ==
                    JETKVM_USB_DESCRIPTOR_STRING_CAPACITY,
@@ -165,6 +164,7 @@ typedef enum {
     COMMAND_MOUSE_MOVE,
     COMMAND_TYPE_TEXT,
     COMMAND_KEEPALIVE,
+    COMMAND_WAKE_KEY,
     COMMAND_RELEASE_ALL,
     COMMAND_PAUSE,
     COMMAND_RESUME,
@@ -807,6 +807,7 @@ static void count_processed(command_type_t type)
         s_ctx.stats.keepalives++;
         break;
     case COMMAND_TYPE_TEXT:
+    case COMMAND_WAKE_KEY:
     case COMMAND_RELEASE_ALL:
     case COMMAND_PAUSE:
     case COMMAND_RESUME:
@@ -866,6 +867,7 @@ static esp_err_t submit_usb_command(const input_command_t *command)
                                          command->data.mouse_move.dy);
     case COMMAND_TYPE_TEXT:
     case COMMAND_KEEPALIVE:
+    case COMMAND_WAKE_KEY:
     case COMMAND_RELEASE_ALL:
     case COMMAND_PAUSE:
     case COMMAND_RESUME:
@@ -1218,6 +1220,42 @@ static bool process_macro_due(macro_runtime_t *runtime,
         (int64_t)step->delay_ms * 1000;
     publish_macro_state(runtime);
     return false;
+}
+
+static esp_err_t send_wake_key(bool pressed, uint32_t epoch)
+{
+    const input_command_t key = {
+        .type = COMMAND_KEYPRESS,
+        .local = true,
+        .epoch = epoch,
+        .data.keypress = { .key = WAKE_KEY, .pressed = pressed },
+    };
+    esp_err_t error = submit_usb_command_with_retry(&key, RETRY_ALWAYS);
+    note_keyboard_write_result(COMMAND_KEYPRESS, error);
+    record_usb_result(error);
+    count_processed(COMMAND_KEYPRESS);
+    if (error == ESP_OK) {
+        note_keyboard_changed();
+    }
+    return error;
+}
+
+/* Returns true when a release of all keys is still pending. */
+static bool tap_wake_key(const input_command_t *command,
+                         automatic_release_t releases[],
+                         jetkvm_hid_keepalive_policy_state_t *keepalive)
+{
+    jetkvm_usb_hid_keyboard_state_t keyboard = {0};
+    if (!local_epoch_is_active(command->epoch) ||
+        jetkvm_usb_hid_get_keyboard_state(&keyboard) != ESP_OK ||
+        (keyboard.modifier & WAKE_KEY_MODIFIER_BIT) != 0U ||
+        send_wake_key(true, command->epoch) != ESP_OK) {
+        return false;
+    }
+    if (send_wake_key(false, command->epoch) == ESP_OK) {
+        return false;
+    }
+    return execute_release_all(releases, keepalive);
 }
 
 static void process_command(const input_command_t *command,
@@ -1836,6 +1874,13 @@ static void bridge_worker(void *ctx)
                     }
                 } else if (command.type == COMMAND_TYPE_TEXT) {
                     start_typing(&typing, &command);
+                } else if (command.type == COMMAND_WAKE_KEY) {
+                    release_pending =
+                        tap_wake_key(&command, releases, &keepalive);
+                    release_retry_at_us = release_pending ?
+                        esp_timer_get_time() +
+                            (int64_t)RELEASE_RETRY_INTERVAL_MS * 1000 :
+                        0;
                 } else {
                     process_command(&command, releases, &keepalive);
                 }
@@ -3542,33 +3587,23 @@ static void press_wake_key(bool resuming)
         vTaskDelay(pdMS_TO_TICKS(WAKE_RESUME_POLL_MS));
     }
 
-    jetkvm_usb_hid_keyboard_state_t keyboard = {0};
-    if (jetkvm_usb_hid_get_keyboard_state(&keyboard) != ESP_OK ||
-        (keyboard.modifier & WAKE_KEY_MODIFIER_BIT) != 0U) {
+    input_command_t command = {
+        .type = COMMAND_WAKE_KEY,
+        .local = true,
+        .received_at_us = esp_timer_get_time(),
+    };
+    portENTER_CRITICAL(&s_state_lock);
+    if (!s_ctx.initialized || s_ctx.stopping || !s_ctx.usb_available ||
+        s_ctx.worker_paused) {
+        portEXIT_CRITICAL(&s_state_lock);
         return;
     }
-    const jetkvm_hidrpc_event_t press = {
-        .type = JETKVM_HIDRPC_EVENT_KEYPRESS_REPORT,
-        .data.keypress = { .key = WAKE_KEY, .pressed = true },
-    };
-    if (jetkvm_hid_input_submit_local_event(&press) !=
-        JETKVM_HID_INPUT_SUBMIT_ACCEPTED) {
-        return;
+    command.epoch = s_ctx.active_epoch;
+    QueueHandle_t queue = s_ctx.queue;
+    portEXIT_CRITICAL(&s_state_lock);
+    if (xQueueSendToBack(queue, &command, 0) == pdTRUE) {
+        notify_worker();
     }
-    const jetkvm_hidrpc_event_t release = {
-        .type = JETKVM_HIDRPC_EVENT_KEYPRESS_REPORT,
-        .data.keypress = { .key = WAKE_KEY, .pressed = false },
-    };
-    for (unsigned attempt = 0U; attempt < WAKE_RELEASE_ATTEMPTS; ++attempt) {
-        if (attempt > 0U) {
-            vTaskDelay(pdMS_TO_TICKS(WAKE_RESUME_POLL_MS));
-        }
-        if (jetkvm_hid_input_submit_local_event(&release) ==
-            JETKVM_HID_INPUT_SUBMIT_ACCEPTED) {
-            return;
-        }
-    }
-    (void)jetkvm_hid_input_release_all();
 }
 
 jetkvm_usb_wake_result_t jetkvm_hid_input_wake_host(void *ctx)

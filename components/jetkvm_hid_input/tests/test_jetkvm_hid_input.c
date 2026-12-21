@@ -1147,6 +1147,22 @@ static void test_wake_taps_shift_and_keeps_held_keys(void)
     assert(fake_usb_report_count() == 0U);
 
     hold_local_keys(0U, 0U);
+    const jetkvm_hidrpc_event_t shift_down = {
+        .type = JETKVM_HIDRPC_EVENT_KEYBOARD_REPORT,
+        .data.keyboard = {.modifier = 0x02U},
+    };
+    fake_usb_hold_keyboard_reports(true);
+    assert(jetkvm_hid_input_submit_local_event(&shift_down) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    sleep_ms(10U);
+    assert(jetkvm_hid_input_wake_host(NULL) == JETKVM_USB_WAKE_NOOP);
+    fake_usb_hold_keyboard_reports(false);
+    assert(wait_for_reports(1U, 100U));
+    sleep_ms(50U);
+    assert(fake_usb_report_count() == 1U);
+    assert(fake_usb_report_at(0U).modifier == 0x02U);
+
+    hold_local_keys(0U, 0U);
     fake_usb_set_state(usb_state(true, true, true, true, true));
     fake_usb_set_wake_resumes(true);
     assert(jetkvm_hid_input_wake_host(NULL) == JETKVM_USB_WAKE_SUCCEEDED);
