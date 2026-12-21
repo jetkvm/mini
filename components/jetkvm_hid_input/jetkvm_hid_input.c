@@ -46,6 +46,11 @@
 #define DEFERRED_KEYBOARD_LENGTH JETKVM_HID_INPUT_QUEUE_LENGTH
 #define PASTE_POST_WAIT_MS 20U
 #define USB_TRANSITION_TIMEOUT_MS 1000U
+#define WAKE_KEY 0xe1U
+#define WAKE_KEY_MODIFIER_BIT (1U << (WAKE_KEY - 0xe0U))
+#define WAKE_RESUME_WAIT_MS 5000U
+#define WAKE_RESUME_POLL_MS 10U
+#define WAKE_RELEASE_ATTEMPTS 10U
 
 _Static_assert(JETKVM_USB_HID_DESCRIPTOR_STRING_CAPACITY ==
                    JETKVM_USB_DESCRIPTOR_STRING_CAPACITY,
@@ -3465,9 +3470,8 @@ bool jetkvm_hid_input_get_usb_configuration(
     return true;
 }
 
-jetkvm_usb_wake_result_t jetkvm_hid_input_wake_host(void *ctx)
+static jetkvm_usb_wake_result_t signal_remote_wakeup(void)
 {
-    (void)ctx;
     bool bridge_initialized;
     portENTER_CRITICAL(&s_state_lock);
     bridge_initialized = s_ctx.initialized;
@@ -3515,4 +3519,65 @@ jetkvm_usb_wake_result_t jetkvm_hid_input_wake_host(void *ctx)
     }
     return after.remote_wakeup_enabled ? JETKVM_USB_WAKE_FAILED :
                                          JETKVM_USB_WAKE_NOT_ENABLED;
+}
+
+static bool usb_takes_reports(void)
+{
+    jetkvm_usb_hid_state_t usb = {0};
+    return jetkvm_usb_hid_get_state(&usb) == ESP_OK && usb.initialized &&
+           usb.connected && usb.mounted && !usb.suspended;
+}
+
+/* A host whose display sleeps can keep its USB bus active: a remote wake then
+ * has nothing to wake, and only input turns the display on. A suspended host
+ * resumes its bus only during its own system resume, and takes reports after
+ * that: 1.6 to 2.4 s after the remote wake on an N100 under Linux. */
+static void press_wake_key(bool resuming)
+{
+    for (uint32_t waited = 0U; !usb_takes_reports();
+         waited += WAKE_RESUME_POLL_MS) {
+        if (!resuming || waited >= WAKE_RESUME_WAIT_MS) {
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(WAKE_RESUME_POLL_MS));
+    }
+
+    jetkvm_usb_hid_keyboard_state_t keyboard = {0};
+    if (jetkvm_usb_hid_get_keyboard_state(&keyboard) != ESP_OK ||
+        (keyboard.modifier & WAKE_KEY_MODIFIER_BIT) != 0U) {
+        return;
+    }
+    const jetkvm_hidrpc_event_t press = {
+        .type = JETKVM_HIDRPC_EVENT_KEYPRESS_REPORT,
+        .data.keypress = { .key = WAKE_KEY, .pressed = true },
+    };
+    if (jetkvm_hid_input_submit_local_event(&press) !=
+        JETKVM_HID_INPUT_SUBMIT_ACCEPTED) {
+        return;
+    }
+    const jetkvm_hidrpc_event_t release = {
+        .type = JETKVM_HIDRPC_EVENT_KEYPRESS_REPORT,
+        .data.keypress = { .key = WAKE_KEY, .pressed = false },
+    };
+    for (unsigned attempt = 0U; attempt < WAKE_RELEASE_ATTEMPTS; ++attempt) {
+        if (attempt > 0U) {
+            vTaskDelay(pdMS_TO_TICKS(WAKE_RESUME_POLL_MS));
+        }
+        if (jetkvm_hid_input_submit_local_event(&release) ==
+            JETKVM_HID_INPUT_SUBMIT_ACCEPTED) {
+            return;
+        }
+    }
+    (void)jetkvm_hid_input_release_all();
+}
+
+jetkvm_usb_wake_result_t jetkvm_hid_input_wake_host(void *ctx)
+{
+    (void)ctx;
+    const jetkvm_usb_wake_result_t result = signal_remote_wakeup();
+    if (result == JETKVM_USB_WAKE_SUCCEEDED ||
+        result == JETKVM_USB_WAKE_NOOP) {
+        press_wake_key(result == JETKVM_USB_WAKE_SUCCEEDED);
+    }
+    return result;
 }

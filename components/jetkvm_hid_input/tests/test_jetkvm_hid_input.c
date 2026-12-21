@@ -1108,6 +1108,70 @@ static void test_usb_state_and_wake_adapter(void)
     fake_usb_set_state(usb_state(true, true, true, false, false));
 }
 
+static void hold_local_keys(uint8_t modifier, uint8_t key)
+{
+    const jetkvm_hidrpc_event_t keys = {
+        .type = JETKVM_HIDRPC_EVENT_KEYBOARD_REPORT,
+        .data.keyboard = {.modifier = modifier, .keys = {key}},
+    };
+    fake_usb_reset_log();
+    assert(jetkvm_hid_input_submit_local_event(&keys) ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(wait_for_reports(1U, 100U));
+    fake_usb_reset_log();
+}
+
+static void expect_shift_tap_over(uint8_t modifier, uint8_t key)
+{
+    assert(wait_for_reports(2U, 1000U));
+    sleep_ms(20U);
+    assert(fake_usb_report_count() == 2U);
+    const fake_keyboard_report_t pressed = fake_usb_report_at(0U);
+    const fake_keyboard_report_t released = fake_usb_report_at(1U);
+    assert(pressed.modifier == (modifier | 0x02U));
+    assert(pressed.keys[0] == key);
+    assert(released.modifier == modifier);
+    assert(released.keys[0] == key);
+}
+
+static void test_wake_taps_shift_and_keeps_held_keys(void)
+{
+    fake_usb_set_state(usb_state(true, true, true, false, false));
+    hold_local_keys(0x01U, 0x04U);
+    assert(jetkvm_hid_input_wake_host(NULL) == JETKVM_USB_WAKE_NOOP);
+    expect_shift_tap_over(0x01U, 0x04U);
+
+    hold_local_keys(0x02U, 0x04U);
+    assert(jetkvm_hid_input_wake_host(NULL) == JETKVM_USB_WAKE_NOOP);
+    sleep_ms(50U);
+    assert(fake_usb_report_count() == 0U);
+
+    hold_local_keys(0U, 0U);
+    fake_usb_set_state(usb_state(true, true, true, true, true));
+    fake_usb_set_wake_resumes(true);
+    assert(jetkvm_hid_input_wake_host(NULL) == JETKVM_USB_WAKE_SUCCEEDED);
+    expect_shift_tap_over(0U, 0U);
+    fake_usb_set_wake_resumes(false);
+
+    fake_usb_reset_log();
+    fake_usb_set_state(usb_state(true, true, true, true, true));
+    const int64_t asked_at = esp_timer_get_time();
+    assert(jetkvm_hid_input_wake_host(NULL) == JETKVM_USB_WAKE_SUCCEEDED);
+    assert(esp_timer_get_time() - asked_at < 7000000);
+    sleep_ms(50U);
+    assert(fake_usb_report_count() == 0U);
+
+    fake_usb_set_state(usb_state(true, true, true, true, false));
+    assert(jetkvm_hid_input_wake_host(NULL) ==
+           JETKVM_USB_WAKE_NOT_ENABLED);
+    fake_usb_set_state(usb_state(true, true, false, false, false));
+    assert(jetkvm_hid_input_wake_host(NULL) == JETKVM_USB_WAKE_NOOP);
+    sleep_ms(50U);
+    assert(fake_usb_report_count() == 0U);
+
+    fake_usb_set_state(usb_state(true, true, true, false, false));
+}
+
 static void test_unreliable_movement_buttons(void)
 {
     for (unsigned relative = 0; relative < 2; ++relative) {
@@ -2085,6 +2149,7 @@ int main(void)
     test_fixed_limit_rejection();
     test_detached_macro_fails_without_false_completion(&revision);
     test_usb_state_and_wake_adapter();
+    test_wake_taps_shift_and_keeps_held_keys();
     test_usb_pause_preserves_latest_generation();
     test_local_mouse_without_live_generation();
     test_local_macro_without_live_generation();
