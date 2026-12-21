@@ -33,6 +33,14 @@ class PresetTests(unittest.TestCase):
             self.assertEqual(data[35:38], bytes([0x21, 0, 0]))
             self.assertEqual(data[38:54], b'\x01\x01' * 8)
             self.assertFalse(data[24] & 1)  # no inferred GTF modes
+            # Chromaticity: 10-bit fractions, their low bit pairs in bytes 25
+            # and 26. sRGB, because a colour-managed source converts its
+            # output to the primaries a display reports.
+            low = int.from_bytes(data[25:27], 'big')
+            chroma = [(data[27+i] << 2 | (low >> (14 - 2*i)) & 3) / 1024 for i in range(8)]
+            srgb = (0.640, 0.330, 0.300, 0.600, 0.150, 0.060, 0.3127, 0.3290)
+            for value, expected in zip(chroma, srgb):
+                self.assertAlmostEqual(value, expected, delta=0.001)
             ext = data[128:]
             self.assertEqual(ext[:2], b'\x02\x03')
             self.assertFalse(ext[3] & 0x40, f'{name} advertises Basic Audio')
