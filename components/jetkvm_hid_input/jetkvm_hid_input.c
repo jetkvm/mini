@@ -1627,7 +1627,7 @@ static bool waits_for_paste(const input_command_t *command)
 static bool waits_for_typing(command_type_t type)
 {
     return type == COMMAND_KEYBOARD || type == COMMAND_KEYPRESS ||
-           type == COMMAND_TYPE_TEXT;
+           type == COMMAND_TYPE_TEXT || type == COMMAND_WAKE_KEY;
 }
 
 typedef struct {
@@ -3599,6 +3599,7 @@ static void press_wake_key(bool resuming)
         return;
     }
     command.epoch = s_ctx.active_epoch;
+    command.order = next_macro_action_sequence_locked();
     QueueHandle_t queue = s_ctx.queue;
     portEXIT_CRITICAL(&s_state_lock);
     if (xQueueSendToBack(queue, &command, 0) == pdTRUE) {

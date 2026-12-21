@@ -1466,6 +1466,19 @@ static void test_type_text_keeps_held_modifiers_and_key_order(void)
     assert(wait_for_reports(7U, 100U));
 }
 
+static void test_wake_taps_shift_after_typed_text(void)
+{
+    jetkvm_hid_input_set_keyboard_layout(jetkvm_keyboard_layout_find("en-US"));
+    fake_usb_reset_log();
+    assert(submit_text(0U, 0U, 30U, "ab") ==
+           JETKVM_HID_INPUT_SUBMIT_ACCEPTED);
+    assert(jetkvm_hid_input_wake_host(NULL) == JETKVM_USB_WAKE_NOOP);
+    EXPECT_REPORTS(0U,
+                   { 0U, 0x04U }, { 0U, 0U },
+                   { 0U, 0x05U }, { 0U, 0U },
+                   { 0x02U, 0U }, { 0U, 0U });
+}
+
 static void test_mouse_passes_typed_text(void)
 {
     char text[31];
@@ -2180,6 +2193,7 @@ int main(void)
     start_text_tests();
     test_type_text_uses_the_layout();
     test_type_text_keeps_held_modifiers_and_key_order();
+    test_wake_taps_shift_after_typed_text();
     test_mouse_passes_typed_text();
     test_type_text_waits_for_a_macro();
     test_paste_in_one_piece();
