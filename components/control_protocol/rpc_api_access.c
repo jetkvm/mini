@@ -186,3 +186,12 @@ bool rpc_revoke_api_token(const jetkvm_control_context_t *context,
     dispatch->result = cJSON_CreateNull();
     return dispatch->result != NULL;
 }
+
+bool rpc_run_actions(const jetkvm_control_context_t *context,
+                     const cJSON *params, rpc_dispatch_result_t *dispatch)
+{
+    (void)context;
+    (void)params;
+    return api_access_failed(dispatch,
+                             "runActions is only available over /api/rpc");
+}
