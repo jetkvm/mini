@@ -133,12 +133,14 @@ jobs:
       - run: npm ci
         env:
           HUSKY: 0
+      - run: npx playwright install firefox
       # The checks run side by side; each one's output is printed whole when
       # all have ended. Lint and the build both write the generated
       # localization files, so they run one after the other. The unit tests
       # (every tests/*.mjs) come after the build, because
       # tests/signaling-lifecycle.mjs serves dist-p4; the tests that need a
-      # browser use the runner image's Chrome through CHROME_BIN.
+      # browser use the runner image's Chrome through CHROME_BIN, and
+      # tests/paste-focus.mjs also uses the Playwright Firefox.
       - name: Lint, build, typecheck and unit-test
         shell: bash
         run: |
