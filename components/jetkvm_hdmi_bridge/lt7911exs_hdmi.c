@@ -25,17 +25,21 @@ esp_err_t lt7911exs_input_source_present(bool *present)
 
 /* True while the bridge firmware keeps HPD low for the driver. */
 static bool s_hpd_withdrawn;
+/* False until the firmware's state was read, or set by a command or a reset:
+ * a failed read at the start must not pass for an offered input. */
+static bool s_hpd_known;
 
 /* The firmware lowers HPD and keeps its receiver stopped until the input is
  * offered again. */
 esp_err_t lt7911exs_input_advertise(const char *log_tag, bool advertised)
 {
-    if (advertised == !s_hpd_withdrawn) {
+    if (s_hpd_known && advertised == !s_hpd_withdrawn) {
         return ESP_OK;
     }
     esp_err_t ret = lt7911exs_command(LT_CMD_INPUT_OFFER, advertised ? 1 : 0);
     if (ret == ESP_OK) {
         s_hpd_withdrawn = !advertised;
+        s_hpd_known = true;
     }
     ESP_LOGI(log_tag, "HPD %s: %s", advertised ? "high" : "low", esp_err_to_name(ret));
     return ret;
@@ -56,11 +60,13 @@ esp_err_t lt7911exs_input_restart(void)
 void lt7911exs_input_bridge_reset(void)
 {
     s_hpd_withdrawn = true;
+    s_hpd_known = true;
 }
 
 void lt7911exs_input_set_withdrawn(bool withdrawn)
 {
     s_hpd_withdrawn = withdrawn;
+    s_hpd_known = true;
 }
 
 #endif

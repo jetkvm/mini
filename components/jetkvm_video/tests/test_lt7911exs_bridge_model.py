@@ -152,6 +152,9 @@ void model_raise_cause_in(uint8_t causes, uint32_t ms);
 void model_fail_writes(uint8_t reg, int value, int count);
 void model_fail_writes_later(uint8_t reg, int value, int skip, int count);
 void model_fail_writes_once_written(uint8_t reg, uint8_t value);
+void model_fail_reads(uint8_t reg, int count);
+typedef enum { OUTPUT_NO_VIDEO, OUTPUT_FOLLOWS_ENABLE, OUTPUT_STAYS_ON } model_output_t;
+void model_output(model_output_t output);
 void model_mute_command(uint8_t command, int argument, int count);
 void model_answer_command(uint8_t command, uint8_t result, int count);
 void model_lose_answer(uint8_t command, int count);
@@ -236,6 +239,8 @@ static struct {
     uint8_t wait_reg;
     uint8_t wait_value;
 } fail_write;
+static struct { uint8_t reg; int count; } fail_read;
+static model_output_t output;
 static struct { uint8_t command; int argument; int count; } mute;
 static struct { uint8_t command; uint8_t result; int count; } answer;
 static struct { uint8_t command; int count; } lost_answer;
@@ -421,6 +426,17 @@ void model_fail_writes_once_written(uint8_t reg, uint8_t value)
     fail_write.waits = true;
     fail_write.wait_reg = reg;
     fail_write.wait_value = value;
+}
+
+void model_fail_reads(uint8_t reg, int count)
+{
+    fail_read.reg = reg;
+    fail_read.count = count;
+}
+
+void model_output(model_output_t value)
+{
+    output = value;
 }
 
 void model_mute_command(uint8_t command, int argument, int count)
@@ -701,6 +717,12 @@ static uint8_t read_reg(uint8_t reg)
         return model_firmware.causes;
     case LT_E0_ACK_SEQ:
         return ack_seq;
+    case LT_E0_TX_STATE:
+        if (output == OUTPUT_NO_VIDEO) {
+            return 0;
+        }
+        return output == OUTPUT_STAYS_ON || regs[LT_E0_OUTPUT_ENABLE] ? LT_TX_STATE_RUN
+                                                                      : LT_TX_STATE_WAIT_OUTPUT;
     case LT_E0_STATUS:
         return (uint8_t)(command_result | (model_firmware.withdrawn ? LT_STATUS_INPUT_WITHDRAWN : 0) |
                          (CONFIG_JETKVM_HDMI_BRIDGE_LT7911EXS_INPUT_HDMI ? LT_STATUS_INPUT_HDMI : 0));
@@ -861,6 +883,9 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t device, const uint
     if (!chip_answers) {
         return ESP_FAIL;
     }
+    if (write[0] == fail_read.reg && take(&fail_read.count)) {
+        return ESP_FAIL;
+    }
     for (size_t i = 0; i < read_len; ++i) {
         read[i] = read_reg(write[0] == 0x5e ? write[0] : (uint8_t)(write[0] + i));
     }
@@ -955,6 +980,43 @@ static void failed_offer_is_reported(void)
     CHECK(first != ESP_OK);
     CHECK(lt7911exs_set_hpd_output(&ctx, true) == ESP_OK);
     CHECK(source_was_offered(edid_a));
+}
+
+static void status_not_read_at_the_start_still_gets_the_offer(void)
+{
+    make_edid(edid_a, 1);
+    model_power_on(SLOT_IMAGE, true);
+    /* The bridge ran through a restart of the Mini, with the EDID in use and
+     * the input withdrawn. */
+    model_firmware.causes = 0;
+    model_firmware.edid_blocks = 2;
+    memcpy(model_firmware.edid, edid_a, sizeof(edid_a));
+    lt7911exs_attach(&ctx);
+    model_fail_reads(LT_E0_STATUS, 1);
+    CHECK(lt7911exs_probe_chip(&ctx) == ESP_OK);
+    const p4_edid_descriptor_t edid = descriptor(edid_a);
+    CHECK(lt7911exs_initial_setup(&ctx, 27000000, &edid) == ESP_OK);
+    CHECK(source_was_offered(edid_a));
+}
+
+static void output_that_stays_on_fails_the_stop(void)
+{
+    set_up_bridge();
+    model_output(OUTPUT_FOLLOWS_ENABLE);
+    CHECK(lt7911exs_enable_stream(&ctx, true) == ESP_OK);
+    CHECK(lt7911exs_enable_stream(&ctx, false) == ESP_OK);
+    CHECK(lt7911exs_enable_stream(&ctx, true) == ESP_OK);
+    model_output(OUTPUT_STAYS_ON);
+    CHECK(lt7911exs_enable_stream(&ctx, false) != ESP_OK);
+}
+
+static void stop_without_an_answer_is_no_error(void)
+{
+    set_up_bridge();
+    model_output(OUTPUT_FOLLOWS_ENABLE);
+    CHECK(lt7911exs_enable_stream(&ctx, true) == ESP_OK);
+    model_fail_reads(LT_E0_TX_STATE, MODEL_ALWAYS);
+    CHECK(lt7911exs_enable_stream(&ctx, false) == ESP_OK);
 }
 
 static void failed_edid_at_setup_is_reported(void)
@@ -1272,6 +1334,9 @@ static const struct {
 } all[] = {
 #define SCENARIO(name) { #name, name }
     SCENARIO(failed_offer_is_reported),
+    SCENARIO(status_not_read_at_the_start_still_gets_the_offer),
+    SCENARIO(output_that_stays_on_fails_the_stop),
+    SCENARIO(stop_without_an_answer_is_no_error),
     SCENARIO(failed_edid_at_setup_is_reported),
     SCENARIO(offer_left_over_is_made_with_the_same_edid),
     SCENARIO(withdrawal_left_over_is_made_with_the_same_edid),

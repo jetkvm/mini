@@ -419,8 +419,9 @@ esp_err_t lt7911exs_set_csi(jetkvm_hdmi_bridge_t *ctx)
  * starts, is up first. The transmitter is configured while it waits
  * (LT_TX_STATE_WAIT_OUTPUT) and runs within a few passes of the firmware's
  * main loop after the enable. */
-static esp_err_t lt_output_enable(jetkvm_hdmi_bridge_t *ctx, bool enable)
+static esp_err_t lt_output_enable(jetkvm_hdmi_bridge_t *ctx, bool enable, bool *unchanged)
 {
+    *unchanged = false;
     const uint8_t want = enable ? LT_TX_STATE_RUN : LT_TX_STATE_WAIT_OUTPUT;
     ESP_RETURN_ON_ERROR(lt7911exs_write(LT_BANK_STATUS, LT_E0_OUTPUT_ENABLE, enable ? 1 : 0),
                         ctx->log_tag, "output enable write failed");
@@ -444,13 +445,17 @@ static esp_err_t lt_output_enable(jetkvm_hdmi_bridge_t *ctx, bool enable)
         vTaskDelay(pdMS_TO_TICKS(10));
     }
     ESP_LOGW(ctx->log_tag, "bridge output did not %s", enable ? "start" : "stop");
+    *unchanged = true;
     return ESP_ERR_TIMEOUT;
 }
 
 esp_err_t lt7911exs_enable_stream(jetkvm_hdmi_bridge_t *ctx, bool enable)
 {
-    const esp_err_t error = lt_output_enable(ctx, enable);
-    if (enable || error == ESP_OK) {
+    bool unchanged = false;
+    const esp_err_t error = lt_output_enable(ctx, enable, &unchanged);
+    /* A bridge that answers and keeps its output on is a fault: the P4
+     * receiver has to see the clock lane in the stop state at its next start. */
+    if (enable || error == ESP_OK || unchanged) {
         return error;
     }
     /* The callers stop the stream on their way out of a failure and treat
