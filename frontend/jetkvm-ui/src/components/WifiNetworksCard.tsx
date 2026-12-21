@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LuLock, LuPlus, LuTrash2 } from "react-icons/lu";
-import { useRTCStore } from "@hooks/stores";
-import { useJsonRpc } from "@hooks/useJsonRpc";
+
+import { cx } from "@/cva.config";
+import notifications from "@/notifications";
 import { Button } from "@components/Button";
 import Card from "@components/Card";
 import { ConfirmDialog } from "@components/ConfirmDialog";
@@ -9,8 +10,8 @@ import { FieldError, InputFieldWithLabel } from "@components/InputField";
 import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
 import WifiAccessPointCard from "@components/WifiAccessPointCard";
 import WifiBandCard from "@components/WifiBandCard";
-import notifications from "@/notifications";
-import { cx } from "@/cva.config";
+import { useRTCStore } from "@hooks/stores";
+import { useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages";
 
 interface SavedNetwork {

@@ -1,6 +1,13 @@
 import type { Page } from "@playwright/test";
+
+import {
+  callJsonRpc,
+  ensureNoPasswordViaAPI,
+  ensureRpcReady,
+  selectOption,
+  skipWithoutRpc,
+} from "../helpers";
 import { test, expect } from "../helpers/test";
-import { callJsonRpc, ensureNoPasswordViaAPI, ensureRpcReady, skipWithoutRpc } from "../helpers";
 
 // Saved Wake-on-LAN targets, driven through the shipped UI: a target added in
 // the popover is stored on the device, and the popover's delete removes it
@@ -84,10 +91,7 @@ test.describe("Wake-on-LAN saved targets", () => {
       await page.getByRole("button", { name: "Add New Device" }).click();
       await page.getByPlaceholder("Plex Media Server").fill(target.name);
       await page.getByPlaceholder("00:b0:d0:63:c2:26").fill(target.macAddress);
-      await page
-        .locator("select")
-        .filter({ has: page.locator('option[value="custom"]') })
-        .selectOption("custom");
+      await selectOption(page.getByRole("combobox", { name: "Broadcast Address" }), "custom");
       await page.getByPlaceholder("192.168.1.255").fill(target.broadcastIP!);
       const save = page.getByRole("button", { name: "Save Device" });
       await expect(save).toBeEnabled();

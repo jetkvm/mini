@@ -1,0 +1,20 @@
+diff --git a/managed_components/espressif__esp_hosted/host/port/esp/freertos/src/port_esp_hosted_host_os.c b/managed_components/espressif__esp_hosted/host/port/esp/freertos/src/port_esp_hosted_host_os.c
+index dbfb837..9f4c12a 100644
+--- a/managed_components/espressif__esp_hosted/host/port/esp/freertos/src/port_esp_hosted_host_os.c
++++ b/managed_components/espressif__esp_hosted/host/port/esp/freertos/src/port_esp_hosted_host_os.c
+@@ -162,11 +162,11 @@ void *hosted_thread_create(const char *tname, uint32_t tprio, uint32_t tstack_si
+ 		return NULL;
+ 	}
+ 
+ 	*thread_handle = NULL;
+ #if H_DFLT_TASK_FROM_SPIRAM
+-	task_created = xTaskCreateWithCaps(
+-			(void (*)(void *))start_routine, tname, tstack_size, sr_arg,
+-			tprio, thread_handle, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++	task_created = xTaskCreatePinnedToCoreWithCaps(
++			(void (*)(void *))start_routine, tname, tstack_size, sr_arg,
++			tprio, thread_handle, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+ #else
+-	task_created = xTaskCreate((void (*)(void *))start_routine, tname, tstack_size, sr_arg, tprio, thread_handle);
++	task_created = xTaskCreatePinnedToCore((void (*)(void *))start_routine, tname, tstack_size, sr_arg, tprio, thread_handle, 0);
+ #endif

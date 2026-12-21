@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+
 import { Blob, Face } from "harfbuzzjs";
 import decompress from "wawoff2/decompress.js";
 
@@ -11,9 +12,12 @@ if (!existsSync(join(dist, "index.html"))) {
 }
 const assets = join(dist, "assets/immutable");
 
+async function loadFace(path) {
+  return new Face(new Blob(await decompress(readFileSync(path))));
+}
+
 async function codePoints(path) {
-  const face = new Face(new Blob(await decompress(readFileSync(path))));
-  return new Set(face.collectUnicodes());
+  return new Set((await loadFace(path)).collectUnicodes());
 }
 
 function files(path, pattern) {
@@ -50,6 +54,13 @@ test("the UI ships one Inter file, and the page and the style sheet both load it
   assert.ok(readFileSync(join(dist, "index.html"), "utf8").includes(shipped[0]));
   const styles = readdirSync(assets).filter(name => name.endsWith(".css"));
   assert.ok(styles.some(name => readFileSync(join(assets, name), "utf8").includes(shipped[0])));
+});
+
+test("the device font keeps the full weight range without an optical size axis", async () => {
+  const face = await loadFace(join(assets, shipped[0]));
+  const { wght, opsz } = face.getAxisInfos();
+  assert.equal(opsz, undefined);
+  assert.deepEqual([wght.min, wght.default, wght.max], [100, 400, 900]);
 });
 
 test("every character of the messages and the UI text that Inter has is in the shipped font", async () => {

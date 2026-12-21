@@ -767,6 +767,9 @@ int dtls_srtp_read(dtls_srtp_t *dtls_srtp, unsigned char *buf, size_t len)
         measure_stop("ssl_read");
         if (ret > 0) {
             read_bytes += ret;
+            if (mbedtls_ssl_get_bytes_avail(&dtls_srtp->ssl) == 0) {
+                break;
+            }
             continue;
         } else if (ret == 0 || ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY ||
                    ret == MBEDTLS_ERR_SSL_CLIENT_RECONNECT) {
@@ -787,6 +790,17 @@ int dtls_srtp_read(dtls_srtp_t *dtls_srtp, unsigned char *buf, size_t len)
     }
     media_lib_mutex_unlock(dtls_srtp->lock);
     return ret;
+}
+
+bool dtls_srtp_has_pending(dtls_srtp_t *dtls_srtp)
+{
+    if (!dtls_srtp) {
+        return false;
+    }
+    media_lib_mutex_lock(dtls_srtp->lock, MEDIA_LIB_MAX_LOCK_TIME);
+    bool pending = mbedtls_ssl_check_pending(&dtls_srtp->ssl) != 0;
+    media_lib_mutex_unlock(dtls_srtp->lock);
+    return pending;
 }
 
 bool dtls_srtp_probe(uint8_t *buf)

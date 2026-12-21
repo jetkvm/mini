@@ -277,6 +277,51 @@ uint32_t utils_crc32c_le(const uint8_t *data, unsigned int length)
     return esp_rom_crc32_le(0, data, length);
 }
 
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+static uint32_t crc32c_slice_table[4][256];
+static bool crc32c_slice_ready;
+
+static void crc32c_slice_init(void)
+{
+    for (int i = 0; i < 256; i++) {
+        uint32_t c = crc32c_be_table[i];
+        crc32c_slice_table[0][i] = c;
+        c = (c >> 8) ^ crc32c_be_table[c & 0xff];
+        crc32c_slice_table[1][i] = c;
+        c = (c >> 8) ^ crc32c_be_table[c & 0xff];
+        crc32c_slice_table[2][i] = c;
+        c = (c >> 8) ^ crc32c_be_table[c & 0xff];
+        crc32c_slice_table[3][i] = c;
+    }
+    crc32c_slice_ready = true;
+}
+
+uint32_t utils_crc32c_be(uint32_t crc, const uint8_t *data, unsigned int length)
+{
+    if (!crc32c_slice_ready) {
+        crc32c_slice_init();
+    }
+    while (length >= 4 && (((uintptr_t)data) & 3U) != 0) {
+        crc = crc32c_slice_table[0][(crc ^ *data++) & 0xff] ^ (crc >> 8);
+        length--;
+    }
+    while (length >= 4) {
+        uint32_t w;
+        memcpy(&w, data, sizeof(w));
+        crc ^= w;
+        crc = crc32c_slice_table[3][crc & 0xff] ^
+              crc32c_slice_table[2][(crc >> 8) & 0xff] ^
+              crc32c_slice_table[1][(crc >> 16) & 0xff] ^
+              crc32c_slice_table[0][crc >> 24];
+        data += 4;
+        length -= 4;
+    }
+    while (length--) {
+        crc = crc32c_slice_table[0][(crc ^ *data++) & 0xff] ^ (crc >> 8);
+    }
+    return ~crc;
+}
+#else
 uint32_t utils_crc32c_be(uint32_t crc, const uint8_t *data, unsigned int length)
 {
     while (length--) {
@@ -284,6 +329,7 @@ uint32_t utils_crc32c_be(uint32_t crc, const uint8_t *data, unsigned int length)
     }
     return ~crc;
 }
+#endif
 
 void show_measure(void)
 {
@@ -316,6 +362,9 @@ void measure_enable(bool enable)
 
 void measure_start(const char *tag)
 {
+    if (!measure_going) {
+        return;
+    }
     for (int i = 0; i < 36; i++) {
         if (measure_items[i].name == NULL || measure_items[i].name == tag) {
             measure_items[i].name = tag;
@@ -327,6 +376,9 @@ void measure_start(const char *tag)
 
 void measure_stop(const char *tag)
 {
+    if (!measure_going) {
+        return;
+    }
     for (int i = 0; i < 36; i++) {
         if (measure_items[i].name == tag) {
             measure_items[i].loading += esp_timer_get_time() / 100 - measure_items[i].start;

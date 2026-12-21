@@ -372,7 +372,7 @@ static esp_err_t session_create_with_role(
     ctx->session_active = true;
     ctx->session_role = role;
     ctx->local_access_epoch = access_epoch;
-    ctx->session_through_tailscale = false;
+    ctx->session_through_vpn = false;
     ctx->cloud_signal_cb = role == WEBRTC_TRANSPORT_SESSION_CLOUD_CONTROLLED ?
                                cloud_signal_cb : NULL;
     ctx->cloud_lifecycle_cb =
@@ -427,13 +427,26 @@ esp_err_t webrtc_transport_websocket_session_create(uint32_t access_epoch, uint3
     return err;
 }
 
-void webrtc_transport_session_set_through_tailscale(uint32_t session_id, bool through_tailscale)
+static bool (*s_tunnel_address)(uint8_t ipv4[4]);
+
+void webrtc_transport_set_tunnel_address(bool (*address)(uint8_t ipv4[4]))
+{
+    s_tunnel_address = address;
+}
+
+bool webrtc_transport_is_tunnel_address(const uint8_t ipv4[4])
+{
+    uint8_t tunnel[4];
+    return s_tunnel_address && s_tunnel_address(tunnel) && memcmp(tunnel, ipv4, 4) == 0;
+}
+
+void webrtc_transport_session_set_through_vpn(uint32_t session_id, bool through_vpn)
 {
     transport_ctx_t *ctx = webrtc_transport_context();
     portENTER_CRITICAL(&ctx->lock);
     if (ctx->session_active && ctx->session_id == session_id &&
         ctx->session_role != WEBRTC_TRANSPORT_SESSION_CLOUD_CONTROLLED) {
-        ctx->session_through_tailscale = through_tailscale;
+        ctx->session_through_vpn = through_vpn;
     }
     portEXIT_CRITICAL(&ctx->lock);
 }

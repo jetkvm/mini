@@ -1,6 +1,24 @@
 diff --git a/managed_components/espressif__esp_hosted/host/drivers/transport/sdio/sdio_drv.c b/managed_components/espressif__esp_hosted/host/drivers/transport/sdio/sdio_drv.c
 --- a/managed_components/espressif__esp_hosted/host/drivers/transport/sdio/sdio_drv.c
 +++ b/managed_components/espressif__esp_hosted/host/drivers/transport/sdio/sdio_drv.c
+@@ -926,7 +926,7 @@
+ 	int index = double_buf.write_index;
+ 	uint8_t ** buf = &double_buf.buffer[index].buf;
+ 
+-	*buf = (uint8_t *)sdio_buffer_alloc(MEMSET_REQUIRED);
++	*buf = (uint8_t *)sdio_buffer_alloc(MEMSET_NOT_REQUIRED);
+ 	double_buf.buffer[index].buf_size = len;
+ 
+ 	return *buf;
+@@ -1015,7 +1015,7 @@
+ 			return ESP_FAIL;
+ 		}
+ 		/* Allocate rx buffer */
+-		pkt_rxbuff = sdio_buffer_alloc(MEMSET_REQUIRED);
++		pkt_rxbuff = sdio_buffer_alloc(MEMSET_NOT_REQUIRED);
+ 		assert(pkt_rxbuff);
+ 
+ 		packet_size = len + offset;
 @@ -1526,7 +1526,16 @@
  		pkt_stats.sta_tx_in_pass++;
  #endif
@@ -42,8 +60,19 @@ diff --git a/managed_components/espressif__esp_hosted/host/drivers/transport/tra
  static esp_err_t transport_drv_sta_tx(void *h, void *buffer, size_t len)
  {
  	void * copy_buff = NULL;
-@@ -297,7 +310,7 @@
+@@ -288,16 +301,17 @@
+ 	/*  Prepare transport buffer directly consumable */
+-	copy_buff = mempool_alloc(((struct mempool*)chan_arr[ESP_STA_IF]->memp), MAX_TRANSPORT_BUFFER_SIZE, true);
++	copy_buff = mempool_alloc(((struct mempool*)chan_arr[ESP_STA_IF]->memp), MAX_TRANSPORT_BUFFER_SIZE, false);
+ 	if (!copy_buff) {
+ 		ESP_LOGW(TAG, "STA TX: mempool_alloc failed, dropping pkt (len=%u)", len);
+ #if defined(ESP_ERR_ESP_NETIF_TX_FAILED)
+ 		return ESP_ERR_ESP_NETIF_TX_FAILED;
+ #else
+ 		return ESP_ERR_ESP_NETIF_NO_MEM;
+ #endif
  	}
++	memset(copy_buff, 0, H_ESP_PAYLOAD_HEADER_OFFSET);
  	g_h.funcs->_h_memcpy(copy_buff+H_ESP_PAYLOAD_HEADER_OFFSET, buffer, len);
  
 -	return esp_hosted_tx(ESP_STA_IF, 0, copy_buff, len, H_BUFF_ZEROCOPY, copy_buff, transport_sta_free_cb, 0);
@@ -51,8 +80,19 @@ diff --git a/managed_components/espressif__esp_hosted/host/drivers/transport/tra
  }
  
  static esp_err_t transport_drv_ap_tx(void *h, void *buffer, size_t len)
-@@ -332,7 +345,7 @@
+@@ -323,16 +337,17 @@
+ 	/*  Prepare transport buffer directly consumable */
+-	copy_buff = mempool_alloc(((struct mempool*)chan_arr[ESP_AP_IF]->memp), MAX_TRANSPORT_BUFFER_SIZE, true);
++	copy_buff = mempool_alloc(((struct mempool*)chan_arr[ESP_AP_IF]->memp), MAX_TRANSPORT_BUFFER_SIZE, false);
+ 	if (!copy_buff) {
+ 		ESP_LOGW(TAG, "AP TX: mempool_alloc failed, dropping pkt (len=%u)", len);
+ #if defined(ESP_ERR_ESP_NETIF_TX_FAILED)
+ 		return ESP_ERR_ESP_NETIF_TX_FAILED;
+ #else
+ 		return ESP_ERR_ESP_NETIF_NO_MEM;
+ #endif
  	}
++	memset(copy_buff, 0, H_ESP_PAYLOAD_HEADER_OFFSET);
  	g_h.funcs->_h_memcpy(copy_buff+H_ESP_PAYLOAD_HEADER_OFFSET, buffer, len);
  
 -	return esp_hosted_tx(ESP_AP_IF, 0, copy_buff, len, H_BUFF_ZEROCOPY, copy_buff, transport_ap_free_cb, 0);

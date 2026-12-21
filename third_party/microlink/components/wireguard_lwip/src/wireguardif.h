@@ -121,6 +121,9 @@ void wireguardif_peer_init(struct wireguardif_peer *peer);
 // On success the peer_index can be used to reference this peer in future function calls
 err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *peer, u8_t *peer_index);
 
+// Allow another range for the given peer, up to WIREGUARD_MAX_SRC_IPS with the one from wireguardif_add_peer
+err_t wireguardif_add_allowed_ip(struct netif *netif, u8_t peer_index, const ip_addr_t *ip, const ip_addr_t *mask);
+
 // Remove the given peer from the network interface
 err_t wireguardif_remove_peer(struct netif *netif, u8_t peer_index);
 
@@ -171,6 +174,10 @@ err_t wireguardif_connect_derp(struct netif *netif, u8_t peer_index);
 // len: packet length
 err_t wireguardif_inject_packet(struct netif *netif, uint32_t src_ip, uint16_t src_port,
                                  const uint8_t *data, size_t len);
+
+// Process a received datagram, for a caller that owns the UDP socket. Frees the pbuf, which must be in one piece.
+// arg: the interface's struct wireguard_device (netif->state); pcb is not used
+void wireguardif_network_rx(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr, u16_t port);
 
 // Check if packet looks like a WireGuard packet (type 1-4)
 // Returns true if this appears to be a WireGuard packet

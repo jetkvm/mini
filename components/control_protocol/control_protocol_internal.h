@@ -420,9 +420,25 @@ bool rpc_set_tailscale_config(const jetkvm_control_context_t *, const cJSON *, r
 bool rpc_logout_tailscale(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_get_tailscale_control_url(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_set_tailscale_control_url(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
-extern jetkvm_tailscale_only_context_t s_default_tailscale_only;
-bool rpc_get_tailscale_only_access(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
-bool rpc_set_tailscale_only_access(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
+extern jetkvm_wireguard_context_t s_default_wireguard;
+bool rpc_get_wireguard_settings(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
+bool rpc_set_wireguard_settings(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
+bool rpc_get_wireguard_status(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
+bool rpc_parse_wireguard_config(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
+/* NULL when WireGuard may be turned on beside the stored Tailscale settings,
+ * or the reverse: the two do not run at the same time. */
+/* NULL, or why the VPN cannot turn on; after NULL, call the end function
+ * once the new settings are stored or refused. */
+const char *wireguard_begin_enable(const jetkvm_control_context_t *);
+void wireguard_end_enable(void);
+const char *tailscale_begin_enable(void);
+void tailscale_end_enable(void);
+typedef enum { REMOTE_WAY_TAILSCALE, REMOTE_WAY_WIREGUARD, REMOTE_WAY_CLOUD, REMOTE_WAY_COUNT } remote_way_t;
+bool local_access_cloud_online(void);
+bool local_access_begin_removal(const jetkvm_control_context_t *, remote_way_t, rpc_dispatch_result_t *);
+void local_access_end_removal(remote_way_t);
+bool rpc_get_local_access(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
+bool rpc_set_local_access(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_get_tls_state(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_set_tls_state(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);
 bool rpc_get_api_access(const jetkvm_control_context_t *, const cJSON *, rpc_dispatch_result_t *);

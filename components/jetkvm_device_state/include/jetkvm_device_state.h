@@ -29,6 +29,7 @@ typedef void (*jetkvm_device_cloud_change_cb_t)(
 
 typedef struct {
     bool registered;
+    bool deregistering;
     uint32_t generation;
     char cloud_url[JETKVM_CLOUD_URL_CAPACITY];
     char cloud_app_url[JETKVM_CLOUD_APP_URL_CAPACITY];

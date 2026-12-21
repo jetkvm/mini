@@ -32,6 +32,11 @@ import pathlib
 import sys
 import zlib
 
+try:
+    import zopfli.zlib
+except ImportError:
+    sys.exit("Install the Python package zopfli to package ESP32-C5 firmware.")
+
 source = pathlib.Path(sys.argv[1])
 output = pathlib.Path(sys.argv[2])
 files = {
@@ -43,7 +48,9 @@ files = {
 
 for source_name, output_name in files.items():
     raw = (source / source_name).read_bytes()
-    compressed = zlib.compress(raw, level=9)
+    compressed = zopfli.zlib.compress(raw, numiterations=25)
+    if zlib.decompress(compressed) != raw:
+        sys.exit(f"{source_name}: compressed image did not round-trip")
     (output / output_name).write_bytes(compressed)
     print(
         f"{source_name}: {len(raw)} -> {len(compressed)} bytes, "

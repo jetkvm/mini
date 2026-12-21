@@ -1,12 +1,31 @@
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FieldValues, FormProvider, useForm } from "react-hook-form";
 import { LuCopy, LuEthernetPort } from "react-icons/lu";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
 import validator from "validator";
 
-import WifiNetworksCard from "@components/WifiNetworksCard";
+import { SelectMenuBasic } from "@/components/SelectMenuBasic";
+import { SettingsPageHeader } from "@/components/SettingsPageheader";
+import notifications from "@/notifications";
+import { netMaskFromCidr4 } from "@/utils/ip";
+import { getNetworkSettings, getNetworkState } from "@/utils/jsonrpc";
+import { Button } from "@components/Button";
+import { GridCard } from "@components/Card";
+import { ConfirmDialog } from "@components/ConfirmDialog";
+import CustomTimeSyncCard from "@components/CustomTimeSyncCard";
+import DhcpLeaseCard from "@components/DhcpLeaseCard";
+import EmptyCard from "@components/EmptyCard";
+import InputField, { InputFieldWithLabel } from "@components/InputField";
+import Ipv6NetworkCard from "@components/Ipv6NetworkCard";
+import MacAddressSourceSetting from "@components/MacAddressSourceSetting";
 import PublicIPCard from "@components/PublicIPCard";
+import { SettingsItem } from "@components/SettingsItem";
+import { SettingsSection } from "@components/SettingsSection";
+import StaticIpv4Card from "@components/StaticIpv4Card";
+import StaticIpv6Card from "@components/StaticIpv6Card";
+import { useCopyToClipboard } from "@components/useCopyToClipBoard";
+import WifiNetworksCard from "@components/WifiNetworksCard";
 import {
   NetworkSettings,
   NetworkState,
@@ -15,25 +34,6 @@ import {
   useRTCStore,
 } from "@hooks/stores";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import AutoHeight from "@components/AutoHeight";
-import { Button } from "@components/Button";
-import { ConfirmDialog } from "@components/ConfirmDialog";
-import CustomTimeSyncCard from "@components/CustomTimeSyncCard";
-import DhcpLeaseCard from "@components/DhcpLeaseCard";
-import EmptyCard from "@components/EmptyCard";
-import { GridCard } from "@components/Card";
-import InputField, { InputFieldWithLabel } from "@components/InputField";
-import MacAddressSourceSetting from "@components/MacAddressSourceSetting";
-import Ipv6NetworkCard from "@components/Ipv6NetworkCard";
-import { SelectMenuBasic } from "@/components/SelectMenuBasic";
-import { SettingsItem } from "@components/SettingsItem";
-import { SettingsPageHeader } from "@/components/SettingsPageheader";
-import StaticIpv4Card from "@components/StaticIpv4Card";
-import StaticIpv6Card from "@components/StaticIpv6Card";
-import { useCopyToClipboard } from "@components/useCopyToClipBoard";
-import { netMaskFromCidr4 } from "@/utils/ip";
-import { getNetworkSettings, getNetworkState } from "@/utils/jsonrpc";
-import notifications from "@/notifications";
 import { m } from "@localizations/messages";
 
 dayjs.extend(relativeTime);
@@ -79,7 +79,7 @@ export function LifeTimeLabel({ lifetime }: Readonly<{ lifetime: string }>) {
   return (
     <>
       <span className="text-sm font-medium">{remaining && <> {remaining}</>}</span>
-      <span className="text-xs text-slate-700 dark:text-slate-300">
+      <span className="text-xs font-normal text-ink-subtle">
         &nbsp;({dayjs(lifetime).format("YYYY-MM-DD HH:mm")})
       </span>
     </>
@@ -429,7 +429,7 @@ export default function SettingsNetworkRoute() {
                 description={m.network_mac_address_description()}
               />
               <div className="flex items-center">
-                <GridCard cardClassName="rounded-r-none">
+                <GridCard className="rounded-r-none">
                   <div className="flex h-[34px] items-center px-3 font-mono text-xs text-black select-all dark:text-white">
                     {networkState?.mac_address}{" "}
                   </div>
@@ -510,7 +510,7 @@ export default function SettingsNetworkRoute() {
                   </SettingsItem>
 
                   {domain === "custom" && (
-                    <div className="mt-2 w-1/3 border-l border-slate-800/10 pl-4 dark:border-slate-300/20">
+                    <div className="mt-2 w-1/3">
                       <InputFieldWithLabel
                         size="SM"
                         type="text"
@@ -564,14 +564,11 @@ export default function SettingsNetworkRoute() {
 
               {timeSyncMode === "custom" && <CustomTimeSyncCard />}
 
-              <SettingsItem
-                title={m.network_dhcp_client_title()}
-                description={m.network_dhcp_client_description()}
-              >
-                {/* A device with a single, fixed DHCP client reports its own name. */}
-                {dhcpClient && !DhcpClientOptions.includes(dhcpClient) ? (
-                  <span className="font-mono text-sm text-black dark:text-white">{dhcpClient}</span>
-                ) : (
+              {DhcpClientOptions.includes(dhcpClient) && (
+                <SettingsItem
+                  title={m.network_dhcp_client_title()}
+                  description={m.network_dhcp_client_description()}
+                >
                   <SelectMenuBasic
                     size="SM"
                     options={[
@@ -580,8 +577,8 @@ export default function SettingsNetworkRoute() {
                     ]}
                     {...register("dhcp_client")}
                   />
-                )}
-              </SettingsItem>
+                </SettingsItem>
+              )}
 
               <SettingsItem
                 title={m.network_ipv4_mode_title()}
@@ -600,43 +597,34 @@ export default function SettingsNetworkRoute() {
               {isCloudAdopted && <PublicIPCard />}
 
               <div>
-                <AutoHeight>
-                  {formState.isLoading ? (
-                    <GridCard>
-                      <div className="p-4">
-                        <div className="space-y-4">
-                          <div className="h-6 w-1/3 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
-                          <div className="animate-pulse space-y-2">
-                            <div className="h-4 w-1/4 rounded bg-slate-200 dark:bg-slate-700" />
-                            <div className="h-4 w-1/2 rounded bg-slate-200 dark:bg-slate-700" />
-                            <div className="h-4 w-1/3 rounded bg-slate-200 dark:bg-slate-700" />
-                            <div className="h-4 w-1/2 rounded bg-slate-200 dark:bg-slate-700" />
-                            <div className="h-4 w-1/4 rounded bg-slate-200 dark:bg-slate-700" />
-                          </div>
-                        </div>
-                      </div>
-                    </GridCard>
-                  ) : ipv4mode === "static" ? (
-                    <StaticIpv4Card />
-                  ) : ipv4mode === "dhcp" && !!formState.dirtyFields.ipv4_mode ? (
-                    <EmptyCard
-                      IconElm={LuEthernetPort}
-                      headline={m.network_pending_dhcp_mode_change_headline()}
-                      description={m.network_pending_dhcp_mode_change_description()}
-                    />
-                  ) : ipv4mode === "dhcp" ? (
-                    <DhcpLeaseCard
-                      networkState={networkState}
-                      setShowRenewLeaseConfirm={setShowRenewLeaseConfirm}
-                    />
-                  ) : (
-                    <EmptyCard
-                      IconElm={LuEthernetPort}
-                      headline={m.network_no_information_headline()}
-                      description={m.network_no_information_description()}
-                    />
-                  )}
-                </AutoHeight>
+                {formState.isLoading ? (
+                  <SettingsSection>
+                    <div className="animate-pulse space-y-2">
+                      <div className="h-4 w-1/4 rounded bg-surface-strong" />
+                      <div className="h-4 w-1/2 rounded bg-surface-strong" />
+                      <div className="h-4 w-1/3 rounded bg-surface-strong" />
+                    </div>
+                  </SettingsSection>
+                ) : ipv4mode === "static" ? (
+                  <StaticIpv4Card />
+                ) : ipv4mode === "dhcp" && !!formState.dirtyFields.ipv4_mode ? (
+                  <EmptyCard
+                    IconElm={LuEthernetPort}
+                    headline={m.network_pending_dhcp_mode_change_headline()}
+                    description={m.network_pending_dhcp_mode_change_description()}
+                  />
+                ) : ipv4mode === "dhcp" ? (
+                  <DhcpLeaseCard
+                    networkState={networkState}
+                    setShowRenewLeaseConfirm={setShowRenewLeaseConfirm}
+                  />
+                ) : (
+                  <EmptyCard
+                    IconElm={LuEthernetPort}
+                    headline={m.network_no_information_headline()}
+                    description={m.network_no_information_description()}
+                  />
+                )}
               </div>
 
               {hasIpv6 && (
@@ -660,28 +648,19 @@ export default function SettingsNetworkRoute() {
                   </SettingsItem>
 
                   <div className="space-y-4" hidden={ipv6CardHidden}>
-                    <AutoHeight>
-                      {!networkState ? (
-                        <GridCard>
-                          <div className="p-4">
-                            <div className="space-y-4">
-                              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                                {m.network_ipv6_information()}
-                              </h3>
-                              <div className="animate-pulse space-y-3">
-                                <div className="h-4 w-1/3 rounded bg-slate-200 dark:bg-slate-700" />
-                                <div className="h-4 w-1/2 rounded bg-slate-200 dark:bg-slate-700" />
-                                <div className="h-4 w-1/3 rounded bg-slate-200 dark:bg-slate-700" />
-                              </div>
-                            </div>
-                          </div>
-                        </GridCard>
-                      ) : ipv6mode === "static" ? (
-                        <StaticIpv6Card />
-                      ) : (
-                        <Ipv6NetworkCard networkState={networkState || undefined} />
-                      )}
-                    </AutoHeight>
+                    {!networkState ? (
+                      <SettingsSection title={m.network_ipv6_information()}>
+                        <div className="animate-pulse space-y-2">
+                          <div className="h-4 w-1/3 rounded bg-surface-strong" />
+                          <div className="h-4 w-1/2 rounded bg-surface-strong" />
+                          <div className="h-4 w-1/3 rounded bg-surface-strong" />
+                        </div>
+                      </SettingsSection>
+                    ) : ipv6mode === "static" ? (
+                      <StaticIpv6Card />
+                    ) : (
+                      <Ipv6NetworkCard networkState={networkState || undefined} />
+                    )}
                   </div>
                 </>
               )}
@@ -705,7 +684,7 @@ export default function SettingsNetworkRoute() {
                 </div>
               )}
 
-              <div className="animate-fadeInStill animation-duration-300">
+              <div>
                 <Button
                   size="SM"
                   theme="primary"
@@ -743,7 +722,7 @@ export default function SettingsNetworkRoute() {
         description={
           <div className="space-y-4">
             <div>
-              <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+              <p className="text-sm leading-relaxed text-ink-muted">
                 {m.network_save_settings_confirm_description()}
               </p>
             </div>
@@ -758,7 +737,7 @@ export default function SettingsNetworkRoute() {
                     key={idx + c.label}
                     className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-slate-800/10 bg-slate-100/50 px-3 py-2 dark:border-slate-300/20 dark:bg-slate-800/50"
                   >
-                    <span className="text-xs text-slate-600 dark:text-slate-400">{c.label}</span>
+                    <span className="text-xs text-ink-subtle">{c.label}</span>
                     <div className="flex items-center gap-2.5">
                       <code className="rounded border border-slate-800/20 bg-slate-50 px-1.5 py-1 font-mono text-xs text-black dark:border-slate-300/20 dark:bg-slate-800 dark:text-slate-100">
                         {c.from || "—"}

@@ -177,33 +177,33 @@ static void update_peer_addr(struct wireguard_device *device, struct wireguard_p
 	peer->port = port;
 }
 
+// The most specific range wins, as in other WireGuard implementations. Among
+// equal ranges a peer with a valid keypair wins, as it can send at once
+// (this optimization is from GrieferPig's fork).
 static struct wireguard_peer *peer_lookup_by_allowed_ip(struct wireguard_device *device, const ip_addr_t *ipaddr) {
 	struct wireguard_peer *result = NULL;
-	struct wireguard_peer *fallback = NULL;
+	uint32_t result_mask = 0;
+	bool result_has_keys = false;
 	struct wireguard_peer *tmp;
 	int x;
 	int y;
 	for (x=0; x < WIREGUARD_MAX_PEERS; x++) {
 		tmp = &device->peers[x];
-		if (tmp->valid) {
-			for (y=0; y < WIREGUARD_MAX_SRC_IPS; y++) {
-				if ((tmp->allowed_source_ips[y].valid) && IP_ADDR_NETCMP_COMPAT(ipaddr, &tmp->allowed_source_ips[y].ip, &tmp->allowed_source_ips[y].mask)) {
-					// Prefer peers with valid keypairs (can actually send encrypted data)
-					// This optimization is from GrieferPig's fork
-					if (tmp->curr_keypair.valid || tmp->prev_keypair.valid) {
-						result = tmp;
-						break;
-					} else if (!fallback) {
-						// Remember first match without valid keypair as fallback
-						fallback = tmp;
-					}
-					break;
-				}
+		if (!tmp->valid) continue;
+		for (y=0; y < WIREGUARD_MAX_SRC_IPS; y++) {
+			struct wireguard_allowed_ip *allowed = &tmp->allowed_source_ips[y];
+			if (!allowed->valid || !IP_ADDR_NETCMP_COMPAT(ipaddr, &allowed->ip, &allowed->mask)) continue;
+			uint32_t mask = PP_NTOHL(ip4_addr_get_u32(IP_ADDR_TO_IP4(&allowed->mask)));
+			bool has_keys = tmp->curr_keypair.valid || tmp->prev_keypair.valid;
+			if (!result || mask > result_mask || (mask == result_mask && has_keys && !result_has_keys)) {
+				result = tmp;
+				result_mask = mask;
+				result_has_keys = has_keys;
 			}
-			if (result) break;
 		}
+		if (result_has_keys && result_mask == UINT32_MAX) break;
 	}
-	return result ? result : fallback;
+	return result;
 }
 
 static bool wireguardif_can_send_initiation(struct wireguard_peer *peer) {
@@ -383,6 +383,7 @@ static err_t wireguardif_output_to_peer(struct netif *netif, struct pbuf *q, con
 					now = wireguard_sys_now();
 					peer->last_tx = now;
 					keypair->last_tx = now;
+					peer->tx_bytes += header_len + padded_len + WIREGUARD_AUTHTAG_LEN;
 				}
 
 				pbuf_free(pbuf);
@@ -557,6 +558,7 @@ static void wireguardif_process_data_message(struct wireguard_device *device, st
 					now = wireguard_sys_now();
 					keypair->last_rx = now;
 					peer->last_rx = now;
+					peer->rx_bytes += sizeof(struct message_transport_data) + data_len;
 
 					// Might need to shuffle next key --> current keypair. The
 					// promotion copies the next keypair into the current slot and
@@ -1183,6 +1185,15 @@ static err_t wireguardif_add_peer_locked(struct netif *netif, struct wireguardif
 	return result;
 }
 
+static err_t wireguardif_add_allowed_ip_locked(struct netif *netif, u8_t peer_index, const ip_addr_t *ip, const ip_addr_t *mask) {
+	struct wireguard_peer *peer;
+	err_t result = wireguardif_lookup_peer(netif, peer_index, &peer);
+	if (result == ERR_OK && !peer_add_ip(peer, *ip, *mask)) {
+		result = ERR_MEM;
+	}
+	return result;
+}
+
 static bool should_send_initiation(struct wireguard_peer *peer) {
 	bool result = false;
 	if (wireguardif_can_send_initiation(peer)) {
@@ -1635,6 +1646,13 @@ err_t wireguardif_update_endpoint(struct netif *netif, u8_t peer_index, const ip
 err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *p, u8_t *peer_index) {
     bool acquired = wireguardif_core_lock();
     err_t result = wireguardif_add_peer_locked(netif, p, peer_index);
+    wireguardif_core_unlock(acquired);
+    return result;
+}
+
+err_t wireguardif_add_allowed_ip(struct netif *netif, u8_t peer_index, const ip_addr_t *ip, const ip_addr_t *mask) {
+    bool acquired = wireguardif_core_lock();
+    err_t result = wireguardif_add_allowed_ip_locked(netif, peer_index, ip, mask);
     wireguardif_core_unlock(acquired);
     return result;
 }

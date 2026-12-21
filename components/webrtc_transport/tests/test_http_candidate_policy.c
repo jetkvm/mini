@@ -195,6 +195,32 @@ static void test_policy_and_resource_limits(void)
     webrtc_http_candidate_policy_begin(&policy, 0x1234U, &owner, NULL);
     assert(!policy.rewrite_enabled);
 
+    /* A VPN can use any range, also public ones, and its server can keep the
+     * browser's own address. */
+    const struct { const char *owner, *device; } tunnels[] = {
+        {"10.8.0.2", "10.8.0.5"},
+        {"192.168.1.20", "10.8.0.5"},
+        {"198.51.100.7", "203.0.113.5"},
+    };
+    for (size_t i = 0; i < sizeof(tunnels) / sizeof(tunnels[0]); ++i) {
+        static const char lan[] = "candidate:f 1 udp 1 192.168.20.65 58483 typ host";
+        webrtc_http_candidate_policy_t from_device;
+        owner = ipv4(tunnels[i].owner);
+        device = ipv4(tunnels[i].device);
+        webrtc_http_candidate_policy_begin(&policy, 0x1234U, &owner, &device);
+        assert(!webrtc_http_candidate_policy_for_device(&policy, &from_device));
+        webrtc_http_candidate_policy_use_tunnel(&policy, &device);
+        assert(rewrite(&policy, candidate, output, sizeof(output)) == WEBRTC_HTTP_CANDIDATE_OK);
+        assert(strstr(output, tunnels[i].owner) != NULL);
+        assert(webrtc_http_candidate_policy_for_device(&policy, &from_device));
+        assert(rewrite(&from_device, lan, output, sizeof(output)) == WEBRTC_HTTP_CANDIDATE_OK);
+        assert(strstr(output, tunnels[i].device) != NULL);
+        assert(strstr(output, "192.168.20.65") == NULL);
+    }
+    webrtc_http_candidate_policy_begin(&policy, 0x1234U, NULL, &device);
+    webrtc_http_candidate_policy_use_tunnel(&policy, &device);
+    assert(!policy.rewrite_enabled);
+
     /* A LAN with public addresses in two subnets. The rewrite is off, but a
      * candidate that carries the address of the signaling socket is admitted.
      * Another address, an mDNS name and an invalid candidate are not. */

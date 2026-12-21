@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { beforeErase, eraseBench } from '../lib/erase.mjs';
 import { connect, until } from '../lib/mini.mjs';
 import { DEFAULT_CONTROL_URL, KEY_FILE, cleanState, config, join, status } from '../lib/tailscale.mjs';
+import { cleanState as cleanWireguard, hasOwnConfig, importConfig, settings as wireguardSettings, NO_CONFIG } from '../lib/wireguard.mjs';
 
 // A password has 8 to 72 characters (components/jetkvm_access/password_core.c).
 const TOO_SHORT = 'p'.repeat(7);
@@ -51,6 +52,7 @@ test('a factory reset erases the password and the Tailscale node, and the setup 
       await mini.open();
       await erase.restore();
       await cleanState(mini);
+      await cleanWireguard(mini);
     } finally {
       // Also when the Mini does not come back: an open browser keeps the
       // test's process alive.
@@ -63,6 +65,7 @@ test('a factory reset erases the password and the Tailscale node, and the setup 
   assert.equal(await open(), true, 'the bench\'s Mini has no password');
   // The Mini does not give a stored password out, so the reset would lose it.
   assert.equal((await mini.rpc('getMqttSettings')).password, '', 'the Mini has no MQTT password');
+  assert.equal(hasOwnConfig(await wireguardSettings(mini)), false, 'the Mini has no WireGuard config');
   erase = await beforeErase(mini, bench);
   await erase.wifiSetup();
   // A node on the tailnet before the reset, with a real auth key when the
@@ -70,6 +73,9 @@ test('a factory reset erases the password and the Tailscale node, and the setup 
   // not come back as that node.
   changed = true;
   await cleanState(mini);
+  await importConfig(mini, '[Interface]\nPrivateKey = YNqHbfBQKaGvzefSSbEMZZVnZJJoQvwUMqyZbNdWjEc=\nAddress = 10.8.0.5/24\n' +
+    '[Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\nEndpoint = 192.0.2.1:51820\nAllowedIPs = 10.8.0.0/24\n');
+  await mini.rpc('setWireguardSettings', { settings: { ...await wireguardSettings(mini), enabled: false } });
   if (KEY_FILE) await join(mini);
 
   // A new password on a Mini without one follows the length rule.
@@ -119,9 +125,16 @@ test('a factory reset erases the password and the Tailscale node, and the setup 
   assert.equal(await removePassword(NEW_PASSWORD), 200);
   assert.equal(await open(), true);
   assert.equal((await setup()).isSetup, true);
+  // An interrupt puts 128 bytes on the stack of the task that it stops.
+  const eventTask = (await visitor('/webrtc/stats?details=1')).body.taskStacks.find(task => task.name === 'sys_evt');
+  assert.ok(eventTask.highWatermarkBytes >= 512, `the event task had ${eventTask.highWatermarkBytes} bytes of its stack left at least`);
   // The Mini ends every session when the password changes, and a request on
   // the data channel of an ended session gets no answer.
   await mini.open();
+
+  const wireguard = await wireguardSettings(mini);
+  assert.deepEqual({ ...wireguard, ...NO_CONFIG }, wireguard, 'the WireGuard config and its keys are gone');
+  assert.equal(wireguard.private_key || '', '');
 
   // Tailscale is off with no key and the default control server, and the
   // node's identity is gone: enabled without a key, the Mini asks for a

@@ -1,7 +1,7 @@
-import { test, expect } from "../helpers/test";
 import { callJsonRpc, skipWithoutRpc, waitForWebRTCReady } from "../helpers";
+import { test, expect } from "../helpers/test";
 
-// The HDMI Sleep Mode checkbox of the Hardware page stores the delay after
+// The HDMI sleep checkbox of the Hardware page stores the delay after
 // which the capture sleeps: upstream's 90 s when it is checked, and -1 (never)
 // when it is cleared. What the Mini does with a delay is an integration test
 // (tools/integration/tests/video_sleep.test.mjs).
@@ -14,7 +14,7 @@ interface VideoSleep {
   duration: number;
 }
 
-test("the HDMI Sleep Mode checkbox stores a delay of 90 s and turns sleep off again", async ({
+test("the HDMI sleep checkbox stores a delay of 90 s and turns sleep off again", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -27,7 +27,7 @@ test("the HDMI Sleep Mode checkbox stores a delay of 90 s and turns sleep off ag
   expect(original.supported, "the Mini reports video sleep support").toBe(true);
 
   const checkbox = page
-    .locator("label", { hasText: "HDMI Sleep Mode" })
+    .locator("label", { hasText: "HDMI sleep" })
     .locator('input[type="checkbox"]');
   // Clicks the checkbox the way a user does and waits until the device has
   // stored what the page sends.

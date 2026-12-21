@@ -1,5 +1,5 @@
-import { test, expect } from "../helpers/test";
 import { callJsonRpc, ensureNoPasswordViaAPI, waitForWebRTCReady } from "../helpers";
+import { test, expect } from "../helpers/test";
 import { recordRpc, rpcLog } from "./rpc-recorder";
 
 // Read-only audit of every settings page the UI links to. The test clicks
@@ -29,17 +29,19 @@ const REQUIRED_RPCS: Record<string, string[]> = {
   // The first page also covers what the device session asks for when it
   // loads (video, keyboard and macro state).
   "/settings/general": [
+    "getApiAccess",
     "getAutoUpdateState",
     "getAudioConfig",
+    "getDevChannelState",
     "getKeyDownState",
+    "getKeyboardLayoutData",
     "getKeyboardLedState",
     "getKeyboardMacros",
     "getNetworkSettings",
     "getUsbDevices",
     "getVideoState",
   ],
-  "/settings/mouse": ["getJigglerState"],
-  "/settings/keyboard": ["getKeyboardLayouts"],
+  "/settings/input": ["getJigglerState", "getKeyboardLayouts", "getKeyboardTargetSystem"],
   "/settings/video": [
     "getEDID",
     "getEDIDPresets",
@@ -51,15 +53,13 @@ const REQUIRED_RPCS: Record<string, string[]> = {
   ],
   "/settings/hardware": [
     "getBacklightSettings",
-    "getDeviceID",
     "getDisplayRotation",
     "getDisplaySchedule",
     "getDisplayScheduleTimezones",
-    "getUsbConfig",
-    "getUsbDevices",
     "getVideoSleepMode",
   ],
-  "/settings/access": ["getCloudState", "getDeviceID"],
+  "/settings/access": ["getLocalAccess", "getLocalAuthSessionTimeout"],
+  "/settings/remote": ["getCloudState"],
   "/settings/network": [
     "getCloudState",
     "getMacAddressSettings",
@@ -68,7 +68,7 @@ const REQUIRED_RPCS: Record<string, string[]> = {
   ],
   "/settings/agents": ["getApiAccess", "getNetworkSettings", "getNetworkState"],
   "/settings/mqtt": ["getMqttSettings", "getMqttStatus"],
-  "/settings/advanced": ["getDevChannelState", "getUsbEmulationState"],
+  "/settings/usb": ["getDeviceID", "getUsbConfig", "getUsbDevices", "getUsbEmulationState"],
 };
 // Only a device that reports os_services lists the OS Services page.
 const OS_SERVICES_RPCS: Record<string, string[]> = {
@@ -77,6 +77,9 @@ const OS_SERVICES_RPCS: Record<string, string[]> = {
 // Only a device that reports tailscale lists the Tailscale page.
 const TAILSCALE_RPCS: Record<string, string[]> = {
   "/settings/tailscale": ["getTailscaleStatus"],
+};
+const WIREGUARD_RPCS: Record<string, string[]> = {
+  "/settings/wireguard": ["getWireguardSettings", "getWireguardStatus"],
 };
 // Pages the navigation must also list; they send no getters of their own.
 const ERROR_ONLY_ROUTES = ["/settings/appearance", "/settings/macros"];
@@ -146,29 +149,44 @@ test("every settings page loads without browser, request or RPC errors", async (
   await expect(page.getByRole("heading").filter({ hasText: /\S/ }).first()).toBeVisible();
 
   const capabilities = (await callJsonRpc(page, "getDeviceCapabilities")) as string[];
+  const providers: Record<string, string[]> = {
+    "/settings/cloud": ["getCloudState", "getDeviceID"],
+    ...(capabilities.includes("tailscale") ? TAILSCALE_RPCS : {}),
+    ...(capabilities.includes("wireguard") ? WIREGUARD_RPCS : {}),
+  };
   const getters: Record<string, string[]> = {
     ...REQUIRED_RPCS,
     ...(capabilities.includes("os_services") ? OS_SERVICES_RPCS : {}),
-    ...(capabilities.includes("tailscale") ? TAILSCALE_RPCS : {}),
-    // Only a device that reports usb_debugging shows the USB Debugging switch.
-    ...(capabilities.includes("usb_debugging")
-      ? {
-          "/settings/advanced": [...REQUIRED_RPCS["/settings/advanced"], "getUsbDebuggingState"],
-        }
-      : {}),
-    // Only a device that reports tls shows the HTTPS mode on the Access page.
-    ...(capabilities.includes("tls")
-      ? { "/settings/access": [...REQUIRED_RPCS["/settings/access"], "getTLSState"] }
-      : {}),
+    "/settings/remote": [
+      ...REQUIRED_RPCS["/settings/remote"],
+      ...(capabilities.includes("tailscale") ? ["getTailscaleStatus"] : []),
+      ...(capabilities.includes("wireguard") ? ["getWireguardStatus"] : []),
+    ],
+    "/settings/agents": [
+      ...REQUIRED_RPCS["/settings/agents"],
+      ...(capabilities.includes("tailscale") ? ["getTailscaleStatus"] : []),
+    ],
+    "/settings/developer": [
+      ...(capabilities.includes("usb_debugging") ? ["getUsbDebuggingState"] : []),
+      ...(capabilities.includes("shell") ? ["getDevModeState"] : []),
+      ...(capabilities.includes("local_loopback") ? ["getLocalLoopbackOnly"] : []),
+      ...(capabilities.includes("log_level") ? ["getDefaultLogLevel"] : []),
+    ],
+    "/settings/access": [
+      ...REQUIRED_RPCS["/settings/access"],
+      ...(capabilities.includes("tls") ? ["getTLSState"] : []),
+      ...(capabilities.includes("extra_hostnames") ? ["getExtraHostnames"] : []),
+    ],
   };
-  // The navigation shows OS Services and Tailscale once the
-  // deviceCapabilities event has arrived, which can be after WebRTC is ready.
+  // The deviceCapabilities event can arrive after WebRTC is ready.
   let routes: string[] = [];
   await expect
     .poll(
       async () => {
         routes = await page.evaluate(() => {
-          const paths = [...document.querySelectorAll<HTMLAnchorElement>("a[href]")]
+          const paths = [
+            ...document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Settings"] a[href]'),
+          ]
             .filter(anchor => anchor.getClientRects().length > 0)
             .map(anchor => new URL(anchor.href).pathname.replace(/\/$/, ""))
             .filter(path => /\/settings\/[^/]+$/.test(path));
@@ -182,7 +200,12 @@ test("every settings page loads without browser, request or RPC errors", async (
 
   // The page loaded first is audited first, whatever the navigation order, so
   // its audit covers the initial load and the session getters.
-  const ordered = [route, ...routes.filter(path => path !== route)];
+  const ordered = [
+    route,
+    ...routes.filter(path => path !== route && path !== "/settings/remote"),
+    ...Object.keys(providers).flatMap(path => ["/settings/remote", path]),
+  ];
+  Object.assign(getters, providers);
   let mark = 0;
   for (const path of ordered) {
     await test.step(path, async () => {
@@ -195,9 +218,9 @@ test("every settings page loads without browser, request or RPC errors", async (
       }
       // Getter-free routes prove their mount with their matching content title.
       // Other routes prove it with their successful getters below.
-      const heading = ERROR_ONLY_ROUTES.includes(path)
-        ? page.getByRole("heading", { level: 2, name: title, exact: true })
-        : page.getByRole("heading", { level: 2 }).first();
+      const heading = !getters[path]?.length
+        ? page.getByRole("heading", { level: 1, name: title, exact: true })
+        : page.getByRole("heading", { level: 1 }).first();
       await expect(heading).toBeVisible();
 
       // Wait for the route's getters before measuring settled traffic: a lazy
@@ -223,8 +246,8 @@ test("every settings page loads without browser, request or RPC errors", async (
         });
 
       const log = await rpcLog(page);
-      // The Mouse page asks for the schedule only when the jiggler is on.
-      if (path === "/settings/mouse" && log.answeredTrue("getJigglerState", mark))
+      // The Input page asks for the schedule only when the jiggler is on.
+      if (path === "/settings/input" && log.answeredTrue("getJigglerState", mark))
         required.push("getJigglerConfig");
       // The Network page shows the Wi-Fi cards only on a board that reports wifi.
       if (path === "/settings/network" && capabilities.includes("wifi"))

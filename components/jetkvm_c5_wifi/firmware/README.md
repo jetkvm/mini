@@ -4,4 +4,4 @@ These are zlib-compressed flash images of the [ESP-Hosted-MCU](https://github.co
 
 At boot, `jetkvm_c5_wifi.c` connects to the C5 ROM's SDIO download mode and rewrites any image whose MD5 differs. It leaves the OTA data image alone unless another image changed, because the C5 bootloader updates it.
 
-Regenerate the files from a slave build with `tools/package_c5_hosted_firmware.sh /path/to/esp-hosted-mcu-build`. P4 builds need no C5 toolchain.
+To regenerate the files, install `zopfli` with `python3 -m pip install zopfli==0.2.3.post1` and run `tools/package_c5_hosted_firmware.sh /path/to/esp-hosted-mcu-build`. The P4 build uses the checked-in files and needs neither Zopfli nor the C5 toolchain.

@@ -188,6 +188,10 @@ struct wireguard_peer {
 
 	// We set this flag on RX/TX of packets if we think that we should initiate a new handshake
 	bool send_handshake;
+
+	// Transport data messages that were authenticated or sent, with their headers
+	uint64_t rx_bytes;
+	uint64_t tx_bytes;
 };
 
 struct wireguard_device {

@@ -26,8 +26,8 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
-import type { TLSSocket } from "node:tls";
 import type { Duplex } from "node:stream";
+import type { TLSSocket } from "node:tls";
 import { fileURLToPath } from "node:url";
 
 // Per bench (JETKVM_MOCK_CLOUD_PORT in tools/benches/), so that two benches

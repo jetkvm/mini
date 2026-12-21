@@ -1,10 +1,10 @@
-import { test, expect, videoStops } from "../helpers/test";
 import {
   callJsonRpc,
   ensureNoPasswordViaAPI,
   ensureRpcReady,
   skipWithoutCapability,
 } from "../helpers";
+import { test, expect, videoStops } from "../helpers/test";
 
 // The "Format as exFAT" action of the TF card in the storage view: its
 // dialog shows the card's size and its count of images, Cancel keeps them,
@@ -43,11 +43,9 @@ test("the TF card's format dialog shows the card and erases it on Format", async
   const space = (await callJsonRpc(page, "getStorageSpace")) as StorageSpace;
 
   try {
-    await page.getByRole("button", { name: "Virtual Media" }).click();
-    await page.getByRole("button", { name: "Add New Media" }).click();
-    await page.getByText("JetKVM Storage Mount").click();
-    await page.getByRole("button", { name: "Continue" }).click();
-    const action = page.getByRole("button", { name: "Format as exFAT" });
+    await page.getByRole("button", { name: "Virtual media" }).click();
+    const media = page.getByRole("dialog", { name: "Virtual media" });
+    const action = media.getByRole("button", { name: "Format as exFAT" });
     const dialog = page.getByRole("dialog").filter({ hasText: "Format the TF card?" });
     const confirm = dialog.getByRole("button", { name: "Format", exact: true });
     // The dialog's root has no box of its own; its heading shows whether it is open.
@@ -86,7 +84,7 @@ test("the TF card's format dialog shows the card and erases it on Format", async
     await expect(page.getByText("TF card formatted as exFAT")).toBeVisible({ timeout: 120_000 });
     await expect(title).toBeHidden();
     expect(await listed()).toEqual([]);
-    await expect(page.getByText("No images available")).toBeVisible();
+    await expect(media.getByText("No images yet")).toBeVisible();
   } finally {
     await callJsonRpc(page, "unmountImage").catch(() => undefined);
     await callJsonRpc(page, "deleteStorageFile", { filename }).catch(() => undefined);

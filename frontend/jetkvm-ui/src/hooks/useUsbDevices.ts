@@ -1,17 +1,34 @@
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
+import { createStore, type StoreApi, useStore } from "zustand";
 
-import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import { useMouseStore } from "@hooks/stores";
-import { useHostMediaStore } from "@hooks/useHostMedia";
-import { m } from "@localizations/messages.js";
-import type { UsbDeviceConfig } from "@components/UsbDeviceSetting";
 import notifications from "@/notifications";
+import type { UsbDeviceConfig } from "@components/UsbDeviceSetting";
+import { useMouseStore, useRTCStore } from "@hooks/stores";
+import { useHostMediaStore } from "@hooks/useHostMedia";
+import { useJsonRpc } from "@hooks/useJsonRpc";
+import { m } from "@localizations/messages.js";
+
+export function parseUsbDevices(value: unknown): UsbDeviceConfig | null {
+  if (!value || typeof value !== "object") return null;
+  // Firmware before camera and microphone support omits both fields.
+  const devices = { camera: false, microphone: false, ...value } as UsbDeviceConfig;
+  const fields: (keyof UsbDeviceConfig)[] = [
+    "keyboard",
+    "absolute_mouse",
+    "relative_mouse",
+    "mass_storage",
+    "serial_console",
+    "audio",
+    "camera",
+    "microphone",
+  ];
+  return fields.every(key => typeof devices[key] === "boolean") ? devices : null;
+}
 
 export function syncUsbDevices(
   devices: Pick<UsbDeviceConfig, "absolute_mouse" | "relative_mouse" | "camera" | "microphone">,
 ) {
   const media = useHostMediaStore.getState();
-  media.setShareDevices(devices.camera || devices.microphone);
   if (!devices.camera) media.stopCamera();
   if (!devices.microphone) media.stopMicrophone();
   useMouseStore
@@ -19,56 +36,125 @@ export function syncUsbDevices(
     .setMice({ absolute: devices.absolute_mouse, relative: devices.relative_mouse });
 }
 
+// A failsafe change replaces send, but outstanding RPCs still belong to the same channel.
+interface WriteState {
+  busy: boolean;
+  revision: number;
+}
+
+const writes = new WeakMap<RTCDataChannel, StoreApi<WriteState>>();
+const createWriteState = () => createStore<WriteState>(() => ({ busy: false, revision: 0 }));
+const idle = createWriteState();
+
+function writesFor(channel: RTCDataChannel | null) {
+  if (!channel) return idle;
+  let state = writes.get(channel);
+  if (!state) {
+    state = createWriteState();
+    writes.set(channel, state);
+  }
+  return state;
+}
+
+// Four media jobs can queue. Each USB configuration can take up to six seconds.
+const USB_WRITE_TIMEOUT_MS = 30_000;
+
+const deviceNames = {
+  absolute_mouse: "absoluteMouse",
+  relative_mouse: "relativeMouse",
+  audio: "audio",
+  camera: "camera",
+  microphone: "microphone",
+};
+
+type UsbDevice = keyof typeof deviceNames;
+
+export const sameUsbDevices = (a: UsbDeviceConfig, b: UsbDeviceConfig) =>
+  (Object.keys(a) as (keyof UsbDeviceConfig)[]).every(key => a[key] === b[key]);
+
 export function useUsbDevices(onApplied?: (set: UsbDeviceConfig) => void) {
-  const { send } = useJsonRpc();
-  const [busy, setBusy] = useState(false);
+  const { request } = useJsonRpc();
+  const channel = useRTCStore(state => state.rpcDataChannel);
+  const pending = writesFor(channel);
+  const { busy, revision } = useStore(pending);
+  const latest = useRef<typeof onApplied | null>(null);
+  useLayoutEffect(() => {
+    latest.current = onApplied;
+    return () => {
+      latest.current = null;
+    };
+  }, [onApplied]);
 
-  const fail = useCallback((resp: JsonRpcResponse) => {
-    setBusy(false);
-    if ("error" in resp) {
-      notifications.error(
-        m.usb_device_failed_set({ error: String(resp.error.data || m.unknown_error()) }),
-      );
-    }
-  }, []);
+  const update = useCallback(
+    async (intent: UsbDeviceConfig | UsbDevice, saved?: UsbDeviceConfig) => {
+      const connected = () =>
+        channel?.readyState === "open" && useRTCStore.getState().rpcDataChannel === channel;
+      if (!connected() || pending.getState().busy || latest.current === null) return;
 
-  const done = useCallback(
-    (set: UsbDeviceConfig) => {
-      setBusy(false);
-      syncUsbDevices(set);
-      onApplied?.(set);
+      const read = async () => {
+        const response = await request("getUsbDevices", {});
+        if (!connected()) return null;
+        const config =
+          typeof response === "object" && "result" in response
+            ? parseUsbDevices(response.result)
+            : null;
+        if (!config) notifications.error(m.usb_device_failed_load({ error: m.unknown_error() }));
+        return config;
+      };
+      pending.setState({ busy: true });
+      let invalidate = false;
+      let previous: UsbDeviceConfig | null | undefined = saved;
+      try {
+        if (typeof intent === "string") {
+          previous = await read();
+          if (!previous || latest.current === null) return;
+          if (previous[intent]) {
+            syncUsbDevices(previous);
+            latest.current?.(previous);
+            return;
+          }
+        }
+        const reply =
+          typeof intent === "string"
+            ? await request(
+                "setUsbDeviceState",
+                { device: deviceNames[intent], enabled: true },
+                USB_WRITE_TIMEOUT_MS,
+              )
+            : await request("setUsbDevices", { devices: intent }, USB_WRITE_TIMEOUT_MS);
+        if (!connected() || reply === "unsent") return;
+        if (reply !== "timeout" && "error" in reply) {
+          notifications.error(
+            m.usb_device_failed_set({ error: String(reply.error.data || reply.error.message) }),
+          );
+          return;
+        }
+
+        // A missing reply can still mean the device persisted the change. Never replay it.
+        invalidate = true;
+        const devices = typeof intent === "string" || reply === "timeout" ? await read() : intent;
+        if (!devices) return;
+        syncUsbDevices(devices);
+        if (typeof intent === "string" ? devices[intent] : sameUsbDevices(intent, devices)) {
+          latest.current?.(devices);
+        } else {
+          invalidate = !previous || !sameUsbDevices(previous, devices);
+          notifications.error(m.usb_device_failed_set({ error: m.unknown_error() }));
+        }
+      } finally {
+        pending.setState(state => ({
+          busy: false,
+          revision: invalidate ? state.revision + 1 : state.revision,
+        }));
+      }
     },
-    [onApplied],
+    [channel, pending, request],
   );
-
-  const unsent = useCallback((sent: boolean) => {
-    if (!sent) setBusy(false);
-  }, []);
 
   const apply = useCallback(
-    (set: UsbDeviceConfig) => {
-      setBusy(true);
-      void send("setUsbDevices", { devices: set }, (resp: JsonRpcResponse) => {
-        if ("error" in resp) return fail(resp);
-        done(set);
-      }).then(unsent);
-    },
-    [send, fail, done, unsent],
+    (devices: UsbDeviceConfig, saved?: UsbDeviceConfig) => void update(devices, saved),
+    [update],
   );
-
-  const change = useCallback(
-    (change: Partial<UsbDeviceConfig>) => {
-      setBusy(true);
-      void send("getUsbDevices", {}, (resp: JsonRpcResponse) => {
-        if ("error" in resp) return fail(resp);
-        const current = resp.result as UsbDeviceConfig;
-        const keys = Object.keys(change) as (keyof UsbDeviceConfig)[];
-        if (keys.every(key => current[key] === change[key])) return done(current);
-        apply({ ...current, ...change });
-      }).then(unsent);
-    },
-    [send, fail, done, unsent, apply],
-  );
-
-  return { busy, apply, change };
+  const enable = useCallback((device: UsbDevice) => void update(device), [update]);
+  return { busy, revision, apply, enable };
 }

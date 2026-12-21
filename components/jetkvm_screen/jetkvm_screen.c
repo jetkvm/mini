@@ -33,7 +33,7 @@
 #include "jetkvm_screen_regulatory.h"
 #include "jetkvm_screen_access_point.h"
 #include "jetkvm_screen_usb_debugging.h"
-#include "jetkvm_screen_tailscale_only.h"
+#include "jetkvm_screen_local_access.h"
 #include "jetkvm_board_config.h"
 #include "jetkvm_control.h"
 #include "jetkvm_factory_reset.h"
@@ -467,15 +467,11 @@ static bool usb_debugging_store(void)
     return stored;
 }
 
-/* Advanced > Tailscale Only: the RPC the web UI's Tailscale page sends, here
- * without a session. A call without a session may only turn the setting off,
- * which is all the display asks for. Returns true when the device answered
- * without an error. */
-static bool tailscale_only_turn_off(void)
+static bool local_access_turn_on(void)
 {
     static const char request[] =
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"setTailscaleOnlyAccess\","
-        "\"params\":{\"enabled\":false}}";
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"setLocalAccess\","
+        "\"params\":{\"enabled\":true}}";
     char response[192];
     size_t length = 0;
     jetkvm_control_result_t result = jetkvm_control_handle_rpc(
@@ -486,23 +482,21 @@ static bool tailscale_only_turn_off(void)
     }
     bool stored = answered && strstr(response, "\"error\"") == NULL;
     if (!stored) {
-        ESP_LOGE(TAG, "Tailscale-only access from the display not turned off: %.*s",
+        ESP_LOGE(TAG, "Local network access from the display not turned on: %.*s",
                  result == JETKVM_CONTROL_RESPONSE_READY ? (int)length : 0, response);
     }
     return stored;
 }
 
 /* Runs on its own internal-RAM stack: the screen task's stack lives in PSRAM
- * and the factory reset, USB debugging and the Tailscale-only setting write
- * NVS, which disables the external cache. */
+ * and the factory reset, USB debugging and local network access write NVS,
+ * which disables the external cache. */
 static void screen_rpc_worker(void *arg)
 {
     const char *method = arg;
-    if (strcmp(method, "setTailscaleOnlyAccess") == 0) {
-        /* No restart and no rebooting screen: the entry goes with the next
-         * state when the setting is off. */
-        if (tailscale_only_turn_off()) {
-            ESP_LOGW(TAG, "Tailscale-only access turned off from the display");
+    if (strcmp(method, "setLocalAccess") == 0) {
+        if (local_access_turn_on()) {
+            ESP_LOGW(TAG, "Local network access turned on from the display");
         }
         vTaskDelete(NULL);
         return;
@@ -667,7 +661,7 @@ static void screen_rpc_handler(const char *method, const char *params)
     }
 #endif
     static const char *const supported[] = {"reboot", "resetConfig", "setUsbDebuggingState",
-                                            "setTailscaleOnlyAccess"};
+                                            "setLocalAccess"};
     const char *action = NULL;
     for (size_t i = 0; i < sizeof(supported) / sizeof(supported[0]); i++) {
         if (strcmp(method, supported[i]) == 0) {
@@ -695,8 +689,7 @@ static void screen_rpc_handler(const char *method, const char *params)
         screen_rpc_restore();
         return;
     }
-    if (strcmp(action, "setTailscaleOnlyAccess") == 0) {
-        /* The device does not restart for this one. */
+    if (strcmp(action, "setLocalAccess") == 0) {
         return;
     }
     loadScreen(SCREEN_ID_REBOOTING_SCREEN);
@@ -1128,8 +1121,8 @@ static void apply_state(const jetkvm_screen_state_t *state)
                      __ATOMIC_RELEASE);
     set_connection_label(objects.hdmi_status_label, state->hdmi_connected);
     jetkvm_screen_usb_debugging_apply(state->usb_debugging_enabled, state->usb_debugging_active);
-    if (jetkvm_screen_tailscale_only_apply(state->tailscale_only)) {
-        jetkvm_screen_buttons_set_tailscale_only(state->tailscale_only);
+    if (jetkvm_screen_local_access_apply(!state->local_access_off)) {
+        jetkvm_screen_buttons_set_local_access(state->local_access_off);
     }
 
     set_label_text(objects.device_id, state->device_id);
@@ -1470,7 +1463,7 @@ static esp_err_t screen_hardware_init(screen_context_t *screen)
     wifi_status_init();
     wifi_setup_menu_init();
     jetkvm_screen_usb_debugging_init();
-    jetkvm_screen_tailscale_only_init();
+    jetkvm_screen_local_access_init();
     jetkvm_screen_regulatory_init();
     jetkvm_screen_access_point_init();
     jetkvm_screen_state_t initial_state = {

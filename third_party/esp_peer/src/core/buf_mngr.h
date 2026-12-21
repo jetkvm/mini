@@ -97,6 +97,7 @@ uint32_t buf_mngr_get_next_tsn(buf_mngr_t *mngr, uint32_t tsn);
 uint32_t buf_mngr_get_pre_tsn(buf_mngr_t *mngr, uint32_t tsn);
 int buf_mngr_get_nack_data(buf_mngr_t *mngr, uint32_t *nack_entry, int n);
 void buf_mngr_print(buf_mngr_t *mngr);
+bool buf_mngr_try_advance_empty(buf_mngr_t *mngr, uint32_t tsn);
 bool buf_mngr_is_expected(buf_mngr_t *mngr, uint32_t *arr, int num);
 
 _Static_assert(sizeof(buf_list_t) == 44, "vendor buffer list size");

@@ -1,10 +1,7 @@
 import { useEffect, useState } from "react";
 
-import { BacklightSettings, useCapability, useSettingsStore } from "@hooks/stores";
-import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import { Checkbox } from "@components/Checkbox";
+import notifications from "@/notifications";
 import {
-  DisplayRuleGroup,
   DisplayScheduleTimezone,
   DisplayWindowSetting,
   useDisplaySchedule,
@@ -12,11 +9,11 @@ import {
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsItem } from "@components/SettingsItem";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
+import { SettingsSection } from "@components/SettingsSection";
 import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
-import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
-import { UsbDeviceSetting } from "@components/UsbDeviceSetting";
-import { UsbInfoSetting } from "@components/UsbInfoSetting";
-import notifications from "@/notifications";
+import Switch from "@components/Switch";
+import { BacklightSettings, useCapability, useSettingsStore } from "@hooks/stores";
+import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages.js";
 
 // The setDisplayRotation values, labelled by the clockwise turn from Normal (270).
@@ -33,15 +30,14 @@ export default function SettingsHardwareRoute() {
   const { setDisplayRotation } = useSettingsStore();
   const displayButtons = useCapability("display_buttons");
   // A device with the capability dims or turns off its display also between
-  // two times of day; its rows are grouped by what happens to the display.
+  // two times of day.
   const displaySchedule = useCapability("display_schedule");
   const schedule = useDisplaySchedule(displaySchedule);
   const [powerSavingEnabled, setPowerSavingEnabled] = useState(false);
   // A stored quarter turn also selects the four-entry menu, so a reload shows
   // it before the device's capabilities arrive.
   const displayQuarterTurns =
-    useCapability("display_quarter_turns") ||
-    !["270", "90"].includes(settings.displayRotation);
+    useCapability("display_quarter_turns") || !["270", "90"].includes(settings.displayRotation);
 
   const handleDisplayRotationChange = (rotation: string) => {
     setDisplayRotation(rotation);
@@ -148,8 +144,6 @@ export default function SettingsHardwareRoute() {
     });
   }, [send, setDisplayRotation]);
 
-  // The two idle timers. A device with the display_schedule capability shows
-  // them as "After inactivity" in the group of their action.
   const dimAfterMenu = (
     <SelectMenuBasic
       size="SM"
@@ -189,7 +183,7 @@ export default function SettingsHardwareRoute() {
   return (
     <div className="space-y-4">
       <SettingsPageHeader title={m.hardware_title()} description={m.hardware_page_description()} />
-      <div className="space-y-4">
+      <SettingsSection>
         <SettingsItem
           title={m.hardware_display_orientation_title()}
           description={m.hardware_display_orientation_description()}
@@ -230,66 +224,35 @@ export default function SettingsHardwareRoute() {
             }}
           />
         </SettingsItem>
-        {backlightSettings.max_brightness != 0 &&
-          (displaySchedule ? (
-            <NestedSettingsGroup>
-              <DisplayRuleGroup title={m.hardware_display_schedule_dim_title()}>
-                <SettingsItem
-                  size="SM"
-                  title={m.hardware_display_schedule_inactivity_title()}
-                  description={m.hardware_dim_display_after_description()}
-                >
-                  {dimAfterMenu}
-                </SettingsItem>
-                <DisplayWindowSetting
-                  name="dim"
-                  description={m.hardware_display_schedule_dim_between_description()}
-                  state={schedule}
-                />
-              </DisplayRuleGroup>
-              <DisplayRuleGroup title={m.hardware_display_schedule_off_title()}>
-                <SettingsItem
-                  size="SM"
-                  title={m.hardware_display_schedule_inactivity_title()}
-                  description={m.hardware_turn_off_display_after_description()}
-                >
-                  {offAfterMenu}
-                </SettingsItem>
-                <DisplayWindowSetting
-                  name="off"
-                  description={m.hardware_display_schedule_off_between_description()}
-                  state={schedule}
-                />
-              </DisplayRuleGroup>
-              <DisplayScheduleTimezone state={schedule} />
-            </NestedSettingsGroup>
-          ) : (
-            <NestedSettingsGroup>
-              <SettingsItem
-                title={m.hardware_dim_display_after_title()}
-                description={m.hardware_dim_display_after_description()}
-              >
-                {dimAfterMenu}
-              </SettingsItem>
-              <SettingsItem
-                title={m.hardware_turn_off_display_after_title()}
-                description={m.hardware_turn_off_display_after_description()}
-              >
-                {offAfterMenu}
-              </SettingsItem>
-            </NestedSettingsGroup>
-          ))}
-        <p className="text-xs text-slate-600 dark:text-slate-400">
+        {backlightSettings.max_brightness != 0 && (
+          <>
+            <SettingsItem title={m.hardware_dim_display_after_title()}>{dimAfterMenu}</SettingsItem>
+            <DisplayWindowSetting
+              name="dim"
+              title={m.hardware_display_schedule_dim_between_title()}
+              state={schedule}
+            />
+            <SettingsItem title={m.hardware_turn_off_display_after_title()}>
+              {offAfterMenu}
+            </SettingsItem>
+            <DisplayWindowSetting
+              name="off"
+              title={m.hardware_display_schedule_off_between_title()}
+              state={schedule}
+            />
+            <DisplayScheduleTimezone state={schedule} />
+          </>
+        )}
+        <p className="text-xs text-ink-subtle">
           {displaySchedule
             ? m.hardware_display_schedule_note()
             : displayButtons
               ? m.hardware_display_wake_up_note_buttons()
               : m.hardware_display_wake_up_note()}
         </p>
-      </div>
+      </SettingsSection>
 
-      <div className="space-y-4">
-        <div className="h-px w-full bg-slate-800/10 dark:bg-slate-300/20" />
+      <SettingsSection>
         <SettingsSectionHeader
           title={m.hardware_power_saving_title()}
           description={m.hardware_power_saving_description()}
@@ -299,16 +262,12 @@ export default function SettingsHardwareRoute() {
           title={m.hardware_power_saving_hdmi_sleep_title()}
           description={m.hardware_power_saving_hdmi_sleep_description()}
         >
-          <Checkbox
+          <Switch
             checked={powerSavingEnabled}
             onChange={e => handlePowerSavingChange(e.target.checked)}
           />
         </SettingsItem>
-      </div>
-
-      <UsbDeviceSetting />
-
-      <UsbInfoSetting />
+      </SettingsSection>
     </div>
   );
 }

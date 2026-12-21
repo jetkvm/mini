@@ -62,6 +62,34 @@ const char *jetkvm_network_settings_set(const jetkvm_network_settings_t *setting
 const char *jetkvm_network_renew_dhcp(void *ctx);
 void jetkvm_network_snapshot(jetkvm_network_state_t *state);
 
+/* DHCP options 12 (host name) and 15 (domain name) of one reply. An option
+ * that the reply has twice can be one value in parts (RFC 3396) and gives no
+ * name, as does a value with a NUL byte before its end. */
+#define JETKVM_NETWORK_LEASE_NAME_CAPACITY 128U
+typedef struct {
+    const void *client;
+    uint32_t xid;
+    uint8_t seen;
+    char host[JETKVM_NETWORK_LEASE_NAME_CAPACITY];
+    char domain[JETKVM_NETWORK_LEASE_NAME_CAPACITY];
+} jetkvm_network_lease_reply_t;
+/* lwIP keeps the transaction ID of the DISCOVER for the REQUEST and for each
+ * renewal, so `xid` does not tell the acknowledgement of a renewal from the
+ * one before it: the bind must take the options with
+ * jetkvm_network_lease_reply_take(). */
+void jetkvm_network_lease_reply_option(jetkvm_network_lease_reply_t *reply, const void *client,
+                                       uint32_t xid, uint8_t option, const uint8_t *value,
+                                       size_t length);
+bool jetkvm_network_lease_reply_take(jetkvm_network_lease_reply_t *reply,
+                                     const void *client, uint32_t xid,
+                                     char host[JETKVM_NETWORK_LEASE_NAME_CAPACITY],
+                                     char domain[JETKVM_NETWORK_LEASE_NAME_CAPACITY]);
+/* False, with "" for each, while no DHCPv4 lease is bound. Safe from any
+ * task. */
+bool jetkvm_network_lease_names(char host[JETKVM_NETWORK_LEASE_NAME_CAPACITY],
+                                char domain[JETKVM_NETWORK_LEASE_NAME_CAPACITY],
+                                char hostname[JETKVM_NETWORK_LEASE_NAME_CAPACITY]);
+
 /* Monotonic lease estimate; resampling after an idle UI must see renewals. */
 typedef struct {
     int64_t deadline_us, sampled_us, expiry, wall_offset;

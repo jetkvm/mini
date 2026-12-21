@@ -1,7 +1,7 @@
-import { test, expect } from "../helpers/test";
 import { callJsonRpc, skipWithoutRpc, waitForWebRTCReady, withRpcPage } from "../helpers";
+import { test, expect } from "../helpers/test";
 
-// The Video settings checkbox "Hide JetKVM display when idle" sets the host
+// The Video settings checkbox "Hide the JetKVM display when idle" sets the host
 // display idle policy on the device. tools/integration/tests/host_display.test.mjs
 // covers what the policy does to the host; this spec covers that the shipped
 // checkbox sets it.
@@ -31,7 +31,7 @@ test("the idle-display checkbox sets the host display idle policy", async ({ pag
   original = await idleEnabled(page);
 
   const checkbox = page
-    .locator("label", { hasText: "Hide JetKVM display when idle" })
+    .locator("label", { hasText: "Hide the JetKVM display when idle" })
     .locator('input[type="checkbox"]');
   await expect(checkbox).toBeEnabled();
   await expect(checkbox).toBeChecked({ checked: original });

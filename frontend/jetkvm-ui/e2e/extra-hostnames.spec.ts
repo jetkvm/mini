@@ -1,11 +1,10 @@
-import { test, expect } from "./helpers/test";
-
 import {
   callJsonRpc,
   ensureLocalAuthMode,
   skipWithoutCapability,
   waitForWebRTCReady,
 } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 // A device that reports extra_hostnames takes other names for itself in the
 // access settings, one per line. It stores them in lower case without empty
@@ -24,13 +23,15 @@ test("other names for the KVM are stored from the access settings, and an invali
     await waitForWebRTCReady(page);
     const names = page.getByPlaceholder("kvm.example.lan");
     await names.fill("KVM.Lab.Example\n\n rack-3 ");
-    await page.getByRole("button", { name: "Save Names", exact: true }).click();
+    await page.getByRole("button", { name: "Save names", exact: true }).click();
     await expect(names).toHaveValue("kvm.lab.example\nrack-3");
     expect(await callJsonRpc(page, "getExtraHostnames")).toEqual(["kvm.lab.example", "rack-3"]);
 
     await names.fill("kvm.lab.example\nbad_name");
-    await page.getByRole("button", { name: "Save Names", exact: true }).click();
-    await expect(page.getByText(/Failed to update names/)).toBeVisible();
+    await page.getByRole("button", { name: "Save names", exact: true }).click();
+    await expect(
+      page.getByText(/Failed to update names: A name has letters, digits and hyphens/),
+    ).toBeVisible();
     expect(await callJsonRpc(page, "getExtraHostnames")).toEqual(["kvm.lab.example", "rack-3"]);
 
     await page.reload();

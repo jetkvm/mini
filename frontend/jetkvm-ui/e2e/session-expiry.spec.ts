@@ -1,5 +1,5 @@
-import { test, expect } from "./helpers/test";
 import { ensureNoPasswordViaAPI, ensureRpcReady } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 for (const status of [401, 503]) {
   test(`signaling disconnect with HTTP ${status} ${status === 401 ? "returns to login" : "keeps retrying"}`, async ({

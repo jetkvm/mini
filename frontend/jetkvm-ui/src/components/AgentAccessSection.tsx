@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { isOnDevice } from "@/main";
+import notifications from "@/notifications";
+import { callJsonRpc } from "@/utils/jsonrpc";
 import AgentAccessSettings, {
   AgentAddress,
   AgentClientId,
   AgentRole,
   AgentToken,
 } from "@components/AgentAccessSettings";
-import { mDNSMode } from "@hooks/stores";
-import { isOnDevice } from "@/main";
-import notifications from "@/notifications";
-import { callJsonRpc } from "@/utils/jsonrpc";
+import { type mDNSMode, useCapability } from "@hooks/stores";
 
 interface ApiAccessState {
   enabled: boolean;
@@ -44,6 +44,7 @@ const date = (value: string | null) => (value ? new Date(value) : null);
 export default function AgentAccessSection() {
   const [access, setAccess] = useState<ApiAccessState | null>(null);
   const [mdns, setMdns] = useState<mDNSMode>("unknown");
+  const hasTailscale = useCapability("tailscale");
   const [tailscale, setTailscale] = useState<TailscaleStatus | null>(null);
   const [network, setNetwork] = useState<{
     hostname?: string;
@@ -86,11 +87,12 @@ export default function AgentAccessSection() {
     rpc<{ hostname?: string; ipv4_address?: string; ipv6_address?: string }>("getNetworkState")
       .then(setNetwork)
       .catch(() => setNetwork({}));
-    rpc<TailscaleStatus>("getTailscaleStatus")
-      .then(setTailscale)
-      .catch(() => setTailscale(null));
+    if (hasTailscale)
+      void rpc<TailscaleStatus>("getTailscaleStatus")
+        .then(setTailscale)
+        .catch(() => setTailscale(null));
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, hasTailscale]);
 
   const addresses = useMemo(() => {
     const list: AgentAddress[] = [];

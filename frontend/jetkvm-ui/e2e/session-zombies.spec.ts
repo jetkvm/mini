@@ -1,10 +1,10 @@
-import { test, expect } from "./helpers/test";
 import {
   ensureNoPasswordViaAPI,
   sshExec,
   waitForWebRTCReady,
   skipWithoutDeviceShell,
 } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 // Every WebRTC session opens a terminal data channel, and the device spawns a
 // shell for it. A closed session has to reap that shell.

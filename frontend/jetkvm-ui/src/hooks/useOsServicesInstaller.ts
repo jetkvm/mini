@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { m } from "@localizations/messages.js";
+import notifications from "@/notifications";
 import {
   RemoteVirtualMediaState,
   StorageDownloadState,
@@ -9,7 +9,7 @@ import {
   useStorageDownloadStore,
 } from "@hooks/stores";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import notifications from "@/notifications";
+import { m } from "@localizations/messages.js";
 
 // The OS Services release bucket. The release step in the os-services
 // repository writes each release's offline ISO, which holds the installers
@@ -134,7 +134,7 @@ export function useOsServicesInstaller() {
           const lost = (): JsonRpcResponse => ({
             jsonrpc: "2.0",
             error: { code: -32000, message: m.os_services_install_connection_lost() },
-            id: null,
+            id: -1,
           });
           if (useRTCStore.getState().rpcDataChannel?.readyState !== "open") {
             resolve(lost());

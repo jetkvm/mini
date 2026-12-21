@@ -1,27 +1,30 @@
 import { writeFileSync } from "node:fs";
+import net from "node:net";
+import tls from "node:tls";
+
 import type { Page } from "@playwright/test";
-import { test, expect, videoStops } from "../helpers/test";
 
 import {
   callJsonRpc,
   ensureRpcReady,
   getKeysDownState,
-  openAccessSettings,
+  dismissSessionTakeoverDialog,
   sendKeypress,
   waitForDecodedFrames,
   waitForWebRTCReady,
   withRpcPage,
 } from "../helpers";
+import { test, expect, videoStops } from "../helpers/test";
 import { skipWithoutRemoteHost } from "../remote-agent/remote-agent";
 import {
   expectUpdateChecksDuringHttpsImageRead,
   skipWithoutHostReads,
   stopHttpsImageRead,
 } from "./https-image-read";
-import { brokerHost } from "./mqtt-broker";
 import { isMockCloudBuild, startMockCloud, type MockCloud } from "./mock-cloud";
-import { UPDATE_CHECK_STOPS_VIDEO, fetchWebrtcStats } from "./ota";
+import { brokerHost } from "./mqtt-broker";
 import { useHdmiCapture } from "./os-services";
+import { UPDATE_CHECK_STOPS_VIDEO, fetchWebrtcStats } from "./ota";
 
 // The Mini's cloud path against a local mock of JetKVM Cloud (mock-cloud.ts),
 // where it needs the page: adoption through the settings page and the cloud's
@@ -52,6 +55,7 @@ declare global {
 
 interface CloudState {
   connected: boolean;
+  online: boolean;
   url: string;
   appUrl: string;
 }
@@ -64,6 +68,7 @@ let cloud: MockCloud | undefined;
 let before: CloudState | undefined;
 let deviceId = "";
 let cloudUiVersion = "";
+let restoreTlsDisabled = false;
 
 async function setCloudUrl(page: Page, apiUrl: string, appUrl: string): Promise<void> {
   await callJsonRpc(page, "setCloudUrl", { apiUrl, appUrl });
@@ -124,6 +129,14 @@ test.afterAll(async ({ browser }) => {
   if (!cloud) return;
   try {
     await withRpcPage(browser, async page => {
+      if (restoreTlsDisabled) {
+        await callJsonRpc(
+          page,
+          "setTLSState",
+          { state: { mode: "disabled", certificate: "", privateKey: "" } },
+          30_000,
+        );
+      }
       const state = (await callJsonRpc(page, "getCloudState")) as CloudState;
       if (state.connected) {
         // Deregistration reaches the cloud at the Mini's cloud URL.
@@ -147,12 +160,16 @@ test.afterEach(async ({ page: _page }, testInfo) => {
 });
 
 async function openAdoptionSettings(page: Page): Promise<void> {
-  await openAccessSettings(page);
+  await page.goto("/settings/remote");
+  await dismissSessionTakeoverDialog(page);
+  const provider = page.getByRole("link", { name: "JetKVM Cloud" });
+  await expect(provider).toContainText("Set up");
+  await provider.click();
   await expect(page.getByPlaceholder("https://api.example.com")).toHaveValue(cloud!.url);
   await expect(page.getByPlaceholder("https://app.example.com")).toHaveValue(cloud!.url);
 }
 
-test("adoption through the access settings", async ({ page }) => {
+test("adoption through the remote access settings", async ({ page }) => {
   await page.addInitScript(() => {
     window.__e2eAdoptionSends = [];
     const send = RTCDataChannel.prototype.send;
@@ -173,7 +190,7 @@ test("adoption through the access settings", async ({ page }) => {
   // replaces what was typed before then; so the URLs are set first.
   await onLocalSession(page, () => setCloudUrl(page, cloud!.url, cloud!.url));
   await openAdoptionSettings(page);
-  const adopt = page.getByRole("button", { name: "Adopt KVM to Cloud" });
+  const adopt = page.getByRole("button", { name: "Add to JetKVM Cloud" });
   await adopt.click();
   await expect
     .poll(() => page.evaluate(() => window.__e2eAdoptionSends))
@@ -200,11 +217,14 @@ test("adoption through the access settings", async ({ page }) => {
 
   await page.goto("/");
   await ensureRpcReady(page);
-  expect(await callJsonRpc(page, "getCloudState")).toEqual({
-    connected: true,
-    url: cloud!.url,
-    appUrl: cloud!.url,
-  });
+  await expect
+    .poll(() => callJsonRpc(page, "getCloudState"), { timeout: 30_000 })
+    .toEqual({
+      connected: true,
+      online: true,
+      url: cloud!.url,
+      appUrl: cloud!.url,
+    });
   // The Mini opens its cloud socket with the token it was given.
   await expect
     .poll(() => cloud!.deviceConnected(), { message: "the Mini's cloud socket", timeout: 30_000 })
@@ -214,6 +234,158 @@ test("adoption through the access settings", async ({ page }) => {
 
 test("session through the cloud relay: video and keyboard", async ({ page }) => {
   await cloudSession(page);
+});
+
+const localHost = () => new URL(process.env.JETKVM_URL!).hostname;
+const answersHttp = (host: string) =>
+  new Promise<boolean>(resolve => {
+    const socket = net.connect({ host, port: 80 });
+    const end = (value: boolean) => {
+      socket.destroy();
+      resolve(value);
+    };
+    socket.setTimeout(5000, () => end(false));
+    socket.on("connect", () =>
+      socket.write(`GET /device/status HTTP/1.1\r\nHost: ${host}\r\n\r\n`),
+    );
+    socket.on("data", () => end(true));
+    socket.on("error", () => end(false));
+    socket.on("close", () => end(false));
+  });
+const handshake = (host: string) =>
+  new Promise<{ secure: boolean; bytes: number }>(resolve => {
+    const socket = net.connect({ host, port: 443 });
+    let done = false;
+    const end = (secure: boolean) => {
+      if (done) return;
+      done = true;
+      const bytes = socket.bytesRead;
+      socket.destroy();
+      resolve({ secure, bytes });
+    };
+    socket.setTimeout(8000, () => end(false));
+    socket.on("error", () => end(false));
+    socket.on("close", () => end(false));
+    socket.on("connect", () => {
+      const client = tls.connect({ socket, rejectUnauthorized: false });
+      client.on("secureConnect", () => end(true));
+      client.on("error", () => end(false));
+    });
+  });
+
+// The page and its route chunks come from the Mini through the mock's proxy,
+// which reaches the Mini on its local address. So the page is loaded before
+// the switch goes off, and is not loaded again until it is on.
+test("a cloud session turns local network access off and on again", async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto(cloud!.url + "/settings/access");
+  await waitForWebRTCReady(page);
+  expect(cloud!.answers, "the session came through the cloud relay").toBe(cloud!.offers);
+  const tlsBefore = (await callJsonRpc(page, "getTLSState")) as { mode: string };
+  const tailscale = (await callJsonRpc(page, "getTailscaleStatus")) as { running?: boolean };
+  const host = localHost();
+  const item = page.locator("label", { hasText: "Local network access" });
+  const checkbox = item.locator('input[type="checkbox"]');
+  try {
+    if (tlsBefore.mode === "disabled") {
+      restoreTlsDisabled = true;
+      await callJsonRpc(
+        page,
+        "setTLSState",
+        { state: { mode: "self-signed", certificate: "", privateKey: "" } },
+        30_000,
+      );
+    }
+    await expect.poll(async () => (await handshake(host)).secure, { timeout: 30_000 }).toBe(true);
+    expect(await answersHttp(host), "port 80 answers before the switch goes off").toBe(true);
+    expect(await callJsonRpc(page, "getLocalAccess")).toEqual({
+      enabled: true,
+      remoteSession: true,
+    });
+
+    await expect(checkbox).toBeEnabled();
+    await expect(item.getByText("Open this JetKVM from your local network.")).toBeVisible();
+    await checkbox.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Turn off local network access?")).toBeVisible();
+    await expect(dialog.getByText("Menu > Advanced > Local Access")).toBeVisible();
+    await page.screenshot({
+      path: test.info().outputPath("local-access-dialog.png"),
+      animations: "disabled",
+    });
+    await dialog.getByRole("button", { name: "Turn off" }).click();
+    await expect(checkbox).not.toBeChecked();
+    await expect(dialog).toBeHidden();
+    await item.screenshot({
+      path: test.info().outputPath("local-access-off.png"),
+      animations: "disabled",
+    });
+    expect(await callJsonRpc(page, "getLocalAccess")).toEqual({
+      enabled: false,
+      remoteSession: true,
+    });
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect(await answersHttp(host), "port 80 gives no answer").toBe(false);
+      expect(await handshake(host), "port 443 ends the connection before a TLS session").toEqual({
+        secure: false,
+        bytes: 0,
+      });
+    }
+    await keyRoundTrip(page);
+
+    if (tailscale.running) {
+      test.info().annotations.push({
+        type: "skipped steps",
+        description: "Tailscale runs on the Mini, so the cloud is not its last remote way",
+      });
+    } else {
+      const last = /Turn on local network access first: this is the last remote way in/;
+      await expect(callJsonRpc(page, "deregisterDevice")).rejects.toThrow(last);
+      await expect(
+        callJsonRpc(page, "setCloudUrl", {
+          apiUrl: "https://api.example.com",
+          appUrl: "https://app.example.com",
+        }),
+      ).rejects.toThrow(last);
+      expect(cloud!.deregistrations, "deregistrations at the cloud").toBe(0);
+      expect((await callJsonRpc(page, "getCloudState")) as CloudState).toEqual({
+        connected: true,
+        online: true,
+        url: cloud!.url,
+        appUrl: cloud!.url,
+      });
+      await keyRoundTrip(page);
+    }
+
+    await checkbox.click();
+    await expect(checkbox).toBeChecked();
+    await expect(checkbox).toBeEnabled();
+    await expect.poll(() => answersHttp(host), { timeout: 30_000 }).toBe(true);
+    expect((await handshake(host)).secure, "port 443 serves again").toBe(true);
+  } finally {
+    await expect
+      .poll(
+        async () => {
+          if (await answersHttp(host)) return true;
+          await callJsonRpc(page, "setLocalAccess", { enabled: true }).catch(() => undefined);
+          return false;
+        },
+        { timeout: 60_000, message: "local network access on again" },
+      )
+      .toBe(true);
+    if (restoreTlsDisabled) {
+      await callJsonRpc(
+        page,
+        "setTLSState",
+        { state: { mode: "disabled", certificate: "", privateKey: "" } },
+        30_000,
+      ).then(
+        () => (restoreTlsDisabled = false),
+        () => undefined,
+      );
+    }
+  }
 });
 
 test("the Mini reconnects after the cloud drops its socket", async ({ page }) => {

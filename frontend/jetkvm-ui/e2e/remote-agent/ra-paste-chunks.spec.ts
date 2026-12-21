@@ -1,11 +1,5 @@
-import {
-  captureHardwareState,
-  configureTestUSB,
-  restoreHardwareState,
-  type HardwareState,
-} from "../helpers/hardware-state";
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
+
 import {
   callJsonRpc,
   closePasteModal,
@@ -16,6 +10,13 @@ import {
   startPaste,
   waitForWebRTCReady,
 } from "../helpers";
+import {
+  captureHardwareState,
+  configureTestUSB,
+  restoreHardwareState,
+  type HardwareState,
+} from "../helpers/hardware-state";
+import { test, expect } from "../helpers/test";
 import { KEY, createRemoteAgent, skipWithoutRemoteHost } from "./remote-agent";
 
 // A paste is sent to the device at once as text pieces of at most 512

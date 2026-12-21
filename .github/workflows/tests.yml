@@ -146,7 +146,7 @@ jobs:
             "npm run lint && npm run build:device -- --outDir dist-p4 && npm run test:unit"
             "npx tsc -p tsconfig.e2e.json --noEmit"
             "npx oxlint --deny-warnings e2e"
-            "npx oxfmt --check e2e/mini"
+            "npm run format:check"
             "node --test e2e/helpers/video-freeze.unit.ts"
           )
           logs="$(mktemp -d)"

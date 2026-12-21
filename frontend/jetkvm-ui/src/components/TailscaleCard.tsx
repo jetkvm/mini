@@ -1,20 +1,20 @@
-import { LuCopy, LuExternalLink } from "react-icons/lu";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { LuCopy, LuExternalLink } from "react-icons/lu";
 
+import notifications from "@/notifications";
 import { Button, LinkButton } from "@components/Button";
-import { GridCard } from "@components/Card";
-import LoadingSpinner from "@components/LoadingSpinner";
+import Card from "@components/Card";
 import { Checkbox } from "@components/Checkbox";
 import { ConfirmDialog } from "@components/ConfirmDialog";
 import { InputFieldWithLabel } from "@components/InputField";
+import LoadingSpinner from "@components/LoadingSpinner";
 import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsItem } from "@components/SettingsItem";
 import { useCopyToClipboard } from "@components/useCopyToClipBoard";
-import { TailscaleOnlyAccess, TailscaleStatus, useCapability } from "@hooks/stores";
+import { TailscaleStatus } from "@hooks/stores";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages.js";
-import notifications from "@/notifications";
 
 const defaultControlURL = "https://controlplane.tailscale.com";
 const controlServerModeDefault = "default";
@@ -38,10 +38,6 @@ export default function TailscaleCard() {
   const [isSavingControlURL, setIsSavingControlURL] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [showLogout, setShowLogout] = useState(false);
-  // "Web interface through Tailscale only", on firmware that has it.
-  const hasOnlyAccess = useCapability("tailscale_only");
-  const [onlyAccess, setOnlyAccess] = useState<TailscaleOnlyAccess | null>(null);
-  const [showOnlyAccess, setShowOnlyAccess] = useState(false);
   // The user has opened the login page; the page waits for the login.
   const [loginOpened, setLoginOpened] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,24 +70,11 @@ export default function TailscaleCard() {
     });
   }, [send]);
 
-  // The setting can also change on the screen of the KVM, so it is read
-  // with the status.
-  const refreshOnlyAccess = useCallback(() => {
-    if (!hasOnlyAccess) return;
-    send("getTailscaleOnlyAccess", {}, resp => {
-      if (!("error" in resp)) setOnlyAccess(resp.result as TailscaleOnlyAccess);
-    });
-  }, [hasOnlyAccess, send]);
-
   useEffect(() => {
-    const refresh = () => {
-      refreshStatus();
-      refreshOnlyAccess();
-    };
-    refresh();
-    const timer = window.setInterval(refresh, 3000);
+    refreshStatus();
+    const timer = window.setInterval(refreshStatus, 3000);
     return () => window.clearInterval(timer);
-  }, [refreshStatus, refreshOnlyAccess]);
+  }, [refreshStatus]);
 
   const saveControlURL = useCallback(
     (controlURL: string) => {
@@ -133,7 +116,6 @@ export default function TailscaleCard() {
         if ("error" in resp) notifications.error(errorText(resp));
         else onDone?.();
         refreshStatus();
-        refreshOnlyAccess();
       }).then(sent => {
         // A call that was not sent gets no answer: the RPC channel was
         // closed. Say so and unlock the controls; the status is read again
@@ -144,7 +126,7 @@ export default function TailscaleCard() {
         notifications.error(m.advanced_usb_debugging_not_connected());
       });
     },
-    [refreshStatus, refreshOnlyAccess, send],
+    [refreshStatus, send],
   );
 
   const connectWithAuthKey = (authKey: string, onDone: () => void) =>
@@ -174,18 +156,13 @@ export default function TailscaleCard() {
 
   // Firmware without loggedIn reports an identity only while it is connected.
   const loggedIn = status.loggedIn ?? connected;
-  // While the web interface answers through Tailscale only, the KVM refuses
-  // to leave its tailnet, so the controls that ask for that are locked.
-  const onlyAccessOn = !!onlyAccess?.enabled;
 
   return (
     <div className="space-y-4">
-      <GridCard>
-        <div className="space-y-4 p-4 text-black dark:text-white">
+      <Card>
+        <div className="space-y-4 p-4 text-ink">
           <div className="flex items-center gap-x-2">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              {m.tailscale_status()}
-            </h3>
+            <h3 className="text-sm font-semibold text-ink">{m.tailscale_status()}</h3>
             <StatusBadge status={status} />
           </div>
 
@@ -196,9 +173,7 @@ export default function TailscaleCard() {
               {loginOpened ? (
                 <Waiting text={m.tailscale_login_waiting()} />
               ) : (
-                <p className="text-sm text-slate-600 dark:text-slate-400">
-                  {m.tailscale_login_prompt()}
-                </p>
+                <p className="text-[13px] text-ink-subtle">{m.tailscale_login_prompt()}</p>
               )}
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -224,9 +199,7 @@ export default function TailscaleCard() {
             </div>
           ) : needsAuthKey ? (
             <div className="space-y-3">
-              <p className="text-sm text-slate-600 dark:text-slate-400">
-                {m.tailscale_needs_auth_key()}
-              </p>
+              <p className="text-[13px] text-ink-subtle">{m.tailscale_needs_auth_key()}</p>
               <AuthKeyForm disabled={isSaving} onConnect={connectWithAuthKey} />
               {!loggedIn && (
                 <Button
@@ -254,12 +227,10 @@ export default function TailscaleCard() {
               )}
             </div>
           ) : loggedIn ? (
-            <p className="text-sm text-slate-600 dark:text-slate-400">{m.tailscale_off()}</p>
+            <p className="text-[13px] text-ink-subtle">{m.tailscale_off()}</p>
           ) : (
             <div className="space-y-3">
-              <p className="text-sm text-slate-600 dark:text-slate-400">
-                {m.tailscale_login_description()}
-              </p>
+              <p className="text-[13px] text-ink-subtle">{m.tailscale_login_description()}</p>
               <Button
                 size="SM"
                 theme="primary"
@@ -284,7 +255,7 @@ export default function TailscaleCard() {
           )}
 
           {loggedIn && (
-            <div className="space-y-4 border-t border-slate-800/10 pt-4 dark:border-slate-300/20">
+            <div className="space-y-4 border-t border-line pt-4">
               <SettingsItem
                 title={m.tailscale_enable()}
                 description={m.tailscale_enabled_description()}
@@ -292,26 +263,10 @@ export default function TailscaleCard() {
                 <Checkbox
                   aria-label={m.tailscale_enable()}
                   checked={status.enabled ?? false}
-                  disabled={isSaving || onlyAccessOn}
+                  disabled={isSaving}
                   onChange={e => setEnabled(e.target.checked)}
                 />
               </SettingsItem>
-              {onlyAccess && (
-                <SettingsItem
-                  title={m.tailscale_only_title()}
-                  description={m.tailscale_only_description()}
-                >
-                  <Checkbox
-                    aria-label={m.tailscale_only_title()}
-                    checked={onlyAccess.enabled}
-                    disabled={isSaving || (!onlyAccess.enabled && !onlyAccess.throughTailscale)}
-                    onChange={e => {
-                      if (e.target.checked) setShowOnlyAccess(true);
-                      else run("setTailscaleOnlyAccess", { enabled: false });
-                    }}
-                  />
-                </SettingsItem>
-              )}
               <SettingsItem
                 title={m.tailscale_logout()}
                 description={m.tailscale_logout_description()}
@@ -321,14 +276,14 @@ export default function TailscaleCard() {
                   theme="light"
                   type="button"
                   text={m.tailscale_logout()}
-                  disabled={isSaving || onlyAccessOn}
+                  disabled={isSaving}
                   onClick={() => setShowLogout(true)}
                 />
               </SettingsItem>
             </div>
           )}
         </div>
-      </GridCard>
+      </Card>
 
       <Fold title={m.tailscale_advanced()}>
         <div className="space-y-4">
@@ -340,7 +295,7 @@ export default function TailscaleCard() {
               size="SM"
               label=""
               value={controlServerMode}
-              disabled={isSavingControlURL || onlyAccessOn}
+              disabled={isSavingControlURL}
               onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
                 const mode = e.target.value as ControlServerMode;
                 setControlServerMode(mode);
@@ -367,7 +322,6 @@ export default function TailscaleCard() {
                 label={m.tailscale_control_server_custom_url_label()}
                 placeholder={m.tailscale_control_server_custom_url_placeholder()}
                 value={controlURLInput}
-                disabled={onlyAccessOn}
                 onChange={e => {
                   controlURLDirty.current = true;
                   setControlURLInput(e.target.value);
@@ -378,26 +332,13 @@ export default function TailscaleCard() {
                 theme="primary"
                 type="button"
                 text={isSavingControlURL ? m.tailscale_saving() : m.tailscale_save()}
-                disabled={isSavingControlURL || onlyAccessOn || !controlURLInput.trim()}
+                disabled={isSavingControlURL || !controlURLInput.trim()}
                 onClick={() => saveControlURL(controlURLInput.trim())}
               />
             </NestedSettingsGroup>
           )}
         </div>
       </Fold>
-
-      <ConfirmDialog
-        open={showOnlyAccess}
-        onClose={() => setShowOnlyAccess(false)}
-        title={m.tailscale_only_dialog_title()}
-        description={m.tailscale_only_dialog_description()}
-        variant="danger"
-        confirmText={m.tailscale_only_dialog_confirm()}
-        isConfirming={isSaving}
-        onConfirm={() =>
-          run("setTailscaleOnlyAccess", { enabled: true }, () => setShowOnlyAccess(false))
-        }
-      />
 
       <ConfirmDialog
         open={showLogout}
@@ -456,7 +397,7 @@ function Waiting({ text }: { text: string }) {
   return (
     <div role="status" className="flex items-center gap-x-2">
       <LoadingSpinner className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
-      <p className="text-sm text-slate-700 dark:text-slate-300">{text}</p>
+      <p className="text-sm text-ink-muted">{text}</p>
     </div>
   );
 }
@@ -486,10 +427,10 @@ function ConnectedDetails({ self }: { self: NonNullable<TailscaleStatus["self"]>
 
   return (
     <div className="space-y-3">
-      <div className="divide-y divide-slate-800/10 dark:divide-slate-300/20">
+      <div className="divide-y divide-line">
         {rows.map(row => (
           <div key={row.label} className="flex items-center justify-between gap-x-2 py-1.5">
-            <span className="text-sm text-slate-600 dark:text-slate-400">{row.label}</span>
+            <span className="text-[13px] text-ink-subtle">{row.label}</span>
             <span className="flex min-w-0 items-center gap-x-1">
               <span className="truncate font-mono text-[13px] font-medium select-all">
                 {row.value}

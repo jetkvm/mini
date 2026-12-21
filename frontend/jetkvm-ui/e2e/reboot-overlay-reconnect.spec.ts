@@ -1,5 +1,3 @@
-import { test, expect } from "./helpers/test";
-
 import {
   ensureNoPasswordViaAPI,
   ensureRpcReady,
@@ -8,6 +6,7 @@ import {
   waitForDeviceDown,
   waitForDeviceReady,
 } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 // The spec reboots the device: video stops on purpose.
 test.use({ videoWatch: false });
@@ -71,7 +70,7 @@ test("the rebooting overlay redirects when the signaling socket reopens first", 
     waitForDeviceDown(page, "device must go down after the reboot request", 30_000),
   ]);
   holdHealthCheck = true;
-  await expect(page.getByText("Device is Rebooting")).toBeVisible();
+  await expect(page.getByText("This JetKVM is rebooting")).toBeVisible();
   await waitForDeviceReady(getDeviceHost(), 90_000);
 
   await expect

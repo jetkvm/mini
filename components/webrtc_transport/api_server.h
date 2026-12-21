@@ -32,7 +32,6 @@ typedef struct {
 
 typedef struct {
     jetkvm_api_identity_t identity;
-    bool through_tailscale;
     api_rpc_effects_t effects;
     int rpc_status;
     /* JETKVM_MEMORY_RPC_SCRATCH_BYTES in PSRAM: the reply of a method that
@@ -50,7 +49,7 @@ esp_err_t api_server_register(httpd_handle_t server);
  * caller's task. In webrtc_data_channels.c, next to the context of a
  * session. */
 jetkvm_control_result_t webrtc_api_rpc_dispatch(
-    const uint8_t *input, size_t size, bool through_tailscale, char *output,
+    const uint8_t *input, size_t size, char *output,
     size_t capacity, size_t *written, api_rpc_effects_t *effects);
 
 /* false with the error when the token may not call the method now: the

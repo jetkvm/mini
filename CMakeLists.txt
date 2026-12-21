@@ -81,6 +81,12 @@ apply_idf_patch(patches/esp-idf-6.0.2-lwip-timewait-new-syn.patch)
 # The WireGuard interface of the Tailscale client keeps its driver state in
 # netif->state; ESP-NETIF then keeps its handle in a client-data slot.
 apply_idf_patch(patches/esp-idf-6.0.2-lwip-raw-netif-state.patch)
+# The HTTP server's control socket on 127.0.0.1 carries function pointers; no
+# broadcast from the network may reach it.
+apply_idf_patch(patches/esp-idf-6.0.2-lwip-loopback-broadcast.patch)
+# The DHCP option hook's declaration names struct dhcp before lwIP declares it,
+# which fails to compile once CONFIG_LWIP_HOOK_DHCP_EXTRA_OPTION_CUSTOM is set.
+apply_idf_patch(patches/esp-idf-6.0.2-lwip-dhcp-option-hook-declaration.patch)
 # Backport from ESP-IDF release/v6.0: frees the CA subject copies that the
 # cross-signed bundle callback leaks on every TLS handshake.
 apply_idf_patch(patches/esp-idf-6.0.2-crt-bundle-cross-signed-leak.patch)
@@ -154,6 +160,14 @@ if(_jetkvm_project_ver_length GREATER 31)
 endif()
 project(jetkvm-mini)
 
+# The Wi-Fi image also carries the C5 firmware in each 6 MiB OTA slot.
+if(JETKVM_BOARD_VARIANT STREQUAL "wifi" AND CONFIG_COMPILER_OPTIMIZATION_PERF)
+    foreach(component lvgl__lvgl jetkvm_screen bt espressif__network_provisioning protocomm)
+        idf_component_get_property(_jetkvm_size_lib ${component} COMPONENT_LIB)
+        target_compile_options(${_jetkvm_size_lib} PRIVATE -Os)
+    endforeach()
+endif()
+
 # Recovery image for offset 0, merged from idf.py's flash_args. A custom
 # command rather than IDF's always-stale merge-bin target.
 idf_build_get_property(_jetkvm_python PYTHON)
@@ -177,6 +191,11 @@ add_custom_target(full-image ALL DEPENDS "${_jetkvm_full_image}")
 include(cmake/limit_cjson_depth.cmake)
 idf_component_get_property(_jetkvm_cjson_lib espressif__cjson COMPONENT_LIB)
 jetkvm_limit_cjson_depth(${_jetkvm_cjson_lib})
+
+# DHCP options 12 (host name) and 15 (domain name) in the parameter request
+# list: many servers send only the options that a client asks for.
+idf_component_get_property(_jetkvm_lwip_lib lwip COMPONENT_LIB)
+target_compile_definitions(${_jetkvm_lwip_lib} PRIVATE "DHCP_ADD_EXTRA_REQUEST_OPTIONS=,12,15")
 
 idf_component_get_property(_jetkvm_fatfs_lib fatfs COMPONENT_LIB)
 target_compile_definitions(${_jetkvm_fatfs_lib} PRIVATE
@@ -209,7 +228,24 @@ endif()
 include(cmake/apply_managed_component_patch.cmake)
 apply_managed_component_patch(patches/network_provisioning-1.2.4-cjson-free.patch)
 apply_managed_component_patch(patches/esp_hosted-2.12.3-explicit-lifecycle.patch)
-apply_managed_component_patch(patches/esp_hosted-2.12.3-psram-task-lifecycle.patch)
+# The pin-core0 patch below edits lines that psram-task-lifecycle adds, so with
+# both applied only the pin-core0 patch reverse-checks.
+find_package(Git REQUIRED QUIET)
+execute_process(
+    COMMAND "${GIT_EXECUTABLE}" apply --reverse --check --whitespace=nowarn
+            --ignore-space-change --ignore-whitespace
+            "${CMAKE_SOURCE_DIR}/patches/esp_hosted-2.12.3-pin-core0.patch"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    RESULT_VARIABLE _esp_hosted_pin_core0_reverse
+    OUTPUT_QUIET
+    ERROR_QUIET
+)
+if(_esp_hosted_pin_core0_reverse EQUAL 0)
+    message(STATUS "Managed-component patch already applied: patches/esp_hosted-2.12.3-psram-task-lifecycle.patch (under pin-core0)")
+else()
+    apply_managed_component_patch(patches/esp_hosted-2.12.3-psram-task-lifecycle.patch)
+endif()
+apply_managed_component_patch(patches/esp_hosted-2.12.3-pin-core0.patch)
 apply_managed_component_patch(patches/esp_hosted-2.12.3-sdio-rx-double-buf-ownership.patch)
 # An SDIO buffer that the internal DMA heap cannot give waits for memory
 # instead of asserting (sdio_drv.c rxbuff, sendbuf).

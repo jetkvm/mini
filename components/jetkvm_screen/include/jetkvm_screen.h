@@ -122,9 +122,7 @@ typedef struct {
     bool usb_debugging_enabled;
     bool usb_debugging_active;
 
-    /* "Web interface through Tailscale only" is on: the Advanced menu shows
-     * the entry that turns it off. */
-    bool tailscale_only;
+    bool local_access_off;
 
     char app_version[JETKVM_SCREEN_VERSION_CAPACITY];
     char system_version[JETKVM_SCREEN_VERSION_CAPACITY];

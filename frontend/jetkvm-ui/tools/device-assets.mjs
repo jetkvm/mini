@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
+
 import { gzipAsync } from "@gfx/zopfli";
 import subsetFont from "subset-font";
 
@@ -56,6 +57,7 @@ function fontSubset() {
       const font = await readFile(resolve(root, FONT_SOURCE));
       const subset = await subsetFont(font, await sourceCharacters(root), {
         targetFormat: "woff2",
+        variationAxes: { opsz: 14 },
         preserveNameIds: Array.from({ length: 256 }, (_, id) => id),
       });
       await mkdir(resolve(root, FONT_SUBSET_DIR), { recursive: true });

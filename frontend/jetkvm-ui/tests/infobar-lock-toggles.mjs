@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { rolldown } from "rolldown";
+
 import { chromium } from "playwright";
+import { rolldown } from "rolldown";
 
 const src = fileURLToPath(new URL("../src/", import.meta.url));
 const entry = fileURLToPath(new URL("./infobar-lock-toggles-entry.ts", import.meta.url));
@@ -64,12 +65,13 @@ const bundle = await rolldown({
           return `
         import { createElement } from "react";
         import { createRoot } from "react-dom/client";
+        import { createMemoryRouter, RouterProvider } from "react-router";
         import { flushSync } from "react-dom";
         import InfoBar from "../src/components/InfoBar";
         let root = null;
         window.mount = () => {
           root = createRoot(document.getElementById("root"));
-          flushSync(() => root.render(createElement(InfoBar)));
+          flushSync(() => root.render(createElement(RouterProvider, {router: createMemoryRouter([{path: "/", Component: InfoBar}])})));
         };
         window.unmount = () => flushSync(() => root.unmount());
       `;

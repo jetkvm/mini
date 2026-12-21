@@ -63,9 +63,10 @@ test('the Mini registers with a cloud, reports the adoption and opens its socket
   assert.equal(cloud.asked().tokenExchanges, before.tokenExchanges + 1, 'the Mini exchanged the token once');
   // The cloud's key is new with the cloud, so the Mini does not hold it.
   assert.ok(cloud.asked().keyFetches > before.keyFetches, 'the Mini fetched the key set to check the login');
-  assert.deepEqual(await mini.rpc('getCloudState'), { connected: true, url: cloud.url, appUrl: cloud.url });
   // The Mini opens its socket with the token that it was given.
   await until(() => cloud.connected() && cloud.asked().sockets > before.sockets, Boolean, 30);
+  assert.deepEqual(await until(() => mini.rpc('getCloudState'), state => state.online, 10),
+    { connected: true, online: true, url: cloud.url, appUrl: cloud.url });
   assert.equal(cloud.asked().appVersion, `${systemVersion}-mini`);
 
   const exchanges = cloud.asked().tokenExchanges;
@@ -114,9 +115,11 @@ test('the Mini leaves a cloud whose address refuses each connection', { timeout:
   await new Promise(resolve => closed.close(resolve));
   const apiUrl = `https://${new URL(cloud.url).hostname}:${port}`;
   await mini.rpc('setCloudUrl', { apiUrl, appUrl: cloud.url });
+  assert.deepEqual(await until(() => mini.rpc('getCloudState'), state => !state.online, 10),
+    { connected: true, online: false, url: apiUrl, appUrl: cloud.url });
 
   await mini.rpc('deregisterDevice', {}, 30_000);
-  assert.deepEqual(await mini.rpc('getCloudState'), { connected: false, url: apiUrl, appUrl: cloud.url });
+  assert.deepEqual(await mini.rpc('getCloudState'), { connected: false, online: false, url: apiUrl, appUrl: cloud.url });
   await until(() => stats(mini), now => now.cloudConnected === false, 10);
 });
 

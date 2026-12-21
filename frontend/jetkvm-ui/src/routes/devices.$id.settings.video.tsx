@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { useCapability, useSettingsStore, VideoScaling } from "@hooks/stores";
-import { Button } from "@components/Button";
-import { Checkbox } from "@components/Checkbox";
-import { TextAreaWithLabel } from "@components/TextArea";
+import { useDiagnosisStore } from "@/diagnosis/store";
 import { JsonRpcResponse, useJsonRpc } from "@/hooks/useJsonRpc";
+import notifications from "@/notifications";
+import { isLinuxDesktop } from "@/utils";
+import { Button } from "@components/Button";
+import Fieldset from "@components/Fieldset";
+import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsItem } from "@components/SettingsItem";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
-import { SelectMenuBasic } from "@components/SelectMenuBasic";
-import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
-import Fieldset from "@components/Fieldset";
-import notifications from "@/notifications";
-import { useDiagnosisStore } from "@/diagnosis/store";
-import { isLinuxDesktop } from "@/utils";
+import { SettingsSection } from "@components/SettingsSection";
+import Switch from "@components/Switch";
+import { TextAreaWithLabel } from "@components/TextArea";
+import { useCapability, useSettingsStore, VideoScaling } from "@hooks/stores";
 import { m } from "@localizations/messages.js";
 
 interface EDIDPreset {
@@ -308,7 +308,7 @@ export default function SettingsVideoRoute() {
         <SettingsPageHeader title={m.video_title()} description={m.video_description()} />
 
         <div className="space-y-4">
-          <div className="space-y-4">
+          <SettingsSection>
             <SettingsItem
               title={m.video_stream_quality_title()}
               description={m.video_stream_quality_description()}
@@ -353,7 +353,7 @@ export default function SettingsVideoRoute() {
               description={m.video_idle_display_description()}
               loading={disableHostDisplayWhenIdleLoading}
             >
-              <Checkbox
+              <Switch
                 checked={disableHostDisplayWhenIdle}
                 disabled={disableHostDisplayWhenIdleLoading}
                 onChange={e => handleDisableHostDisplayWhenIdleChange(e.target.checked)}
@@ -367,7 +367,7 @@ export default function SettingsVideoRoute() {
                 description={m.video_force_1080p60_description()}
                 loading={force1080p60Loading}
               >
-                <Checkbox
+                <Switch
                   data-testid="force-1080p60"
                   checked={force1080p60 ?? false}
                   disabled={force1080p60Loading}
@@ -391,73 +391,67 @@ export default function SettingsVideoRoute() {
                 onChange={e => setVideoScaling(e.target.value as VideoScaling)}
               />
             </SettingsItem>
+          </SettingsSection>
 
-            {/* Video Enhancement Settings */}
+          <SettingsSection
+            title={m.video_enhancement_title()}
+            description={m.video_enhancement_description()}
+            action={{
+              text: m.video_reset_to_default(),
+              onClick: () => {
+                setVideoSaturation(1);
+                setVideoBrightness(1);
+                setVideoContrast(1);
+              },
+            }}
+          >
             <SettingsItem
-              title={m.video_enhancement_title()}
-              description={m.video_enhancement_description()}
-            />
+              title={m.video_saturation_title()}
+              description={m.video_saturation_description({ value: videoSaturation.toFixed(1) })}
+            >
+              <input
+                type="range"
+                min="0.5"
+                max="2.0"
+                step="0.1"
+                value={videoSaturation}
+                onChange={e => setVideoSaturation(Number.parseFloat(e.target.value))}
+                className="h-2 w-32 cursor-pointer appearance-none rounded-lg bg-gray-200 dark:bg-gray-700"
+              />
+            </SettingsItem>
 
-            <NestedSettingsGroup>
-              <SettingsItem
-                title={m.video_saturation_title()}
-                description={m.video_saturation_description({ value: videoSaturation.toFixed(1) })}
-              >
-                <input
-                  type="range"
-                  min="0.5"
-                  max="2.0"
-                  step="0.1"
-                  value={videoSaturation}
-                  onChange={e => setVideoSaturation(Number.parseFloat(e.target.value))}
-                  className="h-2 w-32 cursor-pointer appearance-none rounded-lg bg-gray-200 dark:bg-gray-700"
-                />
-              </SettingsItem>
+            <SettingsItem
+              title={m.video_brightness_title()}
+              description={m.video_brightness_description({ value: videoBrightness.toFixed(1) })}
+            >
+              <input
+                type="range"
+                min="0.5"
+                max="1.5"
+                step="0.1"
+                value={videoBrightness}
+                onChange={e => setVideoBrightness(Number.parseFloat(e.target.value))}
+                className="h-2 w-32 cursor-pointer appearance-none rounded-lg bg-gray-200 dark:bg-gray-700"
+              />
+            </SettingsItem>
 
-              <SettingsItem
-                title={m.video_brightness_title()}
-                description={m.video_brightness_description({ value: videoBrightness.toFixed(1) })}
-              >
-                <input
-                  type="range"
-                  min="0.5"
-                  max="1.5"
-                  step="0.1"
-                  value={videoBrightness}
-                  onChange={e => setVideoBrightness(Number.parseFloat(e.target.value))}
-                  className="h-2 w-32 cursor-pointer appearance-none rounded-lg bg-gray-200 dark:bg-gray-700"
-                />
-              </SettingsItem>
+            <SettingsItem
+              title={m.video_contrast_title()}
+              description={m.video_contrast_description({ value: videoContrast.toFixed(1) })}
+            >
+              <input
+                type="range"
+                min="0.5"
+                max="2.0"
+                step="0.1"
+                value={videoContrast}
+                onChange={e => setVideoContrast(Number.parseFloat(e.target.value))}
+                className="h-2 w-32 cursor-pointer appearance-none rounded-lg bg-gray-200 dark:bg-gray-700"
+              />
+            </SettingsItem>
+          </SettingsSection>
 
-              <SettingsItem
-                title={m.video_contrast_title()}
-                description={m.video_contrast_description({ value: videoContrast.toFixed(1) })}
-              >
-                <input
-                  type="range"
-                  min="0.5"
-                  max="2.0"
-                  step="0.1"
-                  value={videoContrast}
-                  onChange={e => setVideoContrast(Number.parseFloat(e.target.value))}
-                  className="h-2 w-32 cursor-pointer appearance-none rounded-lg bg-gray-200 dark:bg-gray-700"
-                />
-              </SettingsItem>
-
-              <div className="flex gap-2">
-                <Button
-                  size="SM"
-                  theme="light"
-                  text={m.video_reset_to_default()}
-                  onClick={() => {
-                    setVideoSaturation(1);
-                    setVideoBrightness(1);
-                    setVideoContrast(1);
-                  }}
-                />
-              </div>
-            </NestedSettingsGroup>
-
+          <SettingsSection>
             <Fieldset disabled={edidLoading} className="space-y-2">
               <SettingsItem
                 title={m.video_edid_title()}
@@ -518,10 +512,10 @@ export default function SettingsVideoRoute() {
                 </>
               )}
             </Fieldset>
-          </div>
+          </SettingsSection>
 
           {debugMode && (
-            <div className="space-y-4">
+            <SettingsSection>
               <SettingsItem
                 title={m.video_debugging_info_title()}
                 description={m.video_debugging_info_description()}
@@ -542,7 +536,7 @@ export default function SettingsVideoRoute() {
                   <pre className="whitespace-pre-wrap">{debugInfo}</pre>
                 </div>
               )}
-            </div>
+            </SettingsSection>
           )}
         </div>
       </div>

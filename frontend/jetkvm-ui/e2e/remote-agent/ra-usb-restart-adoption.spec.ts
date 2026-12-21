@@ -1,6 +1,7 @@
 import { execSync } from "child_process";
+
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
+
 import {
   HID_KEY,
   SSH_OPTS,
@@ -16,6 +17,7 @@ import {
   waitForWebRTCReady,
   skipWithoutDeviceShell,
 } from "../helpers";
+import { test, expect } from "../helpers/test";
 import {
   KEY,
   createRemoteAgent,

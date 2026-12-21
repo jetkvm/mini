@@ -49,7 +49,6 @@ typedef struct {
     httpd_req_t *req;
     api_route_t route;
     jetkvm_api_identity_t identity;
-    bool through_tailscale;
     char *body;
     size_t body_size;
     bool has_region;
@@ -353,7 +352,7 @@ bool api_rpc_run(api_call_t *call, const char *request, size_t size,
     }
     size_t written = 0;
     if (webrtc_api_rpc_dispatch((const uint8_t *)request, size,
-                                call->through_tailscale, call->reply,
+                                call->reply,
                                 JETKVM_MEMORY_RPC_SCRATCH_BYTES, &written,
                                 &call->effects) !=
         JETKVM_CONTROL_RESPONSE_READY) {
@@ -623,7 +622,6 @@ static void run_job(api_job_t *job, api_call_t *call)
         api_send_error(job->req, NULL, &refused, call);
     } else {
         call->identity = job->identity;
-        call->through_tailscale = job->through_tailscale;
         call->effects = (api_rpc_effects_t) { 0 };
         call->worker_held = false;
         switch (job->route) {
@@ -789,8 +787,6 @@ static esp_err_t api_handler(httpd_req_t *req)
     memset(job, 0, sizeof(*job));
     job->route = route;
     job->identity = identity;
-    job->through_tailscale =
-        jetkvm_access_socket_through_tailscale(httpd_req_to_sockfd(req));
     if (route == API_ROUTE_SCREENSHOT) {
         char query[96];
         if (httpd_req_get_url_query_len(req) >= sizeof(query)) {

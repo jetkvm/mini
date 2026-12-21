@@ -166,6 +166,12 @@ static bool get_config(jetkvm_tailscale_config_t *config, void *ctx)
     return true;
 }
 
+static void clear_url_tail(jetkvm_tailscale_config_t *config)
+{
+    size_t used = strlen(config->control_url);
+    memset(config->control_url + used, 0, sizeof(config->control_url) - used);
+}
+
 static const char *set_config(const jetkvm_tailscale_config_t *config, void *ctx)
 {
     (void)ctx;
@@ -178,6 +184,7 @@ static const char *set_config(const jetkvm_tailscale_config_t *config, void *ctx
     const char *error = jetkvm_tailscale_normalize_url(config->control_url, next.control_url,
         sizeof(next.control_url), host, sizeof(host), &tls, &port);
     if (error) return error;
+    clear_url_tail(&next);
     if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return "Tailscale settings busy";
     /* The stored key goes only to the control server it was entered for. */
     bool new_server = strcmp(next.control_url, s_config.control_url) != 0;
@@ -438,7 +445,10 @@ esp_err_t jetkvm_tailscale_init(void)
         s_logout_pending = nvs_get_u8(handle, "logout_pending", &logout_pending) == ESP_OK &&
             logout_pending;
         nvs_close(handle);
-        if (loaded == ESP_OK && length == sizeof(saved) && !jetkvm_tailscale_validate_config(&saved)) s_config = saved;
+        if (loaded == ESP_OK && length == sizeof(saved) && !jetkvm_tailscale_validate_config(&saved)) {
+            s_config = saved;
+            clear_url_tail(&s_config);
+        }
         else if (loaded != ESP_ERR_NVS_NOT_FOUND) ESP_LOGW(TAG, "Invalid saved settings; Tailscale stays disabled");
     } else if (loaded != ESP_ERR_NVS_NOT_FOUND) {
         vSemaphoreDelete(s_mutex);

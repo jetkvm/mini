@@ -3,9 +3,10 @@
 // Run from frontend/jetkvm-ui after npm run build:device -- --outDir dist-p4:
 // node tests/signaling-lifecycle.mjs [build dir]
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { access, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { resolve, extname } from "node:path";
+
 import { chromium } from "@playwright/test";
 
 const dist = resolve(process.argv[2] || "dist-p4");
@@ -19,8 +20,16 @@ const mime = {
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
 };
+let refuseHost = null;
+const hostRefusalTitle = "This KVM does not answer to this name";
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
+  const page = !path.startsWith("/static/") && path !== "/device/status" && path !== "/device";
+  if (refuseHost === "all" || (refuseHost === "page" && page)) {
+    res.writeHead(421, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><title>${hostRefusalTitle}</title><h1>${hostRefusalTitle}</h1>`);
+    return;
+  }
   if (path === "/device/status" || path === "/device") {
     res.setHeader("Content-Type", "application/json");
     res.end(
@@ -77,11 +86,23 @@ async function fixture({
   await context.addInitScript(
     ({ deferFirstOffer }) => {
       const NativePeer = window.RTCPeerConnection;
-      window.probe = { peers: [], releaseOffer: null, localPending: false };
+      window.probe = { NativePeer, peers: [], releaseOffer: null, localPending: false };
       window.RTCPeerConnection = class extends NativePeer {
         constructor(config) {
           super(config);
           window.probe.peers.push(this);
+        }
+        added = [];
+        async addIceCandidate(candidate) {
+          const attempt = { candidate: candidate.candidate, result: "pending" };
+          this.added.push(attempt);
+          try {
+            await super.addIceCandidate(candidate);
+            attempt.result = "accepted";
+          } catch (error) {
+            attempt.result = error.name;
+            throw error;
+          }
         }
         async setLocalDescription(description) {
           await super.setLocalDescription(description);
@@ -123,6 +144,42 @@ async function fixture({
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => window.probe.peers.length === 1);
   return { context, page, sockets, messages, errors };
+}
+
+async function deviceAnswer(page, messages, socket) {
+  const offer = () => messages.find(m => m.socket === socket && m.type === "offer");
+  await waitFor(offer, `no offer on socket ${socket}`);
+  const answer = await page.evaluate(async sd => {
+    const device = new window.probe.NativePeer();
+    try {
+      await device.setRemoteDescription(JSON.parse(atob(sd)));
+      return btoa(JSON.stringify(await device.createAnswer()));
+    } finally {
+      device.close();
+    }
+  }, offer().data.sd);
+  return JSON.stringify({ type: "answer", data: answer });
+}
+
+function deviceCandidate(address) {
+  return JSON.stringify({
+    type: "new-ice-candidate",
+    data: { candidate: `candidate:1 1 udp 2122260223 ${address} 50000 typ host`, sdpMLineIndex: 0 },
+  });
+}
+
+async function candidateResults(page, peer, count) {
+  await page.waitForFunction(
+    ([index, total]) => {
+      const { added } = window.probe.peers[index];
+      return added.length >= total && added.every(attempt => attempt.result !== "pending");
+    },
+    [peer, count],
+  );
+  return page.evaluate(
+    index => window.probe.peers[index].added.map(a => [a.candidate.split(" ")[4], a.result]),
+    peer,
+  );
 }
 
 async function test(name, run) {
@@ -218,6 +275,36 @@ try {
       false,
     );
   });
+  await test("the browser accepts ICE candidates before and after the answer in order", async ({
+    page,
+    sockets,
+    messages,
+  }) => {
+    const answer = await deviceAnswer(page, messages, 0);
+    sockets[0].send(deviceCandidate("192.0.2.10"));
+    sockets[0].send(deviceCandidate("192.0.2.11"));
+    sockets[0].send(answer);
+    await page.waitForFunction(() => window.probe.peers[0].remoteDescription !== null);
+    sockets[0].send(deviceCandidate("192.0.2.12"));
+    assert.deepEqual(await candidateResults(page, 0, 3), [
+      ["192.0.2.10", "accepted"],
+      ["192.0.2.11", "accepted"],
+      ["192.0.2.12", "accepted"],
+    ]);
+  });
+  await test("a reconnect discards the old peer's early ICE candidates", async ({
+    page,
+    sockets,
+    messages,
+  }) => {
+    await waitFor(() => messages.some(m => m.socket === 0 && m.type === "offer"), "offer missing");
+    sockets[0].send(deviceCandidate("192.0.2.20"));
+    sockets[0].close({ code: 1001, reason: "offline test disconnect" });
+    const answer = await deviceAnswer(page, messages, 1);
+    sockets[1].send(deviceCandidate("192.0.2.21"));
+    sockets[1].send(answer);
+    assert.deepEqual(await candidateResults(page, 1, 1), [["192.0.2.21", "accepted"]]);
+  });
   const failedCard = '[data-testid="connection-card"][data-status="failed"]';
   const failure = page => page.locator(failedCard).isVisible();
   await test("an offer without an answer is made again on a new signaling socket", async ({
@@ -300,6 +387,30 @@ try {
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForTimeout(800);
     assert.equal(sockets.length, 1);
+  });
+  const refusalShown = page =>
+    page.waitForFunction(title => document.title === title, hostRefusalTitle);
+  await test("close code 4421 loads the 421 page without a reconnect", async ({
+    page,
+    sockets,
+  }) => {
+    refuseHost = "page";
+    try {
+      sockets[0].close({ code: 4421, reason: "unknown host" });
+      await refusalShown(page);
+      assert.equal(sockets.length, 1, "the page reconnected after close code 4421");
+    } finally {
+      refuseHost = null;
+    }
+  });
+  await test("a 421 answer to the session probe loads the 421 page", async ({ page, sockets }) => {
+    refuseHost = "all";
+    try {
+      sockets[0].close({ code: 1001, reason: "offline test disconnect" });
+      await refusalShown(page);
+    } finally {
+      refuseHost = null;
+    }
   });
   const newFirmware = async ({ page, sockets }) => {
     let loads = 0;

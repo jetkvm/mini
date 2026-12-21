@@ -733,6 +733,13 @@ void webrtc_transport_set_cloud_link_source(
     bool (*source)(webrtc_transport_cloud_link_t *link));
 
 /**
+ * `address` gives the device's address in its VPN, or false without one. A
+ * session whose signaling socket is on that address has all of its traffic in
+ * the VPN. Register it before webrtc_transport_start().
+ */
+void webrtc_transport_set_tunnel_address(bool (*address)(uint8_t ipv4[4]));
+
+/**
  * `listener` gets the port of the HTTPS listener each time the TLS setting
  * was applied: 0 when no HTTPS listener runs (TLS disabled, or its start
  * failed). It runs on the TLS service worker. Register it before
@@ -889,6 +896,10 @@ void webrtc_transport_keyboard_changed(void *ctx);
 
 esp_err_t webrtc_transport_send_rpc_notification(const uint8_t *data,
                                                  size_t size);
+
+/* The session of the RPC channel is a JetKVM Cloud session, or its signaling
+ * connection arrived on the device's address in a VPN. */
+bool webrtc_transport_rpc_session_remote(void);
 
 /**
  * Mount a file of the TF card and give the host its drive. This is the

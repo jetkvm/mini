@@ -550,11 +550,9 @@ static void test_claims(void)
     assert(s_channels.counters.refused == 2U);
     assert(s_allocs == s_frees + 6U);
     assert(s_service_pending == 6U);
-    /* 64 + 128 KiB a terminal, 64 KiB a drop, each asked for before the
-     * table is looked at: five terminals and three drops. */
     assert(s_alloc_bytes ==
            5U * (sizeof(osvc_terminal_channel_t) + 192U * 1024U) +
-               3U * (sizeof(osvc_file_channel_t) + 64U * 1024U));
+               3U * (sizeof(osvc_file_channel_t) + OSVC_FILE_INPUT_BYTES));
 
     /* The browser closes them all before the service task saw any. */
     for (uint32_t i = 1U; i <= OSVC_TERMINAL_SESSIONS_MAX; ++i) {
@@ -816,10 +814,10 @@ static void test_terminal_slow_browser(void)
     total += sizeof(chunk);
     assert(osvc_session_holding(&s_session));
     /* Each message the browser takes wakes the service task, whose tick
-     * offers the held output again; three make room for it. */
+     * offers the held output again; six 8 KiB slices make room for it. */
     const unsigned wakes = s_service_pending;
-    assert(pump(2U) == 2U);
-    assert(s_service_pending == wakes + 2U);
+    assert(pump(5U) == 5U);
+    assert(s_service_pending == wakes + 5U);
     osvc_session_tick(&s_session);
     assert(osvc_session_holding(&s_session));
     assert(pump(1U) == 1U);
@@ -1241,9 +1239,12 @@ static void test_file_round_trip(void)
     service();
     expect_no_message();
     pump(0U);
-    /* No more than the file holds: 5 of the 1024 bytes. The rest of what
-     * the browser may hold at once is less than a step for the second. */
     expect_credit(ch, ids[0], 5U);
+    uint64_t credit = 0U;
+    if (OSVC_FILE_FLIGHT_BYTES - 5U >= OSVC_FILE_GRANT_MIN) {
+        credit = OSVC_FILE_FLIGHT_BYTES - 5U;
+        expect_credit(ch, ids[1], credit);
+    }
     assert(next_text(ch) == NULL);
 
     /* The first file, then the second within the browser's credit. */
@@ -1254,12 +1255,14 @@ static void test_file_round_trip(void)
     sender_done(ids[0], OSVC_FILE_DONE_OK, "C:\\Users\\me\\Downloads\\a \"1\".txt",
                 strlen("C:\\Users\\me\\Downloads\\a \"1\".txt"));
     pump(0U);
-    expect_credit(ch, ids[1], OSVC_FILE_FLIGHT_BYTES);
+    if (credit == 0U) {
+        credit = OSVC_FILE_FLIGHT_BYTES;
+        expect_credit(ch, ids[1], credit);
+    }
     expect_done(ch, ids[0], "ok", "C:\\Users\\me\\Downloads\\a \"1\".txt");
     /* The sender opens the rest of the file once it wrote its first
      * 64 KiB. */
     uint64_t sent = 0U;
-    uint64_t credit = OSVC_FILE_FLIGHT_BYTES;
     offset = 0U;
     for (unsigned rounds = 0U; offset < sizes[1]; ++rounds) {
         assert(rounds < 100U);

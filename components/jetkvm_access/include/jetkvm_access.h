@@ -27,6 +27,11 @@ esp_err_t jetkvm_access_register(httpd_handle_t server, const httpd_uri_t *uri);
  * also matches with ".local" appended. */
 void jetkvm_access_set_host_names(size_t (*names)(char (*names)[JETKVM_ACCESS_HOST_NAME_CAPACITY],
                                                   size_t capacity));
+/* `lease` fills DHCP options 12 (`host`) and 15 (`domain`) of the bound
+ * DHCPv4 lease as the server sent them, and the `hostname` the device sent. */
+void jetkvm_access_set_lease_names(bool (*lease)(char host[JETKVM_ACCESS_HOST_NAME_CAPACITY],
+                                                 char domain[JETKVM_ACCESS_HOST_NAME_CAPACITY],
+                                                 char hostname[JETKVM_ACCESS_HOST_NAME_CAPACITY]));
 /* Other names for the device that a user gave it, which the Host check
  * accepts besides those above: at most JETKVM_ACCESS_EXTRA_HOST_NAMES DNS
  * host names, stored in lower case without a trailing dot. The setter
@@ -39,6 +44,9 @@ const char *jetkvm_access_set_extra_host_names(const char *const *names, size_t 
  * browser that opens a page, JSON with a hint for every other request.
  * Non-OK as for jetkvm_access_check_request(), which includes this check. */
 esp_err_t jetkvm_access_check_host(httpd_req_t *req);
+/* A WebSocket passes the Host check only at its upgrade; this repeats the
+ * check for that Host. */
+bool jetkvm_access_admits_host(int fd, const char *host);
 /* Non-OK means the rejection response was already sent; the handler must
  * then return jetkvm_access_rejection_result(). */
 esp_err_t jetkvm_access_check_request(httpd_req_t *req, bool require_origin);
@@ -65,24 +73,23 @@ void jetkvm_access_note_activity(void);
 bool jetkvm_access_expire_idle(void);
 /* True for the epoch that the last idle expiry ended. */
 bool jetkvm_access_epoch_expired(uint32_t epoch);
-/* "Web interface through Tailscale only", stored in NVS and off by default.
- * While it is on, the web server admits a connection only when it arrived on
- * the device's Tailscale address (jetkvm_access_tailscale_only_admits()), so
- * the device does not answer on its local network addresses. A factory reset
- * turns it off, as it erases every setting. */
-bool jetkvm_access_get_tailscale_only(void);
-/* Returns NULL, or why the value was not stored. It is not turned on while
- * the device has no Tailscale address. Turning it on also closes the open
- * connections that the rule does not admit. The caller decides who may turn
- * it on. */
-const char *jetkvm_access_set_tailscale_only(bool enabled);
-/* `address` fills the 4 bytes of the device's Tailscale IPv4 address and
+/* Local network access, stored in NVS and on by default. While it is off,
+ * the web server admits a connection only when it arrived on the device's
+ * address in a VPN (jetkvm_access_local_access_admits()). A factory reset
+ * turns it on, as it erases every setting. */
+bool jetkvm_access_get_local_access(void);
+/* Returns NULL, or why the value was not stored. Turning it off also closes
+ * the open connections that the rule does not admit. The caller decides who
+ * may turn it off. */
+const char *jetkvm_access_set_local_access(bool enabled);
+/* `address` fills the 4 bytes of the IPv4 address that the device has through Tailscale or
+ * WireGuard, of which one is on at a time, and
  * returns true, or returns false while the device has none. Without a
- * provider the device has no Tailscale address. */
-void jetkvm_access_set_tailscale_address(bool (*address)(uint8_t ipv4[4]));
-/* True when the connection of `fd` arrived on the device's Tailscale address. */
-bool jetkvm_access_socket_through_tailscale(int fd);
-/* False for a connection that the Tailscale-only setting does not admit. The
+ * provider the device has no such address. */
+void jetkvm_access_set_vpn_address(bool (*address)(uint8_t ipv4[4]));
+/* True when the connection of `fd` arrived on that address. */
+bool jetkvm_access_socket_through_vpn(int fd);
+/* False for a connection that local network access off does not admit. The
  * web server closes such a connection when it opens; the Host check closes
- * one that was open before the setting turned on. */
+ * one that was open before the setting turned off. */
 bool jetkvm_access_admits_socket(int fd);

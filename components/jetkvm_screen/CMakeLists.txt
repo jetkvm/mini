@@ -9,7 +9,7 @@ idf_component_register(
         "jetkvm_screen_buttons.c"
         "jetkvm_screen_home_address.c"
         "jetkvm_screen_usb_debugging.c"
-        "jetkvm_screen_tailscale_only.c"
+        "jetkvm_screen_local_access.c"
         "jetkvm_screen_regulatory.c"
         "jetkvm_screen_access_point.c"
         "regulatory.c"
@@ -27,7 +27,6 @@ idf_component_register(
         "ui/images/ui_image_arrow_icon.c"
         "ui/images/ui_image_back_caret.c"
         "ui/images/ui_image_back_icon.c"
-        "ui/images/ui_image_boot_logo_2.c"
         "ui/images/ui_image_check_icon.c"
         "ui/images/ui_image_cloud.c"
         "ui/images/ui_image_cloud_disconnected.c"
@@ -48,6 +47,9 @@ idf_component_register(
                   jetkvm_memory_policy control_protocol nvs_flash
                   jetkvm_factory_reset jetkvm_usb_debugging esp_system
                   jetkvm_time_sync jetkvm_timezone)
+
+include(assets/boot_logo.cmake)
+target_sources(${COMPONENT_LIB} PRIVATE "${boot_logo_output}")
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE LV_LVGL_H_INCLUDE_SIMPLE=1)
 

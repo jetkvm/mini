@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { MAX_STEPS_PER_MACRO, MAX_TOTAL_MACROS } from "@/constants/macros";
+import type { TerminalTheme } from "@components/terminalThemes";
 
 // Define the JsonRpc types for better type checking
 interface JsonRpcResponse {
@@ -21,7 +22,6 @@ export type PostRebootAction = {
 } | null;
 
 // Constants and types
-export type AvailableSidebarViews = "connection-stats" | "troubleshooting";
 export type AvailableTerminalTypes = "kvm" | "serial" | "cdcacm" | "guest" | "none";
 
 export interface User {
@@ -36,16 +36,14 @@ export interface UserState {
 }
 
 export interface UIState {
-  sidebarView: AvailableSidebarViews | null;
-  setSidebarView: (view: AvailableSidebarViews | null) => void;
+  connectionStatsOpen: boolean;
+  setConnectionStatsOpen: (open: boolean) => void;
 
   disableVideoFocusTrap: boolean;
   setDisableVideoFocusTrap: (enabled: boolean) => void;
 
   isWakeOnLanModalVisible: boolean;
   setWakeOnLanModalVisibility: (enabled: boolean) => void;
-
-  toggleSidebarView: (view: AvailableSidebarViews) => void;
 
   isAttachedVirtualKeyboardVisible: boolean;
   setAttachedVirtualKeyboardVisibility: (enabled: boolean) => void;
@@ -68,32 +66,20 @@ export interface UIState {
 
   usbSerialConsoleEnabled: boolean;
   setUsbSerialConsoleEnabled: (enabled: boolean) => void;
-
-  isEmbedMode: boolean;
-  setEmbedMode: (enabled: boolean) => void;
 }
 
 export const useUiStore = create<UIState>(set => ({
   terminalType: "none",
   setTerminalType: (type: UIState["terminalType"]) => set({ terminalType: type }),
 
-  sidebarView: null,
-  setSidebarView: (view: AvailableSidebarViews | null) => set({ sidebarView: view }),
+  connectionStatsOpen: false,
+  setConnectionStatsOpen: (open: boolean) => set({ connectionStatsOpen: open }),
 
   disableVideoFocusTrap: false,
   setDisableVideoFocusTrap: (enabled: boolean) => set({ disableVideoFocusTrap: enabled }),
 
   isWakeOnLanModalVisible: false,
   setWakeOnLanModalVisibility: (enabled: boolean) => set({ isWakeOnLanModalVisible: enabled }),
-
-  toggleSidebarView: view =>
-    set(state => {
-      if (state.sidebarView === view) {
-        return { sidebarView: null };
-      } else {
-        return { sidebarView: view };
-      }
-    }),
 
   isAttachedVirtualKeyboardVisible: true,
   setAttachedVirtualKeyboardVisibility: (enabled: boolean) =>
@@ -110,9 +96,6 @@ export const useUiStore = create<UIState>(set => ({
 
   usbSerialConsoleEnabled: false,
   setUsbSerialConsoleEnabled: (enabled: boolean) => set({ usbSerialConsoleEnabled: enabled }),
-
-  isEmbedMode: false,
-  setEmbedMode: (enabled: boolean) => set({ isEmbedMode: enabled }),
 }));
 
 export interface RTCState {
@@ -466,6 +449,9 @@ export interface SettingsState {
   typeByCharacter: boolean;
   setTypeByCharacter: (enabled: boolean) => void;
 
+  inputLockExplained: boolean;
+  setInputLockExplained: (explained: boolean) => void;
+
   // Video enhancement settings
   videoSaturation: number;
   setVideoSaturation: (value: number) => void;
@@ -479,11 +465,17 @@ export interface SettingsState {
   videoScaling: VideoScaling;
   setVideoScaling: (scaling: VideoScaling) => void;
 
-  hideHeaderBar: boolean;
-  setHideHeaderBar: (hide: boolean) => void;
-
   hideStatusBar: boolean;
   setHideStatusBar: (hide: boolean) => void;
+
+  terminalTheme: TerminalTheme;
+  setTerminalTheme: (theme: TerminalTheme) => void;
+
+  keyboardTheme: string;
+  setKeyboardTheme: (theme: string) => void;
+
+  keyboardSound: boolean;
+  setKeyboardSound: (enabled: boolean) => void;
 }
 
 export const useSettingsStore = create(
@@ -523,6 +515,9 @@ export const useSettingsStore = create(
       typeByCharacter: false,
       setTypeByCharacter: (enabled: boolean) => set({ typeByCharacter: enabled }),
 
+      inputLockExplained: false,
+      setInputLockExplained: (explained: boolean) => set({ inputLockExplained: explained }),
+
       // Video enhancement settings with default values (1.0 = normal)
       videoSaturation: 1.0,
       setVideoSaturation: (value: number) => set({ videoSaturation: value }),
@@ -536,11 +531,17 @@ export const useSettingsStore = create(
       videoScaling: "fit",
       setVideoScaling: (scaling: VideoScaling) => set({ videoScaling: scaling }),
 
-      hideHeaderBar: false,
-      setHideHeaderBar: (hide: boolean) => set({ hideHeaderBar: hide }),
-
       hideStatusBar: false,
       setHideStatusBar: (hide: boolean) => set({ hideStatusBar: hide }),
+
+      terminalTheme: "JetKVM",
+      setTerminalTheme: terminalTheme => set({ terminalTheme }),
+
+      keyboardTheme: "default",
+      setKeyboardTheme: (theme: string) => set({ keyboardTheme: theme }),
+
+      keyboardSound: true,
+      setKeyboardSound: (enabled: boolean) => set({ keyboardSound: enabled }),
     }),
     {
       name: "settings",
@@ -565,41 +566,15 @@ export interface RemoteVirtualMediaState {
   size: number | null;
 }
 
-export interface MountMediaState {
+interface MountMediaState {
   remoteVirtualMediaState: RemoteVirtualMediaState | null;
   setRemoteVirtualMediaState: (state: MountMediaState["remoteVirtualMediaState"]) => void;
-
-  modalView: "mode" | "url" | "device" | "upload" | "download" | "error" | null;
-  setModalView: (view: MountMediaState["modalView"]) => void;
-
-  isMountMediaDialogOpen: boolean;
-  setIsMountMediaDialogOpen: (isOpen: MountMediaState["isMountMediaDialogOpen"]) => void;
-
-  uploadedFiles: { name: string; size: string; uploadedAt: string }[];
-  addUploadedFile: (file: { name: string; size: string; uploadedAt: string }) => void;
-
-  errorMessage: string | null;
-  setErrorMessage: (message: string | null) => void;
 }
 
 export const useMountMediaStore = create<MountMediaState>(set => ({
   remoteVirtualMediaState: null,
   setRemoteVirtualMediaState: (state: MountMediaState["remoteVirtualMediaState"]) =>
     set({ remoteVirtualMediaState: state }),
-
-  modalView: "mode",
-  setModalView: (view: MountMediaState["modalView"]) => set({ modalView: view }),
-
-  isMountMediaDialogOpen: false,
-  setIsMountMediaDialogOpen: (isOpen: MountMediaState["isMountMediaDialogOpen"]) =>
-    set({ isMountMediaDialogOpen: isOpen }),
-
-  uploadedFiles: [],
-  addUploadedFile: (file: { name: string; size: string; uploadedAt: string }) =>
-    set(state => ({ uploadedFiles: [...state.uploadedFiles, file] })),
-
-  errorMessage: null,
-  setErrorMessage: (message: string | null) => set({ errorMessage: message }),
 }));
 
 // The firmware's downloadToStorage: one file streamed from a URL onto the
@@ -690,14 +665,6 @@ export const useUserStore = create<UserState>(set => ({
   setUser: user => set({ user }),
 }));
 
-export type UpdateModalViews =
-  | "loading"
-  | "updating"
-  | "upToDate"
-  | "updateAvailable"
-  | "updateCompleted"
-  | "error";
-
 export interface OtaState {
   updating: boolean;
   error: string | null;
@@ -729,31 +696,17 @@ export interface OtaState {
   systemUpdatedAt: string | null;
 }
 
-export interface UpdateState {
-  isUpdatePending: boolean;
-  setIsUpdatePending: (isPending: boolean) => void;
-
-  updateDialogHasBeenMinimized: boolean;
-  setUpdateDialogHasBeenMinimized: (hasBeenMinimized: boolean) => void;
-
+interface UpdateState {
   otaState: OtaState;
   setOtaState: (state: OtaState) => void;
-
-  modalView: UpdateModalViews;
-  setModalView: (view: UpdateModalViews) => void;
-
-  updateErrorMessage: string | null;
-  setUpdateErrorMessage: (errorMessage: string) => void;
-
-  shouldReload: boolean;
-  setShouldReload: (reloadRequired: boolean) => void;
+  updateAvailable: boolean;
+  setUpdateAvailable: (available: boolean) => void;
 }
 
 export const useUpdateStore = create<UpdateState>(set => ({
-  isUpdatePending: false,
-  setIsUpdatePending: (isPending: boolean) => set({ isUpdatePending: isPending }),
-
   setOtaState: state => set({ otaState: state }),
+  updateAvailable: false,
+  setUpdateAvailable: available => set({ updateAvailable: available }),
   otaState: {
     updating: false,
     error: null,
@@ -773,19 +726,6 @@ export const useUpdateStore = create<UpdateState>(set => ({
     systemUpdateProgress: 0,
     systemUpdatedAt: null,
   },
-
-  updateDialogHasBeenMinimized: false,
-  setUpdateDialogHasBeenMinimized: (hasBeenMinimized: boolean) =>
-    set({ updateDialogHasBeenMinimized: hasBeenMinimized }),
-
-  modalView: "loading",
-  setModalView: (view: UpdateModalViews) => set({ modalView: view }),
-
-  updateErrorMessage: null,
-  setUpdateErrorMessage: (errorMessage: string) => set({ updateErrorMessage: errorMessage }),
-
-  shouldReload: false,
-  setShouldReload: (reloadRequired: boolean) => set({ shouldReload: reloadRequired }),
 }));
 
 export type UsbConfigModalViews = "updateUsbConfig" | "updateUsbConfigSuccess";
@@ -863,13 +803,13 @@ export type Capability =
   | "local_loopback" // web UI can be limited to the loopback interface
   | "log_level" // default log level can be changed
   | "tailscale" // Tailscale client
+  | "wireguard"
   | "os_services" // USB link to the OS Services sender on the remote host (clipboard, file drop, shell)
   | "display_buttons" // side buttons wake the local display
   | "usb_debugging" // the USB debugging switch (the Mini's USB Serial/JTAG port)
   | "extra_hostnames" // other host names the web server answers to (getExtraHostnames)
   | "storage_download" // device downloads an image from a URL into its storage
-  | "display_schedule" // the local display dims or turns off between two times of day
-  | "tailscale_only"; // web server can answer on the Tailscale address only (getTailscaleOnlyAccess)
+  | "display_schedule"; // the local display dims or turns off between two times of day
 
 export const useDeviceStore = create<DeviceState>(set => ({
   appVersion: null,
@@ -976,11 +916,9 @@ export interface TailscaleStatus {
   loggedIn?: boolean;
 }
 
-// "Web interface through Tailscale only": the stored setting, and whether
-// this session came through Tailscale and so may turn it on.
-export interface TailscaleOnlyAccess {
+export interface LocalAccess {
   enabled: boolean;
-  throughTailscale: boolean;
+  remoteSession: boolean;
 }
 
 export interface NetworkState {
@@ -1162,6 +1100,10 @@ export const useMacrosStore = create<MacrosState>((set, get) => ({
     if (!sendFn) {
       console.warn("JSON-RPC send function not available.");
       throw new Error("JSON-RPC send function not available");
+    }
+
+    if (!get().initialized) {
+      throw new Error("Cannot save: the macros of the device are not loaded");
     }
 
     if (macros.length > MAX_TOTAL_MACROS) {

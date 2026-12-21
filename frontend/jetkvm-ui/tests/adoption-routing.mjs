@@ -4,8 +4,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
-import { rolldown } from "rolldown";
+
 import { chromium } from "playwright";
+import { rolldown } from "rolldown";
 
 const ui = fileURLToPath(new URL("../", import.meta.url));
 const adopt = `${ui}src/routes/adopt.tsx`;
@@ -40,6 +41,7 @@ const bundle = await rolldown({
           return `
         import { createElement } from "react";
         export default function Wrapper({ children }) { return children; }
+        export const FlowPage = Wrapper;
         export function InputFieldWithLabel({ label, error, ...props }) {
           return createElement("label", {}, label, createElement("input", props), error);
         }

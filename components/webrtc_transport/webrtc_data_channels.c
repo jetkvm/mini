@@ -50,10 +50,11 @@
 /* A file drop's channel closes half a second after its last outcome, which
  * no notification announces: the peer task asks this often while idle. */
 #define GUEST_OUTPUT_POLL_US (100LL * 1000LL)
-/* After a send phase of T, guest output waits GUEST_OUTPUT_PACE * T: a data
- * channel byte costs about 1 us of CPU 1 in DTLS and SCTP, and unpaced
- * terminal output took all of CPU 1, halving video and holding HID input. */
-#define GUEST_OUTPUT_PACE 3
+/* Bound bulk guest output to one 8 KiB slice per peer-loop pass (~2.5 ms) so
+ * HID, audio, and file credits never wait behind large bursts; small control
+ * and credit messages (<= 512 B) bypass cooldown. */
+#define GUEST_OUTPUT_BUDGET (8U * 1024U)
+#define GUEST_OUTPUT_CONTROL_MAX_BYTES 512U
 
 static const char *TAG = "webrtc_data_channels";
 static EXT_RAM_BSS_ATTR char s_ota_notify_payloads[WEBRTC_OTA_NOTIFY_SLOTS]
@@ -737,7 +738,7 @@ typedef struct {
 
 /* The control context of one JSON-RPC request, of a session and of an API
  * token alike. The caller adds what belongs to the origin of the request:
- * the login activity, the Tailscale origin, the restart request, the HID
+ * the login activity, the VPN origin, the restart request, the HID
  * events and the API access methods. */
 static void rpc_context_build(transport_ctx_t *ctx,
                               rpc_context_storage_t *storage,
@@ -1580,7 +1581,7 @@ int peer_on_data(esp_peer_data_frame_t *frame, void *arg)
     bool is_hidrpc_reliable = false;
     uint32_t rpc_access_epoch = 0;
     bool rpc_cloud_authority = false;
-    bool rpc_through_tailscale = false;
+    bool rpc_remote = false;
     bool local_session = false;
     uint32_t rpc_input_generation = 0;
     uint32_t hid_input_generation = 0;
@@ -1606,8 +1607,7 @@ int peer_on_data(esp_peer_data_frame_t *frame, void *arg)
         rpc_input_generation = ctx->active_peer_generation;
         rpc_access_epoch = ctx->local_access_epoch;
         rpc_cloud_authority = ctx->active_peer_role == WEBRTC_TRANSPORT_SESSION_CLOUD_CONTROLLED;
-        /* The peer of the current session, so the flag is that session's. */
-        rpc_through_tailscale = !rpc_cloud_authority && ctx->session_through_tailscale;
+        rpc_remote = rpc_cloud_authority || ctx->session_through_vpn;
         input_session_id = ctx->active_peer_session;
     }
     if ((is_rpc || is_hidrpc) &&
@@ -1734,7 +1734,7 @@ int peer_on_data(esp_peer_data_frame_t *frame, void *arg)
         rpc_context_build(ctx, &context_storage, &control_context);
         control_context.note_local_activity =
             rpc_cloud_authority ? NULL : jetkvm_access_note_activity;
-        control_context.session_through_tailscale = rpc_through_tailscale;
+        control_context.session_remote = rpc_remote;
         control_context.request_reboot = rpc_request_reboot;
         control_context.request_reboot_ctx = &reboot_request;
         control_context.api_access = rpc_api_access_context(hid_input_generation);
@@ -1865,14 +1865,13 @@ static jetkvm_keyboard_macro_run_result_t api_run_keyboard_macro(
 }
 
 jetkvm_control_result_t webrtc_api_rpc_dispatch(
-    const uint8_t *input, size_t size, bool through_tailscale, char *output,
+    const uint8_t *input, size_t size, char *output,
     size_t capacity, size_t *written, api_rpc_effects_t *effects)
 {
     transport_ctx_t *ctx = webrtc_transport_context();
     rpc_context_storage_t storage;
     jetkvm_control_context_t context;
     rpc_context_build(ctx, &storage, &context);
-    context.session_through_tailscale = through_tailscale;
     context.request_reboot = api_request_reboot;
     context.request_reboot_ctx = effects;
     context.hidrpc = (jetkvm_hidrpc_context_t) {
@@ -1918,6 +1917,17 @@ esp_err_t webrtc_transport_send_rpc_notification(const uint8_t *data,
     portEXIT_CRITICAL(&ctx->lock);
     notify_peer_task(ctx);
     return ESP_OK;
+}
+
+bool webrtc_transport_rpc_session_remote(void)
+{
+    transport_ctx_t *ctx = webrtc_transport_context();
+    portENTER_CRITICAL(&ctx->lock);
+    bool remote = rpc_event_session_current_locked(ctx) &&
+        (ctx->active_peer_role == WEBRTC_TRANSPORT_SESSION_CLOUD_CONTROLLED ||
+         ctx->session_through_vpn);
+    portEXIT_CRITICAL(&ctx->lock);
+    return remote;
 }
 
 void drain_pending_rpc_notifications(transport_ctx_t *ctx)
@@ -2040,11 +2050,17 @@ void webrtc_transport_guest_output_pending(void)
     notify_peer_task(ctx);
 }
 
+typedef struct {
+    transport_ctx_t *ctx;
+    size_t bytes_sent;
+} guest_send_ctx_t;
+
 static guest_send_result_t guest_send(void *arg, uint16_t stream_id,
                                       bool text, const uint8_t *data,
                                       size_t length)
 {
-    transport_ctx_t *ctx = arg;
+    guest_send_ctx_t *send_ctx = arg;
+    transport_ctx_t *ctx = send_ctx->ctx;
     /* RPC and HIDRPC messages that wait for the send buffer take the room
      * the browser's acknowledgements free; output waits until they went. */
     if (ctx->send_queue.head != NULL) {
@@ -2070,6 +2086,7 @@ static guest_send_result_t guest_send(void *arg, uint16_t stream_id,
     if (ret == ESP_PEER_ERR_NONE) {
         ctx->stats.data_channel_messages_tx++;
         ctx->stats.data_channel_bytes_tx += length;
+        send_ctx->bytes_sent += length;
     } else if (ret != ESP_PEER_ERR_WOULD_BLOCK) {
         ctx->stats.data_channel_send_errors++;
     }
@@ -2084,9 +2101,10 @@ static guest_send_result_t guest_send(void *arg, uint16_t stream_id,
  * vendor reports the close inside the call, which frees the slot. */
 static void guest_close(void *arg, uint16_t stream_id)
 {
+    guest_send_ctx_t *send_ctx = arg;
     char label[PEER_SCTP_STREAM_LABEL_CAPACITY];
     (void)peer_sctp_stream_label(label, stream_id);
-    close_data_channel(arg, label);
+    close_data_channel(send_ctx->ctx, label);
 }
 
 void send_guest_channel_output(transport_ctx_t *ctx, int64_t now_us)
@@ -2101,28 +2119,42 @@ void send_guest_channel_output(transport_ctx_t *ctx, int64_t now_us)
     ctx->guest_output_next_poll_us = now_us + GUEST_OUTPUT_POLL_US;
     webrtc_transport_guest_channels_t handler;
     bool current = false;
+    bool service_video = false;
     portENTER_CRITICAL(&ctx->lock);
     handler = ctx->guest_handler;
     current = peer_session_current_locked(ctx);
+    service_video = ctx->mode_valid && ctx->guest_mode;
     portEXIT_CRITICAL(&ctx->lock);
     if (!current) {
         /* Teardown closes the channels; their output is not wanted. */
         return;
     }
+    guest_send_ctx_t send_ctx = {
+        .ctx = ctx,
+        .bytes_sent = 0U,
+    };
     const guest_peer_t peer = {
         .send = guest_send,
         .close = guest_close,
-        .ctx = ctx,
+        .ctx = &send_ctx,
     };
     const int64_t start_us = esp_timer_get_time();
     const bool more = guest_channels_send(&ctx->guest_channels, &handler,
-                                          &peer, GUEST_CHANNELS_SEND_BUDGET);
+                                          &peer, GUEST_OUTPUT_BUDGET);
     const int64_t end_us = esp_timer_get_time();
-    ctx->guest_output_not_before_us =
-        end_us + GUEST_OUTPUT_PACE * (end_us - start_us);
+    const int64_t elapsed_us = end_us - start_us;
+    const int64_t cooldown_us =
+        send_ctx.bytes_sent > GUEST_OUTPUT_CONTROL_MAX_BYTES ?
+            (service_video ? (elapsed_us * 3) / 4 : elapsed_us / 3) :
+            0;
+    ctx->guest_output_not_before_us = end_us + cooldown_us;
     if (more) {
         /* A full send buffer or the budget: a later loop tries again. */
         atomic_store(&ctx->guest_output_pending, true);
+        if (send_ctx.bytes_sent > 0U &&
+            send_ctx.bytes_sent <= GUEST_OUTPUT_CONTROL_MAX_BYTES) {
+            notify_peer_task(ctx);
+        }
     }
 }
 

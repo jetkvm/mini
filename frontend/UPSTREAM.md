@@ -24,7 +24,7 @@ Each of these is behind a capability that the firmware reports, so the UI shows 
 | --- | --- | --- |
 | OS Services: settings page, guest clipboard, file drop, guest terminal, installer disc, status indicators | `os_services` | `devices.$id.settings.os-services.tsx`, `useGuestClipboard.ts`, `useGuestFileDrop.ts`, `useOsServicesInstaller.ts`, `Guest*StatusCard.tsx`, `InfoBar.tsx`, `Terminal.tsx`, `PasteModal.tsx` |
 | Tailscale on its own settings page | `tailscale` | `devices.$id.settings.tailscale.tsx`, `TailscaleCard.tsx` |
-| Web interface through Tailscale only, on the Tailscale page | `tailscale_only` | `TailscaleCard.tsx` |
+| WireGuard on its own settings page, set up from a config file | `wireguard` | `devices.$id.settings.wireguard.tsx`, `wireguard.ts` |
 | Extra host names the KVM answers under while it has no password | `extra_hostnames` | `devices.$id.settings.access._index.tsx`, `e2e/extra-hostnames.spec.ts` |
 | The IPv6 mode Static and the mDNS mode IPv6 only in the network settings. The page offers a mode only to a device that reports its capability. Upstream's firmware takes both modes and reports neither capability, so it must report them before upstream takes this change | `ipv6_static`, `mdns_ipv6_only` | `devices.$id.settings.network.tsx`, `e2e/mini/network-modes.spec.ts` |
 | Display rotation in quarter turns, display buttons | `display_quarter_turns`, `display_buttons` | `devices.$id.settings.hardware.tsx` |
@@ -44,7 +44,7 @@ These should stay in the Mini:
 
 ## Exporting a patch
 
-`tools/upstream_delta.sh` lists every file that differs from upstream, and `tools/upstream_delta.sh e2e` does the same for the e2e specs. `tools/upstream_delta.sh --patch` prints one diff of everything outside `e2e/mini/`, which applies in a `jetkvm/kvm` checkout with `git apply --directory=ui`. To send one change, cut its files out of that diff.
+`tools/upstream_delta.sh` lists every file that differs from upstream, and `tools/upstream_delta.sh e2e` does the same for the e2e specs. `tools/upstream_delta.sh --patch` prints one diff of everything outside `e2e/mini/`, which applies in a `jetkvm/kvm` checkout with `git apply --directory=ui`. To send one change, cut its files out of that diff. A feature also needs its route in `src/main.tsx`, its link in `devices.$id.settings.tsx` and its messages in `localization/`.
 
 The comparison base is [`jetkvm/kvm@77fc7cd`](https://github.com/jetkvm/kvm/tree/77fc7cd/ui).
 

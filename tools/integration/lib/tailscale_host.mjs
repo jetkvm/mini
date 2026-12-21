@@ -1,9 +1,9 @@
 // The bench's host as a second tailnet peer, for a Mini that this machine
 // cannot reach any more.
 //
-// "Web interface through Tailscale only" closes the Mini's local address,
-// and only a session can turn it off. A test that turns it on reaches the
-// Mini through this machine's tunnel. When that tunnel is dead, the Mini
+// Local network access off closes the Mini's local address, and only a
+// session or the Mini's screen can turn it on. A test that turns it off
+// reaches the Mini through this machine's tunnel. When that tunnel is dead, the Mini
 // would stay closed to this machine, so a test's cleanup has this second way:
 // the page runs in the host's Chrome, which this module drives over Chrome's
 // debugging port through SSH.
@@ -19,19 +19,18 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const run = promisify(execFile);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const DEBUG_PORT = 9333;
-const UNIT = 'jetkvm-tailscale-only-off';
-const PROFILE = '/tmp/jetkvm-tailscale-only-off';
+const UNIT = 'jetkvm-local-access-on';
+const PROFILE = '/tmp/jetkvm-local-access-on';
 // The user's desktop session, where the walk starts its page too.
 const SESSION = 'export XDG_RUNTIME_DIR=/run/user/$(id -u); ' +
   "eval \"$(systemctl --user show-environment | grep -E '^(WAYLAND_DISPLAY|DISPLAY|XAUTHORITY|XDG_SESSION_TYPE)=' | sed 's/^/export /')\"; ";
 
 /**
- * Turns "Web interface through Tailscale only" off through the bench's host.
  * address: the Mini's Tailscale IPv4 address. Resolves with the setting as
  * the Mini reports it after the call. Rejects when the bench names no host,
  * or the host has no path to the address, or no Chrome.
  */
-export async function tailscaleOnlyOffThroughHost(address) {
+export async function localAccessOnThroughHost(address) {
   const host = readBench(benchFile(root, process.env.INTEGRATION_BENCH)).JETKVM_REMOTE_HOST;
   if (!host) throw new Error('the bench file names no host (JETKVM_REMOTE_HOST)');
   const ssh = command => run('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, command], { timeout: 30_000 })
@@ -60,7 +59,7 @@ export async function tailscaleOnlyOffThroughHost(address) {
     const rpc = pageRpc(page);
     for (let attempt = 0; ; attempt++) {
       try {
-        return await rpc('setTailscaleOnlyAccess', { enabled: false }, 30_000);
+        return await rpc('setLocalAccess', { enabled: true }, 30_000);
       } catch (error) {
         if (attempt >= 3) throw error;
       }

@@ -329,6 +329,7 @@ void dtls_srtp_reset_session(dtls_srtp_t *dtls_srtp, dtls_srtp_role_t role)
             mbedtls_ssl_config_defaults(&dtls_srtp->conf, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_DATAGRAM,
                                         MBEDTLS_SSL_PRESET_DEFAULT);
             dtls_srtp_conf_force_dtls12(&dtls_srtp->conf);
+            dtls_srtp_conf_cipher_pref(&dtls_srtp->conf);
 
             mbedtls_ssl_cookie_init(&dtls_srtp->cookie_ctx);
             if (mbedtls_ssl_cookie_setup(&dtls_srtp->cookie_ctx) != 0) {

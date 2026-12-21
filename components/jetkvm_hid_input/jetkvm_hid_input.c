@@ -46,6 +46,10 @@
 #define DEFERRED_KEYBOARD_LENGTH JETKVM_HID_INPUT_QUEUE_LENGTH
 #define PASTE_POST_WAIT_MS 20U
 #define USB_TRANSITION_TIMEOUT_MS 1000U
+#define WAKE_KEY 0xe1U
+#define WAKE_KEY_MODIFIER_BIT (1U << (WAKE_KEY - 0xe0U))
+#define WAKE_RESUME_WAIT_MS 5000U
+#define WAKE_RESUME_POLL_MS 10U
 
 _Static_assert(JETKVM_USB_HID_DESCRIPTOR_STRING_CAPACITY ==
                    JETKVM_USB_DESCRIPTOR_STRING_CAPACITY,
@@ -160,6 +164,7 @@ typedef enum {
     COMMAND_MOUSE_MOVE,
     COMMAND_TYPE_TEXT,
     COMMAND_KEEPALIVE,
+    COMMAND_WAKE_KEY,
     COMMAND_RELEASE_ALL,
     COMMAND_PAUSE,
     COMMAND_RESUME,
@@ -802,6 +807,7 @@ static void count_processed(command_type_t type)
         s_ctx.stats.keepalives++;
         break;
     case COMMAND_TYPE_TEXT:
+    case COMMAND_WAKE_KEY:
     case COMMAND_RELEASE_ALL:
     case COMMAND_PAUSE:
     case COMMAND_RESUME:
@@ -861,6 +867,7 @@ static esp_err_t submit_usb_command(const input_command_t *command)
                                          command->data.mouse_move.dy);
     case COMMAND_TYPE_TEXT:
     case COMMAND_KEEPALIVE:
+    case COMMAND_WAKE_KEY:
     case COMMAND_RELEASE_ALL:
     case COMMAND_PAUSE:
     case COMMAND_RESUME:
@@ -1213,6 +1220,42 @@ static bool process_macro_due(macro_runtime_t *runtime,
         (int64_t)step->delay_ms * 1000;
     publish_macro_state(runtime);
     return false;
+}
+
+static esp_err_t send_wake_key(bool pressed, uint32_t epoch)
+{
+    const input_command_t key = {
+        .type = COMMAND_KEYPRESS,
+        .local = true,
+        .epoch = epoch,
+        .data.keypress = { .key = WAKE_KEY, .pressed = pressed },
+    };
+    esp_err_t error = submit_usb_command_with_retry(&key, RETRY_ALWAYS);
+    note_keyboard_write_result(COMMAND_KEYPRESS, error);
+    record_usb_result(error);
+    count_processed(COMMAND_KEYPRESS);
+    if (error == ESP_OK) {
+        note_keyboard_changed();
+    }
+    return error;
+}
+
+/* Returns true when a release of all keys is still pending. */
+static bool tap_wake_key(const input_command_t *command,
+                         automatic_release_t releases[],
+                         jetkvm_hid_keepalive_policy_state_t *keepalive)
+{
+    jetkvm_usb_hid_keyboard_state_t keyboard = {0};
+    if (!local_epoch_is_active(command->epoch) ||
+        jetkvm_usb_hid_get_keyboard_state(&keyboard) != ESP_OK ||
+        (keyboard.modifier & WAKE_KEY_MODIFIER_BIT) != 0U ||
+        send_wake_key(true, command->epoch) != ESP_OK) {
+        return false;
+    }
+    if (send_wake_key(false, command->epoch) == ESP_OK) {
+        return false;
+    }
+    return execute_release_all(releases, keepalive);
 }
 
 static void process_command(const input_command_t *command,
@@ -1584,7 +1627,7 @@ static bool waits_for_paste(const input_command_t *command)
 static bool waits_for_typing(command_type_t type)
 {
     return type == COMMAND_KEYBOARD || type == COMMAND_KEYPRESS ||
-           type == COMMAND_TYPE_TEXT;
+           type == COMMAND_TYPE_TEXT || type == COMMAND_WAKE_KEY;
 }
 
 typedef struct {
@@ -1831,6 +1874,13 @@ static void bridge_worker(void *ctx)
                     }
                 } else if (command.type == COMMAND_TYPE_TEXT) {
                     start_typing(&typing, &command);
+                } else if (command.type == COMMAND_WAKE_KEY) {
+                    release_pending =
+                        tap_wake_key(&command, releases, &keepalive);
+                    release_retry_at_us = release_pending ?
+                        esp_timer_get_time() +
+                            (int64_t)RELEASE_RETRY_INTERVAL_MS * 1000 :
+                        0;
                 } else {
                     process_command(&command, releases, &keepalive);
                 }
@@ -3465,9 +3515,8 @@ bool jetkvm_hid_input_get_usb_configuration(
     return true;
 }
 
-jetkvm_usb_wake_result_t jetkvm_hid_input_wake_host(void *ctx)
+static jetkvm_usb_wake_result_t signal_remote_wakeup(void)
 {
-    (void)ctx;
     bool bridge_initialized;
     portENTER_CRITICAL(&s_state_lock);
     bridge_initialized = s_ctx.initialized;
@@ -3515,4 +3564,56 @@ jetkvm_usb_wake_result_t jetkvm_hid_input_wake_host(void *ctx)
     }
     return after.remote_wakeup_enabled ? JETKVM_USB_WAKE_FAILED :
                                          JETKVM_USB_WAKE_NOT_ENABLED;
+}
+
+static bool usb_takes_reports(void)
+{
+    jetkvm_usb_hid_state_t usb = {0};
+    return jetkvm_usb_hid_get_state(&usb) == ESP_OK && usb.initialized &&
+           usb.connected && usb.mounted && !usb.suspended;
+}
+
+/* A host whose display sleeps can keep its USB bus active: a remote wake then
+ * has nothing to wake, and only input turns the display on. A suspended host
+ * resumes its bus only during its own system resume, and takes reports after
+ * that: 1.6 to 2.4 s after the remote wake on an N100 under Linux. */
+static void press_wake_key(bool resuming)
+{
+    for (uint32_t waited = 0U; !usb_takes_reports();
+         waited += WAKE_RESUME_POLL_MS) {
+        if (!resuming || waited >= WAKE_RESUME_WAIT_MS) {
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(WAKE_RESUME_POLL_MS));
+    }
+
+    input_command_t command = {
+        .type = COMMAND_WAKE_KEY,
+        .local = true,
+        .received_at_us = esp_timer_get_time(),
+    };
+    portENTER_CRITICAL(&s_state_lock);
+    if (!s_ctx.initialized || s_ctx.stopping || !s_ctx.usb_available ||
+        s_ctx.worker_paused) {
+        portEXIT_CRITICAL(&s_state_lock);
+        return;
+    }
+    command.epoch = s_ctx.active_epoch;
+    command.order = next_macro_action_sequence_locked();
+    QueueHandle_t queue = s_ctx.queue;
+    portEXIT_CRITICAL(&s_state_lock);
+    if (xQueueSendToBack(queue, &command, 0) == pdTRUE) {
+        notify_worker();
+    }
+}
+
+jetkvm_usb_wake_result_t jetkvm_hid_input_wake_host(void *ctx)
+{
+    (void)ctx;
+    const jetkvm_usb_wake_result_t result = signal_remote_wakeup();
+    if (result == JETKVM_USB_WAKE_SUCCEEDED ||
+        result == JETKVM_USB_WAKE_NOOP) {
+        press_wake_key(result == JETKVM_USB_WAKE_SUCCEEDED);
+    }
+    return result;
 }

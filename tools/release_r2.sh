@@ -18,10 +18,11 @@
 # dev channel. Stable versions build from origin/main (or --release-branch)
 # and are registered by the release-sync workflow that the pushed
 # release/<version> tag runs. After the tag, gh publishes the GitHub release
-# with the images and generated notes, as jetkvm/kvm does; a dev version is
-# marked as a prerelease. Each image is built from the committed defaults
-# files alone in a fresh build directory, and refused if it carries a test
-# build option (release_config.py).
+# with the images, the cloud UI for a self-hosted cloud
+# (tools/build_cloud_ui.sh) and generated notes, as jetkvm/kvm does; a dev
+# version is marked as a prerelease. Each image is built from the committed
+# defaults files alone in a fresh build directory, and refused if it carries
+# a test build option (release_config.py).
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -547,8 +548,8 @@ echo ">> building the cloud UI at /v/$cloud_version/"
 [[ -f "$cloud_stage/index.html" ]] || fail "the cloud UI build wrote no index.html"
 
 # The assets of the GitHub release: the images under names that carry the
-# SKU and the version, their signatures for a stable version, and SHA256SUMS
-# of the images.
+# SKU and the version, their signatures for a stable version, SHA256SUMS of
+# the images, and the self-hosted cloud UI with its .sha256 file.
 github_stage="$repo_root/build-release-stage/github/$version"
 rm -rf "$github_stage"
 mkdir -p "$github_stage"
@@ -566,6 +567,7 @@ for variant in "${!skus[@]}"; do
     done
 done
 (cd "$github_stage" && sha256sum -- *.bin > SHA256SUMS)
+"$repo_root/tools/build_cloud_ui.sh" --version "$version" --out-dir "$github_stage"
 github_args=(release create "release/$version" --verify-tag --title "$version" --generate-notes)
 [[ -z "$previous_release" ]] || github_args+=(--notes-start-tag "release/$previous_release")
 [[ "$prerelease" != true ]] || github_args+=(--prerelease)

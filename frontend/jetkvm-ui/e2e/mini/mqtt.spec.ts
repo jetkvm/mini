@@ -1,13 +1,14 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
-import { callJsonRpc, skipWithoutRpc, waitForWebRTCReady, withRpcPage } from "../helpers";
+
 import { startMqttBroker } from "../../../../tools/integration/lib/mqtt_broker.mjs";
+import { callJsonRpc, skipWithoutRpc, waitForWebRTCReady, withRpcPage } from "../helpers";
+import { test, expect } from "../helpers/test";
 import { brokerHost } from "./mqtt-broker";
 import { recordRpc, rpcLog } from "./rpc-recorder";
 
 // The MQTT settings page against a broker on this host's address towards the
 // device: the page tests the connection with the values of its fields, and
-// "Save & Reconnect" stores them and connects the device. What the device
+// "Save and reconnect" stores them and connects the device. What the device
 // does on the broker afterwards is tested without the page, in
 // tools/integration/tests/mqtt.test.mjs.
 
@@ -114,17 +115,17 @@ test.describe("MQTT settings page (Mini)", () => {
 
     await test.step("the page tests the connection against the broker", async () => {
       await setting(page, "Enable MQTT").locator('input[type="checkbox"]').setChecked(true);
-      await setting(page, "Broker Address").locator("input").fill(host);
+      await setting(page, "Broker address").locator("input").fill(host);
       await setting(page, "Use TLS").locator('input[type="checkbox"]').setChecked(false);
       await setting(page, "Port").locator("select").selectOption("custom");
       await page.locator('input[type="number"][placeholder="1883"]').fill(String(b.port));
-      await setting(page, "Remote Control").locator('input[type="checkbox"]').setChecked(true);
-      await setting(page, "Auto-Discovery").locator('input[type="checkbox"]').setChecked(true);
-      await setting(page, "Base Topic").locator("select").selectOption("custom");
+      await setting(page, "Remote control").locator('input[type="checkbox"]').setChecked(true);
+      await setting(page, "Auto-discovery").locator('input[type="checkbox"]').setChecked(true);
+      await setting(page, "Base topic").locator("select").selectOption("custom");
       await page.getByPlaceholder("jetkvm", { exact: true }).fill(configuredBase);
 
       const tests = (await rpcLog(page)).successes("testMqttConnection");
-      await page.getByRole("button", { name: "Test Connection", exact: true }).click();
+      await page.getByRole("button", { name: "Test connection", exact: true }).click();
       await expect
         .poll(async () => (await rpcLog(page)).successes("testMqttConnection"))
         .toBeGreaterThan(tests);
@@ -134,11 +135,11 @@ test.describe("MQTT settings page (Mini)", () => {
       await expect(page.getByText("Connection successful")).toBeVisible();
     });
 
-    await test.step("Save & Reconnect stores the settings and connects", async () => {
+    await test.step("Save and reconnect stores the settings and connects", async () => {
       const log = await rpcLog(page);
       const sets = log.successes("setMqttSettings");
       const tests = log.successes("testMqttConnection");
-      await page.getByRole("button", { name: "Save & Reconnect", exact: true }).click();
+      await page.getByRole("button", { name: "Save and reconnect", exact: true }).click();
       await expect
         .poll(async () => (await rpcLog(page)).successes("setMqttSettings"), { timeout: 15_000 })
         .toBeGreaterThan(sets);
@@ -150,6 +151,14 @@ test.describe("MQTT settings page (Mini)", () => {
       await expect.poll(() => b.connects(clientId), { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
       await expect.poll(() => mqttConnected(page), { timeout: 15_000 }).toBe(true);
       expect(await mqttSettings(page), "settings round-trip").toEqual(target);
+    });
+
+    await test.step("turning MQTT off can be saved once", async () => {
+      const save = page.getByRole("button", { name: "Save and disconnect", exact: true });
+      await setting(page, "Enable MQTT").locator('input[type="checkbox"]').setChecked(false);
+      await save.click();
+      await expect.poll(async () => (await mqttSettings(page)).enabled).toBe(false);
+      await expect(save).toBeHidden();
     });
 
     await test.step("restoring the original settings", async () => {

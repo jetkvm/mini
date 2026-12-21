@@ -1,7 +1,7 @@
-import { test, expect } from "../helpers/test";
 import { waitForWebRTCReady } from "../helpers";
+import { test, expect } from "../helpers/test";
 
-// With debug mode on, the Video settings page offers "Get Debugging Info",
+// With debug mode on, the Video settings page offers a "Get" button for debug info,
 // which asks the device for getVideoLogStatus and shows the Mini's video
 // diagnostics. The report must name the capture mode, the quality factor, the
 // transport, access units, sync IDRs, the memory policy and the HDMI bridge.
@@ -38,8 +38,7 @@ test("the video debugging info shows the Mini's diagnostics", async ({ page }) =
   // Not ensureRpcReady: its retries reload "/" and would leave this settings route.
   await waitForWebRTCReady(page, 60_000);
 
-  // The button's accessible name also carries its settings label.
-  const button = page.locator("button", { hasText: "Get Debugging Info" });
+  const button = page.getByRole("button", { name: /^Debug info/ });
   await expect(button).toBeEnabled();
   await button.click();
   const report = page.locator("pre").filter({ hasText: "JetKVM ESP32-P4 video diagnostics" });

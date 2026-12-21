@@ -138,7 +138,8 @@ bool webrtc_http_candidate_policy_for_device(
     webrtc_http_candidate_policy_t *device_policy)
 {
     if (!policy || !device_policy || !policy->active || !policy->rewrite_enabled ||
-        !ipv4_tailnet(&policy->owner) || !ipv4_tailnet(&policy->device)) return false;
+        !(policy->through_tunnel ||
+          (ipv4_tailnet(&policy->owner) && ipv4_tailnet(&policy->device)))) return false;
     *device_policy = *policy;
     device_policy->owner = policy->device;
     device_policy->candidate_count = 0;
@@ -183,6 +184,17 @@ void webrtc_http_candidate_policy_begin(
         policy->rewrite_enabled = true;
         policy->device = *device;
     }
+}
+
+void webrtc_http_candidate_policy_use_tunnel(
+    webrtc_http_candidate_policy_t *policy, const webrtc_http_ipv4_t *device)
+{
+    if (policy == NULL || device == NULL || !policy->active || !policy->owner_bound) {
+        return;
+    }
+    policy->through_tunnel = true;
+    policy->rewrite_enabled = true;
+    policy->device = *device;
 }
 
 void webrtc_http_candidate_policy_clear(

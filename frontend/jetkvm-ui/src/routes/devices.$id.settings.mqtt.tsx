@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { useCapability } from "@hooks/stores";
 
-import { useJsonRpc } from "@hooks/useJsonRpc";
-import { SettingsPageHeader } from "@components/SettingsPageheader";
-import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
-import { SettingsItem } from "@components/SettingsItem";
+import notifications from "@/notifications";
+import { Button } from "@components/Button";
+import Fieldset from "@components/Fieldset";
+import InputField from "@components/InputField";
+import LoadingSpinner from "@components/LoadingSpinner";
 import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
-import InputField from "@components/InputField";
-import { Checkbox } from "@components/Checkbox";
-import Fieldset from "@components/Fieldset";
-import { Button } from "@components/Button";
-import LoadingSpinner from "@components/LoadingSpinner";
-import notifications from "@/notifications";
+import { SettingsItem } from "@components/SettingsItem";
+import { SettingsPageHeader } from "@components/SettingsPageheader";
+import { SettingsSectionHeader } from "@components/SettingsSectionHeader";
+import Switch from "@components/Switch";
+import { useCapability } from "@hooks/stores";
+import { useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages";
 
 interface MQTTSettings {
@@ -81,6 +81,7 @@ export default function SettingsMqttRoute() {
     debounce_ms: 500,
   });
 
+  const [savedEnabled, setSavedEnabled] = useState(false);
   const [connectionState, setConnectionState] = useState<ConnectionState>("disconnected");
   const [savePhase, setSavePhase] = useState<SavePhase>("idle");
   const [loading, setLoading] = useState(true);
@@ -107,6 +108,7 @@ export default function SettingsMqttRoute() {
       }
       const result = resp.result as MQTTSettings;
       setSettings(result);
+      setSavedEnabled(result.enabled);
       setPortMode(isDefaultPort(result.port) ? "default" : "custom");
       setTopicMode(result.base_topic === DEFAULT_BASE_TOPIC ? "default" : "custom");
       settle();
@@ -175,6 +177,7 @@ export default function SettingsMqttRoute() {
           );
           return;
         }
+        setSavedEnabled(false);
         notifications.success(m.mqtt_saved_disconnect());
         setConnectionState("disconnected");
       }).then(unlockIfNotSent);
@@ -208,6 +211,7 @@ export default function SettingsMqttRoute() {
           setConnectionState("disconnected");
           return;
         }
+        setSavedEnabled(true);
         notifications.success(m.mqtt_saved_success());
       }).then(sent => {
         if (!sent) setConnectionState("disconnected");
@@ -304,9 +308,9 @@ export default function SettingsMqttRoute() {
 
       {/* A save sends the settings as they were at the click, so no field
           changes until the device has answered. */}
-      <Fieldset disabled={savePhase !== "idle"} className="space-y-4">
+      <Fieldset disabled={savePhase !== "idle"} className="space-y-4 rounded-xl bg-surface p-4">
         <SettingsItem title={m.mqtt_enable_title()} description={m.mqtt_enable_description()}>
-          <Checkbox
+          <Switch
             checked={settings.enabled}
             onChange={e => updateField("enabled", e.target.checked)}
           />
@@ -353,7 +357,7 @@ export default function SettingsMqttRoute() {
             )}
 
             <SettingsItem title={m.mqtt_use_tls_title()} description={m.mqtt_use_tls_description()}>
-              <Checkbox
+              <Switch
                 checked={settings.use_tls}
                 onChange={e => updateField("use_tls", e.target.checked)}
               />
@@ -365,7 +369,7 @@ export default function SettingsMqttRoute() {
                   title={m.mqtt_tls_insecure_title()}
                   description={m.mqtt_tls_insecure_description()}
                 >
-                  <Checkbox
+                  <Switch
                     checked={settings.tls_insecure}
                     onChange={e => updateField("tls_insecure", e.target.checked)}
                   />
@@ -377,7 +381,7 @@ export default function SettingsMqttRoute() {
               title={m.mqtt_remote_control_title()}
               description={m.mqtt_remote_control_description()}
             >
-              <Checkbox
+              <Switch
                 checked={settings.enable_actions}
                 onChange={e => updateField("enable_actions", e.target.checked)}
               />
@@ -387,7 +391,7 @@ export default function SettingsMqttRoute() {
               title={m.mqtt_keyboard_macros_title()}
               description={m.mqtt_keyboard_macros_description()}
             >
-              <Checkbox
+              <Switch
                 checked={settings.enable_keyboard_macros}
                 onChange={e => updateField("enable_keyboard_macros", e.target.checked)}
               />
@@ -437,7 +441,7 @@ export default function SettingsMqttRoute() {
                 title={m.mqtt_ha_discovery_title()}
                 description={m.mqtt_ha_discovery_description()}
               >
-                <Checkbox
+                <Switch
                   checked={settings.enable_ha_discovery}
                   onChange={e => updateField("enable_ha_discovery", e.target.checked)}
                 />
@@ -514,8 +518,8 @@ export default function SettingsMqttRoute() {
               />
             </div>
           </>
-        )) || (
-          <>
+        )) ||
+          (savedEnabled && (
             <div className="flex items-center gap-x-2 pt-2">
               <Button
                 size="SM"
@@ -525,8 +529,7 @@ export default function SettingsMqttRoute() {
                 onClick={handleSave}
               />
             </div>
-          </>
-        )}
+          ))}
       </Fieldset>
     </div>
   );

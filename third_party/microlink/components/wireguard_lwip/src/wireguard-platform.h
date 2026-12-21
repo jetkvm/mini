@@ -41,7 +41,7 @@
 // Increased from 1 to support multiple Tailscale peers (10 peers for larger networks)
 #include "sdkconfig.h"
 #define WIREGUARD_MAX_PEERS CONFIG_ML_MAX_PEERS
-#define WIREGUARD_MAX_SRC_IPS 2
+#define WIREGUARD_MAX_SRC_IPS 8
 
 // Per device limit on accepting (valid) initiation requests - per peer
 #define MAX_INITIATIONS_PER_SECOND	(2)

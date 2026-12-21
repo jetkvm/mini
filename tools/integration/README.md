@@ -6,6 +6,7 @@ Node tests (`node --test`) that drive a real Mini over its JSON-RPC and HTTP API
 
 - A bench file `tools/benches/<name>.env` (see [docs/testing.md](../../docs/testing.md)).
 - Docker buildx, Node 22, Google Chrome, and `playwright-core` in `frontend/jetkvm-ui/node_modules`.
+- The WireGuard tests need Linux, Go and passwordless `sudo` on the machine running them, for a WireGuard server of their own (`tools/wireguard_peer`) that the Mini must reach.
 - Host-side tests need the bench's host reachable over SSH; some need a Linux host with the remote agent and passwordless `sudo`. Tests skip themselves when their bench lacks something.
 
 ## Run
@@ -18,7 +19,7 @@ Builds this checkout, installs it on the Mini if it runs another build, then run
 
 ## Layout
 
-- `lib/` helpers: `mini.mjs` (connect, RPC, `until`), `host.mjs` (the bench's host), `keys.mjs`, `video.mjs`, `usb.mjs`, `servers.mjs` (stand-in update server, release bucket, MQTT broker), `host_access_point.mjs` (a Wi-Fi access point on the host), `cloud.mjs`, `turn.mjs` (stand-in TURN server), `erase.mjs`, and the OS Services helpers.
+- `lib/` helpers: `mini.mjs` (connect, RPC, `until`), `host.mjs` (the bench's host), `keys.mjs`, `video.mjs`, `usb.mjs`, `servers.mjs` (stand-in update server, release bucket, MQTT broker), `host_access_point.mjs` (a Wi-Fi access point on the host), `cloud.mjs`, `turn.mjs` (stand-in TURN server), `wireguard.mjs`, `local_answer.mjs`, `erase.mjs`, and the OS Services helpers.
 - `tests/` one file per subject, `<subject>.test.mjs`.
 - `fixtures/` static files served by stand-in servers.
 

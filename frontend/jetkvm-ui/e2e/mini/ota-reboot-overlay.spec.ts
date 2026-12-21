@@ -1,6 +1,5 @@
-import { test, expect } from "../helpers/test";
-
 import { ensureRpcReady, waitForDeviceDown, waitForDeviceReady, getDeviceHost } from "../helpers";
+import { test, expect } from "../helpers/test";
 import {
   createMockUpdateServer,
   configureDeviceUpdateUrl,
@@ -20,7 +19,7 @@ import {
 test.use({ videoWatch: false });
 
 /**
- * After "Update Now" the page must stay on the update dialog until the
+ * After "Update now" the page must stay on the update dialog until the
  * device announces its reboot, then show the rebooting overlay, poll the
  * health check and land on the update page of the new firmware. The device
  * must send willReboot before it reports updating=false, which the device
@@ -76,29 +75,31 @@ test.describe("OTA reboot overlay", () => {
       // dialog's "Rebooting to complete the update" step lasts only until
       // willReboot arrives, which the firmware sends right after the install,
       // so wait for what follows it: the overlay, or a wrong reload.
-      const overlay = page.getByText("Device is Rebooting");
-      const reloaded = page.getByText("Update Completed Successfully");
+      const overlay = page.getByText("This JetKVM is rebooting");
+      const reloaded = page.getByText("Updated", { exact: true });
       await expect(overlay.or(reloaded)).toBeVisible({ timeout: 300_000 });
       expect(
         await reloaded.isVisible().catch(() => false),
         "page reloaded with updateSuccess before the device announced its reboot",
       ).toBe(false);
       expect(page.url(), "page must not carry updateSuccess").not.toContain("updateSuccess");
-      await expect(page.getByText("Waiting for device to restart")).toBeVisible({ timeout: 5_000 });
+      await expect(page.getByText("This usually takes 20 to 30 seconds.")).toBeVisible({
+        timeout: 5_000,
+      });
     });
 
     await test.step("Device goes down while the overlay is showing", async () => {
       await waitForDeviceDown(page, "device must reset after willReboot", 60_000);
       // The reset drops the session; the overlay must still be the view.
       await expect(
-        page.getByText("Device is Rebooting").or(page.getByText("Unable to Reconnect")),
+        page.getByText("This JetKVM is rebooting").or(page.getByText("Cannot reconnect")),
       ).toBeVisible({
         timeout: 5_000,
       });
     });
 
     await test.step("Health check redirects to the update page of the new firmware", async () => {
-      const timedOut = page.getByText("Unable to Reconnect");
+      const timedOut = page.getByText("Cannot reconnect");
       let sawTimeout = false;
       await expect
         .poll(
@@ -116,7 +117,7 @@ test.describe("OTA reboot overlay", () => {
       if (sawTimeout) {
         test.info().annotations.push({
           type: "warning",
-          description: "the overlay reported 'Unable to Reconnect' before the device came back",
+          description: "the overlay reported 'Cannot reconnect' before the device came back",
         });
       }
       await waitForDeviceReady(getDeviceHost(), 120_000);

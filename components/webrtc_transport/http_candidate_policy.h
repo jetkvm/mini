@@ -23,6 +23,7 @@ typedef struct {
     bool active;
     bool owner_bound;
     bool rewrite_enabled;
+    bool through_tunnel;
     uint32_t session_id;
     webrtc_http_ipv4_t owner;
     webrtc_http_ipv4_t device;
@@ -61,6 +62,11 @@ void webrtc_http_candidate_policy_begin(
     webrtc_http_candidate_policy_t *policy, uint32_t session_id,
     const webrtc_http_ipv4_t *owner, const webrtc_http_ipv4_t *device);
 
+/* For a signaling socket on the device's address in a VPN, whatever range the
+ * VPN has: both sides use the addresses of that socket, as on a tailnet. */
+void webrtc_http_candidate_policy_use_tunnel(
+    webrtc_http_candidate_policy_t *policy, const webrtc_http_ipv4_t *device);
+
 void webrtc_http_candidate_policy_clear(
     webrtc_http_candidate_policy_t *policy, uint32_t session_id);
 
@@ -88,7 +94,7 @@ webrtc_http_candidate_result_t webrtc_http_candidate_policy_rewrite_sdp(
     webrtc_http_candidate_policy_t *policy, uint32_t session_id,
     const char *sdp, size_t sdp_size, char *output, size_t output_size);
 
-/* For a tailnet signaling socket, advertise the device's tunnel address
+/* For a tailnet or VPN signaling socket, advertise the device's tunnel address
  * instead of the LAN address gathered by the peer library. */
 bool webrtc_http_candidate_policy_for_device(
     const webrtc_http_candidate_policy_t *policy,
@@ -100,7 +106,7 @@ typedef enum {
     WEBRTC_HTTP_DEVICE_SIGNAL_FAIL,
 } webrtc_http_device_signal_t;
 
-/* Rewrites one device signal for a tailnet socket with the device policy of
+/* Rewrites one device signal for such a socket with the device policy of
  * webrtc_http_candidate_policy_for_device(): an SDP (sdp true) or one trickle
  * candidate, with or without "a=" and a line end. A trickle candidate that the
  * policy does not admit is SKIP, so the caller discards it, as the SDP rewrite

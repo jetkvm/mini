@@ -65,11 +65,13 @@ static bool s_password_busy;
 #define LOGIN_MAX_BACKOFF 2U
 static void (*s_revoke_local)(void);
 static size_t (*s_host_names)(char (*names)[JETKVM_ACCESS_HOST_NAME_CAPACITY], size_t capacity);
+static bool (*s_lease_names)(char host[JETKVM_ACCESS_HOST_NAME_CAPACITY],
+                             char domain[JETKVM_ACCESS_HOST_NAME_CAPACITY],
+                             char hostname[JETKVM_ACCESS_HOST_NAME_CAPACITY]);
 static EXT_RAM_BSS_ATTR char s_extra_names[JETKVM_ACCESS_EXTRA_HOST_NAMES][JETKVM_ACCESS_HOST_NAME_CAPACITY];
 static size_t s_extra_count;
-/* "Web interface through Tailscale only" (jetkvm_access.h). */
-static atomic_bool s_tailscale_only;
-static bool (*s_tailscale_address)(uint8_t ipv4[4]);
+static atomic_bool s_local_access_off;
+static bool (*s_vpn_address)(uint8_t ipv4[4]);
 
 /* Use the socket peer, never a caller-supplied forwarding header. Keep active
  * lockouts when the bounded table fills; reclaim only idle entries. */
@@ -244,11 +246,17 @@ void jetkvm_access_set_host_names(size_t (*names)(char (*names)[JETKVM_ACCESS_HO
 {
     s_host_names = names;
 }
-static bool is_local_address(httpd_req_t *req, int family, const uint8_t *address)
+void jetkvm_access_set_lease_names(bool (*lease)(char host[JETKVM_ACCESS_HOST_NAME_CAPACITY],
+                                                 char domain[JETKVM_ACCESS_HOST_NAME_CAPACITY],
+                                                 char hostname[JETKVM_ACCESS_HOST_NAME_CAPACITY]))
+{
+    s_lease_names = lease;
+}
+static bool is_local_address(int fd, int family, const uint8_t *address)
 {
     struct sockaddr_storage local;
     socklen_t size = sizeof(local);
-    if (getsockname(httpd_req_to_sockfd(req), (struct sockaddr *)&local, &size) != 0) return false;
+    if (getsockname(fd, (struct sockaddr *)&local, &size) != 0) return false;
     const uint8_t *own = local.ss_family == AF_INET ?
         (const uint8_t *)&((struct sockaddr_in *)&local)->sin_addr :
         (const uint8_t *)&((struct sockaddr_in6 *)&local)->sin6_addr;
@@ -259,11 +267,11 @@ static bool is_local_address(httpd_req_t *req, int family, const uint8_t *addres
     }
     return own_family == family && memcmp(own, address, family == AF_INET ? 4 : 16) == 0;
 }
-void jetkvm_access_set_tailscale_address(bool (*address)(uint8_t ipv4[4]))
+void jetkvm_access_set_vpn_address(bool (*address)(uint8_t ipv4[4]))
 {
-    s_tailscale_address = address;
+    s_vpn_address = address;
 }
-bool jetkvm_access_socket_through_tailscale(int fd)
+bool jetkvm_access_socket_through_vpn(int fd)
 {
     struct sockaddr_storage local;
     socklen_t size = sizeof(local);
@@ -275,17 +283,15 @@ bool jetkvm_access_socket_through_tailscale(int fd)
                IN6_IS_ADDR_V4MAPPED(&((struct sockaddr_in6 *)&local)->sin6_addr)) {
         own = (const uint8_t *)&((struct sockaddr_in6 *)&local)->sin6_addr + 12;
     }
-    uint8_t tailscale[4];
-    bool known = s_tailscale_address && s_tailscale_address(tailscale);
-    return jetkvm_access_arrived_through_tailscale(own, known ? tailscale : NULL);
+    uint8_t vpn[4];
+    bool known = s_vpn_address && s_vpn_address(vpn);
+    return jetkvm_access_arrived_through_vpn(own, known ? vpn : NULL);
 }
 bool jetkvm_access_admits_socket(int fd)
 {
-    /* The setting first: while it is off, no connection asks for the
-     * Tailscale address. */
-    return !atomic_load(&s_tailscale_only) || jetkvm_access_socket_through_tailscale(fd);
+    return !atomic_load(&s_local_access_off) || jetkvm_access_socket_through_vpn(fd);
 }
-bool jetkvm_access_get_tailscale_only(void) { return atomic_load(&s_tailscale_only); }
+bool jetkvm_access_get_local_access(void) { return !atomic_load(&s_local_access_off); }
 /* HTTPD's open sockets per listener (configure_http() in webrtc_http.c sets
  * 8); a listener with more is left to the Host check. */
 #define OPEN_SOCKETS_PER_SERVER 16
@@ -304,29 +310,26 @@ static void close_unadmitted(void *arg)
         if (!jetkvm_access_admits_socket(sockets[i])) (void)shutdown(sockets[i], SHUT_RDWR);
     }
 }
-const char *jetkvm_access_set_tailscale_only(bool enabled)
+const char *jetkvm_access_set_local_access(bool enabled)
 {
     if (!s_mutex) return "Access control unavailable";
-    /* Without a Tailscale address the rule admits no connection at all. */
-    uint8_t tailscale[4];
-    if (enabled && !(s_tailscale_address && s_tailscale_address(tailscale)))
-        return "This KVM has no Tailscale address";
     xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
     nvs_handle_t handle;
     esp_err_t err = nvs_open("jk_access", NVS_READWRITE, &handle);
     if (err == ESP_OK) {
-        err = nvs_set_u8(handle, "ts_only", enabled ? 1 : 0);
+        err = nvs_set_u8(handle, "local_disabled", enabled ? 0 : 1);
+        if (err == ESP_OK) err = nvs_erase_key(handle, "ts_only");
+        if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
         if (err == ESP_OK) err = nvs_commit(handle);
         nvs_close(handle);
     }
-    if (err == ESP_OK) atomic_store(&s_tailscale_only, enabled);
+    if (err == ESP_OK) atomic_store(&s_local_access_off, !enabled);
     jetkvm_access_unlock();
     if (err != ESP_OK) return "The setting could not be stored";
-    /* The connections that were open from the local network end now. This
-     * is the quick way only: a connection that stays open for any reason
-     * gets no answer from the Host check, and the signaling socket checks
-     * its own connection again with each frame and each poll. */
-    for (size_t i = 0; enabled && i < 2; ++i) {
+    /* The quick way only: a connection that stays open for any reason gets
+     * no answer from the Host check, and the signaling socket checks its own
+     * connection again with each frame and each poll. */
+    for (size_t i = 0; !enabled && i < 2; ++i) {
         httpd_handle_t server = s_listeners[i].server;
         if (server) (void)httpd_queue_work(server, close_unadmitted, server);
     }
@@ -424,10 +427,25 @@ static void load_extra_host_names(nvs_handle_t handle)
         if (normalize_host_name(line, s_extra_names[s_extra_count])) ++s_extra_count;
     }
 }
-static bool host_allowed(httpd_req_t *req)
+static bool lease_name_is(const char *requested, const char *name, const char *domain)
 {
-    char host[256];
-    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) return false;
+    char joined[2 * JETKVM_ACCESS_HOST_NAME_CAPACITY], normalized[JETKVM_ACCESS_HOST_NAME_CAPACITY];
+    if (!name[0] || (domain && !domain[0])) return false;
+    if (domain) snprintf(joined, sizeof(joined), "%s.%s", name, domain);
+    else snprintf(joined, sizeof(joined), "%s", name);
+    return normalize_host_name(joined, normalized) && strcasecmp(requested, normalized) == 0;
+}
+static bool lease_host_name(const char *requested)
+{
+    char host[JETKVM_ACCESS_HOST_NAME_CAPACITY], domain[JETKVM_ACCESS_HOST_NAME_CAPACITY];
+    char hostname[JETKVM_ACCESS_HOST_NAME_CAPACITY], normalized[JETKVM_ACCESS_HOST_NAME_CAPACITY];
+    if (!s_lease_names || !s_lease_names(host, domain, hostname)) return false;
+    const bool short_host = normalize_host_name(host, normalized) && !strchr(normalized, '.');
+    return lease_name_is(requested, host, NULL) || (short_host && lease_name_is(requested, normalized, domain)) ||
+        lease_name_is(requested, hostname, domain);
+}
+static bool host_allowed(int fd, char *host)
+{
     char *name = host, *rest;
     if (*name == '[') {
         rest = strchr(++name, ']');
@@ -446,11 +464,11 @@ static bool host_allowed(httpd_req_t *req)
     if (host[0] == '[') {
         static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
         if (inet_pton(AF_INET6, name, address) != 1) return false;
-        if (memcmp(address, mapped, sizeof(mapped)) != 0) return is_local_address(req, AF_INET6, address);
+        if (memcmp(address, mapped, sizeof(mapped)) != 0) return is_local_address(fd, AF_INET6, address);
         memmove(address, address + sizeof(mapped), 4);
-        return is_local_address(req, AF_INET, address);
+        return is_local_address(fd, AF_INET, address);
     }
-    if (inet_pton(AF_INET, name, address) == 1) return is_local_address(req, AF_INET, address);
+    if (inet_pton(AF_INET, name, address) == 1) return is_local_address(fd, AF_INET, address);
     size_t length = strlen(name);
     if (length && name[length - 1] == '.') name[--length] = '\0';
     if (!length) return false;
@@ -463,7 +481,7 @@ static bool host_allowed(httpd_req_t *req)
         if (own && strncasecmp(name, names[i], own) == 0 &&
             (!name[own] || strcasecmp(name + own, ".local") == 0)) return true;
     }
-    return false;
+    return lease_host_name(name);
 }
 /* What a refused Host gets. A page under a foreign name can read it, and the
  * Host is the sender's text, so both texts are constants: no address, no name
@@ -474,8 +492,9 @@ static const char HOST_REFUSAL_PAGE[] =
     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
     "<title>This KVM does not answer to this name</title></head><body>"
     "<h1>This KVM does not answer to this name</h1>"
-    "<p>This JetKVM has no password. For protection, it answers only to its IP address, "
-    "its hostname, its Tailscale name and the names in its list.</p>"
+    "<p>This JetKVM has no password. A malicious website could point its own name at your JetKVM "
+    "and use your browser to control it. To prevent this, JetKVM rejects requests for names it "
+    "does not recognize.</p>"
     "<p>To use this name:</p>"
     "<ol><li>Open the KVM by its IP address. The screen of the KVM shows the IP address. "
     "If the first setup starts, complete it.</li>"
@@ -511,10 +530,10 @@ static void host_refusal(httpd_req_t *req)
 }
 esp_err_t jetkvm_access_check_host(httpd_req_t *req)
 {
-    /* A connection that "Web interface through Tailscale only" does not
-     * admit gets no answer and is closed. The web server refuses such a
-     * connection when it opens; this covers one that was open before the
-     * setting turned on, and a listener whose open hook cannot refuse.
+    /* A connection that local network access off does not admit gets no
+     * answer and is closed. The web server refuses such a connection when it
+     * opens; this covers one that was open before the setting turned off, and
+     * a listener whose open hook cannot refuse.
      * Already on the HTTPD task: shut the socket down now, and HTTPD reads
      * the end of the connection and frees its session. */
     if (!jetkvm_access_admits_socket(httpd_req_to_sockfd(req))) {
@@ -524,9 +543,20 @@ esp_err_t jetkvm_access_check_host(httpd_req_t *req)
     /* With a password after setup, a page under another name has no login
      * cookie and gets 401, so only the setup and a Mini without a password
      * need the Host check. */
-    if ((atomic_load(&s_setup) && atomic_load(&s_enabled)) || host_allowed(req)) return ESP_OK;
+    char host[256];
+    if ((atomic_load(&s_setup) && atomic_load(&s_enabled)) ||
+        (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) == ESP_OK &&
+         host_allowed(httpd_req_to_sockfd(req), host))) return ESP_OK;
     host_refusal(req);
     return ESP_ERR_INVALID_STATE;
+}
+bool jetkvm_access_admits_host(int fd, const char *value)
+{
+    char host[256];
+    if (atomic_load(&s_setup) && atomic_load(&s_enabled)) return true;
+    if (!value || strlen(value) >= sizeof(host)) return false;
+    strcpy(host, value);
+    return host_allowed(fd, host);
 }
 /* One server has both ports. Only a connection of the HTTPS port has a
  * transport context: its TLS session. */
@@ -949,7 +979,7 @@ esp_err_t jetkvm_access_init(void (*revoke_local)(void))
     if (psa_crypto_init() != PSA_SUCCESS) return ESP_FAIL;
     jetkvm_password_defaults(&s_password);
     atomic_store(&s_idle_minutes, 0);
-    atomic_store(&s_tailscale_only, false);
+    atomic_store(&s_local_access_off, false);
     bool setup = false;
     nvs_handle_t handle;
     esp_err_t err = nvs_open("jk_access", NVS_READONLY, &handle);
@@ -961,14 +991,20 @@ esp_err_t jetkvm_access_init(void (*revoke_local)(void))
         else if (err == ESP_OK && size != sizeof(s_password)) err = ESP_ERR_INVALID_SIZE;
         else if (err == ESP_OK) setup = true;
         nvs_handle_t names;
-        if (nvs_open("jk_access", NVS_READONLY, &names) == ESP_OK) {
+        if (nvs_open("jk_access", NVS_READWRITE, &names) == ESP_OK) {
             load_extra_host_names(names);
             uint16_t minutes = 0;
             if (nvs_get_u16(names, "idle_minutes", &minutes) == ESP_OK &&
                 minutes <= JETKVM_ACCESS_MAX_IDLE_MINUTES) atomic_store(&s_idle_minutes, minutes);
-            uint8_t tailscale_only = 0;
-            if (nvs_get_u8(names, "ts_only", &tailscale_only) == ESP_OK)
-                atomic_store(&s_tailscale_only, tailscale_only == 1);
+            uint8_t off = 0;
+            if (nvs_get_u8(names, "ts_only", &off) == ESP_OK) {
+                atomic_store(&s_local_access_off, off == 1);
+                if (nvs_set_u8(names, "local_disabled", off) == ESP_OK &&
+                    nvs_erase_key(names, "ts_only") == ESP_OK)
+                    (void)nvs_commit(names);
+            } else if (nvs_get_u8(names, "local_disabled", &off) == ESP_OK) {
+                atomic_store(&s_local_access_off, off == 1);
+            }
             nvs_close(names);
         }
     } else if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;

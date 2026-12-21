@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
+
 import {
   HID_KEY,
   callJsonRpc,
@@ -11,9 +11,10 @@ import {
   getLedState,
   waitForLedState,
 } from "../helpers";
+import { test, expect } from "../helpers/test";
+import { captureKeyboard } from "./keyboard-capture";
 import { waitForKeyboardReady, KEY, type KeyboardEvent as RAKeyboardEvent } from "./remote-agent";
 import { ALL_SCAN_KEYS, agent, registerSharedSession } from "./shared";
-import { captureKeyboard } from "./keyboard-capture";
 
 test.describe.configure({ mode: "serial" });
 
@@ -202,6 +203,32 @@ test.describe("Remote Host Agent: keyboard", () => {
     const focusEvents = await agent!.getKeyboardEvents();
     const stuckPresses = focusEvents.filter(ev => ev.type === "key_press");
     expect(stuckPresses.length, "No stuck keys after re-focus").toBe(0);
+  });
+
+  test("connection stats releases a held modifier and returns focus to the toolbar", async () => {
+    const viewport = sharedPage.viewportSize();
+    const opener = sharedPage.getByRole("button", { name: "Connection", exact: true });
+    const stats = sharedPage.getByRole("dialog", { name: "Connection stats" });
+    try {
+      await sharedPage.setViewportSize({ width: 800, height: 700 });
+      await agent!.expectKeyPress(KEY.LEFT_SHIFT, () => sharedPage.keyboard.down("ShiftLeft"));
+      await opener.click();
+      await expect(stats).toBeVisible();
+      await expect.poll(() => stats.evaluate(el => el.contains(document.activeElement))).toBe(true);
+      await agent!.clearKeyboardEvents();
+      await sharedPage.keyboard.up("ShiftLeft");
+      await agent!.waitForKeyboardEvent(
+        ev => ev.code === KEY.LEFT_SHIFT && ev.type === "key_release",
+        3000,
+      );
+      await sharedPage.keyboard.press("Escape");
+      await expect(opener).toBeFocused();
+    } finally {
+      await sharedPage.keyboard.up("ShiftLeft");
+      if (await stats.isVisible()) await sharedPage.keyboard.press("Escape");
+      await opener.blur();
+      if (viewport) await sharedPage.setViewportSize(viewport);
+    }
   });
 
   test("keepalive: window blur clears lone modifier", async () => {

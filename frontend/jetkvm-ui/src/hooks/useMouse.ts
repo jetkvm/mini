@@ -1,9 +1,11 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef } from "react";
 
-import { useHidRpc } from "./useHidRpc";
 import { useMouseMode, useMouseStore, useSettingsStore } from "./stores";
+import { useHidRpc } from "./useHidRpc";
 
 export type PointerSample = Pick<MouseEvent, "offsetX" | "offsetY" | "buttons">;
+
+export type MouseMotion = PointerSample & Pick<MouseEvent, "movementX" | "movementY">;
 
 export interface AbsMouseMoveHandlerProps {
   videoClientWidth: number;
@@ -14,9 +16,11 @@ export interface AbsMouseMoveHandlerProps {
 
 export default function useMouse() {
   // states
-  const { setMousePosition, setMouseMove } = useMouseStore();
+  const setMousePosition = useMouseStore(state => state.setMousePosition);
+  const setMouseMove = useMouseStore(state => state.setMouseMove);
   const mouseMode = useMouseMode();
-  const [blockWheelEvent, setBlockWheelEvent] = useState(false);
+  // Wheel throttling must not restart the listener and drop queued movement.
+  const nextScrollAt = useRef(0);
 
   const { scrollThrottling, invertScroll } = useSettingsStore();
 
@@ -51,7 +55,7 @@ export default function useMouse() {
   );
 
   const getRelMouseMoveHandler = useCallback(
-    () => (e: MouseEvent) => {
+    () => (e: MouseMotion) => {
       // Send mouse movement
       const { buttons } = e;
       sendRelMouseMovement(e.movementX, e.movementY, buttons);
@@ -117,35 +121,33 @@ export default function useMouse() {
     [mouseMode, sendAbsMouseMovement],
   );
 
-  const getMouseWheelHandler = useCallback(
-    () => (e: WheelEvent) => {
-      if (scrollThrottling && blockWheelEvent) {
-        return;
-      }
+  const scrollBy = useCallback(
+    (stepsY: number, stepsX: number) => {
+      if (scrollThrottling && performance.now() < nextScrollAt.current) return;
 
-      const clampWheel = (delta: number): number => {
-        const isAccel = Math.abs(delta) >= 100;
-        const scrollValue = isAccel ? delta / 100 : Math.sign(delta);
-        return Math.max(-127, Math.min(127, scrollValue));
-      };
+      const clamp = (steps: number) => Math.max(-127, Math.min(127, steps));
 
       // Negate Y: browser deltaY positive = scroll down, HID Wheel positive = scroll up
-      const wheelY = (invertScroll ? 1 : -1) * clampWheel(e.deltaY);
+      const wheelY = (invertScroll ? 1 : -1) * clamp(stepsY);
       // X conventions already match (positive = right), but macOS Natural Scrolling
       // inverts both axes at OS level, so we negate X to counteract when inverted
-      const wheelX = (invertScroll ? -1 : 1) * clampWheel(e.deltaX);
+      const wheelX = (invertScroll ? -1 : 1) * clamp(stepsX);
 
       if (wheelY === 0 && wheelX === 0) return;
 
       reportWheelEvent(wheelY, wheelX);
 
-      // Apply blocking delay based of throttling settings
-      if (scrollThrottling && !blockWheelEvent) {
-        setBlockWheelEvent(true);
-        setTimeout(() => setBlockWheelEvent(false), scrollThrottling);
-      }
+      if (scrollThrottling) nextScrollAt.current = performance.now() + scrollThrottling;
     },
-    [reportWheelEvent, blockWheelEvent, scrollThrottling, invertScroll],
+    [reportWheelEvent, scrollThrottling, invertScroll],
+  );
+
+  const getMouseWheelHandler = useCallback(
+    () => (e: WheelEvent) => {
+      const steps = (delta: number) => (Math.abs(delta) >= 100 ? delta / 100 : Math.sign(delta));
+      scrollBy(steps(e.deltaY), steps(e.deltaX));
+    },
+    [scrollBy],
   );
 
   const resetMousePosition = useCallback(() => {
@@ -156,6 +158,7 @@ export default function useMouse() {
     getRelMouseMoveHandler,
     getAbsMouseMoveHandler,
     getMouseWheelHandler,
+    scrollBy,
     resetMousePosition,
     releaseRelMouseButtons,
   };

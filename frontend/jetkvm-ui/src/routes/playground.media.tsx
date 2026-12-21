@@ -3,16 +3,20 @@ import { Link, useSearchParams } from "react-router";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { cx } from "@/cva.config";
 import { Button } from "@components/Button";
 import HostMediaPopover, {
   HostMediaIcon,
   HostMediaView,
   type HostMediaViewProps,
 } from "@components/popovers/HostMediaPopover";
-import { UsbDeviceSetting, type UsbDeviceConfig } from "@components/UsbDeviceSetting";
+import {
+  defaultUsbDeviceConfig,
+  UsbDeviceSetting,
+  type UsbDeviceConfig,
+} from "@components/UsbDeviceSetting";
 import { useRTCStore } from "@hooks/stores";
 import { type ShareError, shareError, useHostMediaStore } from "@hooks/useHostMedia";
-import { cx } from "@/cva.config";
 import { m } from "@localizations/messages.js";
 
 interface Device {
@@ -48,17 +52,7 @@ interface Case {
   speakerStarts?: boolean;
 }
 
-const baseUsb: UsbDeviceConfig = {
-  keyboard: true,
-  absolute_mouse: true,
-  relative_mouse: true,
-  mass_storage: true,
-  serial_console: false,
-  audio: true,
-  camera: true,
-  microphone: true,
-};
-const factoryUsb = { camera: false, microphone: false };
+const inputsOff = { camera: false, microphone: false };
 
 function define(
   id: string,
@@ -76,7 +70,7 @@ function define(
     name,
     speakerStarts: change.speakerStarts,
     device: {
-      usb: { ...baseUsb, ...change.usb },
+      usb: { ...defaultUsbDeviceConfig, ...change.usb },
       sound: true,
       tls: "self-signed",
       targetCamera: false,
@@ -106,10 +100,10 @@ const targetUsesBoth = { targetCamera: true, targetMicrophone: true };
 const sharesBoth = { camera: true, microphone: true };
 
 const cases: Case[] = [
-  define("factory", "Factory settings", { usb: factoryUsb, device: { sound: false } }),
-  define("devices-off", "Microphone and camera off", { usb: factoryUsb }),
+  define("factory", "Factory settings", { device: { sound: false } }),
+  define("devices-off", "Microphone and camera off", { usb: inputsOff }),
   define("turning-on", "After Turn on: the speaker starts", {
-    usb: { ...factoryUsb, audio: false },
+    usb: { ...inputsOff, audio: false },
     device: { sound: false },
     speakerStarts: true,
   }),
@@ -140,7 +134,7 @@ const cases: Case[] = [
     browser: { secure: false },
   }),
   define("insecure-off", "Page without HTTPS, devices off", {
-    usb: factoryUsb,
+    usb: inputsOff,
     device: { tls: "disabled" },
     browser: { secure: false },
   }),
@@ -222,7 +216,7 @@ const fakeCamera = () => ({ media: picture(), stats: cameraStats }) as unknown a
 function staticProps({ device, browser, shared, speakerStarts }: Case): HostMediaViewProps {
   const nothing = () => undefined;
   return {
-    share: shares(device),
+    switching: speakerStarts ? "speaker" : null,
     secure: browser.secure,
     securing: false,
     session: browser.session,
@@ -245,6 +239,7 @@ function staticProps({ device, browser, shared, speakerStarts }: Case): HostMedi
     usb: { busy: !!speakerStarts },
     onSecure: nothing,
     onSpeaker: nothing,
+    onTurnOn: nothing,
     onShareCamera: nothing,
     onStopCamera: nothing,
     onShareMicrophone: nothing,
@@ -296,6 +291,16 @@ function mockDevice() {
   const lab = useLab.getState;
   const methods: Record<string, (params: never) => unknown> = {
     getUsbDevices: () => lab().device.usb,
+    setUsbDeviceState: ({
+      device,
+      enabled,
+    }: {
+      device: "camera" | "microphone" | "audio";
+      enabled: boolean;
+    }) => {
+      lab().setUsb({ [device]: enabled });
+      return null;
+    },
     setUsbDevices: ({ devices }: { devices: UsbDeviceConfig }) => {
       lab().setUsb(devices);
       return null;
@@ -386,23 +391,13 @@ function mockBrowser(secure: boolean, session: boolean) {
   });
 }
 
-const shares = (device: Device) => device.usb.camera || device.usb.microphone;
-
-function ActionBarButton({
-  share,
-  sound,
-  sharing,
-}: {
-  share: boolean;
-  sound: boolean;
-  sharing: boolean;
-}) {
+function ActionBarButton({ sound, sharing }: { sound: boolean; sharing: boolean }) {
   return (
     <div>
       <Button
         size="XS"
         theme="light"
-        text={share ? m.action_bar_host_media() : m.host_media_audio_title()}
+        text={m.action_bar_host_media()}
         data-testid="action-bar-host-media"
         LeadingIcon={({ className }) => (
           <HostMediaIcon className={className} sound={sound} sharing={sharing} />
@@ -419,7 +414,6 @@ function StaticCase({ c }: { c: Case }) {
         {c.name}
       </Link>
       <ActionBarButton
-        share={shares(c.device)}
         sound={c.device.usb.audio && c.device.sound}
         sharing={c.shared.camera || c.shared.microphone}
       />
@@ -533,7 +527,6 @@ function Controls() {
 function Sandbox() {
   const { device, browser } = useLab();
   const sharing = useHostMediaStore(s => !!s.camera || !!s.microphone);
-  const share = useHostMediaStore(s => s.shareDevices);
   useMemo(() => mockBrowser(browser.secure, browser.session), [browser.secure, browser.session]);
 
   const speaker = `${device.usb.audio}-${device.sound}`;
@@ -541,7 +534,7 @@ function Sandbox() {
     <div className="flex flex-wrap items-start gap-8" data-testid="lab-sandbox">
       <Controls />
       <div className="w-[420px] shrink-0 space-y-2">
-        <ActionBarButton share={share} sound={device.usb.audio && device.sound} sharing={sharing} />
+        <ActionBarButton sound={device.usb.audio && device.sound} sharing={sharing} />
         <HostMediaPopover key={`${browser.secure}-${browser.session}-${speaker}`} />
       </div>
       <div className="w-[600px]" key={JSON.stringify(device.usb)}>

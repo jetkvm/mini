@@ -312,8 +312,13 @@ def ui_entries(dist: Path, node_modules: Path) -> list[Entry]:
         repository = manifest.get("repository")
         url = https_url(repository.get("url", "") if isinstance(repository, dict) else repository or "")
         texts = license_texts(directory)
+        # Some npm archives omit the license shipped in their source repository.
+        fallback = Path(__file__).parent / "ui_licenses" / f"{package}.txt"
+        if not texts and fallback.is_file():
+            texts = [fallback.read_text()]
         if not texts:
             raise SystemExit(f"{package}: no license file in {directory}")
+        texts = ["\n".join(line.rstrip() for line in text.splitlines()) for text in texts]
         entries.append(Entry(package, manifest.get("version", ""), url or f"https://www.npmjs.com/package/{package}",
                              str(manifest.get("license", "")), texts))
     return entries

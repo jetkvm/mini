@@ -1,13 +1,20 @@
+import { execSync } from "child_process";
+import * as crypto from "crypto";
+import * as fs from "fs";
 import * as http from "http";
 import * as https from "https";
-import * as fs from "fs";
-import * as crypto from "crypto";
 import * as net from "net";
 import * as os from "os";
 import * as path from "path";
-import { execSync } from "child_process";
+
 import { expect, test } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
+
+import {
+  signDetached,
+  testReleaseKey,
+} from "../../../../tools/combined_load/runner/release_signature.mjs";
+import { ensureLocalAuthMode } from "../helpers/auth";
 import {
   callJsonRpc,
   ensureRpcReady,
@@ -19,12 +26,7 @@ import {
   waitForWebRTCReady,
   withRpcPage,
 } from "../helpers/device";
-import { ensureLocalAuthMode } from "../helpers/auth";
 import { serverKeyAndCertificate } from "./mock-cloud";
-import {
-  signDetached,
-  testReleaseKey,
-} from "../../../../tools/combined_load/runner/release_signature.mjs";
 
 /**
  * Which release component the mock serves.
@@ -887,7 +889,7 @@ export async function openUpdatePage(page: Page, query = ""): Promise<void> {
   // must also be the connected one. Click through until both hold.
   const useHere = page.getByRole("button", { name: "Use Here" });
   const dialog = page.getByText(
-    /Checking for updates|System is up to date|Update Error|Update Now|Rebooting to complete/,
+    /Checking for updates|Up to date|The update failed|Update now|Rebooting to complete/,
   );
   const connected = () =>
     page
@@ -920,7 +922,7 @@ export async function openUpdatePage(page: Page, query = ""): Promise<void> {
 
 /**
  * Navigate to the update page, dismiss a cached error (Retry button) if present,
- * and click "Update Now".
+ * and click "Update now".
  */
 export async function triggerUpdate(page: Page): Promise<void> {
   await openUpdatePage(page);
@@ -930,7 +932,7 @@ export async function triggerUpdate(page: Page): Promise<void> {
     await retryButton.click();
   }
 
-  const updateButton = page.getByRole("button", { name: "Update Now" });
+  const updateButton = page.getByTestId("update-now-button");
   await expect(updateButton).toBeVisible({ timeout: 30000 });
   await updateButton.click();
 }

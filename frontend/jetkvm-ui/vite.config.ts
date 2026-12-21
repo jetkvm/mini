@@ -1,8 +1,11 @@
-import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react-swc";
+import { fileURLToPath } from "node:url";
+
+import { paraglideVitePlugin } from "@inlang/paraglide-js";
 import tailwindcss from "@tailwindcss/vite";
 import basicSsl from "@vitejs/plugin-basic-ssl";
-import { paraglideVitePlugin } from "@inlang/paraglide-js";
+import react from "@vitejs/plugin-react-swc";
+import { defineConfig } from "vite";
+
 import { deviceAssets } from "./tools/device-assets.mjs";
 
 declare const process: {
@@ -45,6 +48,17 @@ export default defineConfig(({ mode, command }) => {
     plugins,
     resolve: {
       tsconfigPaths: true,
+      // Both Mini firmware variants need only the Mini image. The cloud UI serves both models.
+      alias: onDevice
+        ? [
+            {
+              find: /^@assets\/jetkvm-(?:device-still|render)\.webp$/,
+              replacement: fileURLToPath(
+                new URL("./src/assets/jetkvm-mini-render.webp", import.meta.url),
+              ),
+            },
+          ]
+        : [],
     },
     oxc: {
       pure: command === "build" ? ["console.debug"] : [],

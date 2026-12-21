@@ -1,11 +1,10 @@
-import { test, expect } from "./helpers/test";
-
 import {
   callJsonRpc,
   ensureLocalAuthMode,
   skipWithoutCapability,
   waitForWebRTCReady,
 } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 // Applying an EDID makes the host set its mode again: video stops on purpose.
 test.use({ videoWatch: false });
@@ -33,7 +32,7 @@ test("custom EDID validation preserves the selected preset @custom-edid", async 
     const select = page.locator("select").filter({ has: page.locator('option[value="custom"]') });
     await select.selectOption("custom");
     await page.getByPlaceholder("00F...").fill("invalid EDID");
-    await page.getByRole("button", { name: "Set Custom EDID", exact: true }).click();
+    await page.getByRole("button", { name: "Set EDID", exact: true }).click();
     await expect(page.getByText(/Failed to set EDID/)).toBeVisible();
     expect(((await callJsonRpc(page, "getEDID")) as string).toLowerCase()).toBe(
       target.edid.toLowerCase(),

@@ -2,13 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import pkg from "react-use-websocket";
 
-import { CLOUD_API } from "@/ui.config";
 import { localLoginPath, sessionExpiredLoginPath } from "@/api";
+import { useDiagnosisStore } from "@/diagnosis/store";
 import { isOnDevice } from "@/main";
+import { CLOUD_API } from "@/ui.config";
+import { isLinuxDesktop } from "@/utils";
 import { useRTCStore, useUiStore } from "@hooks/stores";
 import { useDeviceUiNavigation } from "@hooks/useAppNavigation";
-import { isLinuxDesktop } from "@/utils";
-import { useDiagnosisStore } from "@/diagnosis/store";
 
 import { leaveForDeviceVersion } from "./deviceVersion";
 import type { SignalingHook } from "./types";
@@ -16,7 +16,7 @@ import type { SignalingHook } from "./types";
 // React Router matches the route with a trailing slash and in any case.
 const isOtherSessionPath = (path: string) => /\/other-session\/?$/i.test(path);
 
-const useWebSocket = pkg.default ?? pkg;
+const useWebSocket = (pkg as { default?: typeof pkg }).default ?? pkg;
 
 /**
  * Removes H.265 from each video transceiver's preferred codec list so the
@@ -65,8 +65,7 @@ export const useWebSocketSignaling: SignalingHook = ({
   iceServers,
   onPeerConnection,
 }) => {
-  const { setPeerConnection, setPeerConnectionState, setMediaStream } =
-    useRTCStore();
+  const { setPeerConnection, setPeerConnectionState, setMediaStream } = useRTCStore();
   const setRebootState = useUiStore(state => state.setRebootState);
 
   // A device can report a takeover on the signaling socket: an
@@ -88,6 +87,8 @@ export const useWebSocketSignaling: SignalingHook = ({
   // connection poll) must not reach the signaling socket or the store, which
   // now belong to its replacement.
   const activePeerRef = useRef<RTCPeerConnection | null>(null);
+  // addIceCandidate rejects until the peer has a remote description.
+  const heldCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const deviceMetadataRef = useRef(0);
   const endVersionCheck = useCallback(() => {
     deviceMetadataRef.current++;
@@ -110,6 +111,7 @@ export const useWebSocketSignaling: SignalingHook = ({
       const pc = activePeerRef.current;
       // Invalidate ownership before close or any pending asynchronous callback.
       activePeerRef.current = null;
+      heldCandidatesRef.current = [];
       if (connectionPollRef.current !== null) {
         clearInterval(connectionPollRef.current);
         connectionPollRef.current = null;
@@ -162,7 +164,7 @@ export const useWebSocketSignaling: SignalingHook = ({
   // The signaling socket of useWebSocket below, for a retry that closes it:
   // the device then sends its metadata on a new socket, and the next offer
   // meets a fresh session there.
-  const getSignalingSocketRef = useRef<(() => WebSocket | null) | null>(null);
+  const getSignalingSocketRef = useRef<(() => WebSocket | EventSource | null) | null>(null);
   const retryConnection = useCallback(
     function retryConnection(reason: string) {
       if (sessionSupersededRef.current) return;
@@ -182,6 +184,17 @@ export const useWebSocketSignaling: SignalingHook = ({
     [cleanupAndStopReconnecting, retirePeer],
   );
 
+  const addRemoteCandidate = useCallback(
+    (pc: RTCPeerConnection, candidate: RTCIceCandidateInit) => {
+      void pc.addIceCandidate(candidate).catch(error => {
+        if (isCurrentPeer(pc)) {
+          console.warn("[Websocket] Failed to add ICE candidate", error);
+        }
+      });
+    },
+    [isCurrentPeer],
+  );
+
   const setRemoteSessionDescription = useCallback(
     async function setRemoteSessionDescription(
       pc: RTCPeerConnection,
@@ -190,6 +203,9 @@ export const useWebSocketSignaling: SignalingHook = ({
       try {
         await pc.setRemoteDescription(new RTCSessionDescription(remoteDescription));
         if (!isCurrentPeer(pc)) return;
+        const held = heldCandidatesRef.current;
+        heldCandidatesRef.current = [];
+        for (const candidate of held) addRemoteCandidate(pc, candidate);
         useDiagnosisStore.getState().setAnswerState("accepted");
         useDiagnosisStore.getState().addKvmCandidates((remoteDescription.sdp ?? "").split("\n"));
         console.log(
@@ -248,7 +264,7 @@ export const useWebSocketSignaling: SignalingHook = ({
       }, 1000);
       connectionPollRef.current = checkInterval;
     },
-    [isCurrentPeer, retryConnection],
+    [addRemoteCandidate, isCurrentPeer, retryConnection],
   );
 
   const ignoreOffer = useRef(false);
@@ -270,7 +286,9 @@ export const useWebSocketSignaling: SignalingHook = ({
         cache: "no-store",
         signal: controller.signal,
       });
-      if (response.status === 401 && !controller.signal.aborted) {
+      if (response.status === 421 && !controller.signal.aborted) {
+        window.location.reload();
+      } else if (response.status === 401 && !controller.signal.aborted) {
         window.location.assign(await localLoginPath(response));
       }
     } catch {
@@ -282,10 +300,11 @@ export const useWebSocketSignaling: SignalingHook = ({
   }, []);
 
   const networkReconnectNotBefore = useRef(0);
-  // A takeover (the message, or close code 4001) and an expired login (close
-  // code 4003) end the session; any other close reconnects.
+  // A takeover (the message, or close code 4001), an expired login (close
+  // code 4003) and an unknown host (close code 4421) end the session; any
+  // other close reconnects.
   const willReconnect = (event: CloseEvent) =>
-    !sessionSupersededRef.current && event.code !== 4001 && event.code !== 4003;
+    !sessionSupersededRef.current && ![4001, 4003, 4421].includes(event.code);
 
   const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
 
@@ -313,6 +332,10 @@ export const useWebSocketSignaling: SignalingHook = ({
         console.debug("[Websocket] onClose", event);
         endVersionCheck();
         retirePeer(willReconnect(event) ? "connecting" : "closed");
+        if (event.code === 4421) {
+          window.location.reload();
+          return;
+        }
         if (event.code === 4003) {
           window.location.assign(sessionExpiredLoginPath);
           return;
@@ -419,11 +442,11 @@ export const useWebSocketSignaling: SignalingHook = ({
           console.debug("[Websocket] Received new-ice-candidate");
           const candidate = parsedMessage.data;
           useDiagnosisStore.getState().addKvmCandidates([candidate?.candidate ?? ""]);
-          void peerConnection.addIceCandidate(candidate).catch(error => {
-            if (isCurrentPeer(peerConnection)) {
-              console.warn("[Websocket] Failed to add ICE candidate", error);
-            }
-          });
+          if (peerConnection.remoteDescription) {
+            addRemoteCandidate(peerConnection, candidate);
+          } else {
+            heldCandidatesRef.current.push(candidate);
+          }
         }
       },
     },

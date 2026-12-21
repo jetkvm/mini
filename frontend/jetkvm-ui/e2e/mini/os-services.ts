@@ -2,7 +2,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+
 import { expect, test, type Page } from "@playwright/test";
+
 import {
   SSH_OPTS,
   callJsonRpc,

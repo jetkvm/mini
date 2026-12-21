@@ -71,9 +71,9 @@
 _Static_assert(TINYUSB_PORT_HIGH_SPEED_0 != TINYUSB_PORT_FULL_SPEED_0,
                "ESP32-P4 HS and FS TinyUSB ports must remain distinct");
 
-/* The MSC read worker runs esp_http_client and TLS. On CPU0 below TinyUSB's
- * task (5) and the OS Services task (4), so its decryption takes only the
- * time they leave. */
+/* The MSC read worker runs esp_http_client and TLS below TinyUSB (5),
+ * OS Services (4), MicroLink (4), and WebRTC (6); leaving it unpinned keeps
+ * mounted reads progressing when CPU0 is saturated by priority-4 tasks. */
 #define MSC_READER_STACK_BYTES 8192U
 #define MSC_READER_PRIORITY 3U
 
@@ -1941,7 +1941,7 @@ static esp_err_t msc_reader_start(void)
     if (s_msc_reader.stack_mutex != NULL && s_msc_reader.data != NULL &&
         xTaskCreatePinnedToCoreWithCaps(
             msc_reader_task, "usb_msc_read", MSC_READER_STACK_BYTES, NULL,
-            MSC_READER_PRIORITY, &s_msc_reader.task, 0,
+            MSC_READER_PRIORITY, &s_msc_reader.task, tskNO_AFFINITY,
             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS) {
         return ESP_OK;
     }

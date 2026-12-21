@@ -14,6 +14,7 @@ import { hardwareVideoDecoders, launchBrowser } from './page.mjs';
 import { startRecorder, taskStacksRow, toolLink } from './recorder.mjs';
 import { MOUNTS, VARIABLES, createSwitches, senderOverride } from './switches.mjs';
 import { SENDER_PROTOCOL_ERROR, senderLogCommands } from '../../integration/lib/sender_host.mjs';
+import { serverRefusal } from './wireguard.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..', '..');
@@ -59,6 +60,11 @@ const tailscaleKeyFile = process.env.JETKVM_TAILSCALE_AUTH_KEY_FILE;
 if (!tailscaleKeyFile && !without.includes('tailscale')) {
   console.error('JETKVM_TAILSCALE_AUTH_KEY_FILE is not set: the states with tailscale are left out');
   without.push('tailscale');
+}
+const noWireguard = without.includes('wireguard') ? null : serverRefusal();
+if (noWireguard) {
+  console.error(`${noWireguard}: the states with wireguard are left out`);
+  without.push('wireguard');
 }
 const names = args.list ? [args.list] : ['short'];
 if (names.some(name => !lists[name])) {

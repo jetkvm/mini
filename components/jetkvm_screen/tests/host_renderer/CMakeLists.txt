@@ -18,6 +18,9 @@ add_subdirectory("${LVGL_DIR}" "${CMAKE_BINARY_DIR}/lvgl")
 # sdkconfig defaults). compat/ stands in for the ESP-IDF headers of the
 # button code; host_ui.c holds its two pins.
 set(UI_DIR "${COMPONENT_DIR}/ui")
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(PYTHON "${Python3_EXECUTABLE}")
+include("${COMPONENT_DIR}/assets/boot_logo.cmake")
 add_library(jetkvm_ui STATIC
     host_ui.c
     "${COMPONENT_DIR}/jetkvm_screen_button.c"
@@ -26,7 +29,7 @@ add_library(jetkvm_ui STATIC
     "${COMPONENT_DIR}/jetkvm_screen_home_address.c"
     "${COMPONENT_DIR}/jetkvm_screen_orientation.c"
     "${COMPONENT_DIR}/jetkvm_screen_usb_debugging.c"
-    "${COMPONENT_DIR}/jetkvm_screen_tailscale_only.c"
+    "${COMPONENT_DIR}/jetkvm_screen_local_access.c"
     "${COMPONENT_DIR}/jetkvm_screen_regulatory.c"
     "${COMPONENT_DIR}/jetkvm_screen_access_point.c"
     "${COMPONENT_DIR}/regulatory.c"
@@ -44,7 +47,7 @@ add_library(jetkvm_ui STATIC
     "${UI_DIR}/images/ui_image_arrow_icon.c"
     "${UI_DIR}/images/ui_image_back_caret.c"
     "${UI_DIR}/images/ui_image_back_icon.c"
-    "${UI_DIR}/images/ui_image_boot_logo_2.c"
+    "${boot_logo_output}"
     "${UI_DIR}/images/ui_image_check_icon.c"
     "${UI_DIR}/images/ui_image_cloud.c"
     "${UI_DIR}/images/ui_image_cloud_disconnected.c"
@@ -98,8 +101,8 @@ target_link_libraries(jetkvm_ui_renderer PRIVATE jetkvm_ui)
 add_executable(jetkvm_home_address_fit_test test_home_address_fit.c)
 target_link_libraries(jetkvm_home_address_fit_test PRIVATE jetkvm_ui)
 
-add_executable(jetkvm_tailscale_only_menu_test test_tailscale_only_menu.c)
-target_link_libraries(jetkvm_tailscale_only_menu_test PRIVATE jetkvm_ui)
+add_executable(jetkvm_local_access_menu_test test_local_access_menu.c)
+target_link_libraries(jetkvm_local_access_menu_test PRIVATE jetkvm_ui)
 
 add_executable(jetkvm_access_point_screen_test test_access_point_screen.c)
 target_link_libraries(jetkvm_access_point_screen_test PRIVATE jetkvm_ui)

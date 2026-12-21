@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+
 import { expect, type Page } from "@playwright/test";
+
 import { type OsServicesState } from "./os-services";
 
 // The OS Services terminal and file drop channels, opened by the page as the

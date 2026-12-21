@@ -5,6 +5,7 @@
 // the Mini's guestVideo readings ([from, to, source, received]) taken in it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+
 import { MAX_FREEZE_MS, longestFreeze, type Sample, type SenderSample } from "./video-freeze.ts";
 
 const readings = (rows: [number, number, string, number][]): SenderSample[] =>

@@ -7,7 +7,8 @@ generated="$(mktemp -d)"
 trap 'rm -f "$binary"; rm -r "$generated"' EXIT
 python3 "$repo_root/tools/keyboard_layouts/generate.py" --output "$generated/keyboard_layouts_table.h"
 
-cc -std=c11 -Wall -Wextra -Werror \
+layouts=("$repo_root"/components/control_protocol/keyboard_layouts/*.json)
+cc -std=c11 -Wall -Wextra -Werror -DEXPECTED_LAYOUT_COUNT="${#layouts[@]}" \
   -I"$repo_root/components/control_protocol/include" -I"$generated" \
   -I"$repo_root/components/jetkvm_virtual_media/include" \
   -I"$repo_root/managed_components/espressif__cjson/cJSON" \
@@ -23,6 +24,8 @@ cc -std=c11 -Wall -Wextra -Werror \
   "$repo_root/components/control_protocol/rpc_extra_hostnames.c" \
   "$repo_root/components/control_protocol/rpc_session_timeout.c" \
   "$repo_root/components/control_protocol/rpc_tailscale.c" \
+  "$repo_root/components/control_protocol/rpc_wireguard.c" \
+  "$repo_root/components/control_protocol/rpc_local_access.c" \
   "$repo_root/components/control_protocol/rpc_mqtt.c" \
   "$repo_root/components/control_protocol/rpc_macros.c" \
   "$repo_root/components/control_protocol/keyboard_macro_hid.c" \
