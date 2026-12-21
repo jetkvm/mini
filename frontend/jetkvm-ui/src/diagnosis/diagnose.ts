@@ -494,6 +494,18 @@ function notPlaying(facts: Facts): Diagnosis {
   return failed(9, m.diagnosis_not_playing_title(), m.diagnosis_not_playing_summary(), "issue");
 }
 
+// Once per page: "wake" sends wakeHost while the first wait for an HDMI
+// signal is open, "never" ends the chance (a signal was seen, or the card is
+// due), "later" decides at the next facts.
+export function autoWake(
+  facts: Pick<Facts, "peerConnected" | "hdmiState" | "usbState" | "msWaiting">,
+): "wake" | "never" | "later" {
+  if (!facts.peerConnected) return "later";
+  if (facts.hdmiState === "ready" || facts.msWaiting >= WAIT_LIMIT_MS) return "never";
+  const usbAttached = facts.usbState === "configured" || facts.usbState === "suspended";
+  return facts.hdmiState === "no_signal" && usbAttached ? "wake" : "later";
+}
+
 export function diagnose(facts: Facts): Diagnosis {
   if (!facts.webrtcSupported) return noWebrtc(facts);
   if (!facts.h264Supported) return noH264(facts);
