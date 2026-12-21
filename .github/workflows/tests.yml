@@ -139,8 +139,7 @@ jobs:
       # localization files, so they run one after the other. The unit tests
       # (every tests/*.mjs) come after the build, because
       # tests/signaling-lifecycle.mjs serves dist-p4; the tests that need a
-      # browser use the runner image's Chrome through CHROME_BIN, and
-      # tests/paste-focus.mjs also uses the Playwright Firefox.
+      # browser use the runner image's Chrome through CHROME_BIN.
       - name: Lint, build, typecheck and unit-test
         shell: bash
         run: |
