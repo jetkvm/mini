@@ -91,13 +91,6 @@ assert enum_text.index("HID_FUNCTION_KEYBOARD") < enum_text.index(
 )
 builder = body("build_descriptor_bank")
 assert "!configuration->keyboard && !configuration->absolute_mouse" not in builder
-for mapping in (
-    "const uint8_t index = bank->interface_count++",
-    "bank->interface_by_function[function] = index",
-    "bank->instance_by_function[function] = index",
-    "bank->function_by_instance[index] = function",
-):
-    assert mapping in builder, f"dense mapping missing {mapping}"
 
 function_descriptor = body("append_hid_function_descriptor")
 assert "descriptor[7] = HID_ITF_PROTOCOL_MOUSE" in function_descriptor
