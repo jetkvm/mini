@@ -289,9 +289,9 @@ function useAutoWake(rpcOpen: boolean) {
   const live = useDiagnosisStore(state => state.live);
 
   useEffect(() => {
-    if (autoWakeDecided || !rpcOpen || !live) return;
+    if (autoWakeDecided || !live) return;
     const decision = autoWake(live);
-    if (decision === "later") return;
+    if (decision === "later" || (decision === "wake" && !rpcOpen)) return;
     autoWakeDecided = true;
     if (decision === "wake") {
       send("wakeHost", {}, (resp: JsonRpcResponse) => {

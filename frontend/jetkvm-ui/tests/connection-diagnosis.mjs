@@ -17,7 +17,7 @@ const source = readFileSync(
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },
 });
-const { autoWake, diagnose, forcedCaptureFits, WAIT_LIMIT_MS } = await import(
+const { AUTO_WAKE_AFTER_MS, autoWake, diagnose, forcedCaptureFits, WAIT_LIMIT_MS } = await import(
   `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`
 );
 
@@ -85,13 +85,23 @@ assert.equal(run({ ...noSignal, edidIsDefault: false }).steps[0].action, "restor
 assert.ok(!run(noSignal).steps.some(step => step.action === "restoreEdid"));
 assert.equal(run({ ...noSignal, usbState: "suspended" }).steps[0].action, "wake");
 
-const asleep = { ...healthy, hdmiState: "no_signal", msWaiting: 0 };
+const asleep = { ...healthy, hdmiState: "no_signal", msWaiting: AUTO_WAKE_AFTER_MS };
 assert.equal(autoWake(asleep), "wake", "a computer with an active bus gets the wake");
 assert.equal(autoWake({ ...asleep, usbState: "suspended" }), "wake");
 assert.equal(autoWake({ ...asleep, msWaiting: WAIT_LIMIT_MS - 1 }), "wake");
 assert.equal(autoWake({ ...asleep, msWaiting: WAIT_LIMIT_MS }), "never", "the card is due");
 assert.equal(autoWake({ ...asleep, hdmiState: "ready" }), "never", "a signal was seen");
+assert.equal(
+  autoWake({ ...asleep, msWaiting: AUTO_WAKE_AFTER_MS - 1 }),
+  "later",
+  "an awake computer can report no signal while it finds the display",
+);
 assert.equal(autoWake({ ...asleep, peerConnected: false }), "later");
+assert.equal(
+  autoWake({ ...asleep, peerConnected: false, hdmiState: "ready" }),
+  "never",
+  "a signal seen before the session connects counts",
+);
 assert.equal(autoWake({ ...asleep, hdmiState: "connecting" }), "later");
 assert.equal(autoWake({ ...asleep, hdmiState: "no_lock" }), "later");
 assert.equal(

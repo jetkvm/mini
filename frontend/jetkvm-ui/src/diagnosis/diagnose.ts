@@ -494,14 +494,17 @@ function notPlaying(facts: Facts): Diagnosis {
   return failed(9, m.diagnosis_not_playing_title(), m.diagnosis_not_playing_summary(), "issue");
 }
 
-// Once per page: "wake" sends wakeHost while the first wait for an HDMI
-// signal is open, "never" ends the chance (a signal was seen, or the card is
-// due), "later" decides at the next facts.
+// The Mini cycles HDMI hotplug when a session opens, and an awake computer can
+// report no signal for up to this time while it finds the display again.
+export const AUTO_WAKE_AFTER_MS = 2_500;
+
 export function autoWake(
   facts: Pick<Facts, "peerConnected" | "hdmiState" | "usbState" | "msWaiting">,
 ): "wake" | "never" | "later" {
+  if (facts.hdmiState === "ready") return "never";
   if (!facts.peerConnected) return "later";
-  if (facts.hdmiState === "ready" || facts.msWaiting >= WAIT_LIMIT_MS) return "never";
+  if (facts.msWaiting >= WAIT_LIMIT_MS) return "never";
+  if (facts.msWaiting < AUTO_WAKE_AFTER_MS) return "later";
   const usbAttached = facts.usbState === "configured" || facts.usbState === "suspended";
   return facts.hdmiState === "no_signal" && usbAttached ? "wake" : "later";
 }
