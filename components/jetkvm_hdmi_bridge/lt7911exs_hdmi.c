@@ -37,9 +37,10 @@ esp_err_t lt7911exs_input_advertise(const char *log_tag, bool advertised)
         return ESP_OK;
     }
     esp_err_t ret = lt7911exs_command(LT_CMD_INPUT_OFFER, advertised ? 1 : 0);
+    /* A command without an answer may have been taken. */
+    s_hpd_known = ret == ESP_OK;
     if (ret == ESP_OK) {
         s_hpd_withdrawn = !advertised;
-        s_hpd_known = true;
     }
     ESP_LOGI(log_tag, "HPD %s: %s", advertised ? "high" : "low", esp_err_to_name(ret));
     return ret;

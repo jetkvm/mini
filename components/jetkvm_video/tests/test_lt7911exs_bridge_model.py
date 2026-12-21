@@ -999,6 +999,16 @@ static void status_not_read_at_the_start_still_gets_the_offer(void)
     CHECK(source_was_offered(edid_a));
 }
 
+static void withdrawal_taken_without_an_answer_is_followed_by_the_offer(void)
+{
+    set_up_bridge();
+    model_lose_answer(LT_CMD_INPUT_OFFER, 1);
+    CHECK(lt7911exs_input_advertise("test", false) != ESP_OK);
+    CHECK(model_firmware.withdrawn);
+    CHECK(lt7911exs_input_advertise("test", true) == ESP_OK);
+    CHECK(!model_firmware.withdrawn);
+}
+
 static void output_that_stays_on_fails_the_stop(void)
 {
     set_up_bridge();
@@ -1335,6 +1345,7 @@ static const struct {
 #define SCENARIO(name) { #name, name }
     SCENARIO(failed_offer_is_reported),
     SCENARIO(status_not_read_at_the_start_still_gets_the_offer),
+    SCENARIO(withdrawal_taken_without_an_answer_is_followed_by_the_offer),
     SCENARIO(output_that_stays_on_fails_the_stop),
     SCENARIO(stop_without_an_answer_is_no_error),
     SCENARIO(failed_edid_at_setup_is_reported),
