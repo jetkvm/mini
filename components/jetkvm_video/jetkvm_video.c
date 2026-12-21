@@ -2142,6 +2142,11 @@ static esp_err_t h264_hw_ensure(app_ctx_t *ctx, uint16_t width, uint16_t height,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
 
+    /* The TC358743 is set to limited-range BT.601 (VI_REP). The colorimetry
+     * of the LT7911EXS firmware is not documented, so its stream stays
+     * without a color description. */
+    esp_h264_enc_hw_set_color_bt601(!tc_bridge_is_lt7911exs());
+
     esp_h264_enc_handle_t hw_enc = NULL;
     esp_h264_err_t hr = esp_h264_enc_hw_new(&hw_cfg, &hw_enc);
     if (hr != ESP_H264_ERR_OK) {

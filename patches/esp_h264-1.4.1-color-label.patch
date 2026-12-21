@@ -1,0 +1,69 @@
+diff --git a/managed_components/espressif__esp_h264/hw/include/esp_h264_enc_single_hw.h b/managed_components/espressif__esp_h264/hw/include/esp_h264_enc_single_hw.h
+--- a/managed_components/espressif__esp_h264/hw/include/esp_h264_enc_single_hw.h
++++ b/managed_components/espressif__esp_h264/hw/include/esp_h264_enc_single_hw.h
+@@ -19,6 +19,18 @@ extern "C" {
+  */
+ typedef esp_h264_enc_cfg_t esp_h264_enc_cfg_hw_t;
+ 
++/**
++ * @brief  Describe the color of the input in the SPS
++ *
++ * @note  Every SPS written afterwards carries video_signal_type: limited range,
++ *        the BT.601 matrix, and the primaries and transfer function of sRGB.
++ *        Without it a decoder guesses, and Chrome takes HD video for BT.709.
++ *        Call this before the encoder is created. Off by default.
++ *
++ * @param[in]  enable  true to describe the color, false to leave it out
++ */
++void esp_h264_enc_hw_set_color_bt601(bool enable);
++
+ /**
+  * @brief  This function is used to create a new instance of the `esp_h264_enc_t` data structure,
+  *         which represents a single-stream H.264 encoder in hardware
+diff --git a/managed_components/espressif__esp_h264/hw/src/h264_nal.c b/managed_components/espressif__esp_h264/hw/src/h264_nal.c
+--- a/managed_components/espressif__esp_h264/hw/src/h264_nal.c
++++ b/managed_components/espressif__esp_h264/hw/src/h264_nal.c
+@@ -170,6 +170,13 @@ static int nal_bs_size(bs_t *b)
+     return bits_len;
+ }
+ 
++static bool s_color_bt601;
++
++void esp_h264_enc_hw_set_color_bt601(bool enable)
++{
++    s_color_bt601 = enable;
++}
++
+ uint16_t esp_h264_enc_set_sps(uint8_t *buffer, uint16_t len, uint16_t height, uint16_t width, uint8_t fps)
+ {
+     uint32_t *start_code = (uint32_t *)buffer;
+@@ -251,7 +258,13 @@ uint16_t esp_h264_enc_set_sps(uint8_t *buffer, uint16_t len, uint16_t height, ui
+     if (vui_parameters_present_flag) {
+         uint8_t aspect_ratio_info_present_flag = 0;
+         uint8_t overscan_info_present_flag = 0;
+-        uint8_t video_signal_type_present_flag = 0;
++        uint8_t video_signal_type_present_flag = s_color_bt601;
++        uint8_t video_format = 5;                /* unspecified */
++        uint8_t video_full_range_flag = 0;
++        uint8_t colour_description_present_flag = 1;
++        uint8_t colour_primaries = 1;            /* BT.709, which sRGB shares */
++        uint8_t transfer_characteristics = 13;   /* sRGB */
++        uint8_t matrix_coefficients = 6;         /* BT.601 */
+         uint8_t chroma_loc_info_present_flag = 0;
+         uint8_t timing_info_present_flag = 1;
+         uint32_t num_units_in_tick = 1;
+@@ -265,6 +278,14 @@ uint16_t esp_h264_enc_set_sps(uint8_t *buffer, uint16_t len, uint16_t height, ui
+         bs_write_u(&bs, aspect_ratio_info_present_flag, 1);
+         bs_write_u(&bs, overscan_info_present_flag, 1);
+         bs_write_u(&bs, video_signal_type_present_flag, 1);
++        if (video_signal_type_present_flag) {
++            bs_write_u(&bs, video_format, 3);
++            bs_write_u(&bs, video_full_range_flag, 1);
++            bs_write_u(&bs, colour_description_present_flag, 1);
++            bs_write_u(&bs, colour_primaries, 8);
++            bs_write_u(&bs, transfer_characteristics, 8);
++            bs_write_u(&bs, matrix_coefficients, 8);
++        }
+         bs_write_u(&bs, chroma_loc_info_present_flag, 1);
+         bs_write_u(&bs, timing_info_present_flag, 1);
+         if (timing_info_present_flag) {

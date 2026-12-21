@@ -289,6 +289,9 @@ apply_managed_component_patch(patches/esp_h264-1.4.1-overflow-qp.patch)
 # The average QP of each frame for /webrtc/stats, and the QP range that the
 # bench-only encoder toggles set (CONFIG_JETKVM_VIDEO_TUNING).
 apply_managed_component_patch(patches/esp_h264-1.4.1-frame-qp.patch)
+# The SPS can describe the color of the input (video_signal_type). Without
+# it, Chrome takes HD video for BT.709.
+apply_managed_component_patch(patches/esp_h264-1.4.1-color-label.patch)
 # These three libSRTP patches stack on the same CMakeLists, so an earlier one
 # cannot reverse-check once a later one is applied. Detect the final state.
 set(_srtp_component_cmake
