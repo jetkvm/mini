@@ -828,6 +828,8 @@ export default function WebRTCVideo({
       if (osServices || typingField) document.addEventListener("paste", pasteHandler, { signal });
 
       const resetKeyboard = () => {
+        returnPasteFocus.current?.();
+        returnPasteFocus.current = null;
         if (!agentWatching(useAgentStore.getState())) void resetKeyboardState();
       };
       window.addEventListener("blur", resetKeyboard, { signal });
