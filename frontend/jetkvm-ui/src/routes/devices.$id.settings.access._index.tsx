@@ -134,6 +134,7 @@ export default function SettingsAccessIndexRoute() {
   const tls = useCapability("tls");
   const [tlsCert, setTlsCert] = useState<string>("");
   const [tlsKey, setTlsKey] = useState<string>("");
+  const tlsEditGeneration = useRef(0);
   const [forceHttps, setForceHttps] = useState<boolean | null>(null);
   const [isSavingForceHttps, setIsSavingForceHttps] = useState(false);
   const extraHostnames = useCapability("extra_hostnames");
@@ -166,8 +167,10 @@ export default function SettingsAccessIndexRoute() {
   };
 
   const getTLSState = useCallback(() => {
+    const generation = tlsEditGeneration.current;
     send("getTLSState", {}, (resp: JsonRpcResponse) => {
       if ("error" in resp) return console.error(resp.error);
+      if (generation !== tlsEditGeneration.current) return;
       const tlsState = resp.result as TLSState;
 
       setTlsMode(tlsState.mode);
@@ -250,6 +253,7 @@ export default function SettingsAccessIndexRoute() {
   // Function to update TLS state - accepts a mode parameter
   const updateTlsState = useCallback(
     (mode: string, cert?: string, key?: string) => {
+      const generation = ++tlsEditGeneration.current;
       const state = { mode } as TLSState;
       if (cert && key) {
         state.certificate = cert;
@@ -265,6 +269,7 @@ export default function SettingsAccessIndexRoute() {
         }
 
         notifications.success(m.access_tls_updated());
+        if (generation !== tlsEditGeneration.current) return;
         if (mode === "disabled") {
           setTlsActive(false);
         } else {
@@ -274,7 +279,9 @@ export default function SettingsAccessIndexRoute() {
           void (async () => {
             for (let attempt = 0; attempt < 30; attempt++) {
               await new Promise(resolve => setTimeout(resolve, 500));
+              if (generation !== tlsEditGeneration.current) return;
               const result = await request("getTLSState", {}, 2000);
+              if (generation !== tlsEditGeneration.current) return;
               if (typeof result === "string" || "error" in result) continue;
               const current = result.result as TLSState;
               if (current.mode === mode && current.applied !== false) {
@@ -282,7 +289,7 @@ export default function SettingsAccessIndexRoute() {
                 return;
               }
             }
-            getTLSState();
+            if (generation === tlsEditGeneration.current) getTLSState();
           })();
         }
       });
@@ -292,6 +299,7 @@ export default function SettingsAccessIndexRoute() {
 
   // Handle TLS mode change
   const handleTlsModeChange = (value: string) => {
+    tlsEditGeneration.current++;
     setTlsMode(value);
 
     // For "disabled" and "self-signed" modes, immediately apply the settings
@@ -301,10 +309,12 @@ export default function SettingsAccessIndexRoute() {
   };
 
   const handleTlsCertChange = (value: string) => {
+    tlsEditGeneration.current++;
     setTlsCert(value);
   };
 
   const handleTlsKeyChange = (value: string) => {
+    tlsEditGeneration.current++;
     setTlsKey(value);
   };
 

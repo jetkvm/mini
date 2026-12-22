@@ -95,22 +95,45 @@ export default function AgentAccessSection() {
     rpc<{ hostname?: string; ipv4_address?: string; ipv6_address?: string }>("getNetworkState")
       .then(setNetwork)
       .catch(() => setNetwork({}));
-    if (hasTls)
-      void rpc<TLSState>("getTLSState")
-        .then(setTlsState)
-        .catch(() => setTlsState(null));
     if (hasTailscale)
       void rpc<TailscaleStatus>("getTailscaleStatus")
         .then(setTailscale)
         .catch(() => setTailscale(null));
     return () => clearInterval(timer);
-  }, [refresh, hasTailscale, hasTls]);
+  }, [refresh, hasTailscale]);
+
+  const tlsPending = tlsState?.forceHttps && tlsState.mode !== "disabled" && !tlsState.applied;
+  const shouldReadTls = hasTls && (!tlsState || tlsPending);
+  useEffect(() => {
+    if (!shouldReadTls) return;
+    let active = true;
+    let reading = false;
+    const read = async () => {
+      if (reading) return;
+      reading = true;
+      try {
+        const state = await rpc<TLSState>("getTLSState");
+        if (active) setTlsState(state);
+      } catch {
+        // Retry without hiding token management or discarding a known state.
+      } finally {
+        reading = false;
+      }
+    };
+    void read();
+    const timer = setInterval(() => void read(), refreshMs);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [shouldReadTls]);
 
   const forceHttps = tlsState?.forceHttps && tlsState.applied && tlsState.mode !== "disabled";
   const scheme = forceHttps ? "https" : "http";
 
   const addresses = useMemo(() => {
     const list: AgentAddress[] = [];
+    if (hasTls && !tlsState) return list;
     if (hostname && mdns !== "disabled" && mdns !== "unknown") {
       list.push({ network: "local", url: `${scheme}://${hostname}.local` });
     }
@@ -129,9 +152,10 @@ export default function AgentAccessSection() {
       list.unshift({ network: "local", url: browser });
     }
     return list;
-  }, [hostname, ipv4, ipv6, mdns, tailscale, scheme]);
+  }, [hostname, ipv4, ipv6, mdns, tailscale, scheme, hasTls, tlsState]);
 
   const defaultAddress = useMemo(() => {
+    if (addresses.length === 0) return "";
     if (isOnDevice) return `${scheme}://${window.location.hostname}`;
     return (
       addresses.find(address => address.network === "tailscale")?.url ??
@@ -154,7 +178,7 @@ export default function AgentAccessSection() {
     [access],
   );
 
-  if (!access || (hasTls && !tlsState) || addresses.length === 0) return null;
+  if (!access) return null;
 
   return (
     <AgentAccessSettings
