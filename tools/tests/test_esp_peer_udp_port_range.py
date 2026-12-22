@@ -3,6 +3,7 @@
 from pathlib import Path
 import subprocess
 import tempfile
+import unittest
 
 root = Path(__file__).resolve().parents[2]
 source = (root / "third_party/esp_peer/src/transport/udp.c").read_text()
@@ -65,10 +66,16 @@ int main(void) {
 }
 '''.replace("HELPER", helper)
 
-with tempfile.TemporaryDirectory() as directory:
-    c = Path(directory) / "test.c"
-    binary = Path(directory) / "test"
-    c.write_text(harness)
-    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
-                    str(c), "-o", str(binary)], check=True)
-    subprocess.run([str(binary)], check=True)
+class LocalUdpPortRangeTest(unittest.TestCase):
+    def test_runtime_range(self):
+        with tempfile.TemporaryDirectory() as directory:
+            c = Path(directory) / "test.c"
+            binary = Path(directory) / "test"
+            c.write_text(harness)
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            str(c), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
