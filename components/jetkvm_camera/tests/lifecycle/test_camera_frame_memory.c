@@ -2,12 +2,13 @@
 
 #include <assert.h>
 #include <pthread.h>
-#include <semaphore.h>
 #include <stdio.h>
 
 #define POLL_US 10000
 
-static sem_t task_go, task_idle;
+static pthread_mutex_t turn_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t turn_changed = PTHREAD_COND_INITIALIZER;
+static bool task_turn;
 static unsigned passes;
 static size_t held;
 static unsigned refusals;
@@ -16,6 +17,23 @@ static bool locked;
 static int64_t now_us;
 static const uint8_t *usb_frame;
 static size_t usb_frame_size;
+
+static void set_turn(bool task)
+{
+    pthread_mutex_lock(&turn_lock);
+    task_turn = task;
+    pthread_cond_broadcast(&turn_changed);
+    pthread_mutex_unlock(&turn_lock);
+}
+
+static void wait_for_turn(bool task)
+{
+    pthread_mutex_lock(&turn_lock);
+    while (task_turn != task) {
+        pthread_cond_wait(&turn_changed, &turn_lock);
+    }
+    pthread_mutex_unlock(&turn_lock);
+}
 
 SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (SemaphoreHandle_t)&locked; }
 void xSemaphoreTake(SemaphoreHandle_t mutex, TickType_t ticks)
@@ -29,8 +47,8 @@ uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t ticks)
 {
     (void)clear, (void)ticks;
     if (passes == 0) {
-        sem_post(&task_idle);
-        sem_wait(&task_go);
+        set_turn(false);
+        wait_for_turn(true);
     }
     --passes;
     now_us += POLL_US;
@@ -92,7 +110,7 @@ bool tud_video_n_frame_xfer(uint_fast8_t control, uint_fast8_t stream,
 
 static void *run_camera_task(void *arg)
 {
-    sem_wait(&task_go);
+    wait_for_turn(true);
     camera_task(arg);
     return NULL;
 }
@@ -100,8 +118,8 @@ static void *run_camera_task(void *arg)
 static void run_task(unsigned count)
 {
     passes = count;
-    sem_post(&task_go);
-    sem_wait(&task_idle);
+    set_turn(true);
+    wait_for_turn(false);
 }
 
 static void host_starts(void)
@@ -204,8 +222,6 @@ static void test_uninstall_frees_the_memory(void)
 int main(void)
 {
     pthread_t task;
-    sem_init(&task_go, 0, 0);
-    sem_init(&task_idle, 0, 0);
     assert(pthread_create(&task, NULL, run_camera_task, NULL) == 0);
     test_memory_only_while_the_host_streams();
     test_browser_frame_reaches_the_host();
