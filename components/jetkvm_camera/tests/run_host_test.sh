@@ -13,7 +13,7 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
   -o "$work/test"
 "$work/test" "$work"
 
-cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread \
   -I"$repo_root/components/jetkvm_camera/tests/lifecycle" \
   -I"$repo_root/components/jetkvm_camera/tests/compat" \
   -I"$repo_root/components/jetkvm_camera/include" \

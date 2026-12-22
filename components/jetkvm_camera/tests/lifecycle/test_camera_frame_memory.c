@@ -1,12 +1,13 @@
 #include "../../jetkvm_camera.c"
 
 #include <assert.h>
-#include <setjmp.h>
+#include <pthread.h>
+#include <semaphore.h>
 #include <stdio.h>
 
 #define POLL_US 10000
 
-static jmp_buf task_stopped;
+static sem_t task_go, task_idle;
 static unsigned passes;
 static size_t held;
 static unsigned refusals;
@@ -27,9 +28,11 @@ void xSemaphoreGive(SemaphoreHandle_t mutex) { (void)mutex; assert(locked); lock
 uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t ticks)
 {
     (void)clear, (void)ticks;
-    if (passes-- == 0) {
-        longjmp(task_stopped, 1);
+    if (passes == 0) {
+        sem_post(&task_idle);
+        sem_wait(&task_go);
     }
+    --passes;
     now_us += POLL_US;
     return 1;
 }
@@ -87,12 +90,18 @@ bool tud_video_n_frame_xfer(uint_fast8_t control, uint_fast8_t stream,
     return true;
 }
 
+static void *run_camera_task(void *arg)
+{
+    sem_wait(&task_go);
+    camera_task(arg);
+    return NULL;
+}
+
 static void run_task(unsigned count)
 {
     passes = count;
-    if (setjmp(task_stopped) == 0) {
-        camera_task(NULL);
-    }
+    sem_post(&task_go);
+    sem_wait(&task_idle);
 }
 
 static void host_starts(void)
@@ -139,6 +148,7 @@ static void test_browser_frame_reaches_the_host(void)
 {
     static uint8_t picture[JETKVM_CAMERA_FRAME_MAX_BYTES];
     const size_t size = jetkvm_camera_black_jpeg(picture, sizeof(picture), 640, 360);
+    picture[size - 3] ^= 1;
     host_starts();
     jetkvm_camera_set_source(true);
     run_task(1);
@@ -193,6 +203,10 @@ static void test_uninstall_frees_the_memory(void)
 
 int main(void)
 {
+    pthread_t task;
+    sem_init(&task_go, 0, 0);
+    sem_init(&task_idle, 0, 0);
+    assert(pthread_create(&task, NULL, run_camera_task, NULL) == 0);
     test_memory_only_while_the_host_streams();
     test_browser_frame_reaches_the_host();
     test_refused_memory_is_asked_for_each_second();
