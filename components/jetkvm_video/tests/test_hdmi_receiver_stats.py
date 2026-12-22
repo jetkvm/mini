@@ -60,12 +60,13 @@ static esp_err_t lt7911exs_get_detected_timings(jetkvm_hdmi_bridge_t *ctx,
 production = "\n".join([
     structure(bridge_header, "tc358743_timings_t"),
     structure(bridge_header, "tc358743_trace_t"),
-    function(bridge, "esp_err_t tc_trace_read("),
     structure(transport_header, "webrtc_transport_hdmi_receiver_t"),
     next(line for line in video.splitlines()
          if line.startswith("#define HDMI_CONNECTION_CHECK_MS")),
     between(bridge, "typedef enum {\n    BRIDGE_UNKNOWN", "bool tc_bridge_is_lt7911exs("),
     lt7911exs_absent,
+    function(bridge, "esp_err_t tc_trace_read("),
+    function(bridge, "esp_err_t tc_restore_analog("),
     function(bridge, "esp_err_t tc_get_sys_status("),
     function(bridge, "static bool tc_has_signal("),
     function(bridge, "esp_err_t tc_get_detected_timings("),
@@ -94,6 +95,7 @@ typedef int portMUX_TYPE;
 static hdmi_trace_event_t event;
 void hdmi_trace_record(hdmi_trace_event_t sample) { event = sample; }
 #define ESP_ERR_TIMEOUT 0x107
+#define ESP_ERR_NOT_SUPPORTED 0x106
 #define ESP_ERR_NOT_FOUND 0x105
 #define ESP_ERR_INVALID_RESPONSE 0x108
 #define ESP_RETURN_ON_FALSE(condition, error, tag, ...) \
@@ -135,6 +137,16 @@ static esp_err_t tc_read_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg,
         for (int i = 0; i < size; i++) *value |= (uint32_t)bytes[i] << (8 * i);
     }
     return error;
+}
+static unsigned writes;
+static esp_err_t tc_write_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg,
+                              int size, uint32_t value)
+{
+    (void)ctx;
+    assert(reg == ANA_CTL && size == 1);
+    ++writes;
+    chip[reg] = value;
+    return ESP_OK;
 }
 static void chip_put16(uint16_t reg, uint16_t value)
 {
@@ -266,6 +278,19 @@ int main(void)
     assert(trace.clk_int == MASK_I_IN_DE_CHG && trace.misc_int == MASK_I_SYNC_CHG);
     assert(trace.analog == 0x31 && trace.hpd && trace.csi_error == 0x81000000);
     assert(trace.vi_status1 == 4 && trace.vi_status3 == 0x18);
+
+    uint32_t before = 0, after = 0;
+    chip[ANA_CTL] = 0;
+    assert(tc_restore_analog(&bridge, &before, &after) == ESP_OK);
+    assert(before == 0 && after == 0x31 && writes == 1);
+    read_error = ESP_ERR_TIMEOUT;
+    assert(tc_restore_analog(&bridge, &before, &after) == ESP_ERR_TIMEOUT && writes == 1);
+    read_error = ESP_OK;
+    s_chip = BRIDGE_LT7911EXS;
+    const unsigned reads_before = reads;
+    assert(tc_restore_analog(&bridge, &before, &after) == ESP_ERR_NOT_SUPPORTED);
+    assert(tc_trace_read(&bridge, &trace) == ESP_ERR_NOT_SUPPORTED);
+    assert(writes == 1 && reads == reads_before);
     puts("hdmiReceiver source: signal, display asleep, clock without sync, "
          "unsettled timings, I2C error: PASS");
 }

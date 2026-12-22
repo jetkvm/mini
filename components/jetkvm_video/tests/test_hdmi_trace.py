@@ -62,10 +62,12 @@ static int httpd_resp_send_chunk(void *r, const char *data, size_t n)
 typedef int tc358743_timings_t;
 typedef struct { int cam, bridge, active_timings; bool preview_only_active; } app_ctx_t;
 static app_ctx_t ctx = {.cam = 1, .active_timings = 1920};
-static int width = 1920, csi, phy;
+static int width = 1920, csi, phy, analog, analog_result;
 static bool s_capture_suspended;
 static void trace_receiver(app_ctx_t *c, bool force) { (void)c; (void)force; }
 static int tc_reset_phy(int *bridge) { assert(bridge == &ctx.bridge); ++phy; return ESP_OK; }
+static int tc_restore_analog(int *bridge, uint32_t *before, uint32_t *after)
+{ assert(bridge == &ctx.bridge); ++analog; *before = 0x30; *after = 0x31; return analog_result; }
 static int video_detect_timings(int *bridge, int *out) { (void)bridge; *out = width; return ESP_OK; }
 static bool timings_equal(int *a, int *b) { return *a == *b; }
 static int csi_restart_rx_phase(app_ctx_t *c, int n, const char *s)
@@ -128,6 +130,12 @@ int main(void)
     ctx.cam = 1;
     locking = true;
     assert(post("phy",3) == 200 && phy == 2);
+    assert(post("ana",3) == 200 && analog == 1 && phy == 2 && csi == 1);
+    locking = stalled = false;
+    analog_result = ESP_ERR_NOT_SUPPORTED;
+    assert(post("ana",3) == 409 && analog == 2);
+    stalled = true;
+    assert(post("ana",3) == 503 && analog == 2);
     assert(hdmi_trace_download(NULL) == ESP_OK);
     for (unsigned i = 0; i < TRACE_ROWS + 8; ++i) {
         hdmi_trace_record((hdmi_trace_event_t){
@@ -160,9 +168,13 @@ with tempfile.TemporaryDirectory() as temp:
     assert [row['event'] for row in rows] == [
         'clean', 'noise', 'manualCsi', 'manualCsiResult', 'manualCsi',
         'manualCsiResult', 'blank', 'manualCsi', 'manualCsiResult',
-        'manualPhy', 'manualPhyResult', 'manualPhyExpired', 'manualPhy', 'manualPhyResult']
+        'manualPhy', 'manualPhyResult', 'manualPhyExpired', 'manualPhy', 'manualPhyResult',
+        'manualAnalog', 'analogControl', 'manualAnalogResult',
+        'manualAnalog', 'manualAnalogResult', 'manualAnalogExpired']
     assert rows[1]['ms'] - rows[0]['ms'] == 3700
-    assert [row['result'] for row in rows if row['event'].endswith('Result')] == [3, 0, 3, 0, 0]
+    assert [row['result'] for row in rows if row['event'].endswith('Result')] == [3, 0, 3, 0, 0, 0, 5]
+    control = next(row for row in rows if row['event'] == 'analogControl')
+    assert (control['before'], control['after']) == (0x30, 0x31)
     assert rolled['overwrittenDuringDownload'] == 1
     assert rolled['dropped'] == len(rows) + 8
     assert [row['frames'] for row in rolled['events']] == list(range(9, 1032))

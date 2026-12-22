@@ -9,6 +9,7 @@ typedef enum {
     HDMI_TRACE_NONE,
     HDMI_TRACE_CSI,
     HDMI_TRACE_PHY,
+    HDMI_TRACE_ANALOG,
 } hdmi_trace_action_t;
 
 /* The ring keeps pointers to the event name and field list. Both must be

@@ -71,10 +71,11 @@
       <section>
         <h2>Try one recovery action</h2>
         <p>If the picture is bad, try one action. It briefly interrupts video. Mark the result above.
-          Try the other action on a separate failure.</p>
+          Try another action on a separate failure.</p>
         <div class="actions">
           <button value="csi">Restart capture</button>
           <button value="phy">Reset HDMI receiver</button>
+          <button value="ana">Restore HDMI input</button>
         </div>
         <p role="status"></p>
       </section>
@@ -97,6 +98,7 @@
       blank: "Marked no picture.",
       csi: "Capture restarted. Mark the picture again.",
       phy: "HDMI receiver reset. Mark the picture again.",
+      ana: "HDMI input restored. Mark the picture again.",
       download: "Download started for hdmi-trace.json."
     };
 

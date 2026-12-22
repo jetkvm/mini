@@ -5320,7 +5320,8 @@ static esp_err_t trace_service(app_ctx_t *ctx)
     hdmi_trace_action_t action = hdmi_trace_take();
     if (!action) return ESP_OK;
     hdmi_trace_record((hdmi_trace_event_t){
-        .event = action == HDMI_TRACE_CSI ? "manualCsi" : "manualPhy",
+        .event = action == HDMI_TRACE_CSI ? "manualCsi" :
+            action == HDMI_TRACE_PHY ? "manualPhy" : "manualAnalog",
     });
     esp_err_t result = ESP_ERR_INVALID_STATE;
     esp_err_t rearm = ESP_OK;
@@ -5330,6 +5331,16 @@ static esp_err_t trace_service(app_ctx_t *ctx)
     }
     if (action == HDMI_TRACE_PHY) {
         result = tc_reset_phy(&ctx->bridge);
+    } else if (action == HDMI_TRACE_ANALOG) {
+        uint32_t before = 0;
+        uint32_t after = 0;
+        result = tc_restore_analog(&ctx->bridge, &before, &after);
+        if (result == ESP_OK) {
+            hdmi_trace_record((hdmi_trace_event_t){
+                .event = "analogControl", .fields = "before,after",
+                .values = {before, after},
+            });
+        }
     } else if (ctx->cam) {
         tc358743_timings_t signal = {0};
         if (video_detect_timings(&ctx->bridge, &signal) == ESP_OK &&

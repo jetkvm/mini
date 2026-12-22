@@ -202,6 +202,10 @@ typedef struct {
 } tc358743_trace_t;
 
 esp_err_t tc_trace_read(jetkvm_hdmi_bridge_t *ctx, tc358743_trace_t *trace);
+/* The ANA_CTL write of the DVI-to-HDMI interrupt, with the register value on
+ * both sides of it. ESP_ERR_NOT_SUPPORTED on the LT7911EXS. */
+esp_err_t tc_restore_analog(jetkvm_hdmi_bridge_t *ctx, uint32_t *before,
+                            uint32_t *after);
 void tc_poll_interrupts(jetkvm_hdmi_bridge_t *ctx);
 void tc_log_signal_status(jetkvm_hdmi_bridge_t *ctx);
 void tc_log_top_interrupts(jetkvm_hdmi_bridge_t *ctx);

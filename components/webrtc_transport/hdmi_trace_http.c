@@ -66,10 +66,15 @@ esp_err_t hdmi_trace_post(httpd_req_t *req)
         }
     }
 
-    if (size != 3 || (memcmp(body, "csi", 3) != 0 && memcmp(body, "phy", 3) != 0)) {
+    hdmi_trace_action_t action = HDMI_TRACE_NONE;
+    if (size == 3) {
+        if (memcmp(body, "csi", 3) == 0) action = HDMI_TRACE_CSI;
+        else if (memcmp(body, "phy", 3) == 0) action = HDMI_TRACE_PHY;
+        else if (memcmp(body, "ana", 3) == 0) action = HDMI_TRACE_ANALOG;
+    }
+    if (action == HDMI_TRACE_NONE) {
         return reply(req, "400 Bad Request", "Invalid action.");
     }
-    hdmi_trace_action_t action = body[0] == 'c' ? HDMI_TRACE_CSI : HDMI_TRACE_PHY;
     switch (hdmi_trace_request(action)) {
     case ESP_OK:
         return reply(req, "200 OK", "OK");
@@ -77,7 +82,7 @@ esp_err_t hdmi_trace_post(httpd_req_t *req)
         return reply(req, "409 Conflict",
                      "Capture is inactive or the video mode changed. Wait for a stable signal and try again.");
     case ESP_ERR_NOT_SUPPORTED:
-        return reply(req, "409 Conflict", "The HDMI receiver is recovering. Wait until it is ready, then try again.");
+        return reply(req, "409 Conflict", "The HDMI receiver is recovering or does not support this action. Wait a few seconds, then try again.");
     case ESP_ERR_NOT_FINISHED:
         return reply(req, "409 Conflict", "A recovery action is still running. Check the picture in a few seconds.");
     case ESP_ERR_TIMEOUT:

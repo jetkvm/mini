@@ -22,6 +22,17 @@ static struct {
     esp_err_t result;
 } s_request;
 
+static const char *const s_expired[] = {
+    [HDMI_TRACE_CSI] = "manualCsiExpired",
+    [HDMI_TRACE_PHY] = "manualPhyExpired",
+    [HDMI_TRACE_ANALOG] = "manualAnalogExpired",
+};
+static const char *const s_result[] = {
+    [HDMI_TRACE_CSI] = "manualCsiResult",
+    [HDMI_TRACE_PHY] = "manualPhyResult",
+    [HDMI_TRACE_ANALOG] = "manualAnalogResult",
+};
+
 void hdmi_trace_bridge_unavailable(bool unavailable)
 {
     portENTER_CRITICAL(&s_lock);
@@ -72,7 +83,7 @@ esp_err_t hdmi_trace_request(hdmi_trace_action_t action)
             portEXIT_CRITICAL(&s_lock);
             if (!running) {
                 hdmi_trace_record((hdmi_trace_event_t){
-                    .event = action == HDMI_TRACE_CSI ? "manualCsiExpired" : "manualPhyExpired",
+                    .event = s_expired[action],
                     .result = ESP_ERR_TIMEOUT,
                 });
             }
@@ -106,7 +117,7 @@ hdmi_trace_action_t hdmi_trace_take(void)
 void hdmi_trace_finish(hdmi_trace_action_t action, esp_err_t result)
 {
     hdmi_trace_record((hdmi_trace_event_t){
-        .event = action == HDMI_TRACE_CSI ? "manualCsiResult" : "manualPhyResult",
+        .event = s_result[action],
         .result = result,
     });
     portENTER_CRITICAL(&s_lock);

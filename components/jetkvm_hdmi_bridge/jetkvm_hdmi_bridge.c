@@ -1224,6 +1224,19 @@ esp_err_t tc_trace_read(jetkvm_hdmi_bridge_t *ctx, tc358743_trace_t *trace)
     return tc_read_reg(ctx, CSI_ERR, 4, &trace->csi_error);
 }
 
+esp_err_t tc_restore_analog(jetkvm_hdmi_bridge_t *ctx, uint32_t *before,
+                            uint32_t *after)
+{
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    esp_err_t result = tc_read_reg(ctx, ANA_CTL, 1, before);
+    if (result != ESP_OK) return result;
+    result = tc_write_reg(ctx, ANA_CTL, 1, MASK_APPL_PCSX_NORMAL | MASK_ANALOG_ON);
+    if (result != ESP_OK) return result;
+    return tc_read_reg(ctx, ANA_CTL, 1, after);
+}
+
 bool tc_wait_event(jetkvm_hdmi_bridge_t *ctx, uint32_t timeout_ms)
 {
     if (s_chip == BRIDGE_LT7911EXS) {
