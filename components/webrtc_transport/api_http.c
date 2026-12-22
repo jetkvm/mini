@@ -464,6 +464,21 @@ static bool reply_has_result(const char *reply, size_t size)
     return result;
 }
 
+/* A certificate token can install a custom certificate/key pair only.
+ * Require exactly these fields so future TLS settings remain Admin-only. */
+static bool certificate_update_allowed(const cJSON *params)
+{
+    const cJSON *state = cJSON_GetObjectItemCaseSensitive(params, "state");
+    const cJSON *mode = cJSON_GetObjectItemCaseSensitive(state, "mode");
+    const cJSON *cert = cJSON_GetObjectItemCaseSensitive(state, "certificate");
+    const cJSON *key = cJSON_GetObjectItemCaseSensitive(state, "privateKey");
+    return cJSON_IsObject(params) && cJSON_GetArraySize(params) == 1 &&
+           cJSON_IsObject(state) && cJSON_GetArraySize(state) == 3 &&
+           cJSON_IsString(mode) && strcmp(mode->valuestring, "custom") == 0 &&
+           cJSON_IsString(cert) && cert->valuestring[0] != '\0' &&
+           cJSON_IsString(key) && key->valuestring[0] != '\0';
+}
+
 static void run_rpc(const api_job_t *job, api_call_t *call)
 {
     cJSON *request = cJSON_ParseWithLength(job->body, job->body_size);
@@ -480,6 +495,17 @@ static void run_rpc(const api_job_t *job, api_call_t *call)
     }
     const cJSON *id = cJSON_GetObjectItemCaseSensitive(request, "id");
     if (!api_method_allowed(call, method->valuestring, &error)) {
+        api_send_error(job->req, id, &error, call);
+        cJSON_Delete(request);
+        return;
+    }
+
+    if (call->identity.role == JETKVM_API_ROLE_CERTIFICATE &&
+        strcmp(method->valuestring, "setTLSState") == 0 &&
+        !certificate_update_allowed(cJSON_GetObjectItemCaseSensitive(request,
+                                                                    "params"))) {
+        error = make_error(403, JETKVM_API_ERROR_FORBIDDEN,
+                           "A certificate token can only install a custom certificate and private key.");
         api_send_error(job->req, id, &error, call);
         cJSON_Delete(request);
         return;
@@ -773,6 +799,13 @@ static esp_err_t api_handler(httpd_req_t *req)
     jetkvm_api_identity_t identity;
     jetkvm_api_error_t error;
     if (!jetkvm_api_authenticate(authorization, &identity, &error)) {
+        api_send_error(req, NULL, &error, NULL);
+        return ESP_OK;
+    }
+
+    if (identity.role == JETKVM_API_ROLE_CERTIFICATE && route != API_ROUTE_RPC) {
+        error = make_error(403, JETKVM_API_ERROR_FORBIDDEN,
+                           "A certificate token can only use /api/rpc.");
         api_send_error(req, NULL, &error, NULL);
         return ESP_OK;
     }

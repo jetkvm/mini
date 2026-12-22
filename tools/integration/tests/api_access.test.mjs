@@ -79,6 +79,45 @@ test('a token calls the methods of its role without a browser session, until a p
   assert.equal((await control.rpc('getDeviceID')).status, 200, 'the token works again when API access is on');
 });
 
+test('a certificate token has no access outside custom TLS certificate management', { timeout: 120_000 }, async t => {
+  const mini = await connect();
+  let api = null;
+  t.after(async () => {
+    try {
+      await mini.open();
+      await api?.restore();
+    } finally {
+      await mini.close();
+    }
+  });
+  api = await apiAccess(mini);
+  const cert = await api.token('certificate');
+  const admin = await api.token('admin');
+  await mini.leave();
+
+  for (const method of ['ping', 'getNetworkSettings', 'keyboardReport', 'factoryReset', 'createApiToken']) {
+    assert.deepEqual(refusal(await cert.rpc(method)), [403, ROLE_TOO_LOW], method);
+  }
+  assert.deepEqual(refusal(await cert.screenshot()), [403, ROLE_TOO_LOW]);
+  assert.deepEqual(refusal(await cert.mcp('tools/list')), [403, ROLE_TOO_LOW]);
+  const before = await admin.rpc('getTLSState');
+  if (before.json?.error?.code === NO_METHOD) return;
+  assert.equal(before.status, 200);
+  assert.deepEqual((await cert.rpc('getTLSState')).json.result, before.json.result);
+  assert.equal(before.json.result.privateKey, '');
+  const custom = { mode: 'custom', certificate: 'not a certificate', privateKey: 'not a key' };
+  for (const params of [undefined, {}, { state: { mode: 'disabled' } }, { state: { mode: 'self-signed' } },
+    { state: { ...custom, privateKey: '' } }, { state: { ...custom, forceHttps: false } },
+    { state: custom, forceHttps: false }]) {
+    assert.deepEqual(refusal(await cert.rpc('setTLSState', params)), [403, ROLE_TOO_LOW]);
+  }
+  // Valid request shape reaches the existing TLS parser, but invalid PEM cannot change TLS.
+  const invalid = await cert.rpc('setTLSState', { state: custom });
+  assert.equal(invalid.status, 200);
+  assert.equal(invalid.json.error.code, -32603);
+  assert.deepEqual((await cert.rpc('getTLSState')).json.result, before.json.result);
+});
+
 // OS Services video replaces the picture of the HDMI input, so the test
 // turns it off.
 test('a screenshot is a JPEG of the screen, also with no browser session, and a region gives a part of it', { timeout: 180_000 }, async t => {
