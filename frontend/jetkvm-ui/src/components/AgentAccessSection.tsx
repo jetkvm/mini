@@ -23,6 +23,12 @@ interface ApiAccessState {
   }[];
 }
 
+interface TLSState {
+  mode: string;
+  applied?: boolean;
+  forceHttps?: boolean;
+}
+
 interface TailscaleStatus {
   running: boolean;
   self?: { dnsName: string; tailscaleIPs: string[] | null };
@@ -46,7 +52,7 @@ export default function AgentAccessSection() {
   const [mdns, setMdns] = useState<mDNSMode>("unknown");
   const hasTailscale = useCapability("tailscale");
   const hasTls = useCapability("tls");
-  const [tlsState, setTlsState] = useState<{ mode: string; applied?: boolean; forceHttps?: boolean } | null>(null);
+  const [tlsState, setTlsState] = useState<TLSState | null>(null);
   const [tailscale, setTailscale] = useState<TailscaleStatus | null>(null);
   const [network, setNetwork] = useState<{
     hostname?: string;
@@ -90,7 +96,7 @@ export default function AgentAccessSection() {
       .then(setNetwork)
       .catch(() => setNetwork({}));
     if (hasTls)
-      void rpc<{ mode: string; applied?: boolean; forceHttps?: boolean }>("getTLSState")
+      void rpc<TLSState>("getTLSState")
         .then(setTlsState)
         .catch(() => setTlsState(null));
     if (hasTailscale)
@@ -100,8 +106,8 @@ export default function AgentAccessSection() {
     return () => clearInterval(timer);
   }, [refresh, hasTailscale, hasTls]);
 
-  const scheme = tlsState?.forceHttps && tlsState.applied && tlsState.mode !== "disabled"
-    ? "https" : "http";
+  const forceHttps = tlsState?.forceHttps && tlsState.applied && tlsState.mode !== "disabled";
+  const scheme = forceHttps ? "https" : "http";
 
   const addresses = useMemo(() => {
     const list: AgentAddress[] = [];
