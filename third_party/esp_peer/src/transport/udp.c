@@ -153,9 +153,8 @@ int WEAK udp_socket_bind(udp_socket_t *udp_socket, esp_peer_addr_t *addr)
 
         if (bind_udp_port(udp_socket->ipv6_fd, (struct sockaddr *)&sin6, sizeof(sin6), &sin6.sin6_port, min, max) < 0) {
             ESP_LOGE(TAG, "Failed to bind ipv6 socket");
-            if (min) return -1;
-            /* Automatic allocation keeps the usable IPv4 socket. The ICE
-             * agent has not yet published either socket to the session. */
+            /* Keep the usable IPv4 socket. The ICE agent has not yet
+             * published either socket to the session. */
             close(udp_socket->ipv6_fd);
             udp_socket->ipv6_fd = -1;
         }
