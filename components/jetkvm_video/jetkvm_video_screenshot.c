@@ -41,6 +41,10 @@ _Static_assert(JETKVM_VIDEO_SCREENSHOT_MAX_WIDTH == VIDEO_SCREENSHOT_MAX_WIDTH &
                        VIDEO_SCREENSHOT_MAX_HEIGHT,
                "the largest screenshot of both sources");
 
+struct jetkvm_video_screenshot_settle {
+    video_screenshot_still_t still;
+};
+
 static const char *TAG = "screenshot";
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -395,25 +399,43 @@ static jetkvm_video_screenshot_result_t screenshot_encode(
     return JETKVM_VIDEO_SCREENSHOT_OK;
 }
 
+static bool screenshot_still(jetkvm_video_screenshot_settle_t **settle,
+                             const video_screenshot_plan_t *plan,
+                             const uint8_t *picture, uint32_t fingerprint)
+{
+    if (*settle == NULL) {
+        size_t bytes = sizeof(**settle);
+        *settle = screenshot_alloc(&bytes, MALLOC_CAP_SPIRAM);
+        if (*settle == NULL) {
+            return false;
+        }
+        memset(*settle, 0, sizeof(**settle));
+    }
+    return video_screenshot_still(&(*settle)->still, picture,
+                                  plan->encode_width, plan->encode_height,
+                                  fingerprint);
+}
+
 static jetkvm_video_screenshot_result_t screenshot_finish(
     const jetkvm_video_screenshot_request_t *request,
     jetkvm_video_screenshot_t *screenshot,
     const video_screenshot_plan_t *plan, uint8_t *picture,
     uint32_t *quality)
 {
+    video_screenshot_pad(picture, plan->width, plan->height,
+                         plan->encode_width, plan->encode_height);
     if (request->fingerprint_only) {
         screenshot->fingerprint = video_screenshot_fingerprint(
             picture, plan->width, plan->height, plan->encode_width);
-        if (!request->jpeg_if_unchanged ||
-            screenshot->fingerprint != request->unchanged_fingerprint) {
+        if (request->settle == NULL ||
+            !screenshot_still(request->settle, plan, picture,
+                              screenshot->fingerprint)) {
             return JETKVM_VIDEO_SCREENSHOT_OK;
         }
     }
     if (__atomic_load_n(&s_pauses, __ATOMIC_ACQUIRE) != 0U) {
         return JETKVM_VIDEO_SCREENSHOT_SESSION_START;
     }
-    video_screenshot_pad(picture, plan->width, plan->height,
-                         plan->encode_width, plan->encode_height);
     return screenshot_encode(plan, picture, screenshot, quality);
 }
 
@@ -605,4 +627,10 @@ void jetkvm_video_screenshot_free(jetkvm_video_screenshot_t *screenshot)
     heap_caps_free(screenshot->jpeg);
     screenshot->jpeg = NULL;
     screenshot->jpeg_size = 0;
+}
+
+void jetkvm_video_screenshot_settle_free(
+    jetkvm_video_screenshot_settle_t *settle)
+{
+    heap_caps_free(settle);
 }

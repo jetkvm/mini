@@ -112,6 +112,8 @@ typedef enum {
     JETKVM_VIDEO_SCREENSHOT_FAILED,
 } jetkvm_video_screenshot_result_t;
 
+typedef struct jetkvm_video_screenshot_settle jetkvm_video_screenshot_settle_t;
+
 typedef struct {
     /* Source pixels. crop_width 0 is the whole frame. The region grows to
      * even edges. */
@@ -124,10 +126,10 @@ typedef struct {
     bool sizes_only;
     /* No JPEG: the sizes and the fingerprint only. */
     bool fingerprint_only;
-    /* With fingerprint_only: the JPEG also, when the fingerprint is
-     * unchanged_fingerprint. */
-    bool jpeg_if_unchanged;
-    uint32_t unchanged_fingerprint;
+    /* With fingerprint_only: the JPEG also, when the picture is still since
+     * the earlier calls with this settle. Starts as a pointer to NULL; free
+     * with jetkvm_video_screenshot_settle_free(). */
+    jetkvm_video_screenshot_settle_t **settle;
     /* The wait for a frame while frames come. When no frame came in the
      * last second (video sleep, hidden host display, a new mode), the wait
      * is at least JETKVM_VIDEO_SCREENSHOT_COLD_START_MS. */
@@ -184,6 +186,8 @@ jetkvm_video_screenshot_result_t jetkvm_video_screenshot(
     const jetkvm_video_screenshot_request_t *request,
     jetkvm_video_screenshot_t *screenshot);
 void jetkvm_video_screenshot_free(jetkvm_video_screenshot_t *screenshot);
+void jetkvm_video_screenshot_settle_free(
+    jetkvm_video_screenshot_settle_t *settle);
 
 /* A browser session that starts needs the PSRAM that a screenshot holds for
  * its picture. pause() refuses new screenshots, ends the wait of the one that
