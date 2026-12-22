@@ -40,12 +40,14 @@
     { "state": { "https": true, "video": true },
       "holdSeconds": 5 },
     { "state": { "https": true, "video": true, "wireguard": true, "upload": true },
-      "holdSeconds": 10 }
+      "holdSeconds": 10 },
+    { "state": {},
+      "holdSeconds": 0 }
   ],
 
-  // Broad coverage of features together: first half over HTTP (including the tlsReserveMin
-  // update-check series and takeover), second half over HTTPS from Tailscale
-  // through the final OTA.
+  // Broad coverage of features together: first half over HTTP (including the
+  // tlsReserveMin update-check series and takeover), second half over HTTPS
+  // from Tailscale through the final OTA.
   "full": [
     { "state": { "video": true },
       "holdSeconds": 3 },
