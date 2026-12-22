@@ -105,7 +105,7 @@ static bool parse_port(const char **cursor, uint16_t *port)
         value = value * 10U + (unsigned)(*p++ - '0');
         if (++digits > 5 || value > UINT16_MAX) return false;
     }
-    if (!digits || !value) return false;
+    if (!digits || value < 1024U) return false;
     *cursor = p;
     *port = (uint16_t)value;
     return true;

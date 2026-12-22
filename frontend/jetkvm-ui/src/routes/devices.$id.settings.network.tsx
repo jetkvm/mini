@@ -541,7 +541,7 @@ export default function SettingsNetworkRoute() {
                         const match = /^(\d{1,5})-(\d{1,5})$/.exec(value);
                         if (
                           !match ||
-                          Number(match[1]) < 1 ||
+                          Number(match[1]) < 1024 ||
                           Number(match[2]) > 65535 ||
                           Number(match[1]) > Number(match[2])
                         ) {

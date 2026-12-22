@@ -575,7 +575,12 @@ static void test_webrtc_udp_port_range(void)
     assert(jetkvm_network_settings_udp_port_range("", &min, &max) && !min && !max);
     assert(jetkvm_network_settings_udp_port_range("49152-49159", &min, &max) &&
            min == 49152 && max == 49159);
-    const char *invalid[] = {"0-1", "5-4", "1-65536", "1", "1-2x", " 1-2", "1-",
+    assert(jetkvm_network_settings_udp_port_range("1024-1024", &min, &max) &&
+           min == 1024 && max == 1024);
+    assert(jetkvm_network_settings_udp_port_range("1024-65535", &min, &max) &&
+           min == 1024 && max == 65535);
+    const char *invalid[] = {"0-1", "1-10", "1023-1024", "1024-1023", "49159-49152",
+                             "1024-65536", "1024", "1024-1025x", " 1024-1025", "1024-",
                              "999999-1", "-1-2"};
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
         assert(!jetkvm_network_settings_udp_port_range(invalid[i], &min, &max));
@@ -595,6 +600,8 @@ static void test_webrtc_udp_port_range(void)
            !loaded.webrtc_udp_port_range[0]);
     assert(jetkvm_network_settings_connectivity_equal(&saved, &loaded));
     replace(settings, "webrtc_udp_port_range", "49159-49152");
+    assert(!submit(&context, settings));
+    replace(settings, "webrtc_udp_port_range", "1023-1024");
     assert(!submit(&context, settings));
     cJSON_DeleteItemFromObjectCaseSensitive(settings, "webrtc_udp_port_range");
     assert(submit(&context, settings) && !strcmp(saved.webrtc_udp_port_range, "49152-49159"));

@@ -74,7 +74,8 @@ Once it boots, open the address shown on the device's display in a browser.
 
 In Settings > Network, enter an inclusive range such as `49152-49159` in
 Local WebRTC UDP port range, then save. Leave the field empty (default) for
-automatic allocation. The setting persists across reboots and applies to
+automatic allocation. Ports 1024–65535 are accepted; prefer the dynamic/private
+range 49152–65535. The setting persists across reboots and applies to
 new WebRTC sessions; reconnect to use the new range.
 
 The range applies to the Mini's local UDP sockets, not to the browser's ports,
