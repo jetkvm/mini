@@ -1230,25 +1230,27 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
 
   switches.mqtt = mqttSwitch({ rpc, stats, address: new URL(image.base).hostname });
 
-  switches.tailscale = tailscaleSwitch({ page, url: miniUrl, rpc, keyFile: tailscaleKeyFile });
+  const withRpc = httpsCalls({
+    page, rpc,
+    hasSession: () => switches.video.isOn(),
+    ownRpc: async use => {
+      const context = await page.context().browser().newContext({ ignoreHTTPSErrors: true });
+      try {
+        const own = await context.newPage();
+        await own.goto(url, { waitUntil: 'domcontentloaded' });
+        return await use(pageRpc(own));
+      } finally {
+        await context.close();
+      }
+    },
+  });
+
+  switches.tailscale = tailscaleSwitch({ page, url: miniUrl, rpc, withRpc, keyFile: tailscaleKeyFile });
 
   switches.wireguard = wireguardSwitch({ page, url: miniUrl, rpc });
 
   switches.https = httpsSwitch({
-    withRpc: httpsCalls({
-      page, rpc,
-      hasSession: () => switches.video.isOn(),
-      ownRpc: async use => {
-        const context = await page.context().browser().newContext({ ignoreHTTPSErrors: true });
-        try {
-          const own = await context.newPage();
-          await own.goto(url, { waitUntil: 'domcontentloaded' });
-          return await use(pageRpc(own));
-        } finally {
-          await context.close();
-        }
-      },
-    }),
+    withRpc,
     portOpen: () => new Promise(resolve => {
       const socket = net.connect({ host: new URL(httpsUrl).hostname, port: 443 });
       socket.setTimeout(2000, () => { socket.destroy(); resolve(false); });

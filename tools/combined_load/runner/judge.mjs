@@ -1067,7 +1067,7 @@ function examine(rows, criteria, allKnown, again = false) {
   for (const failure of failures) {
     failure.offNetwork = link.off.filter(t => t >= failure.from - LINK_SHOWS_FOR_MS && t <= failure.t);
   }
-  const settings = rows.find(row => row.run)?.run.settings;
+  const { settings, notTested } = rows.find(row => row.run)?.run ?? {};
   const noData = [...broke.noData, ...slowed.noData];
   const glitches = slowed.failures.map(glitch => {
     const { until, worst } = slowed.spans.get(glitch);
@@ -1078,7 +1078,7 @@ function examine(rows, criteria, allKnown, again = false) {
     return { measure, seconds: sorted.length, median: sorted[Math.floor((sorted.length - 1) / 2)], lowest: sorted[0] };
   });
   const { list, board } = rows.find(row => row.run)?.run ?? {};
-  return { result, outcome, unnamed, faultIssues, failures, undecided, known: knownBreaches, notOccurred, host, load, link, settings, packetsLost,
+  return { result, outcome, unnamed, faultIssues, failures, undecided, known: knownBreaches, notOccurred, host, load, link, settings, notTested, packetsLost,
     walk: { list, board, seconds: samples.length },
     walkAgain, noData, changes: judgedChanges, ...(usability.length ? { usability: { seconds: samples.length, glitches } } : {}),
     ...(speeds.length ? { speeds } : {}),
@@ -1194,7 +1194,9 @@ function changesLine(changes) {
   return `CHANGES  ${changes.length}, slowest: ${slowest.join(', ')}`;
 }
 
-export function report({ result, outcome = result, unnamed, faultIssues = [], failures, undecided, known = [], notOccurred = [], host, load = {}, link = {}, settings, packetsLost = [], walkAgain = [], noData = [], toolNotes = [], usability, speeds, memory, walk = { seconds: 0 }, changes = [] }, startedAt) {
+export const notTestedLine = notTested => `Not tested: ${notTested.map(({ variable, reason }) => `${variable} (${reason})`).join(', ')}`;
+
+export function report({ result, outcome = result, unnamed, faultIssues = [], failures, undecided, known = [], notOccurred = [], host, load = {}, link = {}, settings, notTested = [], packetsLost = [], walkAgain = [], noData = [], toolNotes = [], usability, speeds, memory, walk = { seconds: 0 }, changes = [] }, startedAt) {
   const at = t => {
     const seconds = Math.round((t - startedAt) / 1000);
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -1301,6 +1303,7 @@ export function report({ result, outcome = result, unnamed, faultIssues = [], fa
   else if (result === 'fail' && unnamed !== undefined) {
     out.push(`FAIL  ${unnamed} ${unnamed === 1 ? 'line' : 'lines'} that no entry names${faultIssues.length ? `, and known faults: ${faultIssues.map(n => `#${n}`).join(', ')}` : ''}`);
   } else out.push(result.toUpperCase());
+  if (notTested.length) out.push(notTestedLine(notTested));
   return out.join('\n');
 }
 

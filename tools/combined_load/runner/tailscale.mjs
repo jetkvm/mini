@@ -15,7 +15,9 @@ export async function tailnetPath(address) {
   }
 }
 
-export function tailscaleSwitch({ page, url, rpc, keyFile, path = tailnetPath }) {
+// Without a key file, the Mini uses the identity that it has, and the switch
+// never sends authKey: an empty one would erase the stored key.
+export function tailscaleSwitch({ page, url, rpc, withRpc = use => use(rpc), keyFile, path = tailnetPath }) {
   let address = null;
   let pathNow = null;
   let pathAt = 0;
@@ -28,13 +30,16 @@ export function tailscaleSwitch({ page, url, rpc, keyFile, path = tailnetPath })
     }
   };
   return {
+    available: async () => Boolean(keyFile) || withRpc(async call => (await call('getTailscaleStatus').catch(error => {
+      if (/not found/i.test(error.message)) return {};
+      throw error;
+    })).loggedIn === true),
     prepare: async () => {
-      if (!fs.existsSync(keyFile)) throw new Error(`JETKVM_TAILSCALE_AUTH_KEY_FILE names ${keyFile}, which does not exist`);
+      if (keyFile && !fs.existsSync(keyFile)) throw new Error(`JETKVM_TAILSCALE_AUTH_KEY_FILE names ${keyFile}, which does not exist`);
       return {};
     },
     on: async () => {
-      const authKey = fs.readFileSync(keyFile, 'utf8').trim();
-      await rpc('setTailscaleConfig', { enabled: true, authKey });
+      await rpc('setTailscaleConfig', { enabled: true, ...(keyFile ? { authKey: fs.readFileSync(keyFile, 'utf8').trim() } : {}) });
       const end = Date.now() + 60_000;
       let status;
       for (;;) {
@@ -54,7 +59,7 @@ export function tailscaleSwitch({ page, url, rpc, keyFile, path = tailnetPath })
       if (onTailnet()) await page.goto(lan(), { waitUntil: 'domcontentloaded' });
       address = null;
       pathNow = null;
-      await rpc('setTailscaleConfig', { enabled: false, authKey: '' }).catch(error => {
+      await rpc('setTailscaleConfig', { enabled: false, ...(keyFile ? { authKey: '' } : {}) }).catch(error => {
         if (!/not found/i.test(error.message)) throw error;
       });
     },
