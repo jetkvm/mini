@@ -71,10 +71,15 @@ touch = start();
 touch.move(300, 400, 2);
 touch.move(300, 400, 0);
 assert.deepEqual(take(), [[300, 400, 1]]);
+touch.wheel(1, 0);
 mock.timers.tick(549);
 assert.deepEqual(take(), []);
 mock.timers.tick(1);
 assert.deepEqual(take(), [[300, 400, 0]]);
+touch.wheel(1, 0);
+assert.equal(take().length, 2, "a swipe works again after the long press");
+mock.timers.tick(150);
+take();
 mock.timers.tick(5000);
 assert.deepEqual(take(), []);
 

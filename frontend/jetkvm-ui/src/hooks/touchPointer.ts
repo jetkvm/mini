@@ -18,6 +18,7 @@ export function createTouchPointer(report: Report) {
   let pointer = { x: MAX / 2, y: MAX / 2 };
   let finger: { x: number; y: number } | null = null;
   let held = false;
+  let longPress = false;
   let buttons = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -26,6 +27,7 @@ export function createTouchPointer(report: Report) {
     const contact = finger ?? (held ? pointer : null);
     finger = null;
     held = false;
+    longPress = false;
     if (contact) report(contact.x, contact.y, 0);
   };
   const liftAfter = (ms: number) => {
@@ -50,6 +52,7 @@ export function createTouchPointer(report: Report) {
       } else if (pressed & RIGHT) {
         lift();
         press(x, y);
+        longPress = true;
         liftAfter(LONG_PRESS_MS);
       } else if (!finger) {
         held = false;
@@ -58,7 +61,7 @@ export function createTouchPointer(report: Report) {
     },
     /** Positive steps scroll up and right, as in a HID wheel report. */
     wheel(stepsY: number, stepsX: number) {
-      if (buttons) return;
+      if (buttons || longPress) return;
       const dx = -stepsX * SWIPE_STEP;
       const dy = stepsY * SWIPE_STEP;
       if (finger && !(inside(finger.x + dx) && inside(finger.y + dy))) lift();

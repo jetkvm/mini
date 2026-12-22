@@ -353,20 +353,28 @@ static bool pointer_is(tool_run_t *run, const char *type, bool *is)
     return true;
 }
 
-static bool pointer(tool_run_t *run, int x, int y)
+static bool usb_device_on(tool_run_t *run, const char *device, bool *on)
 {
-    if (!input_allowed(run)) {
-        return false;
-    }
     cJSON *devices = NULL;
     char error[160];
     if (!call_method(run, "getUsbDevices", NULL, false, &devices, error,
                      sizeof(error))) {
         return fail(run, "%s", error);
     }
-    bool absolute = cJSON_IsTrue(
-        cJSON_GetObjectItemCaseSensitive(devices, "absolute_mouse"));
+    *on = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(devices, device));
     cJSON_Delete(devices);
+    return true;
+}
+
+static bool pointer(tool_run_t *run, int x, int y)
+{
+    if (!input_allowed(run)) {
+        return false;
+    }
+    bool absolute;
+    if (!usb_device_on(run, "absolute_mouse", &absolute)) {
+        return false;
+    }
     if (!absolute) {
         return fail(run, "the pointer needs the absolute mouse, and it is "
                          "off. A person can turn it on in the USB device "
@@ -564,14 +572,16 @@ static bool tool_scroll(tool_run_t *run)
     } else {
         return fail(run, "direction must be up, down, left or right");
     }
-    bool mouse;
-    if (!pointer_is(run, "mouse", &mouse)) {
+    bool wheel;
+    bool pen;
+    if (!pointer_is(run, "mouse", &wheel) || !pointer_is(run, "pen", &pen) ||
+        (pen && !usb_device_on(run, "relative_mouse", &wheel))) {
         return false;
     }
-    if (!mouse) {
-        return fail(run, "the JetKVM is a pen tablet or a touch screen to "
-                         "the computer, which has no wheel. Use drag to "
-                         "swipe");
+    if (!wheel) {
+        return fail(run, "the JetKVM is a %s to the computer, which has no "
+                         "wheel. Use drag to swipe",
+                    pen ? "pen tablet" : "touch screen");
     }
     char action[32];
     snprintf(action, sizeof(action), "Scrolled %s", direction);

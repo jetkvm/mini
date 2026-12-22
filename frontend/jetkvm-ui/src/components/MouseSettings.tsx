@@ -113,9 +113,7 @@ export function MouseSettings() {
   const choosePointerMode = (mode: PointerMode) => {
     if (mode === "relative") return chooseMouseMode(mode);
     const type = mode === "absolute" ? "mouse" : mode;
-    if (pointerType === null || (pointerType === type && mice.absolute)) {
-      return chooseMouseMode("absolute");
-    }
+    if (pointerType === null || pointerType === type) return chooseMouseMode("absolute");
     requestedMode.current = null;
     void usb.setPointerType(type, () => setMouseMode("absolute"));
   };
