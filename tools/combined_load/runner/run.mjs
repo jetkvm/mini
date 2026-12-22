@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MICROPHONE_TONE_AMPLITUDE, MICROPHONE_TONE_HZ, toneWav } from './audio.mjs';
 import { benchFile as findBenchFile, readBench } from './build.mjs';
-import { allOff as turnAllOff, drive, overHttp, until, validateList, withoutVariables } from './driver.mjs';
+import { allOff as turnAllOff, drive, notTestedIn, overHttp, until, validateList, withoutVariables } from './driver.mjs';
 import { BOARDS, EXIT, changeLine, expand, finishSeconds, judge, notTestedLine, readJsonc, readRows, report, secondsNotNormal, toolVersion, validateCriteria, validateKnown } from './judge.mjs';
 import { hardwareVideoDecoders, launchBrowser } from './page.mjs';
 import { startRecorder, taskStacksRow, toolLink } from './recorder.mjs';
@@ -75,7 +75,7 @@ if (names.some(name => !lists[name])) {
 }
 const withoutHttps = without.includes('https');
 const dropVariables = without.filter(name => name !== 'https');
-const planned = Object.fromEntries(names.map(name => [name, new Set(lists[name].flatMap(step => Object.keys(step.state)))]));
+const planned = Object.fromEntries(names.map(name => [name, lists[name]]));
 for (const name of names) {
   lists[name] = withoutVariables(lists[name], dropVariables);
   if (withoutHttps) lists[name] = overHttp(lists[name]);
@@ -93,6 +93,10 @@ const SETTLE_LOOKS_BACK_MS = 60_000 + 1000 *
 const out = args.out || path.join(root, '.e2e-out', `combined-load-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 if (!args.image && (args.install || names.some(name => lists[name].some(step => step.state.ota)))) {
   console.error('a list has ota, or --install is given; pass --image=<the firmware image that the Mini runs>');
+  process.exit(2);
+}
+if (releaseLayoutImage && !args.install) {
+  console.error('--release-layout-image needs --install: the Mini runs one image, and the two lists need different ones');
   process.exit(2);
 }
 const missing = [args.image, releaseLayoutImage].find(file => file && !fs.existsSync(file));
@@ -149,7 +153,7 @@ async function run(name) {
   const directory = path.join(out, name);
   fs.mkdirSync(directory, { recursive: true });
   const recording = path.join(directory, 'recording.jsonl');
-  const left = notTested[name] = leftOut.filter(({ variable }) => planned[name].has(variable));
+  const left = [...leftOut];
   let completed = false;
   let recorder = null;
   let started = false;
@@ -165,8 +169,9 @@ async function run(name) {
       list = withoutVariables(list, ['tailscale']);
       left.push({ variable: 'tailscale', reason: 'no key, and the Mini is not in a tailnet' });
     }
+    notTested[name] = notTestedIn(planned[name], list, left);
     if (name === VPN_UPLOAD && !list.some(step => step.state.upload)) {
-      const text = `LEFT OUT\n${notTestedLine(left)}`;
+      const text = `LEFT OUT\n${notTestedLine(notTested[name])}`;
       fs.writeFileSync(path.join(directory, 'report.txt'), `${text}\n`);
       console.log(text);
       return 'left out';
@@ -195,7 +200,7 @@ async function run(name) {
     const logSince = senderLog && Number((await hostExec(senderLog.now)).trim());
     const withoutFullStats = now => MOUNTS.some(mount => mount.startsWith('tf') && now[mount]);
     recorder = startRecorder(recording, { page, url, switches, state, link, withoutFullStats, beforeRestart: now => Boolean(now.ota) });
-    recorder.record({ run: { list: name, board, url, remoteHost, host, cores: os.cpus().length, toolInterface: link?.name, tool, settings, notTested: left, ...shown, ...facts } });
+    recorder.record({ run: { list: name, board, url, remoteHost, host, cores: os.cpus().length, toolInterface: link?.name, tool, settings, notTested: notTested[name], ...shown, ...facts } });
     const driven = { ...switches, ota: { ...switches.ota, on: () => {
       beforeUpdates.push(taskStacksRow(url, 'before the update'));
       return switches.ota.on();

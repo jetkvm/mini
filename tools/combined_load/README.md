@@ -17,7 +17,7 @@ With an existing image:
 node tools/combined_load/runner/run.mjs <bench> --image=<file> [--install] [--release-layout-image=<file>] [--list=short|full|vpnUpload] [--without=<variable>,...] [--out=<dir>] [--plain-cloud]
 ```
 
-With `--release-layout-image`, `vpnUpload` runs on that image before the list of `--list`. Build that image with `runner/build.mjs <bench> <dir> --memory-owners-off`.
+With `--release-layout-image`, which needs `--install`, `vpnUpload` runs on that image before the list of `--list`. Build that image with `runner/build.mjs <bench> <dir> --memory-owners-off`.
 
 `--without=ota` skips the update; `--without=upload,tfMountCdrom,tfMountDisk` suits a Mini without a TF card; `--without=https` runs the HTTPS states over HTTP instead, and without the camera and the microphone where Tailscale or WireGuard is on: the browser shares them only on a secure page, and over HTTP it treats only the Mini's LAN address as one. Set `JETKVM_SENDER_URL` and `JETKVM_SENDER_SHA256` to test your own OS Services sender build.
 
@@ -78,7 +78,7 @@ Limits of the check:
 
 ## Report
 
-Each list writes `recording.jsonl` and `report.txt` under `.e2e-out/combined-load/`. Exit status: 0 all passed, 1 a list failed or is undecided, 2 a list did not run, 3 only known failures.
+Each list writes `recording.jsonl` and `report.txt` under `.e2e-out/combined-load/`. Exit status: 0 all passed, 1 a list failed or is undecided, 2 a list did not run, 3 only known failures. A list that is left out, such as `vpnUpload` with `--without=upload`, does not change the exit status; the result names it.
 
 The first line names the list, the board and the length of the walk. Times in the report are minutes:seconds from the start of the walk. Failures, known breaches and notes come next. The report ends with the usability summary, the transfer speeds, the memory per feature, the slowest changes and the result:
 
@@ -108,7 +108,7 @@ CHANGES  44, slowest: tailscale on 7.7 s, osVideo off 5.3 s, httpsMountDisk on 4
 PASS
 ```
 
-If the run left out a feature, the last line of the report names it and the reason, for example `Not tested: tailscale (no key, and the Mini is not in a tailnet)`.
+If no state of the run had a feature of the list, a line after the result names it and the reason, for example `Not tested: tailscale (no key, and the Mini is not in a tailnet)`.
 
 After each list the tool turns every variable off, retrying any failed switch once from a fresh page load. A last line `LEFT ON` names anything still on afterwards.
 

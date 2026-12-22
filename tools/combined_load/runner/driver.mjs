@@ -167,6 +167,13 @@ export function withoutVariables(list, names) {
   return list.filter(step => !names.some(name => step.state[name]));
 }
 
+export function notTestedIn(planned, list, leftOut) {
+  const has = (states, name) => states.some(step => step.state[name]);
+  const reasons = new Map(leftOut.map(({ variable, reason }) => [variable, reason]));
+  return [...new Set(planned.flatMap(step => Object.keys(step.state)))].filter(name => !has(list, name))
+    .map(variable => ({ variable, reason: reasons.get(variable) ?? 'its states are left out too' }));
+}
+
 function stripVariable(list, name) {
   return list.map(step => {
     if (!step.state[name]) return step;

@@ -12,7 +12,7 @@ import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { FIRMWARE_INPUTS, benchBuildArguments, benchVersion, outputInCheckout } from './build.mjs';
 import { beepClock, beepDelayMs, beepDetector, levelBetween, pageSound, playsTrack, toneFinder } from './audio.mjs';
-import { CHANGE_FINISH_SECONDS, SETTLE_CAP_SECONDS, SETTLE_CONFIRM_SECONDS, allOff, drive, overHttp, settledAt, until, validateList, withoutVariables } from './driver.mjs';
+import { CHANGE_FINISH_SECONDS, SETTLE_CAP_SECONDS, SETTLE_CONFIRM_SECONDS, allOff, drive, notTestedIn, overHttp, settledAt, until, validateList, withoutVariables } from './driver.mjs';
 import { httpsCalls, httpsSwitch } from './https.mjs';
 import { EXIT, changeLine, expand, finishSeconds, judge, readJsonc, report, secondsNotNormal, toolVersion, toolVersionNotes, validateCriteria, validateKnown } from './judge.mjs';
 import { MOUNTS, RELEASES_URL, VARIABLES, adopt, checkSenderType, mediumOnHost, noisePictureOn, otherMode, parseSize, readFirmware, senderOverride, senderToInstall, serve, updateCheckSwitch } from './switches.mjs';
@@ -1665,6 +1665,13 @@ test('without a key file, tailscale is available only on a Mini that is in a tai
   assert.equal(await sw.available(), false);
   assert.equal(await tailscaleSwitch({ rpc, keyFile: '/key' }).available(), true);
   assert.equal(await tailscaleSwitch({ rpc: async () => { throw new Error('Method not found'); } }).available(), false);
+});
+
+test('a feature that is only in left-out states is not tested either', () => {
+  const planned = [{ state: { video: true, mqtt: true, cloud: true } }, { state: { video: true, hid: true } }];
+  const list = withoutVariables(planned, ['mqtt']);
+  assert.deepEqual(notTestedIn(planned, list, [{ variable: 'mqtt', reason: '--without' }, { variable: 'ota', reason: '--without' }]),
+    [{ variable: 'mqtt', reason: '--without' }, { variable: 'cloud', reason: 'its states are left out too' }]);
 });
 
 test('the report ends with the features that the run left out and the reasons', () => {
