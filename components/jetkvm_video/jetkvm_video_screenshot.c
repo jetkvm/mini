@@ -404,6 +404,14 @@ static void screenshot_free_means(void)
     s_means_owner = NULL;
 }
 
+static void screenshot_end_settle(
+    const jetkvm_video_screenshot_settle_t *settle)
+{
+    if (s_means_owner == settle) {
+        screenshot_free_means();
+    }
+}
+
 static bool screenshot_still(jetkvm_video_screenshot_settle_t *settle,
                              const video_screenshot_plan_t *plan,
                              const uint8_t *picture, uint32_t fingerprint)
@@ -436,6 +444,7 @@ static jetkvm_video_screenshot_result_t screenshot_finish(
                               screenshot->fingerprint)) {
             return JETKVM_VIDEO_SCREENSHOT_OK;
         }
+        screenshot_end_settle(request->settle);
     }
     if (__atomic_load_n(&s_pauses, __ATOMIC_ACQUIRE) != 0U) {
         return JETKVM_VIDEO_SCREENSHOT_SESSION_START;
@@ -639,8 +648,6 @@ void jetkvm_video_screenshot_settle_end(
 {
     screenshot_init();
     xSemaphoreTake(s_call_mutex, portMAX_DELAY);
-    if (s_means_owner == settle) {
-        screenshot_free_means();
-    }
+    screenshot_end_settle(settle);
     xSemaphoreGive(s_call_mutex);
 }
