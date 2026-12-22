@@ -262,6 +262,7 @@ export default function SettingsNetworkRoute() {
     async (data: FieldValues) => {
       const settings = prepareSettings(data);
       const dirty = formState.dirtyFields;
+      if (!dirty.webrtc_udp_port_range) delete settings.webrtc_udp_port_range;
 
       // Build list of critical changes for display
       const changes: { label: string; from: string; to: string }[] = [];

@@ -122,7 +122,6 @@ static esp_err_t save(const jetkvm_network_settings_t *settings)
     if (err == ESP_OK) {
         err = nvs_set_blob(nvs, "config", settings, JETKVM_NETWORK_SETTINGS_IPV6_SIZE);
         if (err != ESP_OK) {
-            /* The network write failed; restore the independent range if possible. */
             esp_err_t restored = previous_err == ESP_OK ? nvs_set_str(nvs, "udp_range", previous_range) :
                 nvs_erase_key(nvs, "udp_range");
             if (restored == ESP_OK) (void)nvs_commit(nvs);
@@ -447,19 +446,15 @@ esp_err_t jetkvm_network_settings_init(esp_netif_t *netif)
             } else if (jetkvm_network_settings_migrate_hostname(&s_settings, s_device_id)) {
                 ESP_LOGI(TAG, "Replacing the old default hostname esp32p4 with %s", s_settings.hostname);
             }
-            if (loaded) {
-                uint16_t min, max;
-                if (range_err == ESP_OK && jetkvm_network_settings_udp_port_range(range, &min, &max)) {
-                    memcpy(s_settings.webrtc_udp_port_range, range, sizeof(range));
-                } else if (range_err != ESP_ERR_NVS_NOT_FOUND) {
-                    memset(s_settings.webrtc_udp_port_range, 0, sizeof(range));
-                    ESP_LOGW(TAG, "Invalid saved WebRTC UDP range; using automatic allocation");
-                }
-                /* Migrate experimental firmware's extended blob, keeping the
-                 * range if there was no separate key yet. */
-                if (size == sizeof(s_settings) && save(&s_settings) != ESP_OK)
-                    ESP_LOGW(TAG, "Could not migrate WebRTC UDP range storage");
+            uint16_t min, max;
+            if (range_err == ESP_OK && jetkvm_network_settings_udp_port_range(range, &min, &max)) {
+                memcpy(s_settings.webrtc_udp_port_range, range, sizeof(range));
+            } else if (range_err != ESP_ERR_NVS_NOT_FOUND) {
+                memset(s_settings.webrtc_udp_port_range, 0, sizeof(range));
+                ESP_LOGW(TAG, "Invalid saved WebRTC UDP range; using automatic allocation");
             }
+            if (loaded && size == sizeof(s_settings) && save(&s_settings) != ESP_OK)
+                ESP_LOGW(TAG, "Could not migrate WebRTC UDP range storage");
         }
         (void)apply_time_sync(&s_settings);
     }
