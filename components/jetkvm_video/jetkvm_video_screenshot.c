@@ -41,10 +41,6 @@ _Static_assert(JETKVM_VIDEO_SCREENSHOT_MAX_WIDTH == VIDEO_SCREENSHOT_MAX_WIDTH &
                        VIDEO_SCREENSHOT_MAX_HEIGHT,
                "the largest screenshot of both sources");
 
-struct jetkvm_video_screenshot_settle {
-    video_screenshot_still_t still;
-};
-
 static const char *TAG = "screenshot";
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -68,6 +64,8 @@ static SemaphoreHandle_t s_frame_signal;
 /* Under s_call_mutex. */
 static ppa_client_handle_t s_ppa;
 static jpeg_encoder_handle_t s_jpeg;
+static uint8_t *s_means;
+static const jetkvm_video_screenshot_settle_t *s_means_owner;
 
 bool video_screenshot_offer(const video_screenshot_frame_t *frame)
 {
@@ -399,21 +397,27 @@ static jetkvm_video_screenshot_result_t screenshot_encode(
     return JETKVM_VIDEO_SCREENSHOT_OK;
 }
 
-static bool screenshot_still(jetkvm_video_screenshot_settle_t **settle,
+static void screenshot_free_means(void)
+{
+    heap_caps_free(s_means);
+    s_means = NULL;
+    s_means_owner = NULL;
+}
+
+static bool screenshot_still(jetkvm_video_screenshot_settle_t *settle,
                              const video_screenshot_plan_t *plan,
                              const uint8_t *picture, uint32_t fingerprint)
 {
-    if (*settle == NULL) {
-        size_t bytes = sizeof(**settle);
-        *settle = screenshot_alloc(&bytes, MALLOC_CAP_SPIRAM);
-        if (*settle == NULL) {
-            return false;
-        }
-        memset(*settle, 0, sizeof(**settle));
+    if (s_means == NULL) {
+        size_t bytes = VIDEO_SCREENSHOT_MEANS_MAX_BYTES;
+        s_means = screenshot_alloc(&bytes, MALLOC_CAP_SPIRAM);
+        s_means_owner = settle;
+        settle->has_reference = false;
     }
-    return video_screenshot_still(&(*settle)->still, picture,
-                                  plan->encode_width, plan->encode_height,
-                                  fingerprint);
+    return video_screenshot_still(settle,
+                                  s_means_owner == settle ? s_means : NULL,
+                                  picture, plan->encode_width,
+                                  plan->encode_height, fingerprint);
 }
 
 static jetkvm_video_screenshot_result_t screenshot_finish(
@@ -600,6 +604,7 @@ bool jetkvm_video_screenshot_pause(uint32_t timeout_ms)
     if (xSemaphoreTake(s_call_mutex, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
         return false;
     }
+    screenshot_free_means();
     xSemaphoreGive(s_call_mutex);
     return true;
 }
@@ -629,8 +634,13 @@ void jetkvm_video_screenshot_free(jetkvm_video_screenshot_t *screenshot)
     screenshot->jpeg_size = 0;
 }
 
-void jetkvm_video_screenshot_settle_free(
-    jetkvm_video_screenshot_settle_t *settle)
+void jetkvm_video_screenshot_settle_end(
+    const jetkvm_video_screenshot_settle_t *settle)
 {
-    heap_caps_free(settle);
+    screenshot_init();
+    xSemaphoreTake(s_call_mutex, portMAX_DELAY);
+    if (s_means_owner == settle) {
+        screenshot_free_means();
+    }
+    xSemaphoreGive(s_call_mutex);
 }

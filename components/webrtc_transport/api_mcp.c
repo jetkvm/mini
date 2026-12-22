@@ -271,7 +271,7 @@ static const char *settled_screenshot(jetkvm_video_screenshot_t *screenshot)
     api_delay_ms(MCP_SETTLE_DELAY_MS);
     /* Each probe costs the video stream a frame, so the probe that finds
      * the screen unchanged also gives the JPEG. */
-    jetkvm_video_screenshot_settle_t *settle = NULL;
+    jetkvm_video_screenshot_settle_t settle = { 0 };
     const jetkvm_video_screenshot_request_t probe = {
         .fingerprint_only = true,
         .settle = &settle,
@@ -281,7 +281,7 @@ static const char *settled_screenshot(jetkvm_video_screenshot_t *screenshot)
     for (;;) {
         const char *reason = api_screenshot(&probe, screenshot);
         if (reason || screenshot->jpeg) {
-            jetkvm_video_screenshot_settle_free(settle);
+            jetkvm_video_screenshot_settle_end(&settle);
             return reason;
         }
         if (esp_timer_get_time() > deadline) {
@@ -289,7 +289,7 @@ static const char *settled_screenshot(jetkvm_video_screenshot_t *screenshot)
         }
         api_delay_ms(MCP_SETTLE_INTERVAL_MS);
     }
-    jetkvm_video_screenshot_settle_free(settle);
+    jetkvm_video_screenshot_settle_end(&settle);
     const jetkvm_video_screenshot_request_t whole = { 0 };
     return api_screenshot(&whole, screenshot);
 }

@@ -195,7 +195,8 @@ static void test_fingerprint(void)
 enum { SW = 1200, SH = 670, SEW = 1200, SEH = 672 };
 static uint8_t scene[SEW * SEH * 3 / 2];
 static uint8_t shown[sizeof(scene)];
-static video_screenshot_still_t still;
+static jetkvm_video_screenshot_settle_t still;
+static uint8_t means[VIDEO_SCREENSHOT_MEANS_MAX_BYTES];
 
 static void add_luma(unsigned x, unsigned y, unsigned w, unsigned h,
                      int levels)
@@ -222,7 +223,7 @@ static bool probe(bool noise)
     }
     video_screenshot_pad(shown, SW, SH, SEW, SEH);
     return video_screenshot_still(
-        &still, shown, SEW, SEH,
+        &still, means, shown, SEW, SEH,
         video_screenshot_fingerprint(shown, SW, SH, SEW));
 }
 
@@ -293,8 +294,13 @@ static void test_still(void)
 
     new_scene();
     assert(!probe(false));
-    assert(!video_screenshot_still(&still, shown, SEW, SEH - 16,
+    assert(!video_screenshot_still(&still, means, shown, SEW, SEH - 16,
                                    still.fingerprint));
+
+    memset(&still, 0, sizeof(still));
+    assert(!video_screenshot_still(&still, NULL, shown, SEW, SEH, 1));
+    assert(!video_screenshot_still(&still, NULL, shown, SEW, SEH, 2));
+    assert(video_screenshot_still(&still, NULL, shown, SEW, SEH, 2));
 }
 
 static void test_jpeg_set_size(void)
@@ -345,6 +351,7 @@ with tempfile.TemporaryDirectory(prefix="video-screenshot-geometry-") as directo
     subprocess.run([
         "cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-O1", "-g",
         "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-        "-I", str(component), str(path / "test.c"), "-o", str(path / "test"),
+        "-I", str(component), "-I", str(component / "include"),
+        str(path / "test.c"), "-o", str(path / "test"),
     ], check=True)
     subprocess.run([str(path / "test")], check=True)

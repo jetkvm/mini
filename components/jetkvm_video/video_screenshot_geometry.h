@@ -8,6 +8,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "jetkvm_video_settle.h"
+
 #define VIDEO_SCREENSHOT_MAX_WIDTH 1280U
 #define VIDEO_SCREENSHOT_MAX_HEIGHT 720U
 /* PPA SRM scales in 1/16 steps, and for YUV420 output the driver clears the
@@ -265,23 +267,11 @@ static inline bool video_screenshot_means_match(const uint8_t *pixels,
     return true;
 }
 
-/* Zero before the first picture. */
-typedef struct {
-    uint16_t encode_width;
-    uint16_t encode_height;
-    uint32_t fingerprint;
-    uint32_t matches;
-    uint8_t means[VIDEO_SCREENSHOT_MEANS_MAX_BYTES];
-} video_screenshot_still_t;
-
-/* Takes the padded picture of each probe. True when the picture equals the
- * last one, or differs from the reference only by noise for
- * VIDEO_SCREENSHOT_NOISE_MATCHES probes in a row. */
-static inline bool video_screenshot_still(video_screenshot_still_t *state,
-                                          const uint8_t *pixels,
-                                          uint32_t encode_width,
-                                          uint32_t encode_height,
-                                          uint32_t fingerprint)
+/* `means` is NULL when there was no memory for the reference. */
+static inline bool video_screenshot_still(
+    jetkvm_video_screenshot_settle_t *state, uint8_t *means,
+    const uint8_t *pixels, uint32_t encode_width, uint32_t encode_height,
+    uint32_t fingerprint)
 {
     const bool comparable = state->encode_width == encode_width &&
                             state->encode_height == encode_height;
@@ -289,14 +279,20 @@ static inline bool video_screenshot_still(video_screenshot_still_t *state,
         return true;
     }
     state->fingerprint = fingerprint;
-    if (comparable && video_screenshot_means_match(
-                          pixels, encode_width, encode_height, state->means)) {
-        return ++state->matches >= VIDEO_SCREENSHOT_NOISE_MATCHES;
-    }
     state->encode_width = (uint16_t)encode_width;
     state->encode_height = (uint16_t)encode_height;
+    if (means == NULL) {
+        state->has_reference = false;
+        return false;
+    }
+    if (comparable && state->has_reference &&
+        video_screenshot_means_match(pixels, encode_width, encode_height,
+                                     means)) {
+        return ++state->matches >= VIDEO_SCREENSHOT_NOISE_MATCHES;
+    }
+    video_screenshot_means(pixels, encode_width, encode_height, means);
+    state->has_reference = true;
     state->matches = 0U;
-    video_screenshot_means(pixels, encode_width, encode_height, state->means);
     return false;
 }
 
