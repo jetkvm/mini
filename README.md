@@ -73,7 +73,7 @@ Once it boots, open the address shown on the device's display in a browser.
 ### Local WebRTC UDP port range
 
 In Settings > Network, enter an inclusive range such as `49152-49159` in
-Local WebRTC UDP port range, then save. Leave the field empty (default) for
+WebRTC UDP ports, then save. Leave the field empty (default) for
 automatic allocation. Ports 1024–65535 are accepted; prefer the dynamic/private
 range 49152–65535. The setting persists across reboots and applies to
 new WebRTC sessions; reconnect to use the new range.
