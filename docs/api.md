@@ -159,6 +159,7 @@ A failed call has an `error` object with a `code` and a `message`. The message s
 
 - The Mini stores a hash of each token. It cannot show a token again.
 - With `http://`, the token is sent as clear text. Use the API on a network that you trust, use `https://`, or use the Tailscale or WireGuard address of the Mini.
+- While Force HTTPS is on and HTTPS is active, use an `https://` API URL directly. Clients may drop the bearer token when following the HTTP-to-HTTPS redirect; verify the TLS certificate instead of relying on redirects.
 - Give each script its own token with the lowest role that works. Revoke a token when you stop using it.
 - An Admin token can change the network settings, install an update, and reset the Mini to the factory state. Treat an Admin token as control of the Mini.
 - `terminal` uses a shell on the connected computer. It needs OS Services on that computer, with the terminal on in **Settings > OS Services**. Without it, the call returns an error that tells the agent to use `screenshot`, `type_text`, and `press_key`.

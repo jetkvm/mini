@@ -39,6 +39,29 @@ const loader: LoaderFunction = async () => {
   return null;
 };
 
+// The HTTP listener redirects only once HTTPS is ready. Reloading the same
+// page lets the device supply the trusted redirect target and keeps path/query.
+async function followForceHttps() {
+  if (!isOnDevice || window.location.protocol !== "http:") return;
+  const page = window.location.href;
+  for (let attempt = 0; attempt < 60 && window.location.href === page; attempt++) {
+    try {
+      const response = await fetch(`${DEVICE_API}/device/status`, {
+        redirect: "manual",
+        cache: "no-store",
+        signal: AbortSignal.timeout(2000),
+      });
+      if (response.type === "opaqueredirect" && window.location.href === page) {
+        window.location.reload();
+        return;
+      }
+    } catch {
+      // The HTTPS listener may be starting; HTTP recovery stays available.
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+}
+
 const sessionTimeoutChoices = ["0", "5", "15", "30", "60"];
 
 function sessionTimeoutLabel(minutes: string) {
@@ -70,7 +93,7 @@ export default function SettingsAccessIndexRoute() {
     setLocalAccess(event.params as LocalAccess);
   }, []);
 
-  const { send } = useJsonRpc(onEvent);
+  const { send, request } = useJsonRpc(onEvent);
 
   useEffect(() => {
     setIsSavingLocalAccess(false);
@@ -107,6 +130,7 @@ export default function SettingsAccessIndexRoute() {
   };
 
   const [tlsMode, setTlsMode] = useState<string>("unknown");
+  const [tlsActive, setTlsActive] = useState(false);
   const tls = useCapability("tls");
   const [tlsCert, setTlsCert] = useState<string>("");
   const [tlsKey, setTlsKey] = useState<string>("");
@@ -147,6 +171,7 @@ export default function SettingsAccessIndexRoute() {
       const tlsState = resp.result as TLSState;
 
       setTlsMode(tlsState.mode);
+      setTlsActive(tlsState.mode !== "disabled" && tlsState.applied !== false);
       setForceHttps(typeof tlsState.forceHttps === "boolean" ? tlsState.forceHttps : null);
       if (tlsState.certificate) setTlsCert(tlsState.certificate);
       if (tlsState.privateKey) setTlsKey(tlsState.privateKey);
@@ -170,13 +195,21 @@ export default function SettingsAccessIndexRoute() {
         }
         setForceHttps(enabled);
         notifications.success(m.access_tls_updated());
+        if (enabled) void followForceHttps();
       },
       {
         ms: 10_000,
         onTimeout: () => {
           setIsSavingForceHttps(false);
           notifications.error(m.access_failed_update_tls({ error: m.unknown_error() }));
-          getTLSState();
+          // A timeout may mean the setting was applied before the reply was lost.
+          setForceHttps(null);
+          void request("getTLSState", {}).then(result => {
+            if (typeof result === "string" || "error" in result) return;
+            const state = result.result as TLSState;
+            setForceHttps(typeof state.forceHttps === "boolean" ? state.forceHttps : null);
+          });
+          if (enabled) void followForceHttps();
         },
       },
     );
@@ -232,9 +265,29 @@ export default function SettingsAccessIndexRoute() {
         }
 
         notifications.success(m.access_tls_updated());
+        if (mode === "disabled") {
+          setTlsActive(false);
+        } else {
+          if (forceHttps) void followForceHttps();
+          // TLS is applied asynchronously. Only show the checkbox once the
+          // selected HTTPS mode is actually active.
+          void (async () => {
+            for (let attempt = 0; attempt < 30; attempt++) {
+              await new Promise(resolve => setTimeout(resolve, 500));
+              const result = await request("getTLSState", {}, 2000);
+              if (typeof result === "string" || "error" in result) continue;
+              const current = result.result as TLSState;
+              if (current.mode === mode && current.applied !== false) {
+                setTlsActive(true);
+                return;
+              }
+            }
+            getTLSState();
+          })();
+        }
       });
     },
-    [send],
+    [send, request, forceHttps, getTLSState],
   );
 
   // Handle TLS mode change
@@ -346,7 +399,7 @@ export default function SettingsAccessIndexRoute() {
               </NestedSettingsGroup>
             )}
 
-            {tls && forceHttps !== null && (
+            {tls && tlsActive && tlsMode !== "disabled" && forceHttps !== null && (
               <SettingsItem
                 title={m.access_force_https_title()}
                 description={m.access_force_https_description()}

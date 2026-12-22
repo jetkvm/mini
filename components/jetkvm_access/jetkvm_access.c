@@ -520,7 +520,7 @@ static bool page_request(httpd_req_t *req)
         if (strncasecmp(type, "text/html", 9) == 0) return true;
     return false;
 }
-static void host_refusal(httpd_req_t *req)
+static void host_refusal_response(httpd_req_t *req, const char *html, const char *json)
 {
     bool page = page_request(req);
     httpd_resp_set_status(req, "421 Misdirected Request");
@@ -528,8 +528,21 @@ static void host_refusal(httpd_req_t *req)
     httpd_resp_set_type(req, page ? "text/html; charset=utf-8" : "application/json");
     /* no-cache as in json_error_code(). */
     httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-    (void)httpd_resp_sendstr(req, page ? HOST_REFUSAL_PAGE : HOST_REFUSAL_JSON);
+    (void)httpd_resp_sendstr(req, page ? html : json);
 }
+static void host_refusal(httpd_req_t *req)
+{
+    host_refusal_response(req, HOST_REFUSAL_PAGE, HOST_REFUSAL_JSON);
+}
+static const char HTTPS_HOST_REFUSAL_PAGE[] =
+    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+    "<title>Use a recognized name for HTTPS</title></head><body>"
+    "<h1>Use a recognized name for HTTPS</h1>"
+    "<p>Force HTTPS is enabled. To avoid redirecting to an unrecognized name, "
+    "open the KVM by the IP address shown on its screen.</p>"
+    "<p>To use another name, add it in Settings &gt; Access &gt; Other Names for This KVM.</p>"
+    "</body></html>";
 static bool secure_connection(httpd_req_t *req);
 
 bool jetkvm_access_get_force_https(void)
@@ -567,7 +580,8 @@ static void redirect_https(httpd_req_t *req, uint16_t port)
     }
     strcpy(checked, host);
     if (!host_allowed(httpd_req_to_sockfd(req), checked)) {
-        (void)json_error(req, "421 Misdirected Request", "Use a recognized device name or address for HTTPS");
+        host_refusal_response(req, HTTPS_HOST_REFUSAL_PAGE,
+            "{\"error\":\"Use a recognized device name or address for HTTPS\"}");
         return;
     }
     char *end = host[0] == '[' ? strchr(host, ']') : host + strcspn(host, ":");

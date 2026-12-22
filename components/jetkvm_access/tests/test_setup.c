@@ -837,6 +837,17 @@ int main(void) {
     assert(request("/device", HTTP_GET, "", "http://evil.example", NULL) == 401);
     assert(jetkvm_access_admits_host(1, "evil.example"));
     assert(request("/device", HTTP_GET, "", NULL, password_cookie) == 200);
+    jetkvm_access_set_https_port(443);
+    assert(jetkvm_access_set_force_https(true));
+    accept_header = "text/html";
+    assert(request("/device", HTTP_GET, "", NULL, password_cookie) == 421 && !response_location[0]);
+    assert(!strcmp(response_type, "text/html; charset=utf-8"));
+    assert(strstr(response, "Force HTTPS is enabled") && !strstr(response, "evil.example"));
+    accept_header = NULL;
+    assert(request("/device", HTTP_GET, "", NULL, password_cookie) == 421);
+    assert(!strcmp(response_type, "application/json"));
+    assert(jetkvm_access_set_force_https(false));
+    jetkvm_access_set_https_port(0);
     assert(request("/auth/login-local", HTTP_POST, "{\"password\":\"12345678\"}", NULL, NULL) == 200);
     strcpy(password_cookie, response_cookie);
     httpd_req_t foreign_socket = {.handle = (void *)1, .uri = "/webrtc/signaling/client",

@@ -16,6 +16,10 @@ test("Force HTTPS can be toggled without replacing the TLS configuration", async
   );
   const checkbox = page.getByRole("checkbox", { name: "Force HTTPS" });
   const item = page.locator("label", { hasText: "Force HTTPS" });
+  if (initial.mode === "disabled") {
+    await expect(checkbox).toBeHidden();
+    return;
+  }
   try {
     await expect(checkbox).toBeVisible();
     if (await checkbox.isChecked()) await checkbox.click();

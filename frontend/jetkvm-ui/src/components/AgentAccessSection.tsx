@@ -45,6 +45,8 @@ export default function AgentAccessSection() {
   const [access, setAccess] = useState<ApiAccessState | null>(null);
   const [mdns, setMdns] = useState<mDNSMode>("unknown");
   const hasTailscale = useCapability("tailscale");
+  const hasTls = useCapability("tls");
+  const [tlsState, setTlsState] = useState<{ mode: string; applied?: boolean; forceHttps?: boolean } | null>(null);
   const [tailscale, setTailscale] = useState<TailscaleStatus | null>(null);
   const [network, setNetwork] = useState<{
     hostname?: string;
@@ -87,44 +89,51 @@ export default function AgentAccessSection() {
     rpc<{ hostname?: string; ipv4_address?: string; ipv6_address?: string }>("getNetworkState")
       .then(setNetwork)
       .catch(() => setNetwork({}));
+    if (hasTls)
+      void rpc<{ mode: string; applied?: boolean; forceHttps?: boolean }>("getTLSState")
+        .then(setTlsState)
+        .catch(() => setTlsState(null));
     if (hasTailscale)
       void rpc<TailscaleStatus>("getTailscaleStatus")
         .then(setTailscale)
         .catch(() => setTailscale(null));
     return () => clearInterval(timer);
-  }, [refresh, hasTailscale]);
+  }, [refresh, hasTailscale, hasTls]);
+
+  const scheme = tlsState?.forceHttps && tlsState.applied && tlsState.mode !== "disabled"
+    ? "https" : "http";
 
   const addresses = useMemo(() => {
     const list: AgentAddress[] = [];
     if (hostname && mdns !== "disabled" && mdns !== "unknown") {
-      list.push({ network: "local", url: `http://${hostname}.local` });
+      list.push({ network: "local", url: `${scheme}://${hostname}.local` });
     }
     if (ipv4) {
-      list.push({ network: "local", url: `http://${ipv4.split("/")[0]}` });
+      list.push({ network: "local", url: `${scheme}://${ipv4.split("/")[0]}` });
     } else if (ipv6) {
-      list.push({ network: "local", url: `http://[${ipv6.split("/")[0]}]` });
+      list.push({ network: "local", url: `${scheme}://[${ipv6.split("/")[0]}]` });
     }
     if (tailscale?.running && tailscale.self) {
       const host =
         tailscale.self.dnsName.replace(/\.$/, "") || tailscale.self.tailscaleIPs?.[0] || "";
-      if (host) list.push({ network: "tailscale", url: `http://${host}` });
+      if (host) list.push({ network: "tailscale", url: `${scheme}://${host}` });
     }
-    const browser = `http://${window.location.hostname}`;
+    const browser = `${scheme}://${window.location.hostname}`;
     if (isOnDevice && !list.some(address => address.url === browser)) {
       list.unshift({ network: "local", url: browser });
     }
     return list;
-  }, [hostname, ipv4, ipv6, mdns, tailscale]);
+  }, [hostname, ipv4, ipv6, mdns, tailscale, scheme]);
 
   const defaultAddress = useMemo(() => {
-    if (isOnDevice) return `http://${window.location.hostname}`;
+    if (isOnDevice) return `${scheme}://${window.location.hostname}`;
     return (
       addresses.find(address => address.network === "tailscale")?.url ??
-      addresses.find(address => /^http:\/\/[\d.]+$/.test(address.url))?.url ??
+      addresses.find(address => /^https?:\/\/[\d.]+$/.test(address.url))?.url ??
       addresses[0]?.url ??
       ""
     );
-  }, [addresses]);
+  }, [addresses, scheme]);
 
   const tokens = useMemo<AgentToken[]>(
     () =>
@@ -139,7 +148,7 @@ export default function AgentAccessSection() {
     [access],
   );
 
-  if (!access || addresses.length === 0) return null;
+  if (!access || (hasTls && !tlsState) || addresses.length === 0) return null;
 
   return (
     <AgentAccessSettings
