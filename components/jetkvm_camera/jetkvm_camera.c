@@ -21,6 +21,7 @@
 /* The largest frame takes 0.1 s at full speed. A transfer that is older was
  * lost with a stream that stopped and started between two polls. */
 #define TRANSFER_TIMEOUT_US (2 * 1000 * 1000)
+#define FRAMES_RETRY_US (1000 * 1000)
 
 typedef struct {
     uint8_t *bytes;
@@ -34,9 +35,9 @@ static const struct {
 
 static SemaphoreHandle_t s_mutex;
 static TaskHandle_t s_task;
-/* s_incoming belongs to the caller of jetkvm_camera_push_chunk(), s_sending
- * to TinyUSB while it sends a frame. The mutex protects the rest and the
- * exchanges. */
+/* The frames have memory only while the host reads the stream. TinyUSB reads
+ * s_sending without the mutex, until the host ends the stream or the USB
+ * stack is gone. The mutex protects the rest. */
 static frame_t s_incoming, s_latest, s_sending;
 static bool s_incoming_overflow, s_latest_fresh;
 static bool s_usb_ready;
@@ -62,6 +63,44 @@ static void exchange(frame_t *left, frame_t *right)
     const frame_t held = *left;
     *left = *right;
     *right = held;
+}
+
+static void free_frames(void)
+{
+    frame_t *const frames[] = {&s_incoming, &s_latest, &s_sending};
+    for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); ++i) {
+        heap_caps_free(frames[i]->bytes);
+        *frames[i] = (frame_t) {0};
+    }
+}
+
+static bool allocate_frames(void)
+{
+    if (s_latest.bytes) {
+        return true;
+    }
+    jetkvm_memory_policy_reservation_t reservation = {0};
+    const jetkvm_memory_policy_request_t request = {
+        .psram_bytes = 3 * JETKVM_CAMERA_FRAME_MAX_BYTES,
+        .psram_largest_block = JETKVM_CAMERA_FRAME_MAX_BYTES,
+    };
+    if (!jetkvm_memory_policy_reserve("USB camera frames", &request,
+                                      &reservation)) {
+        return false;
+    }
+    frame_t *const frames[] = {&s_incoming, &s_latest, &s_sending};
+    bool allocated = true;
+    for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); ++i) {
+        frames[i]->size = 0;
+        frames[i]->bytes = heap_caps_malloc(JETKVM_CAMERA_FRAME_MAX_BYTES,
+                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        allocated = allocated && frames[i]->bytes;
+    }
+    if (!allocated) {
+        free_frames();
+    }
+    jetkvm_memory_policy_release(&reservation);
+    return allocated;
 }
 
 int tud_video_commit_cb(uint_fast8_t ctl_idx, uint_fast8_t stm_idx,
@@ -115,6 +154,7 @@ static void camera_task(void *arg)
     (void)arg;
     uint32_t commits = 0;
     int64_t sent_at = 0;
+    int64_t refused_at = -FRAMES_RETRY_US;
     bool usb_ready = false;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, usb_ready ? POLL_TICKS : portMAX_DELAY);
@@ -122,7 +162,16 @@ static void camera_task(void *arg)
         bool changed = false;
         lock();
         usb_ready = s_usb_ready;
-        const bool streaming = usb_ready && tud_video_n_streaming(0, 0);
+        const bool host_reads = usb_ready && tud_video_n_streaming(0, 0);
+        bool streaming = false;
+        if (host_reads && now - refused_at >= FRAMES_RETRY_US) {
+            streaming = allocate_frames();
+            if (!streaming) {
+                refused_at = now;
+            }
+        } else if (usb_ready && !host_reads) {
+            free_frames();
+        }
         const bool source_ended = atomic_exchange(&s_source_ended, false);
         if (streaming != s_stream.streaming ||
             (streaming && commits != s_commits)) {
@@ -193,34 +242,18 @@ esp_err_t jetkvm_camera_prepare_usb(void)
     jetkvm_memory_policy_reservation_t reservation = {0};
     const jetkvm_memory_policy_request_t request = {
         .internal_bytes = 4096,
-        .psram_bytes = 3 * JETKVM_CAMERA_FRAME_MAX_BYTES + TASK_STACK_BYTES,
-        .psram_largest_block = JETKVM_CAMERA_FRAME_MAX_BYTES,
+        .psram_bytes = TASK_STACK_BYTES,
+        .psram_largest_block = TASK_STACK_BYTES,
     };
     if (!jetkvm_memory_policy_reserve("USB camera", &request, &reservation)) {
         return ESP_ERR_NO_MEM;
     }
-    frame_t *const frames[] = {&s_incoming, &s_latest, &s_sending};
     esp_err_t error = ESP_OK;
-    for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); ++i) {
-        frames[i]->size = 0;
-        frames[i]->bytes = heap_caps_malloc(JETKVM_CAMERA_FRAME_MAX_BYTES,
-                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!frames[i]->bytes) {
-            error = ESP_ERR_NO_MEM;
-        }
-    }
-    if (error == ESP_OK &&
-        xTaskCreatePinnedToCoreWithCaps(
+    if (xTaskCreatePinnedToCoreWithCaps(
             camera_task, "usb_camera", TASK_STACK_BYTES, NULL, 5, &s_task, 0,
             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         s_task = NULL;
         error = ESP_ERR_NO_MEM;
-    }
-    if (error != ESP_OK) {
-        for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); ++i) {
-            heap_caps_free(frames[i]->bytes);
-            frames[i]->bytes = NULL;
-        }
     }
     jetkvm_memory_policy_release(&reservation);
     return error;
@@ -237,6 +270,16 @@ void jetkvm_camera_usb_ready(bool ready)
     if (s_task) {
         xTaskNotifyGive(s_task);
     }
+}
+
+void jetkvm_camera_usb_stopped(void)
+{
+    if (!s_mutex) {
+        return;
+    }
+    lock();
+    free_frames();
+    unlock();
 }
 
 void jetkvm_camera_set_stream_listener(
@@ -274,8 +317,13 @@ void jetkvm_camera_get_stats(jetkvm_camera_stats_t *stats)
 
 void jetkvm_camera_reset_chunks(void)
 {
+    if (!s_mutex) {
+        return;
+    }
+    lock();
     s_incoming.size = 0;
     s_incoming_overflow = false;
+    unlock();
 }
 
 void jetkvm_camera_set_source(bool open)
@@ -290,13 +338,16 @@ void jetkvm_camera_push_chunk(const uint8_t *data, size_t size, bool last)
     if (!s_task) {
         return;
     }
-    if (size > JETKVM_CAMERA_FRAME_MAX_BYTES - s_incoming.size) {
+    lock();
+    if (!s_incoming.bytes ||
+        size > JETKVM_CAMERA_FRAME_MAX_BYTES - s_incoming.size) {
         s_incoming_overflow = true;
     } else {
         memcpy(s_incoming.bytes + s_incoming.size, data, size);
         s_incoming.size += size;
     }
     if (!last) {
+        unlock();
         return;
     }
     const bool overflow = s_incoming_overflow;
@@ -306,7 +357,6 @@ void jetkvm_camera_push_chunk(const uint8_t *data, size_t size, bool last)
                       jetkvm_camera_jpeg_size(s_incoming.bytes, s_incoming.size,
                                               &width, &height);
     bool accepted = false;
-    lock();
     ++s_stats.received;
     if (!s_stream.streaming || !atomic_load(&s_source_open)) {
         ++s_stats.dropped;
@@ -319,8 +369,9 @@ void jetkvm_camera_push_chunk(const uint8_t *data, size_t size, bool last)
         s_latest_fresh = true;
         accepted = true;
     }
+    s_incoming.size = 0;
+    s_incoming_overflow = false;
     unlock();
-    jetkvm_camera_reset_chunks();
     if (accepted) {
         xTaskNotifyGive(s_task);
     }

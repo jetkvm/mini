@@ -15,11 +15,11 @@ extern "C" {
  * the browser must send frames of that size. */
 
 /* The largest frame the device takes, whatever the stream. The camera
- * allocates three buffers of this size in PSRAM when its USB function is
- * first on, and keeps them. A session opens only when the PSRAM left after
- * its peer reservation stays above JETKVM_MEMORY_PSRAM_ADMISSION_FLOOR_BYTES
- * (open_peer()). The browser aims for 28 kB at 1280x720 and sends no frame
- * of more than two times its aim above its lowest quality. */
+ * allocates three buffers of this size in PSRAM when the host starts the
+ * stream, and frees them when the stream ends. When the memory policy refuses
+ * them, the camera sends nothing and asks again each second. The browser aims
+ * for 28 kB at 1280x720 and sends no frame of more than two times its aim
+ * above its lowest quality. */
 #define JETKVM_CAMERA_FRAME_MAX_BYTES (96U * 1024U)
 
 typedef struct {
@@ -53,10 +53,12 @@ typedef struct {
 /* Called when the stream starts, stops or changes, from the camera's task. */
 typedef void (*jetkvm_camera_stream_listener_t)(void *ctx);
 
-/* Allocate the frame buffers and start the task. USB ownership serializes
- * prepare and ready. */
+/* Start the task. USB ownership serializes prepare, ready and stopped. */
 esp_err_t jetkvm_camera_prepare_usb(void);
 void jetkvm_camera_usb_ready(bool ready);
+/* Free the frame buffers. Only after the USB stack is uninstalled: until then
+ * it can still read the frame that it sends. */
+void jetkvm_camera_usb_stopped(void);
 
 void jetkvm_camera_set_stream_listener(
     jetkvm_camera_stream_listener_t listener, void *ctx);
