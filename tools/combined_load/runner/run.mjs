@@ -152,6 +152,7 @@ async function run(name) {
   const left = notTested[name] = leftOut.filter(({ variable }) => planned[name].has(variable));
   let completed = false;
   let recorder = null;
+  let started = false;
   const beforeUpdates = [];
   console.log(`\nlist ${name}  target ${url}  output ${directory}`);
   try {
@@ -176,6 +177,7 @@ async function run(name) {
         return 'left out';
       }
     }
+    started = true;
     await until(hostReports, 30_000, `${remoteHost} does not report its CD-ROM drive after 30 s`);
     await switches.video.on();
     await until(switches.video.isOn, 60_000, `no video from ${url} after 60 s`);
@@ -222,7 +224,7 @@ async function run(name) {
     console.error(`the run did not take place: ${e.message}`);
   } finally {
     await recorder?.stop(async () => [...await Promise.all(beforeUpdates), await taskStacksRow(url, 'end of the list')]);
-    await allOff(false);
+    if (started) await allOff(false);
   }
   if (!recorder || interrupted) return 'not run';
   const rows = readRows(recording);
