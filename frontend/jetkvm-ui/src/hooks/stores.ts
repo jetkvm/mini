@@ -181,6 +181,8 @@ export type MouseMode = "absolute" | "relative";
 /** What the absolute mouse is to the host. */
 export type PointerType = "mouse" | "pen" | "touch";
 
+export type PointerArea = "video" | "picture";
+
 export interface MouseState {
   mice: Record<MouseMode, boolean>;
   setMice: (mice: Record<MouseMode, boolean>) => void;
@@ -445,6 +447,9 @@ export interface SettingsState {
   backlightSettings: BacklightSettings;
   setBacklightSettings: (settings: BacklightSettings) => void;
 
+  pointerArea: PointerArea;
+  setPointerArea: (area: PointerArea) => void;
+
   scrollThrottling: number;
   setScrollThrottling: (value: number) => void;
 
@@ -510,6 +515,9 @@ export const useSettingsStore = create(
         off_after: 50000,
       },
       setBacklightSettings: (settings: BacklightSettings) => set({ backlightSettings: settings }),
+
+      pointerArea: "video",
+      setPointerArea: (area: PointerArea) => set({ pointerArea: area }),
 
       scrollThrottling: 0,
       setScrollThrottling: (value: number) => set({ scrollThrottling: value }),

@@ -7,7 +7,13 @@ import { Select } from "@components/Select";
 import { SettingsItem } from "@components/SettingsItem";
 import { SettingsSection } from "@components/SettingsSection";
 import Switch from "@components/Switch";
-import { type MouseMode, useMouseMode, useMouseStore, useSettingsStore } from "@hooks/stores";
+import {
+  type MouseMode,
+  type PointerArea,
+  useMouseMode,
+  useMouseStore,
+  useSettingsStore,
+} from "@hooks/stores";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { useUsbDevices } from "@hooks/useUsbDevices";
 import { m } from "@localizations/messages.js";
@@ -77,6 +83,8 @@ export function MouseSettings() {
     invertScroll,
     setInvertScroll,
     setMouseMode,
+    pointerArea,
+    setPointerArea,
   } = useSettingsStore();
 
   const mouseMode = useMouseMode();
@@ -289,6 +297,21 @@ export function MouseSettings() {
             />
           </SettingsItem>
         ))}
+        {(currentMode === "pen" || currentMode === "touch") && (
+          <SettingsItem title={m.mouse_area_title()} description={m.mouse_area_description()}>
+            <Select
+              size="SM"
+              data-testid="pointer-area"
+              aria-label={m.mouse_area_title()}
+              value={pointerArea}
+              onChange={next => setPointerArea(next as PointerArea)}
+              options={[
+                { value: "video", label: m.mouse_area_video() },
+                { value: "picture", label: m.mouse_area_picture() },
+              ]}
+            />
+          </SettingsItem>
+        )}
       </SettingsSection>
     </>
   );
