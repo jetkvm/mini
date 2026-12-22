@@ -92,13 +92,19 @@ _Static_assert(offsetof(usb_config_nvs_record_v1_t, keyboard) == 116U &&
                    offsetof(usb_config_nvs_record_v1_t, crc32) == 124U,
                "USB configuration record version 1 ABI changed");
 
+static bool record_flag_valid(uint8_t value)
+{
+    return value == 0U || value == 1U;
+}
+
 /* Convert a version 1 record to a version 2 record with the default
  * configuration string and the microphone and camera off. The CRC field is
  * not used after this. */
 static esp_err_t record_from_v1(const usb_config_nvs_record_v1_t *v1,
                                 usb_config_nvs_record_t *record)
 {
-    if (v1->reserved[0] != 0U || v1->reserved[1] != 0U) {
+    if (v1->reserved[0] != 0U || v1->reserved[1] != 0U ||
+        !record_flag_valid(v1->absolute_mouse)) {
         return ESP_ERR_INVALID_STATE;
     }
     memset(record, 0, sizeof(*record));
@@ -144,11 +150,6 @@ static uint32_t record_crc32(const void *data, size_t size)
         }
     }
     return ~crc;
-}
-
-static bool record_flag_valid(uint8_t value)
-{
-    return value == 0U || value == 1U;
 }
 
 static void record_to_config(const usb_config_nvs_record_t *record,

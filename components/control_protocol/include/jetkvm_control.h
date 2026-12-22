@@ -205,7 +205,6 @@ typedef bool (*jetkvm_get_usb_state_fn)(jetkvm_usb_state_t *state, void *ctx);
 
 #define JETKVM_USB_DESCRIPTOR_STRING_CAPACITY 128U
 
-/** What the absolute_mouse device is to the host. */
 typedef enum {
     JETKVM_USB_POINTER_MOUSE = 0,
     JETKVM_USB_POINTER_PEN,
@@ -322,7 +321,6 @@ typedef jetkvm_usb_configuration_change_result_t
     (*jetkvm_set_usb_device_state_fn)(jetkvm_usb_device_t device,
                                      bool enabled, void *ctx);
 
-/** Enable the absolute_mouse device as the given pointer type. */
 typedef jetkvm_usb_configuration_change_result_t
     (*jetkvm_set_usb_pointer_type_fn)(jetkvm_usb_pointer_type_t type,
                                       void *ctx);

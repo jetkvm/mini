@@ -38,7 +38,6 @@ extern "C" {
 /* The configuration descriptor string (iConfiguration), as upstream. */
 #define JETKVM_USB_DEFAULT_CONFIGURATION "Config 1: HID"
 
-/** What the absolute_mouse function is to the host. */
 typedef enum {
     JETKVM_USB_CONFIG_POINTER_MOUSE = 0,
     JETKVM_USB_CONFIG_POINTER_PEN,
@@ -140,10 +139,6 @@ esp_err_t jetkvm_usb_config_set_devices(
     bool mass_storage, bool serial_console, bool audio,
     bool microphone, bool camera);
 
-/**
- * Select what the absolute_mouse function is to the host, and enable it. An
- * unknown type returns ESP_ERR_INVALID_ARG and leaves `config` unchanged.
- */
 esp_err_t jetkvm_usb_config_set_pointer_type(
     jetkvm_usb_config_t *config, jetkvm_usb_config_pointer_t type);
 

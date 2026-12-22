@@ -20,7 +20,6 @@ extern "C" {
 #define JETKVM_USB_HID_USB_STRING_MAX_LENGTH 31U
 #define JETKVM_USB_HID_INTERFACE_DISABLED UINT8_MAX
 
-/** What the absolute_mouse function is to the host. */
 typedef enum {
     JETKVM_USB_HID_POINTER_MOUSE = 0,
     JETKVM_USB_HID_POINTER_PEN,

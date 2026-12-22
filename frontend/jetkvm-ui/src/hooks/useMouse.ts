@@ -195,8 +195,9 @@ export default function useMouse() {
   );
 
   const resetMousePosition = useCallback(() => {
+    touchPointer?.lift();
     sendAbsMouseMovement(lastAbsPos.current.x, lastAbsPos.current.y, 0);
-  }, [sendAbsMouseMovement]);
+  }, [sendAbsMouseMovement, touchPointer]);
 
   return {
     getRelMouseMoveHandler,

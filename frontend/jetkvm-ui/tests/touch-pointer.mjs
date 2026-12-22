@@ -85,4 +85,17 @@ assert.deepEqual(take(), [
   [300, 400, 1],
   [300, 400, 0],
 ]);
+
+touch = start();
+touch.move(100, 200, 1);
+touch.lift();
+touch.lift();
+assert.deepEqual(
+  take(),
+  [
+    [100, 200, 1],
+    [100, 200, 0],
+  ],
+  "lift releases a held button once",
+);
 console.log("touch pointer gestures: OK");

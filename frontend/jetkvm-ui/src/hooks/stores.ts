@@ -178,7 +178,6 @@ export interface MouseMove {
 
 export type MouseMode = "absolute" | "relative";
 
-/** What the absolute mouse is to the host. */
 export type PointerType = "mouse" | "pen" | "touch";
 
 export type PointerArea = "video" | "picture";

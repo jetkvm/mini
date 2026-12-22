@@ -614,6 +614,14 @@ static void test_version_1_record_is_checked_before_migration(void)
     assert(state.defaults_used);
     assert(state.slot_a_error == ESP_ERR_INVALID_STATE);
 
+    v1 = make_v1_record(3U);
+    v1.absolute_mouse = 3U;
+    v1.crc32 = test_crc32(&v1, offsetof(test_record_v1_t, crc32));
+    mock_nvs_replace_committed(MOCK_USB_SLOT_A, &v1, sizeof(v1));
+    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+    assert(state.defaults_used);
+    assert(state.slot_a_error == ESP_ERR_INVALID_STATE);
+
     /* A 160-byte record that says version 1 is rejected too. */
     mock_nvs_reset();
     load_empty(&loaded, &state);

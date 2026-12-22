@@ -13,7 +13,6 @@ const BLACK = 20;
 const MIN_LIT = 2;
 const MIN_BAR = 0.01;
 
-/** Measures the bars around what is visible, taken as centered. */
 export function findPicture(
   rgba: Uint8ClampedArray,
   width: number,
@@ -31,7 +30,8 @@ export function findPicture(
   const bar = (lit: Uint16Array) => {
     const first = lit.findIndex(count => count >= MIN_LIT);
     if (first < 0) return null;
-    const last = lit.findLastIndex(count => count >= MIN_LIT);
+    let last = lit.length - 1;
+    while (lit[last] < MIN_LIT) last--;
     return Math.min(first, lit.length - 1 - last) / lit.length;
   };
   const x = bar(columns);
@@ -39,13 +39,10 @@ export function findPicture(
   return x === null || y === null ? null : { x, y };
 }
 
-/**
- * Follows the picture through dark screens: a frame inside the known area
- * changes nothing, and each orientation keeps the largest area seen. A
- * mirrored screen fills one dimension of the video.
- */
+// A mirrored screen fills one dimension of the video, so bars on both axes are
+// dark content.
 export function createPictureTracker() {
-  let area = FULL_AREA;
+  let area: PictureArea | null = null;
   let previous: PictureArea | null = null;
   let upright: PictureArea | null = null;
   let sideways: PictureArea | null = null;
@@ -57,9 +54,11 @@ export function createPictureTracker() {
       Math.abs(found.x - previous.x) < MIN_BAR &&
       Math.abs(found.y - previous.y) < MIN_BAR;
     previous = found;
-    if (!found || !settled) return area;
+    if (!found || !settled) return area ?? FULL_AREA;
     if (Math.max(found.x, found.y) < MIN_BAR) return (area = FULL_AREA);
-    if (area !== FULL_AREA && found.x >= area.x && found.y >= area.y) return area;
+    if (area === FULL_AREA) {
+      if (Math.min(found.x, found.y) >= MIN_BAR) return area;
+    } else if (area && found.x >= area.x && found.y >= area.y) return area;
     if (found.x > found.y) area = upright = { x: Math.min(found.x, upright?.x ?? 1), y: 0 };
     else area = sideways = { x: 0, y: Math.min(found.y, sideways?.y ?? 1) };
     return area;

@@ -41,5 +41,6 @@ assert.deepEqual(show(sideways), sideways, "follows a rotation");
 assert.deepEqual(show(dark), sideways);
 assert.deepEqual(show(upright), upright, "and back");
 assert.equal(show(full), FULL_AREA);
-assert.deepEqual(show(dark), upright, "keeps the size it knows");
+assert.equal(show(dark), FULL_AREA, "a dark screen does not crop a full picture");
+assert.deepEqual(show(upright), upright, "bars on one axis do");
 console.log("picture area: OK");

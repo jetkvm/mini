@@ -491,7 +491,10 @@ export default function KvmIdRoute() {
   useEffect(() => {
     // A new or closed channel may lead to different firmware: gated features
     // stay hidden until this channel's deviceCapabilities event arrives.
-    if (rpcDataChannel?.readyState !== "open") setCapabilities(null);
+    if (rpcDataChannel?.readyState !== "open") {
+      setCapabilities(null);
+      useMouseStore.getState().setPointerType(null);
+    }
   }, [rpcDataChannel?.readyState, setCapabilities]);
 
   useEffect(() => {

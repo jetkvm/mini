@@ -340,6 +340,19 @@ static bool abs_mouse(tool_run_t *run, int x, int y, uint8_t buttons)
     return send_event(run, &event);
 }
 
+static bool pointer_is(tool_run_t *run, const char *type, bool *is)
+{
+    cJSON *current = NULL;
+    char error[160];
+    if (!call_method(run, "getUsbPointerType", NULL, false, &current, error,
+                     sizeof(error))) {
+        return fail(run, "%s", error);
+    }
+    *is = cJSON_IsString(current) && strcmp(current->valuestring, type) == 0;
+    cJSON_Delete(current);
+    return true;
+}
+
 static bool pointer(tool_run_t *run, int x, int y)
 {
     if (!input_allowed(run)) {
@@ -402,6 +415,17 @@ static bool tool_click(tool_run_t *run)
     }
     if (button == 3) {
         return fail(run, "button must be left, right or middle");
+    }
+    bool mouse = true;
+    bool pen = false;
+    if (button != 0 && (!pointer_is(run, "mouse", &mouse) ||
+                        !pointer_is(run, "pen", &pen))) {
+        return false;
+    }
+    if (!mouse && !(pen && button == 1)) {
+        return fail(run, "the JetKVM is a %s to the computer, which has no "
+                         "%s button", pen ? "pen tablet" : "touch screen",
+                    name);
     }
     int count = 1;
     if (!arg_number_or(run, "count", 1, &count) || count < 1 || count > 3) {
@@ -539,6 +563,15 @@ static bool tool_scroll(tool_run_t *run)
         wheel.data.wheel.wheel_x = -1;
     } else {
         return fail(run, "direction must be up, down, left or right");
+    }
+    bool mouse;
+    if (!pointer_is(run, "mouse", &mouse)) {
+        return false;
+    }
+    if (!mouse) {
+        return fail(run, "the JetKVM is a pen tablet or a touch screen to "
+                         "the computer, which has no wheel. Use drag to "
+                         "swipe");
     }
     char action[32];
     snprintf(action, sizeof(action), "Scrolled %s", direction);

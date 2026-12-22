@@ -14,18 +14,19 @@ const LONG_PRESS_MS = 550;
 const inside = (value: number) => value >= EDGE && value <= MAX - EDGE;
 const clamp = (value: number) => Math.max(EDGE, Math.min(MAX - EDGE, value));
 
-/** Turns mouse input that a touch screen does not have into finger gestures. */
 export function createTouchPointer(report: Report) {
   let pointer = { x: MAX / 2, y: MAX / 2 };
   let finger: { x: number; y: number } | null = null;
+  let held = false;
   let buttons = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const lift = () => {
     clearTimeout(timer);
-    if (!finger) return;
-    report(finger.x, finger.y, 0);
+    const contact = finger ?? (held ? pointer : null);
     finger = null;
+    held = false;
+    if (contact) report(contact.x, contact.y, 0);
   };
   const liftAfter = (ms: number) => {
     clearTimeout(timer);
@@ -43,13 +44,15 @@ export function createTouchPointer(report: Report) {
       buttons = next;
       pointer = { x, y };
       if (next & LEFT) {
-        lift();
+        if (finger) lift();
+        held = true;
         report(x, y, LEFT);
       } else if (pressed & RIGHT) {
         lift();
         press(x, y);
         liftAfter(LONG_PRESS_MS);
       } else if (!finger) {
+        held = false;
         report(x, y, 0);
       }
     },

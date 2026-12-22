@@ -3412,10 +3412,13 @@ esp_err_t jetkvm_usb_hid_wheel_report(int8_t wheel_y, int8_t wheel_x)
         /* Keep held buttons down: a wheel report with buttons 0 releases
          * them on the host. */
         portENTER_CRITICAL(&s_state_lock);
-        const uint8_t buttons = s_ctx.relative_buttons;
+        const relative_mouse_report_t report = {
+            .buttons = s_ctx.relative_buttons,
+            .wheel_y = wheel_y,
+            .wheel_x = wheel_x,
+        };
         portEXIT_CRITICAL(&s_state_lock);
-        return jetkvm_usb_hid_relative_mouse_report(
-            0, 0, buttons, wheel_y, wheel_x);
+        return send_relative_mouse(&report);
     }
     return ESP_OK;
 }

@@ -459,11 +459,23 @@ static void the_wheel_of_a_pen_or_a_touch_screen_is_the_relative_mouse(void)
     }
 }
 
+static void the_wheel_keeps_a_pen_contact(void)
+{
+    start(true, true);
+    pointer_type = JETKVM_USB_HID_POINTER_PEN;
+    assert(jetkvm_usb_hid_absolute_mouse_report(100, 200, 1) == ESP_OK);
+    expect_pen(PEN_IN_RANGE | PEN_TIP, 100, 200, PEN_PRESSURE_MAX);
+    assert(jetkvm_usb_hid_wheel_report(1, 0) == ESP_OK);
+    assert(sent_count == 2U && sent[1].instance == RELATIVE);
+    assert(s_ctx.absolute_pressed && s_ctx.absolute_pointer.buttons == 1U);
+}
+
 int main(void)
 {
     the_pen_hovers_taps_and_leaves();
     the_touch_screen_reports_contacts_only();
     the_wheel_of_a_pen_or_a_touch_screen_is_the_relative_mouse();
+    the_wheel_keeps_a_pen_contact();
     input_on_one_mouse_releases_the_other();
     a_release_that_timed_out_is_sent_again();
     the_jiggler_does_not_press_again_after_a_release_timed_out();

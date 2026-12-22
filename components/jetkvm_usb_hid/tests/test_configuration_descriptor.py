@@ -153,7 +153,6 @@ def descriptors(data):
 
 
 def input_report_bits(descriptor):
-    """The bits of each input report, by report ID."""
     bits, offset, state = {}, 0, {}
     while offset < len(descriptor):
         prefix = descriptor[offset]
