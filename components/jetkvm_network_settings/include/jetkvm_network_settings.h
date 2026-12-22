@@ -18,6 +18,9 @@ bool jetkvm_network_settings_migrate_hostname(jetkvm_network_settings_t *setting
 #define JETKVM_NETWORK_SETTINGS_LEGACY_SIZE offsetof(jetkvm_network_settings_t, time_sync_custom)
 #define JETKVM_NETWORK_SETTINGS_TIME_SYNC_SIZE offsetof(jetkvm_network_settings_t, mdns_mode)
 #define JETKVM_NETWORK_SETTINGS_MDNS_SIZE offsetof(jetkvm_network_settings_t, ipv6_mode)
+#define JETKVM_NETWORK_SETTINGS_IPV6_SIZE offsetof(jetkvm_network_settings_t, webrtc_udp_port_range)
+/* Empty range is automatic (both outputs zero); otherwise parse inclusive ports. */
+bool jetkvm_network_settings_udp_port_range(const char *range, uint16_t *min, uint16_t *max);
 bool jetkvm_network_settings_from_blob(const void *blob, size_t size, jetkvm_network_settings_t *settings);
 /* True when only time-sync fields, mdns_mode or ipv6_mode differ, so IPv4
  * needs no reconfiguration. */

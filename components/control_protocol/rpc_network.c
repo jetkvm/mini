@@ -85,7 +85,8 @@ static cJSON *settings_json(const jetkvm_control_context_t *context,
     if (!result || !readonly ||
         !cJSON_AddStringToObject(result, "hostname", settings->hostname) ||
         !cJSON_AddStringToObject(result, "ipv4_mode", settings->dhcp ? "dhcp" : "static") ||
-        !cJSON_AddStringToObject(result, "mdns_mode", mdns_mode_name(settings->mdns_mode))) goto fail;
+        !cJSON_AddStringToObject(result, "mdns_mode", mdns_mode_name(settings->mdns_mode)) ||
+        !cJSON_AddStringToObject(result, "webrtc_udp_port_range", settings->webrtc_udp_port_range)) goto fail;
     for (size_t i = 0; i < sizeof(fixed_settings) / sizeof(fixed_settings[0]); ++i) {
         if (!fixed_setting(context, i)) {
             if (!cJSON_AddStringToObject(result, "ipv6_mode", ipv6_mode_name(settings->ipv6_mode))) goto fail;
@@ -206,6 +207,18 @@ bool rpc_set_network_settings(const jetkvm_control_context_t *context,
         !copy_string(settings, "ipv4_mode", mode, sizeof(mode)) ||
         (strcmp(mode, "dhcp") != 0 && strcmp(mode, "static") != 0)) goto invalid;
     parsed.dhcp = strcmp(mode, "dhcp") == 0;
+    /* Older clients do not send this field; keep the saved range in that case. */
+    const cJSON *udp_range = cJSON_GetObjectItemCaseSensitive(settings, "webrtc_udp_port_range");
+    if (udp_range) {
+        if (!copy_string(settings, "webrtc_udp_port_range", parsed.webrtc_udp_port_range,
+                         sizeof(parsed.webrtc_udp_port_range))) goto invalid;
+    } else {
+        jetkvm_network_settings_t current = context->network_settings;
+        if (context->get_network_settings &&
+            !context->get_network_settings(&current, context->network_ctx)) goto invalid;
+        memcpy(parsed.webrtc_udp_port_range, current.webrtc_udp_port_range,
+               sizeof(parsed.webrtc_udp_port_range));
+    }
     for (size_t i = 0; i < sizeof(fixed_settings) / sizeof(fixed_settings[0]); ++i) {
         if (!fixed_setting(context, i)) continue;
         const cJSON *value = cJSON_GetObjectItemCaseSensitive(settings, fixed_settings[i].key);
@@ -240,6 +253,7 @@ bool rpc_set_network_settings(const jetkvm_control_context_t *context,
             strcmp(field->string, "ipv4_mode") == 0 ||
             strcmp(field->string, "ipv4_static") == 0 ||
             strcmp(field->string, "mdns_mode") == 0 ||
+            strcmp(field->string, "webrtc_udp_port_range") == 0 ||
             strcmp(field->string, "read_only_fields") == 0;
         for (size_t i = 0; i < sizeof(time_sync_fields) / sizeof(time_sync_fields[0]); ++i) {
             known |= strcmp(field->string, time_sync_fields[i]) == 0;

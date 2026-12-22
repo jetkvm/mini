@@ -112,7 +112,10 @@ static esp_err_t save(const jetkvm_network_settings_t *settings)
     nvs_handle_t nvs;
     esp_err_t err = nvs_open("jk_network", NVS_READWRITE, &nvs);
     if (err != ESP_OK) return err;
-    err = nvs_set_blob(nvs, "config", settings, sizeof(*settings));
+    /* Keep the previous format when the new option is off, including on
+     * clearing it before a downgrade. */
+    size_t size = settings->webrtc_udp_port_range[0] ? sizeof(*settings) : JETKVM_NETWORK_SETTINGS_IPV6_SIZE;
+    err = nvs_set_blob(nvs, "config", settings, size);
     if (err == ESP_OK) err = nvs_commit(nvs);
     nvs_close(nvs);
     return err;
@@ -311,6 +314,8 @@ static void apply_worker(void *arg)
         memcpy(&rollback, &s_settings, JETKVM_NETWORK_SETTINGS_LEGACY_SIZE);
         rollback.mdns_mode = s_settings.mdns_mode;
         rollback.ipv6_mode = s_settings.ipv6_mode;
+        memcpy(rollback.webrtc_udp_port_range, s_settings.webrtc_udp_port_range,
+               sizeof(rollback.webrtc_udp_port_range));
         s_settings = rollback;
         s_apply_failed = save(&s_settings) != ESP_OK || apply_time_sync(&s_settings) != ESP_OK;
     }

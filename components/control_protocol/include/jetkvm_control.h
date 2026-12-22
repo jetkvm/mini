@@ -1133,6 +1133,8 @@ typedef struct {
     /* A jetkvm_ipv6_mode_t. Appended after mdns_mode; older blobs load as 0,
      * "disabled". */
     uint8_t ipv6_mode;
+    /* Empty means automatic local ICE UDP port allocation. */
+    char webrtc_udp_port_range[12];
 } jetkvm_network_settings_t;
 
 /* The IPv6 setting (upstream ipv6_mode). The Mini takes "disabled",

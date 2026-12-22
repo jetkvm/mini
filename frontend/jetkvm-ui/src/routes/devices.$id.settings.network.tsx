@@ -526,6 +526,35 @@ export default function SettingsNetworkRoute() {
                 </div>
               )}
 
+              {watch("webrtc_udp_port_range") !== undefined && (
+                <SettingsItem
+                  title={m.network_webrtc_udp_port_range_title()}
+                  description={m.network_webrtc_udp_port_range_description()}
+                >
+                  <InputField
+                    size="SM"
+                    placeholder="49152-49159"
+                    maxLength={11}
+                    {...register("webrtc_udp_port_range", {
+                      validate: value => {
+                        if (!value) return true;
+                        const match = /^(\d{1,5})-(\d{1,5})$/.exec(value);
+                        if (
+                          !match ||
+                          Number(match[1]) < 1 ||
+                          Number(match[2]) > 65535 ||
+                          Number(match[1]) > Number(match[2])
+                        ) {
+                          return m.network_webrtc_udp_port_range_invalid();
+                        }
+                        return true;
+                      },
+                    })}
+                    error={formState.errors.webrtc_udp_port_range?.message}
+                  />
+                </SettingsItem>
+              )}
+
               {hasMdns && (
                 <SettingsItem
                   title={m.network_mdns_title()}

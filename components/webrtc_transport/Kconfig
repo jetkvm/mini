@@ -34,24 +34,6 @@ config WEBRTC_TRANSPORT_WEBSOCKET
     help
         The device UI requires the upstream WebSocket signaling endpoint.
 
-config WEBRTC_TRANSPORT_UDP_PORT_MIN
-    int "First local WebRTC UDP port (0 = automatic)"
-    range 0 65535
-    default 0
-    help
-        Zero preserves automatic UDP port allocation. A nonzero value limits
-        local ICE UDP sockets to this inclusive range. IPv4 and IPv6 may use
-        different ports. Allow enough ports for both families and reconnects.
-
-config WEBRTC_TRANSPORT_UDP_PORT_MAX
-    int "Last local WebRTC UDP port"
-    range 1 65535
-    default 49159
-    help
-        Must be greater than or equal to UDP_PORT_MIN when it is nonzero.
-        If all ports are occupied, UDP gathering fails rather than falling
-        back to an unrestricted ephemeral port.
-
 config WEBRTC_TRANSPORT_AGENT_RECV_TIMEOUT_MS
     int "ICE agent receive poll timeout (milliseconds)"
     range 1 1000

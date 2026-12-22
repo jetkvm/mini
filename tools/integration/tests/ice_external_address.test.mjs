@@ -109,6 +109,7 @@ test('an answer to a page opened at an address that is not on the Mini also offe
       await mini.close();
     }
   });
+  const udpRange = (await mini.rpc('getNetworkSettings')).webrtc_udp_port_range;
   // A blank page: mini.page records the data channels it creates.
   const blank = await mini.page.context().browser().newPage();
   const offer = await blank.evaluate(async () => {
@@ -132,9 +133,8 @@ test('an answer to a page opened at an address that is not on the Mini also offe
 
   const own = candidates(await answerFor(url, url.hostname, cookie, offer));
   const hosts = own.filter(candidate => candidate.type === 'host' && ipv4(candidate.address));
-  if (process.env.JETKVM_ICE_UDP_MIN && process.env.JETKVM_ICE_UDP_MAX) {
-    const min = Number(process.env.JETKVM_ICE_UDP_MIN);
-    const max = Number(process.env.JETKVM_ICE_UDP_MAX);
+  if (udpRange) {
+    const [min, max] = udpRange.split('-').map(Number);
     for (const candidate of own.filter(candidate => candidate.type === 'host')) {
       assert.ok(candidate.port >= min && candidate.port <= max,
         `host candidate port ${candidate.port} is within ${min}-${max}`);

@@ -72,22 +72,18 @@ Once it boots, open the address shown on the device's display in a browser.
 
 ### Local WebRTC UDP port range
 
-By default the network stack allocates UDP ports automatically. To restrict
-local ICE UDP sockets in a custom build, set these values in
-`sdkconfig.defaults` for a fresh configuration. For an existing configuration,
-use `idf.py menuconfig` with the same build-directory and board arguments
-as your build command; saved `sdkconfig` values override defaults:
+In Settings > Network, enter an inclusive range such as `49152-49159` in
+Local WebRTC UDP port range, then save. Leave the field empty (default) for
+automatic allocation. The setting persists across reboots and applies to
+new WebRTC sessions; reconnect to use the new range.
 
-```ini
-CONFIG_WEBRTC_TRANSPORT_UDP_PORT_MIN=49152
-CONFIG_WEBRTC_TRANSPORT_UDP_PORT_MAX=49159
-```
-
-The inclusive range applies to the Mini's local UDP sockets, not to the
-browser's ports or an external STUN/TURN server or NAT mapping. IPv4 and IPv6
-may occupy separate ports; leave room for both and reconnection. If the range
-is exhausted, gathering fails instead of binding a port outside the range.
-Set the minimum to 0 to restore the default behavior.
+The range applies to the Mini's local UDP sockets, not to the browser's ports,
+an external STUN/TURN server or NAT mappings. IPv4 and IPv6 may occupy separate
+ports; leave room for both and reconnection. If the range is exhausted,
+gathering fails instead of binding a port outside the range. Ensure the
+firewall permits the selected range before changing it. Clear and save the
+field before downgrading to firmware that does not support it, to keep the
+previous network settings storage layout.
 
 ## Tests
 

@@ -17,6 +17,9 @@ extern "C" {
 
 int udp_socket_open(udp_socket_t *udp_socket, bool ipv6_support);
 
+/* Optional application override, called once per bind. */
+bool udp_local_port_range(uint16_t *min, uint16_t *max);
+
 int udp_socket_bind(udp_socket_t *udp_socket, esp_peer_addr_t *addr);
 
 void udp_socket_close(udp_socket_t *udp_socket);
