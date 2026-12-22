@@ -33,6 +33,7 @@ import InfoBar from "@components/InfoBar";
 import { InputLockDialog } from "@components/InputLockDialog";
 import MacroBar from "@components/MacroBar";
 import OcrOverlay from "@components/OcrOverlay";
+import ScaledVideo from "@components/ScaledVideo";
 import TypingField from "@components/TypingField";
 import {
   AudioPermissionBanner,
@@ -1241,6 +1242,11 @@ export default function WebRTCVideo({
                             "scale-[0.985] opacity-0!": videoHidden,
                           },
                         )}
+                      />
+                      <ScaledVideo
+                        video={videoElm}
+                        hidden={videoHidden}
+                        filter={videoStyle.filter}
                       />
                       {audioEnabled && <audio ref={audioElm} autoPlay playsInline hidden />}
                       {pasteField && <TypingField ref={setFullscreenField} />}
