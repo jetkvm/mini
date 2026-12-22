@@ -1533,8 +1533,10 @@ static int rtp_transform(esp_peer_rtp_frame_t *frame, void *arg)
         ctx->retransmit_ssrc = ssrc;
         ctx->retransmit_generation = ctx->active_peer_generation;
     }
-    ctx->video_ssrc = ssrc;
-    ctx->video_ssrc_generation = ctx->active_peer_generation;
+    if (ctx->sending_video) {
+        ctx->video_ssrc = ssrc;
+        ctx->video_ssrc_generation = ctx->active_peer_generation;
+    }
     negotiated = ctx->active_playout_delay_requested &&
                  ctx->active_playout_delay_offered &&
                  ctx->active_playout_delay_negotiated &&

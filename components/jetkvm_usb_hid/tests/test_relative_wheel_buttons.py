@@ -100,9 +100,13 @@ static esp_err_t jetkvm_usb_hid_absolute_wheel_report(int8_t y, int8_t x)
     assert(!"relative mouse only");
     return ESP_OK;
 }
-static esp_err_t send_absolute_pointer(const absolute_pointer_report_t *report)
+enum { JETKVM_USB_HID_POINTER_MOUSE };
+static int active_pointer_type(void) { return JETKVM_USB_HID_POINTER_MOUSE; }
+static esp_err_t send_absolute_pointer(const absolute_pointer_report_t *report,
+                                       bool in_range)
 {
     (void)report;
+    (void)in_range;
     assert(!"relative mouse only");
     return ESP_OK;
 }

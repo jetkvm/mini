@@ -45,6 +45,7 @@ import {
   AgentActivity,
   useCapability,
   useDeviceStore,
+  useMouseStore,
 } from "@hooks/stores";
 import { useDeviceUiNavigation } from "@hooks/useAppNavigation";
 import { useHiddenVideoStreamPause } from "@hooks/useHiddenVideoStreamPause";
@@ -69,7 +70,7 @@ import { RebootingOverlay } from "@components/VideoOverlay";
 import { doRpcHidHandshake, useHidRpc } from "@hooks/useHidRpc";
 import { useHostMediaStore } from "@hooks/useHostMedia";
 import useKeyboard, { handleKeyboardMessage } from "@hooks/useKeyboard";
-import { syncUsbDevices } from "@hooks/useUsbDevices";
+import { parsePointerType, syncUsbDevices } from "@hooks/useUsbDevices";
 import { m } from "@localizations/messages.js";
 
 export type AuthMode = "password" | "noPassword" | null;
@@ -490,7 +491,10 @@ export default function KvmIdRoute() {
   useEffect(() => {
     // A new or closed channel may lead to different firmware: gated features
     // stay hidden until this channel's deviceCapabilities event arrives.
-    if (rpcDataChannel?.readyState !== "open") setCapabilities(null);
+    if (rpcDataChannel?.readyState !== "open") {
+      setCapabilities(null);
+      useMouseStore.getState().setPointerType(null);
+    }
   }, [rpcDataChannel?.readyState, setCapabilities]);
 
   useEffect(() => {
@@ -515,6 +519,12 @@ export default function KvmIdRoute() {
       const devices = resp.result as UsbDeviceConfig;
       syncUsbDevices(devices);
       setUsbSerialConsoleEnabled(devices.serial_console === true);
+    });
+
+    send("getUsbPointerType", {}, (resp: JsonRpcResponse) => {
+      useMouseStore
+        .getState()
+        .setPointerType("error" in resp ? null : parsePointerType(resp.result));
     });
 
     console.log("Requesting network settings");
@@ -746,7 +756,7 @@ export default function KvmIdRoute() {
     failsafeReason,
   ]);
 
-  const typingTextField = !isPhone && typeByCharacter && <TypingField ref={setTypingField} />;
+  const typingTextField = <TypingField ref={setTypingField} />;
 
   const account = (
     <NavbarUser
@@ -819,7 +829,8 @@ export default function KvmIdRoute() {
                 embedded={embedded}
                 barLead={!embedded && <NavbarBrand />}
                 barTrail={!embedded && account}
-                typingField={typingTextField ? typingField : null}
+                typingField={typeByCharacter && !isPhone ? typingField : null}
+                pasteField={typingField}
               />
             )}
             {statsInSheet ? (

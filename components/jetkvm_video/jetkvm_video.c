@@ -131,6 +131,7 @@
  * uses. When this candidate cannot carry the input mode, or when the string
  * is empty, tc_try_candidates_held() uses its normal candidate order. */
 #define HDMI_DEBUG_FORCE_CANDIDATE  "yuv594_f20"
+#define HDMI_LT7911EXS_CANDIDATE    "lt7911exs_yuv_2lane"
 #define HDMI_DEBUG_YUV_ONLY         1
 #define HDMI_DEBUG_USE_DRIVER_BACKUP 0
 /* p4_csi_capture refuses to expose its backup buffer while the CSI interrupt
@@ -680,6 +681,31 @@ static const tc358743_capture_candidate_t s_candidates[] = {
         .dtype_max = 0x2f,
         .lane_bps = 594000000,
         .timing_preset = &s_csi_presets[1],
+    },
+    /* The LT7911EXS firmware sends YUV422 on two lanes with a
+     * non-continuous clock. lane_bps is the 1080p30 rate and only gates
+     * mode support; tc_start_streaming() reads the rate in use from the
+     * bridge. */
+    {
+        .name = HDMI_LT7911EXS_CANDIDATE,
+        .data_lane_num = 2,
+        .output_rgb888 = false,
+        .byte_swap = false,
+        .use_colorbar = false,
+        .use_full_timing = false,
+        .use_extcnt = false,
+        .bridge_has_hsync = false,
+        .disable_auto_mute = false,
+        .continuous_clock = false,
+        .hsckmd = false,
+        .eot_disable = false,
+        .clk_src = MIPI_CSI_PHY_CLK_SRC_PLL_F20M,
+        .hs_freq_sel_override = 0xff,
+        .dtype_min = 0x12,
+        .dtype_max = 0x2f,
+        .lane_bps = 775000000,
+        .timing_preset = &s_csi_presets[1],
+        .lt7911exs = true,
     },
     {
         .name = "yuv1000_f20",
@@ -3923,6 +3949,9 @@ static bool tc_candidate_supports_mode(const tc358743_capture_candidate_t *candi
     if (!candidate || !timings) {
         return false;
     }
+    if (candidate->lt7911exs != tc_bridge_is_lt7911exs()) {
+        return false;
+    }
     /* The TC358743 is specified for 1 Gbit/s per CSI lane. 1920x1080 at 60 Hz
      * needs 1.04 Gbit/s on each of the two lanes, so the 1.25 Gbit/s that
      * high_rate allows runs above that limit. */
@@ -4000,9 +4029,12 @@ static esp_err_t tc_try_candidates_held(app_ctx_t *ctx,
 {
     bool forced_candidate_supported = false;
     bool peer_released = false;
-    if (HDMI_DEBUG_FORCE_CANDIDATE[0]) {
+    const bool lt7911exs = tc_bridge_is_lt7911exs();
+    const char *const forced_name =
+        lt7911exs ? HDMI_LT7911EXS_CANDIDATE : HDMI_DEBUG_FORCE_CANDIDATE;
+    if (forced_name[0]) {
         for (size_t i = 0; i < sizeof(s_candidates) / sizeof(s_candidates[0]); i++) {
-            if (strcmp(s_candidates[i].name, HDMI_DEBUG_FORCE_CANDIDATE) == 0) {
+            if (strcmp(s_candidates[i].name, forced_name) == 0) {
                 forced_candidate_supported =
                     tc_candidate_supports_mode(&s_candidates[i], timings,
                                                ctx->high_rate_capture);
@@ -4012,7 +4044,7 @@ static esp_err_t tc_try_candidates_held(app_ctx_t *ctx,
         if (!forced_candidate_supported) {
             ESP_LOGI(TAG,
                      "forced candidate=%s cannot carry %ux%u@%u; selecting by bandwidth",
-                     HDMI_DEBUG_FORCE_CANDIDATE,
+                     forced_name,
                      timings->width, timings->height, timings->fps);
         }
     }
@@ -4022,15 +4054,19 @@ static esp_err_t tc_try_candidates_held(app_ctx_t *ctx,
             const tc358743_capture_candidate_t *candidate = &s_candidates[i];
             bool preferred = tc_candidate_is_preferred_for_mode(candidate, timings);
 
-            bool force_matched = HDMI_DEBUG_FORCE_CANDIDATE[0] &&
-                                 strcmp(candidate->name, HDMI_DEBUG_FORCE_CANDIDATE) == 0;
+            if (candidate->lt7911exs != lt7911exs) {
+                continue;
+            }
+
+            bool force_matched = forced_name[0] &&
+                                 strcmp(candidate->name, forced_name) == 0;
 
             if (HDMI_DEBUG_YUV_ONLY && !force_matched &&
                 (candidate->output_rgb888 || candidate->use_colorbar)) {
                 continue;
             }
-            if (HDMI_DEBUG_FORCE_CANDIDATE[0] && forced_candidate_supported &&
-                strcmp(candidate->name, HDMI_DEBUG_FORCE_CANDIDATE) != 0) {
+            if (forced_name[0] && forced_candidate_supported &&
+                strcmp(candidate->name, forced_name) != 0) {
                 continue;
             }
             if (pass == 0 && !preferred) {
@@ -4658,7 +4694,13 @@ static esp_err_t tc_start_streaming(app_ctx_t *ctx, const tc358743_timings_t *ti
                             TAG, "h264 prealloc failed");
     }
     ESP_LOGI(TAG, "st:init");
-    ESP_RETURN_ON_ERROR(csi_init(ctx, timings, candidate->lane_bps), TAG, "csi_init failed");
+    uint32_t lane_bps = candidate->lane_bps;
+    if (candidate->lt7911exs) {
+        ESP_RETURN_ON_ERROR(lt7911exs_get_lane_bps(&ctx->bridge, &lane_bps), TAG,
+                            "bridge lane rate");
+        ESP_LOGI(TAG, "st:bridge lane rate %" PRIu32 " bps", lane_bps);
+    }
+    ESP_RETURN_ON_ERROR(csi_init(ctx, timings, lane_bps), TAG, "csi_init failed");
     p4_wait_stopstate(&ctx->bridge, candidate->data_lane_num, 50);
     ESP_LOGI(TAG, "st:on");
     ESP_RETURN_ON_ERROR(tc_enable_stream(&ctx->bridge, true), TAG, "enable stream failed");
@@ -5219,10 +5261,10 @@ static void hdmi_capture_task(void *arg)
 
     ESP_LOGI(TAG, "init:gpio");
     tc_gpio_init();
-    ESP_LOGI(TAG, "init:hwreset");
-    tc_hw_reset(&ctx.bridge);
     ESP_LOGI(TAG, "init:i2c");
     tc_i2c_init(&ctx.bridge);
+    ESP_LOGI(TAG, "init:hwreset");
+    tc_hw_reset(&ctx.bridge);
     ESP_LOGI(TAG, "init:probe");
     esp_err_t setup_ret = tc_probe_chip(&ctx.bridge);
     jetkvm_video_edid_preset_t stored_edid =
@@ -5488,6 +5530,9 @@ static void hdmi_capture_task(void *arg)
                 continue;
             }
             int64_t now_us = esp_timer_get_time();
+            if (tc_take_events(&ctx.bridge)) {
+                next_active_timing_check_us = now_us;
+            }
             if (now_us >= next_active_timing_check_us) {
                 tc358743_timings_t active_detected = {0};
                 next_active_timing_check_us = now_us + (int64_t)ACTIVE_TIMING_CHECK_MS * 1000;
@@ -5638,7 +5683,7 @@ static void hdmi_capture_task(void *arg)
                 ESP_LOGE(TAG, "HDMI recovery pulse: HPD low failed");
                 (void)tc_set_hpd_output(&ctx.bridge, true);
             }
-            vTaskDelay(pdMS_TO_TICKS(1000));
+            (void)tc_wait_event(&ctx.bridge, 1000);
             continue;
         }
 

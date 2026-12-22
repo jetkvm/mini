@@ -106,6 +106,14 @@ static bool hid_input_usb_is_available(void)
            input.initialized && input.usb_available;
 }
 
+_Static_assert((int)JETKVM_USB_CONFIG_POINTER_MOUSE ==
+                       (int)JETKVM_USB_HID_POINTER_MOUSE &&
+                   (int)JETKVM_USB_CONFIG_POINTER_PEN ==
+                       (int)JETKVM_USB_HID_POINTER_PEN &&
+                   (int)JETKVM_USB_CONFIG_POINTER_TOUCH ==
+                       (int)JETKVM_USB_HID_POINTER_TOUCH,
+               "pointer types must match");
+
 static esp_err_t select_descriptor_configuration(
     const jetkvm_usb_config_t *configuration)
 {
@@ -117,6 +125,8 @@ static esp_err_t select_descriptor_configuration(
         .product = configuration->product,
         .configuration = configuration->configuration,
         .absolute_mouse = configuration->absolute_mouse,
+        .pointer_type =
+            (jetkvm_usb_hid_pointer_t)configuration->pointer_type,
         .relative_mouse = configuration->relative_mouse,
         .keyboard = configuration->keyboard,
         .mass_storage = configuration->mass_storage,

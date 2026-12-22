@@ -27,6 +27,7 @@ cc -std=c11 -Wall -Wextra -Werror \
   "${component_dir}/tests/test_rtcp_feedback.c" \
   -o "${rtcp_feedback_binary}"
 "${rtcp_feedback_binary}"
+python3 "${component_dir}/tests/test_rtp_transform.py"
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -I"${component_dir}" \
   "${component_dir}/h264_profile.c" \

@@ -12,6 +12,7 @@ const mocks = {
     window.reads = [];
     window.writes = [];
     window.partials = [];
+    window.pointers = [];
     window.acks = [];
     window.soundAcks = [];
     window.soundReads = 0;
@@ -38,6 +39,11 @@ const mocks = {
           window.partials.push(params);
           window.acks.push(reply);
         }
+        if (method === "setUsbPointerType") {
+          window.pointers.push(params);
+          window.acks.push(reply);
+        }
+        if (method === "getUsbPointerType") window.reads.push(reply);
         if (method === "getCameraState" || method === "getMicrophoneState") {
           reply({result:{enabled:false,active:false}});
         }
@@ -55,7 +61,11 @@ const mocks = {
     const setUsbSerialConsoleEnabled = () => {};
     export const useUiStore = () => ({ setUsbSerialConsoleEnabled });
     export const useCapability = () => false;
-    export const useMouseStore = { getState: () => ({ setMice(value) { window.mice=value; } }) };
+    export const useMouseStore = { getState: () => ({
+      mice: window.mice,
+      setMice(value) { window.mice=value; },
+      setPointerType(value) { window.pointerType=value; },
+    }) };
   `,
   "@hooks/useHostMedia": `
     import { create } from "zustand";
@@ -380,6 +390,34 @@ try {
   await acknowledge();
   await expect(microphoneButton).toBeEnabled();
   expect(await page.evaluate(() => window.mice)).toEqual({ absolute: false, relative: false });
+
+  const choosePointer = type =>
+    page.evaluate(value => {
+      window.pointerSet = false;
+      void window.usb.setPointerType(value, () => {
+        window.pointerSet = true;
+      });
+    }, type);
+  const pointer = () => page.evaluate(() => [window.pointerSet, window.pointerType]);
+  await choosePointer("touch");
+  await expect(busy).toHaveText("true");
+  expect(await page.evaluate(() => window.pointers)).toEqual([{ type: "touch" }]);
+  await acknowledge();
+  await expect(busy).toHaveText("false");
+  expect(await pointer()).toEqual([true, "touch"]);
+  expect(await page.evaluate(() => window.mice)).toEqual({ absolute: true, relative: false });
+
+  await choosePointer("pen");
+  await page.evaluate(() => window.acks.shift()({ error: { message: "Failed to write" } }));
+  await expect(busy).toHaveText("false");
+  expect(await pointer()).toEqual([false, "touch"]);
+
+  await choosePointer("pen");
+  await page.clock.fastForward(31_000);
+  await page.waitForFunction(() => window.reads.length === 1);
+  await reply({ result: "pen" });
+  await expect(busy).toHaveText("false");
+  expect(await pointer()).toEqual([true, "pen"]);
 } finally {
   await browser.close();
 }

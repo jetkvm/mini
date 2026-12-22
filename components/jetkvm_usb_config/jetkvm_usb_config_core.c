@@ -72,6 +72,7 @@ void jetkvm_usb_config_defaults(jetkvm_usb_config_t *config)
            sizeof(JETKVM_USB_DEFAULT_CONFIGURATION));
     config->keyboard = true;
     config->absolute_mouse = true;
+    config->pointer_type = JETKVM_USB_CONFIG_POINTER_MOUSE;
     config->relative_mouse = true;
     config->mass_storage = true;
     config->serial_console = false;
@@ -110,6 +111,7 @@ bool jetkvm_usb_config_validate(const jetkvm_usb_config_t *config)
            printable_ascii(config->manufacturer, true) &&
            printable_ascii(config->product, true) &&
            printable_ascii(config->configuration, true) &&
+           (unsigned)config->pointer_type < JETKVM_USB_CONFIG_POINTER_COUNT &&
            any_function(config) &&
            !config->serial_console;
 }
@@ -127,6 +129,7 @@ bool jetkvm_usb_config_equal(const jetkvm_usb_config_t *left,
            bounded_string_equal(left->configuration, right->configuration) &&
            left->keyboard == right->keyboard &&
            left->absolute_mouse == right->absolute_mouse &&
+           left->pointer_type == right->pointer_type &&
            left->relative_mouse == right->relative_mouse &&
            left->mass_storage == right->mass_storage &&
            left->serial_console == right->serial_console &&
@@ -197,6 +200,17 @@ esp_err_t jetkvm_usb_config_set_devices(
         return ESP_ERR_NOT_SUPPORTED;
     }
     *config = updated;
+    return ESP_OK;
+}
+
+esp_err_t jetkvm_usb_config_set_pointer_type(
+    jetkvm_usb_config_t *config, jetkvm_usb_config_pointer_t type)
+{
+    if (!config || (unsigned)type >= JETKVM_USB_CONFIG_POINTER_COUNT) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    config->pointer_type = type;
+    config->absolute_mouse = true;
     return ESP_OK;
 }
 

@@ -126,6 +126,7 @@ enum {
 enum {
     ABSOLUTE_REPORT_ID_POINTER = 1,
     ABSOLUTE_REPORT_ID_WHEEL = 2,
+    TOUCH_REPORT_ID_CONTACT_MAX = 3,
 };
 
 #define HID_ENDPOINT_SIZE 8U
@@ -223,6 +224,92 @@ static const uint8_t s_absolute_mouse_report_descriptor[] = {
     0xc0,                   /* End Collection */
 };
 
+static const uint8_t s_pen_report_descriptor[] = {
+    0x05, 0x0d,             /* Usage Page (Digitizers) */
+    0x09, 0x02,             /* Usage (Pen) */
+    0xa1, 0x01,             /* Collection (Application) */
+    0x85, 0x01,             /*   Report ID (1) */
+    0x09, 0x20,             /*   Usage (Stylus) */
+    0xa1, 0x00,             /*   Collection (Physical) */
+    0x09, 0x42,             /*     Usage (Tip Switch) */
+    0x09, 0x44,             /*     Usage (Barrel Switch) */
+    0x09, 0x32,             /*     Usage (In Range) */
+    0x15, 0x00,             /*     Logical Minimum (0) */
+    0x25, 0x01,             /*     Logical Maximum (1) */
+    0x75, 0x01,             /*     Report Size (1) */
+    0x95, 0x03,             /*     Report Count (3) */
+    0x81, 0x02,             /*     Input (Data, Variable, Absolute) */
+    0x95, 0x05,             /*     Report Count (5) */
+    0x81, 0x03,             /*     Input (Constant, Variable, Absolute) */
+    0x05, 0x01,             /*     Usage Page (Generic Desktop) */
+    0x09, 0x30,             /*     Usage (X) */
+    0x09, 0x31,             /*     Usage (Y) */
+    0x26, 0xff, 0x7f,       /*     Logical Maximum (32767) */
+    0x35, 0x00,             /*     Physical Minimum (0) */
+    0x46, 0xb8, 0x0b,       /*     Physical Maximum (3000) */
+    0x65, 0x11,             /*     Unit (Centimeter) */
+    0x55, 0x0e,             /*     Unit Exponent (-2) */
+    0x75, 0x10,             /*     Report Size (16) */
+    0x95, 0x02,             /*     Report Count (2) */
+    0x81, 0x02,             /*     Input (Data, Variable, Absolute) */
+    0x05, 0x0d,             /*     Usage Page (Digitizers) */
+    0x09, 0x30,             /*     Usage (Tip Pressure) */
+    0x26, 0xff, 0x03,       /*     Logical Maximum (1023) */
+    0x45, 0x00,             /*     Physical Maximum (reset) */
+    0x65, 0x00,             /*     Unit (None) */
+    0x55, 0x00,             /*     Unit Exponent (0) */
+    0x95, 0x01,             /*     Report Count (1) */
+    0x81, 0x02,             /*     Input (Data, Variable, Absolute) */
+    0xc0,                   /*   End Collection */
+    0xc0,                   /* End Collection */
+};
+
+static const uint8_t s_touch_report_descriptor[] = {
+    0x05, 0x0d,             /* Usage Page (Digitizers) */
+    0x09, 0x04,             /* Usage (Touch Screen) */
+    0xa1, 0x01,             /* Collection (Application) */
+    0x85, 0x01,             /*   Report ID (1) */
+    0x09, 0x22,             /*   Usage (Finger) */
+    0xa1, 0x02,             /*   Collection (Logical) */
+    0x09, 0x42,             /*     Usage (Tip Switch) */
+    0x15, 0x00,             /*     Logical Minimum (0) */
+    0x25, 0x01,             /*     Logical Maximum (1) */
+    0x75, 0x01,             /*     Report Size (1) */
+    0x95, 0x01,             /*     Report Count (1) */
+    0x81, 0x02,             /*     Input (Data, Variable, Absolute) */
+    0x95, 0x07,             /*     Report Count (7) */
+    0x81, 0x03,             /*     Input (Constant, Variable, Absolute) */
+    0x09, 0x51,             /*     Usage (Contact Identifier) */
+    0x75, 0x08,             /*     Report Size (8) */
+    0x95, 0x01,             /*     Report Count (1) */
+    0x81, 0x02,             /*     Input (Data, Variable, Absolute) */
+    0x05, 0x01,             /*     Usage Page (Generic Desktop) */
+    0x09, 0x30,             /*     Usage (X) */
+    0x09, 0x31,             /*     Usage (Y) */
+    0x26, 0xff, 0x7f,       /*     Logical Maximum (32767) */
+    0x35, 0x00,             /*     Physical Minimum (0) */
+    0x46, 0xb8, 0x0b,       /*     Physical Maximum (3000) */
+    0x65, 0x11,             /*     Unit (Centimeter) */
+    0x55, 0x0e,             /*     Unit Exponent (-2) */
+    0x75, 0x10,             /*     Report Size (16) */
+    0x95, 0x02,             /*     Report Count (2) */
+    0x81, 0x02,             /*     Input (Data, Variable, Absolute) */
+    0xc0,                   /*   End Collection */
+    0x05, 0x0d,             /*   Usage Page (Digitizers) */
+    0x09, 0x54,             /*   Usage (Contact Count) */
+    0x25, 0x01,             /*   Logical Maximum (1) */
+    0x45, 0x00,             /*   Physical Maximum (reset) */
+    0x65, 0x00,             /*   Unit (None) */
+    0x55, 0x00,             /*   Unit Exponent (0) */
+    0x75, 0x08,             /*   Report Size (8) */
+    0x95, 0x01,             /*   Report Count (1) */
+    0x81, 0x02,             /*   Input (Data, Variable, Absolute) */
+    0x85, 0x03,             /*   Report ID (3) */
+    0x09, 0x55,             /*   Usage (Contact Count Maximum) */
+    0xb1, 0x02,             /*   Feature (Data, Variable, Absolute) */
+    0xc0,                   /* End Collection */
+};
+
 static const uint8_t s_relative_mouse_report_descriptor[] = {
     0x05, 0x01,             /* Usage Page (Generic Desktop) */
     0x09, 0x02,             /* Usage (Mouse) */
@@ -280,6 +367,7 @@ typedef struct {
     uint8_t function_by_instance[HID_INSTANCE_CAPACITY];
     uint8_t instance_by_function[HID_FUNCTION_COUNT];
     uint8_t interface_by_function[HID_FUNCTION_COUNT];
+    jetkvm_usb_hid_pointer_t pointer_type;
     /* The HID functions alone: their interfaces, and their descriptors with
      * the configuration descriptor's header. */
     uint8_t hid_interface_count;
@@ -314,6 +402,34 @@ typedef struct __attribute__((packed)) {
     uint16_t y;
 } absolute_pointer_report_t;
 
+enum {
+    PEN_TIP = 1U << 0,
+    PEN_BARREL = 1U << 1,
+    PEN_IN_RANGE = 1U << 2,
+    PEN_PRESSURE_MAX = 1023,
+};
+
+typedef struct __attribute__((packed)) {
+    uint8_t switches;
+    uint16_t x;
+    uint16_t y;
+    uint16_t pressure;
+} pen_report_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t tip;
+    uint8_t contact_id;
+    uint16_t x;
+    uint16_t y;
+    uint8_t contact_count;
+} touch_report_t;
+
+typedef union {
+    absolute_pointer_report_t mouse;
+    pen_report_t pen;
+    touch_report_t touch;
+} pointer_wire_report_t;
+
 typedef struct __attribute__((packed)) {
     int8_t wheel_y;
     int8_t wheel_x;
@@ -329,6 +445,8 @@ typedef struct __attribute__((packed)) {
 
 _Static_assert(sizeof(absolute_pointer_report_t) == 5,
                "absolute pointer report must match the JetKVM descriptor");
+_Static_assert(1U + sizeof(pointer_wire_report_t) <= HID_ENDPOINT_SIZE,
+               "a pointer report and its ID must fit one packet");
 _Static_assert(sizeof(absolute_wheel_report_t) == 2,
                "absolute wheel report must match the JetKVM descriptor");
 _Static_assert(sizeof(relative_mouse_report_t) == 5,
@@ -446,7 +564,8 @@ typedef struct {
     jetkvm_keyboard_usage_state_t keyboard_usages;
     /* What the last input asked for. A report that times out has not reached
      * the host, so *_pressed records apart whether the last report that
-     * TinyUSB took had a button down: a release checks that one. */
+     * TinyUSB took had a button down: a release checks that one. For the pen
+     * it is whether that report had the pen in range. */
     absolute_pointer_report_t absolute_pointer;
     bool absolute_pressed;
     uint8_t relative_buttons;
@@ -942,6 +1061,36 @@ static bool descriptor_function_enabled(
     }
 }
 
+static const uint8_t *pointer_report_descriptor(jetkvm_usb_hid_pointer_t type,
+                                                uint16_t *length)
+{
+    switch (type) {
+    case JETKVM_USB_HID_POINTER_PEN:
+        *length = sizeof(s_pen_report_descriptor);
+        return s_pen_report_descriptor;
+    case JETKVM_USB_HID_POINTER_TOUCH:
+        *length = sizeof(s_touch_report_descriptor);
+        return s_touch_report_descriptor;
+    case JETKVM_USB_HID_POINTER_MOUSE:
+    default:
+        *length = sizeof(s_absolute_mouse_report_descriptor);
+        return s_absolute_mouse_report_descriptor;
+    }
+}
+
+static const char *pointer_interface_name(jetkvm_usb_hid_pointer_t type)
+{
+    switch (type) {
+    case JETKVM_USB_HID_POINTER_PEN:
+        return "JetKVM Pen Tablet";
+    case JETKVM_USB_HID_POINTER_TOUCH:
+        return "JetKVM Touch Screen";
+    case JETKVM_USB_HID_POINTER_MOUSE:
+    default:
+        return "JetKVM Absolute Mouse";
+    }
+}
+
 static uint16_t descriptor_length_for_function(hid_function_t function)
 {
     return function == HID_FUNCTION_KEYBOARD ? TUD_HID_INOUT_DESC_LEN :
@@ -951,6 +1100,7 @@ static uint16_t descriptor_length_for_function(hid_function_t function)
 static size_t append_hid_function_descriptor(
     uint8_t *destination,
     hid_function_t function,
+    jetkvm_usb_hid_pointer_t pointer_type,
     uint8_t interface_number,
     uint8_t interval)
 {
@@ -975,17 +1125,21 @@ static size_t append_hid_function_descriptor(
         return sizeof(descriptor);
     }
     case HID_FUNCTION_ABSOLUTE_MOUSE: {
+        uint16_t report_length;
+        (void)pointer_report_descriptor(pointer_type, &report_length);
         uint8_t descriptor[] = {
             TUD_HID_DESCRIPTOR(
                 interface_number, STRING_ABSOLUTE_MOUSE, HID_ITF_PROTOCOL_NONE,
-                sizeof(s_absolute_mouse_report_descriptor),
+                report_length,
                 (0x80U | ENDPOINT_ABSOLUTE_MOUSE), HID_ENDPOINT_SIZE, interval),
         };
         /* Linux configfs exposes the JetKVM absolute pointer as subclass 0,
          * protocol 2. TinyUSB's descriptor macro couples any non-zero protocol
          * to boot subclass 1, so set protocol explicitly without changing the
          * required subclass byte. */
-        descriptor[7] = HID_ITF_PROTOCOL_MOUSE;
+        if (pointer_type == JETKVM_USB_HID_POINTER_MOUSE) {
+            descriptor[7] = HID_ITF_PROTOCOL_MOUSE;
+        }
         memcpy(destination, descriptor, sizeof(descriptor));
         return sizeof(descriptor);
     }
@@ -1025,7 +1179,8 @@ static esp_err_t build_configuration_descriptor(
             continue;
         }
         offset += append_hid_function_descriptor(
-            destination + offset, function, interface_number, interval);
+            destination + offset, function, bank->pointer_type,
+            interface_number, interval);
     }
 
     const bool high_speed = interval == HID_HS_POLL_INTERVAL;
@@ -1231,7 +1386,8 @@ static esp_err_t build_descriptor_bank(
     }
     if (error == ESP_OK) {
         error = copy_usb_string(bank->string_storage[STRING_ABSOLUTE_MOUSE],
-                                "JetKVM Absolute Mouse");
+                                pointer_interface_name(
+                                    configuration->pointer_type));
     }
     if (error == ESP_OK) {
         error = copy_usb_string(bank->string_storage[STRING_RELATIVE_MOUSE],
@@ -1265,6 +1421,7 @@ static esp_err_t build_descriptor_bank(
         bank->function_by_instance[index] = function;
         bank->configuration_length += descriptor_length_for_function(function);
     }
+    bank->pointer_type = configuration->pointer_type;
     bank->hid_interface_count = bank->interface_count;
     bank->hid_configuration_length = bank->configuration_length;
     bank->audio = configuration->audio;
@@ -1400,6 +1557,54 @@ static bool active_function_enabled(hid_function_t function)
            JETKVM_USB_HID_INTERFACE_DISABLED;
 }
 
+static jetkvm_usb_hid_pointer_t active_pointer_type(void)
+{
+    jetkvm_usb_hid_pointer_t type = JETKVM_USB_HID_POINTER_MOUSE;
+    portENTER_CRITICAL(&s_state_lock);
+    if (s_descriptor_bank_ready) {
+        type = s_descriptor_banks[s_active_descriptor_bank].pointer_type;
+    }
+    portEXIT_CRITICAL(&s_state_lock);
+    return type;
+}
+
+static uint16_t encode_pointer(jetkvm_usb_hid_pointer_t type,
+                               const absolute_pointer_report_t *pointer,
+                               bool in_range,
+                               pointer_wire_report_t *wire)
+{
+    switch (type) {
+    case JETKVM_USB_HID_POINTER_PEN: {
+        /* Windows takes a tap with the barrel switch held as a right click,
+         * and the barrel switch alone as nothing. */
+        const bool barrel = (pointer->buttons & MOUSE_BUTTON_RIGHT) != 0U;
+        const bool tip =
+            barrel || (pointer->buttons & MOUSE_BUTTON_LEFT) != 0U;
+        wire->pen = (pen_report_t) {
+            .switches = (uint8_t)((tip ? PEN_TIP : 0U) |
+                                  (barrel ? PEN_BARREL : 0U) |
+                                  (in_range ? PEN_IN_RANGE : 0U)),
+            .x = pointer->x,
+            .y = pointer->y,
+            .pressure = tip ? PEN_PRESSURE_MAX : 0U,
+        };
+        return sizeof(wire->pen);
+    }
+    case JETKVM_USB_HID_POINTER_TOUCH:
+        wire->touch = (touch_report_t) {
+            .tip = (pointer->buttons & MOUSE_BUTTON_LEFT) != 0U ? 1U : 0U,
+            .x = pointer->x,
+            .y = pointer->y,
+            .contact_count = 1U,
+        };
+        return sizeof(wire->touch);
+    case JETKVM_USB_HID_POINTER_MOUSE:
+    default:
+        wire->mouse = *pointer;
+        return sizeof(wire->mouse);
+    }
+}
+
 static void tinyusb_event_callback(tinyusb_event_t *event, void *arg)
 {
     (void)arg;
@@ -1488,8 +1693,10 @@ uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
     switch (active_function_for_instance(instance)) {
     case HID_FUNCTION_KEYBOARD:
         return s_keyboard_report_descriptor;
-    case HID_FUNCTION_ABSOLUTE_MOUSE:
-        return s_absolute_mouse_report_descriptor;
+    case HID_FUNCTION_ABSOLUTE_MOUSE: {
+        uint16_t length;
+        return pointer_report_descriptor(active_pointer_type(), &length);
+    }
     case HID_FUNCTION_RELATIVE_MOUSE:
         return s_relative_mouse_report_descriptor;
     default:
@@ -2220,13 +2427,24 @@ uint16_t tud_hid_get_report_cb(uint8_t instance,
                                uint8_t *buffer,
                                uint16_t requested_length)
 {
-    if (buffer == NULL || report_type != HID_REPORT_TYPE_INPUT) {
+    if (buffer == NULL) {
+        return 0;
+    }
+    const uint8_t function = active_function_for_instance(instance);
+    const jetkvm_usb_hid_pointer_t pointer_type = active_pointer_type();
+    if (report_type == HID_REPORT_TYPE_FEATURE &&
+        function == HID_FUNCTION_ABSOLUTE_MOUSE &&
+        pointer_type == JETKVM_USB_HID_POINTER_TOUCH &&
+        report_id == TOUCH_REPORT_ID_CONTACT_MAX && requested_length >= 1U) {
+        buffer[0] = 1U;
+        return 1;
+    }
+    if (report_type != HID_REPORT_TYPE_INPUT) {
         return 0;
     }
 
     uint8_t report[8] = {0};
     size_t report_length = 0;
-    const uint8_t function = active_function_for_instance(instance);
 
     portENTER_CRITICAL(&s_state_lock);
     if (function == HID_FUNCTION_KEYBOARD && report_id == 0) {
@@ -2235,9 +2453,12 @@ uint16_t tud_hid_get_report_cb(uint8_t instance,
         report_length = sizeof(report);
     } else if (function == HID_FUNCTION_ABSOLUTE_MOUSE &&
                report_id == ABSOLUTE_REPORT_ID_POINTER) {
-        memcpy(report, &s_ctx.absolute_pointer, sizeof(s_ctx.absolute_pointer));
-        report_length = sizeof(s_ctx.absolute_pointer);
+        pointer_wire_report_t wire;
+        report_length = encode_pointer(pointer_type, &s_ctx.absolute_pointer,
+                                       s_ctx.absolute_pressed, &wire);
+        memcpy(report, &wire, report_length);
     } else if (function == HID_FUNCTION_ABSOLUTE_MOUSE &&
+               pointer_type == JETKVM_USB_HID_POINTER_MOUSE &&
                report_id == ABSOLUTE_REPORT_ID_WHEEL) {
         report_length = sizeof(absolute_wheel_report_t);
     } else if (function == HID_FUNCTION_RELATIVE_MOUSE && report_id == 0) {
@@ -3023,6 +3244,7 @@ esp_err_t jetkvm_usb_hid_keypress(uint8_t usage, bool pressed)
 }
 
 static void record_absolute_pointer(const absolute_pointer_report_t *report,
+                                    bool pressed,
                                     esp_err_t error)
 {
     if (error != ESP_OK && error != ESP_ERR_TIMEOUT) {
@@ -3031,12 +3253,13 @@ static void record_absolute_pointer(const absolute_pointer_report_t *report,
     portENTER_CRITICAL(&s_state_lock);
     s_ctx.absolute_pointer = *report;
     if (error == ESP_OK) {
-        s_ctx.absolute_pressed = report->buttons != 0U;
+        s_ctx.absolute_pressed = pressed;
     }
     portEXIT_CRITICAL(&s_state_lock);
 }
 
-static esp_err_t send_absolute_pointer(const absolute_pointer_report_t *report)
+static esp_err_t send_absolute_pointer(const absolute_pointer_report_t *report,
+                                       bool in_range)
 {
     const uint8_t instance =
         active_instance_for_function(HID_FUNCTION_ABSOLUTE_MOUSE);
@@ -3044,14 +3267,30 @@ static esp_err_t send_absolute_pointer(const absolute_pointer_report_t *report)
         record_error(ESP_ERR_NOT_SUPPORTED);
         return ESP_ERR_NOT_SUPPORTED;
     }
+    const jetkvm_usb_hid_pointer_t type = active_pointer_type();
+    bool pressed = report->buttons != 0U;
+    if (type == JETKVM_USB_HID_POINTER_PEN) {
+        pressed = in_range;
+    } else if (type == JETKVM_USB_HID_POINTER_TOUCH) {
+        pressed = (report->buttons & MOUSE_BUTTON_LEFT) != 0U;
+        portENTER_CRITICAL(&s_state_lock);
+        const bool touching = s_ctx.absolute_pressed;
+        portEXIT_CRITICAL(&s_state_lock);
+        if (!pressed && !touching) {
+            record_absolute_pointer(report, false, ESP_OK);
+            return ESP_OK;
+        }
+    }
+    pointer_wire_report_t wire;
+    const uint16_t length = encode_pointer(type, report, in_range, &wire);
     report_deadline_t deadline;
     esp_err_t error = lock_instance(instance, &deadline);
     if (error == ESP_OK) {
         error = queue_report_locked(instance, ABSOLUTE_REPORT_ID_POINTER,
-                                    report, sizeof(*report), &deadline);
+                                    &wire, length, &deadline);
         xSemaphoreGive(s_report_mutex[instance]);
     }
-    record_absolute_pointer(report, error);
+    record_absolute_pointer(report, pressed, error);
     if (error != ESP_OK) {
         record_error(error);
     }
@@ -3104,7 +3343,7 @@ static esp_err_t release_absolute_buttons(void)
     const absolute_pointer_report_t released = s_ctx.absolute_pointer;
     const bool pressed = s_ctx.absolute_pressed;
     portEXIT_CRITICAL(&s_state_lock);
-    return pressed ? send_absolute_pointer(&released) : ESP_OK;
+    return pressed ? send_absolute_pointer(&released, false) : ESP_OK;
 }
 
 static esp_err_t release_relative_buttons(void)
@@ -3139,7 +3378,7 @@ esp_err_t jetkvm_usb_hid_absolute_mouse_report(int32_t x,
         .x = (uint16_t)clamp_absolute_coordinate(x),
         .y = (uint16_t)clamp_absolute_coordinate(y),
     };
-    return send_absolute_pointer(&report);
+    return send_absolute_pointer(&report, true);
 }
 
 esp_err_t jetkvm_usb_hid_absolute_wheel_report(int8_t wheel_y,
@@ -3147,7 +3386,8 @@ esp_err_t jetkvm_usb_hid_absolute_wheel_report(int8_t wheel_y,
 {
     const uint8_t instance =
         active_instance_for_function(HID_FUNCTION_ABSOLUTE_MOUSE);
-    if (instance == JETKVM_USB_HID_INTERFACE_DISABLED) {
+    if (instance == JETKVM_USB_HID_INTERFACE_DISABLED ||
+        active_pointer_type() != JETKVM_USB_HID_POINTER_MOUSE) {
         record_error(ESP_ERR_NOT_SUPPORTED);
         return ESP_ERR_NOT_SUPPORTED;
     }
@@ -3164,17 +3404,21 @@ esp_err_t jetkvm_usb_hid_absolute_wheel_report(int8_t wheel_y,
 
 esp_err_t jetkvm_usb_hid_wheel_report(int8_t wheel_y, int8_t wheel_x)
 {
-    if (active_function_enabled(HID_FUNCTION_ABSOLUTE_MOUSE)) {
+    if (active_function_enabled(HID_FUNCTION_ABSOLUTE_MOUSE) &&
+        active_pointer_type() == JETKVM_USB_HID_POINTER_MOUSE) {
         return jetkvm_usb_hid_absolute_wheel_report(wheel_y, wheel_x);
     }
     if (active_function_enabled(HID_FUNCTION_RELATIVE_MOUSE)) {
         /* Keep held buttons down: a wheel report with buttons 0 releases
          * them on the host. */
         portENTER_CRITICAL(&s_state_lock);
-        const uint8_t buttons = s_ctx.relative_buttons;
+        const relative_mouse_report_t report = {
+            .buttons = s_ctx.relative_buttons,
+            .wheel_y = wheel_y,
+            .wheel_x = wheel_x,
+        };
         portEXIT_CRITICAL(&s_state_lock);
-        return jetkvm_usb_hid_relative_mouse_report(
-            0, 0, buttons, wheel_y, wheel_x);
+        return send_relative_mouse(&report);
     }
     return ESP_OK;
 }
@@ -3203,7 +3447,7 @@ esp_err_t jetkvm_usb_hid_mouse_move(int8_t dx, int8_t dy)
             (int32_t)report.x + (int32_t)dx * ABSOLUTE_MOVE_STEP);
         report.y = (uint16_t)clamp_absolute_coordinate(
             (int32_t)report.y + (int32_t)dy * ABSOLUTE_MOVE_STEP);
-        return send_absolute_pointer(&report);
+        return send_absolute_pointer(&report, true);
     }
     record_error(ESP_ERR_NOT_SUPPORTED);
     return ESP_ERR_NOT_SUPPORTED;

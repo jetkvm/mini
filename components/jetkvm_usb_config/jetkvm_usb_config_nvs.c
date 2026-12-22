@@ -18,7 +18,12 @@
 /* Record version 2. Version 1 records stay readable; see
  * usb_config_nvs_record_v1_t. The microphone and camera bytes were reserved
  * and zero before those functions, so a record from that firmware loads with
- * both off, and that firmware still loads a record with both off. */
+ * both off, and that firmware still loads a record with both off.
+ *
+ * absolute_mouse has the enable flag in bit 0 and the pointer type above it,
+ * so a record with the mouse type is the same as before the pointer types.
+ * Firmware from before them rejects a record with another type. */
+#define RECORD_POINTER_TYPE_SHIFT 1U
 typedef struct {
     uint32_t magic;
     uint16_t record_version;
@@ -87,13 +92,19 @@ _Static_assert(offsetof(usb_config_nvs_record_v1_t, keyboard) == 116U &&
                    offsetof(usb_config_nvs_record_v1_t, crc32) == 124U,
                "USB configuration record version 1 ABI changed");
 
+static bool record_flag_valid(uint8_t value)
+{
+    return value == 0U || value == 1U;
+}
+
 /* Convert a version 1 record to a version 2 record with the default
  * configuration string and the microphone and camera off. The CRC field is
  * not used after this. */
 static esp_err_t record_from_v1(const usb_config_nvs_record_v1_t *v1,
                                 usb_config_nvs_record_t *record)
 {
-    if (v1->reserved[0] != 0U || v1->reserved[1] != 0U) {
+    if (v1->reserved[0] != 0U || v1->reserved[1] != 0U ||
+        !record_flag_valid(v1->absolute_mouse)) {
         return ESP_ERR_INVALID_STATE;
     }
     memset(record, 0, sizeof(*record));
@@ -141,11 +152,6 @@ static uint32_t record_crc32(const void *data, size_t size)
     return ~crc;
 }
 
-static bool record_flag_valid(uint8_t value)
-{
-    return value == 0U || value == 1U;
-}
-
 static void record_to_config(const usb_config_nvs_record_t *record,
                              jetkvm_usb_config_t *config)
 {
@@ -161,7 +167,9 @@ static void record_to_config(const usb_config_nvs_record_t *record,
     memcpy(config->configuration, record->configuration,
            sizeof(config->configuration));
     config->keyboard = record->keyboard == 1U;
-    config->absolute_mouse = record->absolute_mouse == 1U;
+    config->absolute_mouse = (record->absolute_mouse & 1U) != 0U;
+    config->pointer_type = (jetkvm_usb_config_pointer_t)(
+        record->absolute_mouse >> RECORD_POINTER_TYPE_SHIFT);
     config->relative_mouse = record->relative_mouse == 1U;
     config->mass_storage = record->mass_storage == 1U;
     config->serial_console = record->serial_console == 1U;
@@ -219,7 +227,6 @@ static esp_err_t decode_record(const usb_config_nvs_record_t *record,
                                jetkvm_usb_config_t *config)
 {
     if (!record_flag_valid(record->keyboard) ||
-        !record_flag_valid(record->absolute_mouse) ||
         !record_flag_valid(record->relative_mouse) ||
         !record_flag_valid(record->mass_storage) ||
         !record_flag_valid(record->serial_console) ||
@@ -262,7 +269,9 @@ static void config_to_record(const jetkvm_usb_config_t *config,
     copy_record_string(record->product, config->product);
     copy_record_string(record->configuration, config->configuration);
     record->keyboard = config->keyboard ? 1U : 0U;
-    record->absolute_mouse = config->absolute_mouse ? 1U : 0U;
+    record->absolute_mouse = (uint8_t)(
+        (config->absolute_mouse ? 1U : 0U) |
+        ((unsigned)config->pointer_type << RECORD_POINTER_TYPE_SHIFT));
     record->relative_mouse = config->relative_mouse ? 1U : 0U;
     record->mass_storage = config->mass_storage ? 1U : 0U;
     record->serial_console = config->serial_console ? 1U : 0U;

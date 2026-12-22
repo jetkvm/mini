@@ -41,11 +41,29 @@ def structure(source, name):
         source, re.S)[0]
 
 
+lt7911exs_absent = r'''
+static esp_err_t lt7911exs_get_sys_status(jetkvm_hdmi_bridge_t *ctx, uint8_t *status)
+{
+    (void)ctx;
+    (void)status;
+    abort();
+}
+static esp_err_t lt7911exs_get_detected_timings(jetkvm_hdmi_bridge_t *ctx,
+                                                tc358743_timings_t *timings)
+{
+    (void)ctx;
+    (void)timings;
+    abort();
+}
+'''
+
 production = "\n".join([
     structure(bridge_header, "tc358743_timings_t"),
     structure(transport_header, "webrtc_transport_hdmi_receiver_t"),
     next(line for line in video.splitlines()
          if line.startswith("#define HDMI_CONNECTION_CHECK_MS")),
+    between(bridge, "typedef enum {\n    BRIDGE_UNKNOWN", "bool tc_bridge_is_lt7911exs("),
+    lt7911exs_absent,
     function(bridge, "esp_err_t tc_get_sys_status("),
     function(bridge, "static bool tc_has_signal("),
     function(bridge, "esp_err_t tc_get_detected_timings("),
@@ -60,6 +78,7 @@ preamble = r'''
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "tc358743_regs.h"
 typedef int esp_err_t;

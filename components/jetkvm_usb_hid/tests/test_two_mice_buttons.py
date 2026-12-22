@@ -25,6 +25,7 @@ def function(source, name):
 
 
 PRODUCTION = (
+    "encode_pointer",
     "record_absolute_pointer",
     "send_absolute_pointer",
     "record_relative_mouse",
@@ -54,6 +55,18 @@ typedef int esp_err_t;
 #define JETKVM_USB_HID_ABSOLUTE_MAX 32767
 #define JETKVM_USB_HID_KEY_COUNT 6
 #define ABSOLUTE_MOVE_STEP 32
+#define MOUSE_BUTTON_LEFT 1U
+#define MOUSE_BUTTON_RIGHT 2U
+typedef enum {
+    JETKVM_USB_HID_POINTER_MOUSE,
+    JETKVM_USB_HID_POINTER_PEN,
+    JETKVM_USB_HID_POINTER_TOUCH,
+} jetkvm_usb_hid_pointer_t;
+static jetkvm_usb_hid_pointer_t pointer_type;
+static jetkvm_usb_hid_pointer_t active_pointer_type(void)
+{
+    return pointer_type;
+}
 typedef int portMUX_TYPE;
 static portMUX_TYPE s_state_lock;
 static int lock_depth;
@@ -75,6 +88,7 @@ typedef struct __attribute__((packed)) {
     uint16_t x;
     uint16_t y;
 } absolute_pointer_report_t;
+@POINTER_REPORTS@
 typedef struct __attribute__((packed)) {
     int8_t wheel_y;
     int8_t wheel_x;
@@ -101,7 +115,7 @@ typedef struct {
     uint8_t instance;
     uint8_t id;
     uint8_t size;
-    uint8_t data[5];
+    uint8_t data[7];
 } sent_report_t;
 static sent_report_t sent[32];
 static unsigned sent_count;
@@ -223,6 +237,7 @@ static void start(bool absolute, bool relative)
     s_ctx.absolute_pointer.y = JETKVM_USB_HID_ABSOLUTE_MAX / 2;
     absolute_on = absolute;
     relative_on = relative;
+    pointer_type = JETKVM_USB_HID_POINTER_MOUSE;
     sent_count = checked = result_count = 0U;
 }
 
@@ -359,8 +374,108 @@ static void the_wheel_goes_to_the_absolute_mouse_when_it_is_on(void)
            sent[0].id == ABSOLUTE_REPORT_ID_WHEEL);
 }
 
+static void expect_pen(uint8_t switches, uint16_t x, uint16_t y,
+                       uint16_t pressure)
+{
+    const pen_report_t want = {switches, x, y, pressure};
+    assert(checked < sent_count);
+    assert(sent[checked].instance == ABSOLUTE);
+    assert(sent[checked].id == ABSOLUTE_REPORT_ID_POINTER);
+    assert(sent[checked].size == sizeof(want));
+    assert(memcmp(sent[checked].data, &want, sizeof(want)) == 0);
+    checked++;
+}
+
+static void expect_touch(uint8_t tip, uint16_t x, uint16_t y)
+{
+    const touch_report_t want = {tip, 0, x, y, 1};
+    assert(checked < sent_count);
+    assert(sent[checked].instance == ABSOLUTE);
+    assert(sent[checked].id == ABSOLUTE_REPORT_ID_POINTER);
+    assert(sent[checked].size == sizeof(want));
+    assert(memcmp(sent[checked].data, &want, sizeof(want)) == 0);
+    checked++;
+}
+
+static void the_pen_hovers_taps_and_leaves(void)
+{
+    start(true, true);
+    pointer_type = JETKVM_USB_HID_POINTER_PEN;
+    assert(jetkvm_usb_hid_absolute_mouse_report(100, 200, 0) == ESP_OK);
+    expect_pen(PEN_IN_RANGE, 100, 200, 0);
+    assert(jetkvm_usb_hid_absolute_mouse_report(100, 200, 1) == ESP_OK);
+    expect_pen(PEN_IN_RANGE | PEN_TIP, 100, 200, PEN_PRESSURE_MAX);
+    assert(jetkvm_usb_hid_absolute_mouse_report(100, 200, 2) == ESP_OK);
+    expect_pen(PEN_IN_RANGE | PEN_TIP | PEN_BARREL, 100, 200,
+               PEN_PRESSURE_MAX);
+    assert(jetkvm_usb_hid_absolute_mouse_report(100, 200, 0) == ESP_OK);
+    expect_pen(PEN_IN_RANGE, 100, 200, 0);
+
+    assert(jetkvm_usb_hid_release_all() == ESP_OK);
+    expect_pen(0, 100, 200, 0);
+    assert(jetkvm_usb_hid_release_all() == ESP_OK);
+    expect_nothing_more();
+}
+
+static void the_touch_screen_reports_contacts_only(void)
+{
+    start(true, true);
+    pointer_type = JETKVM_USB_HID_POINTER_TOUCH;
+    assert(jetkvm_usb_hid_absolute_mouse_report(100, 200, 0) == ESP_OK);
+    assert(jetkvm_usb_hid_absolute_mouse_report(100, 200, 2) == ESP_OK);
+    expect_nothing_more();
+    assert(jetkvm_usb_hid_absolute_mouse_report(100, 200, 1) == ESP_OK);
+    expect_touch(1, 100, 200);
+    assert(jetkvm_usb_hid_absolute_mouse_report(100, 300, 1) == ESP_OK);
+    expect_touch(1, 100, 300);
+    then(ESP_ERR_TIMEOUT);
+    assert(jetkvm_usb_hid_absolute_mouse_report(100, 300, 0) ==
+           ESP_ERR_TIMEOUT);
+    assert(jetkvm_usb_hid_absolute_mouse_report(110, 300, 0) == ESP_OK);
+    expect_touch(0, 110, 300);
+    assert(jetkvm_usb_hid_absolute_mouse_report(120, 300, 0) == ESP_OK);
+    expect_nothing_more();
+
+    assert(jetkvm_usb_hid_absolute_mouse_report(5, 6, 1) == ESP_OK);
+    expect_touch(1, 5, 6);
+    assert(jetkvm_usb_hid_release_all() == ESP_OK);
+    expect_touch(0, 5, 6);
+    expect_nothing_more();
+}
+
+static void the_wheel_of_a_pen_or_a_touch_screen_is_the_relative_mouse(void)
+{
+    for (int type = JETKVM_USB_HID_POINTER_PEN;
+         type <= JETKVM_USB_HID_POINTER_TOUCH; ++type) {
+        start(true, true);
+        pointer_type = (jetkvm_usb_hid_pointer_t)type;
+        assert(jetkvm_usb_hid_wheel_report(1, 0) == ESP_OK);
+        assert(sent_count == 1U && sent[0].instance == RELATIVE);
+        assert(jetkvm_usb_hid_absolute_wheel_report(1, 0) ==
+               ESP_ERR_NOT_SUPPORTED);
+        relative_on = false;
+        assert(jetkvm_usb_hid_wheel_report(1, 0) == ESP_OK);
+        assert(sent_count == 1U);
+    }
+}
+
+static void the_wheel_keeps_a_pen_contact(void)
+{
+    start(true, true);
+    pointer_type = JETKVM_USB_HID_POINTER_PEN;
+    assert(jetkvm_usb_hid_absolute_mouse_report(100, 200, 1) == ESP_OK);
+    expect_pen(PEN_IN_RANGE | PEN_TIP, 100, 200, PEN_PRESSURE_MAX);
+    assert(jetkvm_usb_hid_wheel_report(1, 0) == ESP_OK);
+    assert(sent_count == 2U && sent[1].instance == RELATIVE);
+    assert(s_ctx.absolute_pressed && s_ctx.absolute_pointer.buttons == 1U);
+}
+
 int main(void)
 {
+    the_pen_hovers_taps_and_leaves();
+    the_touch_screen_reports_contacts_only();
+    the_wheel_of_a_pen_or_a_touch_screen_is_the_relative_mouse();
+    the_wheel_keeps_a_pen_contact();
     input_on_one_mouse_releases_the_other();
     a_release_that_timed_out_is_sent_again();
     the_jiggler_does_not_press_again_after_a_release_timed_out();
@@ -380,8 +495,12 @@ class TwoMiceButtonTests(unittest.TestCase):
             Path(__file__).parents[1] / "jetkvm_usb_hid.c")).read_text()
         with tempfile.TemporaryDirectory() as temp:
             test_source = Path(temp) / "mice.c"
+            reports = source[source.index("enum {\n    PEN_TIP"):]
+            reports = reports[:reports.index("} pointer_wire_report_t;")]
             test_source.write_text(
-                MODEL + "".join(function(source, name) for name in PRODUCTION)
+                MODEL.replace("@POINTER_REPORTS@",
+                              reports + "} pointer_wire_report_t;")
+                + "".join(function(source, name) for name in PRODUCTION)
                 + SCENARIOS)
             binary = Path(temp) / "mice"
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",

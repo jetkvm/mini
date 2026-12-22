@@ -506,11 +506,24 @@ esp_err_t jetkvm_usb_hid_get_configuration_snapshot(
     return ESP_OK;
 }
 
+static bool s_wake_resumes;
+
+void fake_usb_set_wake_resumes(bool resumes)
+{
+    pthread_mutex_lock(&s_usb_lock);
+    s_wake_resumes = resumes;
+    pthread_mutex_unlock(&s_usb_lock);
+}
+
 esp_err_t jetkvm_usb_hid_remote_wakeup(void)
 {
     pthread_mutex_lock(&s_usb_lock);
     s_wake_call_count++;
     esp_err_t result = s_wake_result;
+    if (result == ESP_OK && s_wake_resumes) {
+        s_usb_state.suspended = false;
+        s_usb_state.remote_wakeup_enabled = false;
+    }
     pthread_mutex_unlock(&s_usb_lock);
     return result;
 }

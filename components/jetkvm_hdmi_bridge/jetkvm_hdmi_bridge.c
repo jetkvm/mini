@@ -1,9 +1,12 @@
-/* TC358743 HDMI -> MIPI-CSI bridge driver.
+/* TC358743 HDMI -> MIPI-CSI bridge driver, and the choice between it and the
+ * LT7911EXS driver (lt7911exs.c) by the I2C address the bridge answers at.
  *
  * See include/jetkvm_hdmi_bridge.h for the ownership and concurrency
  * contract. Board wiring and register definitions live in tc358743_regs.h. */
 
 #include "jetkvm_hdmi_bridge.h"
+#include "lt7911exs_internal.h"
+#include "lt7911exs_regs.h"
 #include "tc358743_regs.h"
 
 #include <inttypes.h>
@@ -63,6 +66,33 @@ typedef struct {
 
 static p4_edid_control_t s_edid_control;
 static esp_ldo_channel_handle_t s_refclk_ldo;
+
+/* The bridge on the board, known from the address that answers at the first
+ * reset: 0x0f is a TC358743, 0x41 an LT7911EXS. A bridge that has not
+ * answered yet is driven as a TC358743, and the next reset looks again. */
+typedef enum {
+    BRIDGE_UNKNOWN,
+    BRIDGE_TC358743,
+    BRIDGE_LT7911EXS,
+} bridge_chip_t;
+
+static bridge_chip_t s_chip;
+
+bool tc_bridge_is_lt7911exs(void)
+{
+    return s_chip == BRIDGE_LT7911EXS;
+}
+
+static bool tc_find_lt7911exs(jetkvm_hdmi_bridge_t *ctx)
+{
+    if (i2c_master_probe(ctx->i2c_bus, LT7911EXS_I2C_ADDR, 100) != ESP_OK) {
+        return false;
+    }
+    ESP_LOGI(ctx->log_tag, "bridge is an LT7911EXS (address 0x%02x)", LT7911EXS_I2C_ADDR);
+    s_chip = BRIDGE_LT7911EXS;
+    lt7911exs_attach(ctx);
+    return true;
+}
 
 const p4_edid_descriptor_t *p4_edid_descriptor(
     jetkvm_video_edid_preset_t preset)
@@ -227,15 +257,20 @@ void tc_gpio_init(void)
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
+    /* RESETN stays high, where the board's pull-up holds it while GPIO32
+     * floats, until tc_hw_reset() knows the bridge: an LT7911EXS keeps its
+     * link to the source across a restart of the P4 and loses it in a
+     * reset. The level is latched before the pin becomes an output. */
+    ESP_ERROR_CHECK(gpio_set_level(TC358743_RST, 1));
     ESP_ERROR_CHECK(gpio_config(&rst_cfg));
     ESP_ERROR_CHECK(gpio_config(&int_cfg));
 
     /*
      * The board powers the external 27 MHz oscillator from ESP32-P4 VDD_O3.
-     * Keep RESETN asserted while LDO3 and the oscillator settle; the bridge
-     * requires REFCLK before it can answer its control interface.
+     * A TC358743 requires REFCLK before it can answer its control
+     * interface: tc_hw_reset() resets it after LDO3 and the oscillator
+     * have settled.
      */
-    ESP_ERROR_CHECK(gpio_set_level(TC358743_RST, 0));
     if (s_refclk_ldo == NULL) {
         const esp_ldo_channel_config_t ldo_config = {
             .chan_id = JETKVM_MIPI_LDO_CHAN_ID,
@@ -248,6 +283,14 @@ void tc_gpio_init(void)
 
 void tc_hw_reset(jetkvm_hdmi_bridge_t *ctx)
 {
+    /* An LT7911EXS that runs answers before any reset and gets none. */
+    if (s_chip == BRIDGE_UNKNOWN) {
+        (void)tc_find_lt7911exs(ctx);
+    }
+    if (s_chip == BRIDGE_LT7911EXS) {
+        lt7911exs_hw_reset(ctx);
+        return;
+    }
     ESP_LOGI(ctx->log_tag, "TC reference clock supply ready: LDO_VO3=%d mV",
              JETKVM_MIPI_LDO_VOLTAGE_MV);
     ESP_LOGI(ctx->log_tag, "reset bridge rst=%d int=%d", TC358743_RST, TC358743_INT);
@@ -259,6 +302,19 @@ void tc_hw_reset(jetkvm_hdmi_bridge_t *ctx)
     vTaskDelay(pdMS_TO_TICKS(50));
     ESP_LOGI(ctx->log_tag, "bridge reset released: rst_level=%d int_level=%d",
              gpio_get_level(TC358743_RST), gpio_get_level(TC358743_INT));
+    if (s_chip != BRIDGE_UNKNOWN) {
+        return;
+    }
+    if (i2c_master_probe(ctx->i2c_bus, TC358743_I2C_ADDR, 100) == ESP_OK) {
+        s_chip = BRIDGE_TC358743;
+        return;
+    }
+    /* An LT7911EXS that was silent before the reset, as after power-on,
+     * answers once it has loaded its firmware. */
+    vTaskDelay(pdMS_TO_TICKS(LT_BOOT_MS));
+    if (tc_find_lt7911exs(ctx)) {
+        lt7911exs_input_bridge_reset();
+    }
 }
 
 void tc_i2c_init(jetkvm_hdmi_bridge_t *ctx)
@@ -343,6 +399,9 @@ static esp_err_t tc_read_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg, int size, 
 
 esp_err_t tc_write_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg, int size, uint32_t value)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return ESP_OK;
+    }
     uint8_t raw[4];
     ESP_RETURN_ON_FALSE(size >= 1 && size <= 4, ESP_ERR_INVALID_ARG, ctx->log_tag, "bad write size");
     for (int i = 0; i < size; i++) {
@@ -371,6 +430,9 @@ static esp_err_t tc_update_bits(jetkvm_hdmi_bridge_t *ctx, uint16_t reg, uint32_
 
 esp_err_t tc_probe_chip(jetkvm_hdmi_bridge_t *ctx)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return lt7911exs_probe_chip(ctx);
+    }
     ESP_LOGI(ctx->log_tag,
              "bridge bus: sda=%d level=%d scl=%d level=%d addr=0x%02x",
              TC358743_I2C_SDA, gpio_get_level(TC358743_I2C_SDA),
@@ -421,6 +483,9 @@ static esp_err_t tc_sleep_mode(jetkvm_hdmi_bridge_t *ctx, bool enable)
 
 esp_err_t tc_reset_phy(jetkvm_hdmi_bridge_t *ctx)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return ESP_OK;
+    }
     ESP_RETURN_ON_ERROR(tc_update_bits(ctx, PHY_RST, ~MASK_RESET_CTRL, 0), ctx->log_tag, "phy rst low failed");
     return tc_update_bits(ctx, PHY_RST, ~MASK_RESET_CTRL, MASK_RESET_CTRL);
 }
@@ -495,6 +560,9 @@ static esp_err_t tc_set_ref_clk(jetkvm_hdmi_bridge_t *ctx, uint32_t refclk_hz)
 
 esp_err_t tc_set_pll(jetkvm_hdmi_bridge_t *ctx, uint32_t refclk_hz, uint32_t bps_per_lane)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return ESP_OK;
+    }
     const uint16_t pll_prd = refclk_hz / 6000000;
     const uint16_t pll_fbd = (uint16_t)(((uint64_t)bps_per_lane * pll_prd) / refclk_hz);
     const uint16_t pllctl0 = SET_PLL_PRD(pll_prd) | SET_PLL_FBD(pll_fbd);
@@ -579,6 +647,9 @@ static esp_err_t tc_set_hdmi_info_frame_mode(jetkvm_hdmi_bridge_t *ctx)
 
 esp_err_t tc_set_yuv422_output(jetkvm_hdmi_bridge_t *ctx)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return ESP_OK;
+    }
     ESP_RETURN_ON_ERROR(tc_update_bits(ctx, VOUT_SET2,
                                        ~(uint32_t)(MASK_SEL422 | MASK_VOUT_422FIL_100 | MASK_VOUTCOLORMODE),
                                        MASK_SEL422 | MASK_VOUT_422FIL_100 | MASK_VOUTCOLORMODE_AUTO),
@@ -590,6 +661,9 @@ esp_err_t tc_set_yuv422_output(jetkvm_hdmi_bridge_t *ctx)
 
 esp_err_t tc_set_colorbar_output(jetkvm_hdmi_bridge_t *ctx)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
     ESP_RETURN_ON_ERROR(tc_update_bits(ctx, VOUT_SET2,
                                        ~(uint32_t)(MASK_SEL422 | MASK_VOUT_422FIL_100 | MASK_VOUTCOLORMODE),
                                        MASK_SEL422 | MASK_VOUT_422FIL_100 | MASK_VOUTCOLORMODE_AUTO),
@@ -601,6 +675,9 @@ esp_err_t tc_set_colorbar_output(jetkvm_hdmi_bridge_t *ctx)
 
 esp_err_t tc_set_rgb888_output(jetkvm_hdmi_bridge_t *ctx)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
     ESP_RETURN_ON_ERROR(tc_update_bits(ctx, VOUT_SET2,
                                        ~(uint32_t)(MASK_SEL422 | MASK_VOUT_422FIL_100),
                                        0),
@@ -651,6 +728,9 @@ static esp_err_t tc_write_fifo_level(jetkvm_hdmi_bridge_t *ctx, uint32_t level)
 esp_err_t tc_set_fifo_level(jetkvm_hdmi_bridge_t *ctx, const tc358743_timings_t *timings,
                             uint32_t lane_bps)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return ESP_OK;
+    }
     const uint64_t pixel_clock_hz =
         (uint64_t)timings->frame_width * timings->frame_height * timings->fps;
     const uint32_t level = tc358743_fifo_level(timings->width, pixel_clock_hz,
@@ -662,6 +742,9 @@ esp_err_t tc_set_fifo_level(jetkvm_hdmi_bridge_t *ctx, const tc358743_timings_t 
 
 esp_err_t tc_enable_stream(jetkvm_hdmi_bridge_t *ctx, bool enable)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return lt7911exs_enable_stream(ctx, enable);
+    }
     const tc358743_capture_candidate_t *candidate = ctx->active_candidate;
     bool continuous_clock = !candidate || candidate->continuous_clock;
 
@@ -687,6 +770,9 @@ esp_err_t tc_enable_stream(jetkvm_hdmi_bridge_t *ctx, bool enable)
 
 esp_err_t tc_set_csi(jetkvm_hdmi_bridge_t *ctx, const tc358743_csi_preset_t *preset)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return lt7911exs_set_csi(ctx);
+    }
     const tc358743_capture_candidate_t *candidate = ctx->active_candidate;
     uint8_t lane_num = candidate ? candidate->data_lane_num : TC358743_LANES;
     uint32_t lane_enable = MASK_CLM_HSTXVREGEN;
@@ -746,6 +832,9 @@ esp_err_t tc_set_csi(jetkvm_hdmi_bridge_t *ctx, const tc358743_csi_preset_t *pre
 esp_err_t tc_program_edid(jetkvm_hdmi_bridge_t *ctx,
                           const p4_edid_descriptor_t *descriptor)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return lt7911exs_program_edid(ctx, descriptor);
+    }
     uint32_t hpd_ctl = 0;
     uint8_t verify[16];
     esp_err_t error = ESP_OK;
@@ -848,6 +937,9 @@ esp_err_t tc_program_edid_bytes(jetkvm_hdmi_bridge_t *ctx,
 
 esp_err_t tc_set_hpd_output(jetkvm_hdmi_bridge_t *ctx, bool advertised)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return lt7911exs_set_hpd_output(ctx, advertised);
+    }
     ESP_RETURN_ON_ERROR(
         tc_update_bits(ctx, HPD_CTL, ~MASK_HPD_OUT0,
                        advertised ? MASK_HPD_OUT0 : 0U),
@@ -867,6 +959,9 @@ esp_err_t tc_set_hpd_output(jetkvm_hdmi_bridge_t *ctx, bool advertised)
 esp_err_t tc_initial_setup(jetkvm_hdmi_bridge_t *ctx, uint32_t refclk_hz,
                            const p4_edid_descriptor_t *edid)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return lt7911exs_initial_setup(ctx, refclk_hz, edid);
+    }
     uint32_t sys_status = 0;
 
     ESP_RETURN_ON_ERROR(tc_update_bits(ctx, SYSCTL, ~(uint32_t)(MASK_IRRST | MASK_CECRST), MASK_IRRST | MASK_CECRST),
@@ -900,6 +995,9 @@ esp_err_t tc_initial_setup(jetkvm_hdmi_bridge_t *ctx, uint32_t refclk_hz,
 
 esp_err_t tc_setup_lost(jetkvm_hdmi_bridge_t *ctx, bool *lost)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return lt7911exs_setup_lost(ctx, lost);
+    }
     uint32_t fifoctl = 0;
     esp_err_t ret = tc_read_reg(ctx, FIFOCTL, 2, &fifoctl);
     if (ret == ESP_OK) {
@@ -910,6 +1008,9 @@ esp_err_t tc_setup_lost(jetkvm_hdmi_bridge_t *ctx, bool *lost)
 
 esp_err_t tc_get_sys_status(jetkvm_hdmi_bridge_t *ctx, uint8_t *sys_status)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return lt7911exs_get_sys_status(ctx, sys_status);
+    }
     uint32_t status = 0;
     esp_err_t ret = tc_read_reg(ctx, SYS_STATUS, 1, &status);
     if (ret == ESP_OK) {
@@ -932,6 +1033,9 @@ static bool tc_has_signal(jetkvm_hdmi_bridge_t *ctx, uint8_t *status_out)
 
 esp_err_t tc_get_detected_timings(jetkvm_hdmi_bridge_t *ctx, tc358743_timings_t *timings)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return lt7911exs_get_detected_timings(ctx, timings);
+    }
     uint8_t timing_raw[V_SIZE_HI - DE_WIDTH_H_LO + 1] = {0};
     uint8_t frame_interval_raw[2] = {0};
     uint32_t reg = 0;
@@ -1002,6 +1106,10 @@ esp_err_t tc_get_detected_timings(jetkvm_hdmi_bridge_t *ctx, tc358743_timings_t 
 
 void tc_log_signal_status(jetkvm_hdmi_bridge_t *ctx)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        lt7911exs_log_signal_status(ctx);
+        return;
+    }
     uint32_t sys_status = 0;
     uint32_t fs_set = 0;
 
@@ -1022,6 +1130,9 @@ void tc_log_signal_status(jetkvm_hdmi_bridge_t *ctx)
 
 void tc_log_top_interrupts(jetkvm_hdmi_bridge_t *ctx)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return;
+    }
     uint32_t intstatus = 0;
     uint32_t intmask = 0;
     uint32_t intflag = 0;
@@ -1047,6 +1158,9 @@ void tc_log_top_interrupts(jetkvm_hdmi_bridge_t *ctx)
 
 void tc_log_sub_interrupts(jetkvm_hdmi_bridge_t *ctx)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return;
+    }
     uint32_t hdmi_int1 = 0;
     uint32_t sys_int = 0;
     uint32_t sys_intm = 0;
@@ -1082,8 +1196,26 @@ void tc_log_sub_interrupts(jetkvm_hdmi_bridge_t *ctx)
              cbit_int, cbit_intm, audio_int, audio_intm);
 }
 
+bool tc_wait_event(jetkvm_hdmi_bridge_t *ctx, uint32_t timeout_ms)
+{
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return lt7911exs_wait_event(ctx, timeout_ms);
+    }
+    vTaskDelay(pdMS_TO_TICKS(timeout_ms));
+    return false;
+}
+
+bool tc_take_events(jetkvm_hdmi_bridge_t *ctx)
+{
+    return s_chip == BRIDGE_LT7911EXS && lt7911exs_take_events(ctx);
+}
+
 void tc_poll_interrupts(jetkvm_hdmi_bridge_t *ctx)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        (void)lt7911exs_take_events(ctx);
+        return;
+    }
     uint32_t intstatus = 0;
 
     if (tc_read_reg(ctx, INTSTATUS, 2, &intstatus) != ESP_OK || intstatus == 0) {
@@ -1182,6 +1314,9 @@ void tc_poll_interrupts(jetkvm_hdmi_bridge_t *ctx)
 
 void tc_log_csi_status(jetkvm_hdmi_bridge_t *ctx)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return;
+    }
     uint32_t csi_control = 0;
     uint32_t csi_int = 0;
     uint32_t csi_int_ena = 0;
@@ -1207,6 +1342,10 @@ void tc_log_csi_status(jetkvm_hdmi_bridge_t *ctx)
 
 void tc_log_video_output(jetkvm_hdmi_bridge_t *ctx)
 {
+    if (s_chip == BRIDGE_LT7911EXS) {
+        lt7911exs_log_signal_status(ctx);
+        return;
+    }
     uint32_t confctl = 0;
     uint32_t fifoctl = 0;
     uint32_t vout_set2 = 0;

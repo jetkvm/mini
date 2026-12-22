@@ -1,0 +1,45 @@
+menu "JetKVM HDMI bridge"
+
+    choice JETKVM_HDMI_BRIDGE_LT7911EXS_INPUT
+        prompt "LT7911EXS input"
+        default JETKVM_HDMI_BRIDGE_LT7911EXS_INPUT_HDMI
+        help
+            For boards that carry an LT7911EXS where others carry the
+            TC358743 HDMI receiver. The driver finds out which of the two
+            bridges a board has when it starts; this option only matters
+            on a board with the LT7911EXS. That bridge is used with one of
+            two inputs, and each needs its own bridge firmware
+            (firmware/lt7911exs_<variant>.bin) and its own input handling
+            in the driver (lt7911exs_<variant>.c).
+
+        config JETKVM_HDMI_BRIDGE_LT7911EXS_INPUT_HDMI
+            bool "HDMI"
+
+        config JETKVM_HDMI_BRIDGE_LT7911EXS_INPUT_TYPEC
+            bool "USB-C (DisplayPort alt mode)"
+    endchoice
+
+    config JETKVM_HDMI_BRIDGE_LT7911EXS_INT
+        bool "Use the LT7911EXS interrupt line"
+        default y
+        help
+            The bridge firmware pulls its interrupt line (GPIO33) low while
+            it has status changes for the driver, and the driver then reads
+            them at once. Without this option the driver takes no
+            interrupt from the pin and reads the firmware's interrupt cause
+            register five times a second instead, which is enough to work
+            and reacts up to 200 ms later. The pin stays an input with a
+            pull-up, as for the TC358743. Turn it off for a board that does
+            not route the line.
+
+    config JETKVM_HDMI_BRIDGE_LT7911EXS_EMBED_FIRMWARE
+        bool "Keep the LT7911EXS firmware at the built-in image"
+        default y
+        help
+            Builds the bridge firmware image of the selected input
+            (firmware/lt7911exs_<variant>.bin) into the Mini's firmware.
+            At start the driver compares it with the bridge's firmware slot
+            (by the CRC stored in the slot) and programs the slot over I2C
+            when they differ, which takes about half a minute.
+
+endmenu

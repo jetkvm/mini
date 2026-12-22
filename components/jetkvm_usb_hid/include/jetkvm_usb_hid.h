@@ -20,6 +20,12 @@ extern "C" {
 #define JETKVM_USB_HID_USB_STRING_MAX_LENGTH 31U
 #define JETKVM_USB_HID_INTERFACE_DISABLED UINT8_MAX
 
+typedef enum {
+    JETKVM_USB_HID_POINTER_MOUSE = 0,
+    JETKVM_USB_HID_POINTER_PEN,
+    JETKVM_USB_HID_POINTER_TOUCH,
+} jetkvm_usb_hid_pointer_t;
+
 /**
  * Descriptor configuration copied into component-owned static storage.
  *
@@ -38,6 +44,7 @@ typedef struct {
      * gives iConfiguration 0. */
     const char *configuration;
     bool absolute_mouse;
+    jetkvm_usb_hid_pointer_t pointer_type;
     bool relative_mouse;
     bool keyboard;
     bool mass_storage;

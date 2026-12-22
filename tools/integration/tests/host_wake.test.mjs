@@ -39,6 +39,8 @@ const SCREEN_ON =
   'gdbus call --session --dest org.gnome.ScreenSaver ' +
   '--object-path /org/gnome/ScreenSaver ' +
   '--method org.gnome.ScreenSaver.SetActive false';
+const SCREEN_OFF = SCREEN_ON.replace(/false$/, 'true');
+const KEY_LEFTSHIFT = 42;
 
 // Whether a version "1.2.3" or "1.2.3-dev..." is at least `minimum`.
 function atLeast(version, minimum) {
@@ -240,4 +242,28 @@ test('mouse and keyboard reports do not wake a host that sleeps, and the call wa
   t.diagnostic(`the host answered ${wakeMs} ms after the call wakeHost`);
   await videoAndKeysAreBack(shared);
   assert.ok(Date.now() - startedAt <= 180_000, 'the test takes 180 seconds at most');
+});
+
+// A Linux host with GNOME. Its screen saver turns the display off and keeps
+// the USB bus active, as a Mac does in display sleep.
+test('the call wakeHost turns on a display that sleeps with an active USB bus', { timeout: 300_000 }, async t => {
+  const shared = await start(t);
+  // hostAgent() has skipped the first test with the reason.
+  if (shared.skip) return t.skip('needs a Linux host with the remote agent');
+  const { mini, host } = shared;
+  if (!(await host.exec(SCREEN_OFF).then(() => true, () => false))) {
+    return t.skip('the host has no GNOME screen saver to turn its display off');
+  }
+  try {
+    await until(() => mini.rpc('getVideoState'), state => state.error === 'no_signal', 60);
+    assert.equal(await mini.rpc('getUSBState'), 'configured', 'the bus stays active while the display sleeps');
+    await host.clear('/events/keyboard');
+    await mini.rpc('wakeHost');
+    await until(() => mini.rpc('getVideoState'), state => state.ready, 15);
+    const keys = (await host.get('/events/keyboard')).map(({ type, code }) => `${type} ${code}`);
+    assert.deepEqual(keys, [`key_press ${KEY_LEFTSHIFT}`, `key_release ${KEY_LEFTSHIFT}`], 'the host gets one Shift press and nothing else');
+    assert.deepEqual(await mini.rpc('getKeyDownState'), { modifier: 0, keys: [0, 0, 0, 0, 0, 0] }, 'no key stays down');
+  } finally {
+    await host.exec(SCREEN_ON).catch(() => undefined);
+  }
 });

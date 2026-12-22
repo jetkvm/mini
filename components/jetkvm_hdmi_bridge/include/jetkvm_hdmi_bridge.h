@@ -1,4 +1,6 @@
-/* TC358743 HDMI -> MIPI-CSI bridge driver for the JetKVM P4 firmware.
+/* HDMI -> MIPI-CSI bridge driver for the JetKVM P4 firmware. The board
+ * carries a TC358743 or an LT7911EXS; the driver tells them apart by the I2C
+ * address the bridge answers at, and the tc_* entry points serve both.
  *
  * Everything the driver needs is carried by the jetkvm_hdmi_bridge_t
  * context that main embeds into its own capture context.
@@ -9,10 +11,7 @@
  *    through the p4_edid_control_* mailbox below.
  *  - p4_edid_control_process() must keep running on the capture-owner task,
  *    which rebuilds capture after an apply; setEDID only queues the command
- *    and answers without waiting for the hardware.
- *
- * There is no tests/ directory: every entry point programs real
- * TC358743/CSI registers over I2C and cannot run on the host. */
+ *    and answers without waiting for the hardware. */
 
 #ifndef JETKVM_HDMI_BRIDGE_H
 #define JETKVM_HDMI_BRIDGE_H
@@ -68,6 +67,9 @@ typedef struct {
     uint8_t dtype_max;
     uint32_t lane_bps;
     const tc358743_csi_preset_t *timing_preset;
+    /* The candidate describes the CSI output of an LT7911EXS; the others
+     * that of a TC358743. */
+    bool lt7911exs;
 } tc358743_capture_candidate_t;
 
 typedef struct {
@@ -109,11 +111,14 @@ typedef struct {
     const char *log_tag;
 } jetkvm_hdmi_bridge_t;
 
-/* Board bring-up. */
+/* Board bring-up, in this order. tc_hw_reset() needs the bus of
+ * tc_i2c_init(): its first call finds out which bridge the board carries. */
 void tc_gpio_init(void);
-void tc_hw_reset(jetkvm_hdmi_bridge_t *ctx);
 void tc_i2c_init(jetkvm_hdmi_bridge_t *ctx);
+void tc_hw_reset(jetkvm_hdmi_bridge_t *ctx);
 esp_err_t tc_probe_chip(jetkvm_hdmi_bridge_t *ctx);
+/* True once the bridge has answered at the LT7911EXS's address. */
+bool tc_bridge_is_lt7911exs(void);
 
 /* Low-level register access.  Only tc_write_reg is used outside the
  * component (by main's capture orchestrator); the rest of the family stays
@@ -169,6 +174,22 @@ esp_err_t tc_get_sys_status(jetkvm_hdmi_bridge_t *ctx, uint8_t *sys_status);
 esp_err_t tc_setup_lost(jetkvm_hdmi_bridge_t *ctx, bool *lost);
 esp_err_t tc_get_detected_timings(jetkvm_hdmi_bridge_t *ctx,
                                   tc358743_timings_t *timings);
+
+/* LT7911EXS only: the CSI lane rate the bridge transmits now, which follows
+ * the input mode. The P4 receiver must be set up for this rate. */
+esp_err_t lt7911exs_get_lane_bps(jetkvm_hdmi_bridge_t *ctx,
+                                 uint32_t *lane_bps);
+
+/* Waits until the bridge signals a change of its status, for at most
+ * timeout_ms, and returns true when it did. A TC358743 has no such signal
+ * here (the driver polls it): the call just waits and returns false.
+ * Capture-owner task only. */
+bool tc_wait_event(jetkvm_hdmi_bridge_t *ctx, uint32_t timeout_ms);
+
+/* Takes the status changes the bridge has signalled since the last call and
+ * returns true when there were any. Does not wait. The caller reads the
+ * status after it. Always false for a TC358743. Capture-owner task only. */
+bool tc_take_events(jetkvm_hdmi_bridge_t *ctx);
 
 /* Interrupt polling and diagnostic dumps (log only). */
 void tc_poll_interrupts(jetkvm_hdmi_bridge_t *ctx);

@@ -133,6 +133,7 @@ jobs:
       - run: npm ci
         env:
           HUSKY: 0
+      - run: npx playwright install firefox
       # The checks run side by side; each one's output is printed whole when
       # all have ended. Lint and the build both write the generated
       # localization files, so they run one after the other. The unit tests

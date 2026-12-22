@@ -64,8 +64,39 @@ static void print_hex(const uint8_t *bytes, size_t length)
     }
 }
 
+static void print_pointer_types(void)
+{
+    static const uint16_t sizes[] = {
+        [JETKVM_USB_HID_POINTER_MOUSE] = sizeof(absolute_pointer_report_t),
+        [JETKVM_USB_HID_POINTER_PEN] = sizeof(pen_report_t),
+        [JETKVM_USB_HID_POINTER_TOUCH] = sizeof(touch_report_t),
+    };
+    for (unsigned type = 0; type < TU_ARRAY_SIZE(sizes); ++type) {
+        const jetkvm_usb_hid_descriptor_configuration_t configuration = {
+            .vendor_id = 0x1d6b,
+            .product_id = 0x0104,
+            .serial_number = "",
+            .manufacturer = "JetKVM",
+            .product = "JetKVM",
+            .absolute_mouse = true,
+            .pointer_type = (jetkvm_usb_hid_pointer_t)type,
+        };
+        if (build_descriptor_bank(&s_bank, &configuration) != ESP_OK) {
+            exit(1);
+        }
+        uint16_t length;
+        const uint8_t *report = pointer_report_descriptor(
+            configuration.pointer_type, &length);
+        printf("pointer %u", sizes[type]);
+        print_hex(report, length);
+        print_hex(s_bank.high_speed_configuration, s_bank.configuration_length);
+        putchar('\n');
+    }
+}
+
 int main(int argc, char **argv)
 {
+    print_pointer_types();
     for (int i = 1; i < argc; ++i) {
         const unsigned devices = (unsigned)atoi(argv[i]);
         const jetkvm_usb_hid_descriptor_configuration_t configuration = {
@@ -119,6 +150,32 @@ def descriptors(data):
         assert length >= 2 and offset + length <= len(data), offset
         yield data[offset:offset + length]
         offset += length
+
+
+def input_report_bits(descriptor):
+    bits, offset, state = {}, 0, {}
+    while offset < len(descriptor):
+        prefix = descriptor[offset]
+        size = (0, 1, 2, 4)[prefix & 3]
+        value = int.from_bytes(descriptor[offset + 1:offset + 1 + size], "little")
+        offset += 1 + size
+        tag = prefix & 0xFC
+        if tag in (0x74, 0x94, 0x84):
+            state[tag] = value
+        elif tag == 0x80:
+            report = state[0x84]
+            bits[report] = bits.get(report, 0) + state[0x74] * state[0x94]
+    assert offset == len(descriptor)
+    return bits
+
+
+def check_pointer_type(sent_size, report, configuration):
+    assert input_report_bits(report)[1] == sent_size * 8, report.hex()
+    hid = next(d for d in descriptors(configuration) if d[1] == 0x21)
+    assert hid[7] | hid[8] << 8 == len(report)
+    interface = next(d for d in descriptors(configuration) if d[1] == 0x04)
+    mouse = report[2:4] == bytes((0x09, 0x02)) and report[:2] == bytes((0x05, 0x01))
+    assert tuple(interface[5:8]) == (0x03, 0, 2 if mouse else 0)
 
 
 def check(name, data, high_speed):
@@ -184,8 +241,11 @@ with tempfile.TemporaryDirectory() as directory:
     production = (
         between("typedef enum {\n    HID_FUNCTION_KEYBOARD", "#define HID_HS_POLL_INTERVAL 4U")
         + between("static const uint8_t s_keyboard_report_descriptor[]", "} hid_descriptor_bank_t;")
+        + between("typedef struct __attribute__((packed)) {\n    uint8_t buttons;\n    uint16_t x;",
+                  "} pointer_wire_report_t;")
         + "".join(function(name) for name in (
             "copy_usb_string", "descriptor_function_enabled",
+            "pointer_report_descriptor", "pointer_interface_name",
             "descriptor_length_for_function", "append_hid_function_descriptor",
             "build_configuration_descriptor", "camera_in_endpoint",
             "layout_functions", "build_descriptor_bank"))
@@ -203,8 +263,14 @@ with tempfile.TemporaryDirectory() as directory:
                          check=True, capture_output=True, text=True)
 
 built = {}
+pointer_types = 0
 for line in run.stdout.splitlines():
     fields = line.split()
+    if fields[0] == "pointer":
+        check_pointer_type(int(fields[1]), bytes.fromhex(fields[2]),
+                           bytes.fromhex(fields[3]))
+        pointer_types += 1
+        continue
     devices, error = int(fields[0]), int(fields[1])
     name = "+".join(d for i, d in enumerate(DEVICES) if devices & 1 << i) or "none"
     assert error == 0, (name, error)
@@ -214,6 +280,7 @@ for line in run.stdout.splitlines():
     assert camera == bool(devices & 64), name
     built[devices] = in_numbers
 
+assert pointer_types == 3
 assert sorted(built) == list(range(256))
 assert built[255] == set(range(1, 8)), built[255]
 print(f"Configuration descriptors: all {len(built)} combinations parse and fit "

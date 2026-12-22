@@ -21,6 +21,12 @@ boot loader) to the preferred timing instead. No standard timings or
 inferred GTF modes add other rates.
 Audio uses USB, so neither preset advertises HDMI audio or speakers.
 
+Colour characteristics: the sRGB primaries and white point, R (0.640, 0.330),
+G (0.300, 0.600), B (0.150, 0.060) and W (0.313, 0.329). A colour-managed
+source converts its output to the primaries a display reports (macOS builds
+the display's colour profile from them), and the Mini's picture is shown as
+sRGB: with a paler blue primary here, a Mac sends its blues as purple.
+
 The CTA extension says what a capture device wants from a PC, as upstream
 JetKVM's EDID does: IT formats are shown underscanned (a source otherwise
 may shrink or crop the desktop for a television's overscan), the first
@@ -67,7 +73,7 @@ IDENTITIES = {
 
 def preset(identity='default'):
     ids, size, name, serial, image_mm = IDENTITIES[identity]
-    base = bytearray.fromhex('00ffffffffffff00' + ids + '010380' + size + '780a5ec0a4594a9825205054')
+    base = bytearray.fromhex('00ffffffffffff00' + ids + '010380' + size + '780aee95a3544c99260f5054')
     base += bytes([0x21, 0, 0])  # established: 640x480p60 and 800x600p60
     base += b'\x01\x01' * 8  # standard timings cannot encode refresh below 60 Hz
     base += dtd('1080p30', image_mm)
