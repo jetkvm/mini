@@ -81,7 +81,7 @@ interface AgentClient {
   color?: string;
   instruction: string;
   status?: { waiting: string; connected: string };
-  fields: (deviceUrl: string, secret: string, serverName: string) => ConnectField[];
+  fields: (deviceUrl: string, secret: string, serverName: string, role?: AgentRole) => ConnectField[];
   note?: { text: string; linkText: string; href: string };
 }
 
@@ -141,9 +141,9 @@ const apiClient: AgentClient = {
   name: "API token",
   Icon: KeyIcon,
   instruction: "Send the token with each call. Run this example in your terminal.",
-  fields: (deviceUrl, secret) => [
+  fields: (deviceUrl, secret, _serverName, role) => [
     {
-      text: `export JETKVM_TOKEN=${secret}\ncurl ${deviceUrl}/api/rpc \\\n  -H "Authorization: Bearer $JETKVM_TOKEN" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"getDeviceID"}'`,
+      text: `export JETKVM_TOKEN=${secret}\ncurl ${deviceUrl}/api/rpc \\\n  -H "Authorization: Bearer $JETKVM_TOKEN" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"${role === "certificate" ? "getTLSState" : "getDeviceID"}"}'`,
     },
   ],
   note: {
@@ -737,7 +737,7 @@ function ConnectFlow({
                 </div>
               </div>
             )}
-            {client.fields(address.url, connection.secret, serverName).map((field, index) => (
+            {client.fields(address.url, connection.secret, serverName, role ?? undefined).map((field, index) => (
               <Snippet
                 key={field.label ?? index}
                 {...field}
@@ -746,7 +746,9 @@ function ConnectFlow({
             ))}
             {client.note && (
               <p className="text-xs text-ink-subtle">
-                {client.note.text}{" "}
+                {role === "certificate"
+                  ? "Use HTTPS with certificate verification. HTTP exposes the token and private key."
+                  : client.note.text}{" "}
                 <a
                   href={client.note.href}
                   target="_blank"
