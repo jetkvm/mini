@@ -101,6 +101,11 @@ bool WEAK udp_local_port_range(uint16_t *min, uint16_t *max)
 static int bind_udp_port(int fd, struct sockaddr *address, socklen_t length,
                          uint16_t *network_port, uint16_t min, uint16_t max)
 {
+    uint16_t requested = ntohs(*network_port);
+    if (min && requested && (requested < min || requested > max)) {
+        errno = EADDRNOTAVAIL;
+        return -1;
+    }
     if (min && *network_port == 0) {
         for (unsigned port = min; port <= max; ++port) {
             *network_port = htons(port);

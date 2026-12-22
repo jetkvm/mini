@@ -209,16 +209,8 @@ bool rpc_set_network_settings(const jetkvm_control_context_t *context,
     parsed.dhcp = strcmp(mode, "dhcp") == 0;
     /* Older clients do not send this field; keep the saved range in that case. */
     const cJSON *udp_range = cJSON_GetObjectItemCaseSensitive(settings, "webrtc_udp_port_range");
-    if (udp_range) {
-        if (!copy_string(settings, "webrtc_udp_port_range", parsed.webrtc_udp_port_range,
-                         sizeof(parsed.webrtc_udp_port_range))) goto invalid;
-    } else {
-        jetkvm_network_settings_t current = context->network_settings;
-        if (context->get_network_settings &&
-            !context->get_network_settings(&current, context->network_ctx)) goto invalid;
-        memcpy(parsed.webrtc_udp_port_range, current.webrtc_udp_port_range,
-               sizeof(parsed.webrtc_udp_port_range));
-    }
+    if (udp_range && !copy_string(settings, "webrtc_udp_port_range", parsed.webrtc_udp_port_range,
+                                  sizeof(parsed.webrtc_udp_port_range))) goto invalid;
     for (size_t i = 0; i < sizeof(fixed_settings) / sizeof(fixed_settings[0]); ++i) {
         if (!fixed_setting(context, i)) continue;
         const cJSON *value = cJSON_GetObjectItemCaseSensitive(settings, fixed_settings[i].key);
@@ -301,7 +293,7 @@ bool rpc_set_network_settings(const jetkvm_control_context_t *context,
         }
     }
     const char *error = context->set_network_settings ?
-        context->set_network_settings(&parsed, context->network_ctx) : "Network settings unavailable";
+        context->set_network_settings(&parsed, udp_range != NULL, context->network_ctx) : "Network settings unavailable";
     if (error) {
         dispatch->error_code = -32602;
         dispatch->error_message = error;

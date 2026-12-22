@@ -60,8 +60,12 @@ int main(void) {
     assert(attempts == 2 && requested[1] == 0);
     v4.sin_port = htons(60000);
     reset(60000, EADDRINUSE);
+    assert(bind_udp_port(1, (struct sockaddr *)&v4, sizeof(v4), &v4.sin_port, 49152, 49154) == -1);
+    assert(attempts == 0 && errno == EADDRNOTAVAIL);
+    v4.sin_port = htons(49153);
+    reset(49153, EADDRINUSE);
     assert(bind_udp_port(1, (struct sockaddr *)&v4, sizeof(v4), &v4.sin_port, 49152, 49154) == 0);
-    assert(attempts == 1 && requested[0] == 60000);
+    assert(attempts == 1 && requested[0] == 49153);
     puts("local ICE UDP bind range: OK");
 }
 '''.replace("HELPER", helper)

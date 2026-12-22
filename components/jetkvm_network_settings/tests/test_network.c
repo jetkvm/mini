@@ -7,15 +7,23 @@
 static jetkvm_network_settings_t saved;
 static unsigned writes, renewals;
 static const char *save_error;
+static const char *concurrent_range;
 static bool get(jetkvm_network_settings_t *settings, void *ctx)
 {
     (void)ctx; *settings = saved; return true;
 }
-static const char *set(const jetkvm_network_settings_t *requested, void *ctx)
+static const char *set(const jetkvm_network_settings_t *requested, bool udp_range_present, void *ctx)
 {
     (void)ctx;
     /* As jetkvm_network_settings_set: an empty hostname saves the default. */
     jetkvm_network_settings_t settings = *requested;
+    if (concurrent_range) {
+        snprintf(saved.webrtc_udp_port_range, sizeof(saved.webrtc_udp_port_range), "%s", concurrent_range);
+        concurrent_range = NULL;
+    }
+    if (!udp_range_present)
+        memcpy(settings.webrtc_udp_port_range, saved.webrtc_udp_port_range,
+               sizeof(settings.webrtc_udp_port_range));
     (void)jetkvm_network_settings_fill_hostname(&settings, "e8f60a01b2cf");
     const char *error = jetkvm_network_settings_validate(&settings);
     if (error) return error;
@@ -604,7 +612,8 @@ static void test_webrtc_udp_port_range(void)
     replace(settings, "webrtc_udp_port_range", "1023-1024");
     assert(!submit(&context, settings));
     cJSON_DeleteItemFromObjectCaseSensitive(settings, "webrtc_udp_port_range");
-    assert(submit(&context, settings) && !strcmp(saved.webrtc_udp_port_range, "49152-49159"));
+    concurrent_range = "50000-50100";
+    assert(submit(&context, settings) && !strcmp(saved.webrtc_udp_port_range, "50000-50100"));
     replace(settings, "webrtc_udp_port_range", "");
     assert(submit(&context, settings) && !saved.webrtc_udp_port_range[0]);
     cJSON_Delete(settings);
