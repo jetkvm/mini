@@ -572,13 +572,13 @@ static bool tool_scroll(tool_run_t *run)
     } else {
         return fail(run, "direction must be up, down, left or right");
     }
-    bool wheel;
+    bool has_wheel;
     bool pen;
-    if (!pointer_is(run, "mouse", &wheel) || !pointer_is(run, "pen", &pen) ||
-        (pen && !usb_device_on(run, "relative_mouse", &wheel))) {
+    if (!pointer_is(run, "mouse", &has_wheel) || !pointer_is(run, "pen", &pen) ||
+        (pen && !usb_device_on(run, "relative_mouse", &has_wheel))) {
         return false;
     }
-    if (!wheel) {
+    if (!has_wheel) {
         return fail(run, "the JetKVM is a %s to the computer, which has no "
                          "wheel. Use drag to swipe",
                     pen ? "pen tablet" : "touch screen");
