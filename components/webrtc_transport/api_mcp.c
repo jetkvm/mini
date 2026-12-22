@@ -271,23 +271,25 @@ static const char *settled_screenshot(jetkvm_video_screenshot_t *screenshot)
     api_delay_ms(MCP_SETTLE_DELAY_MS);
     /* Each probe costs the video stream a frame, so the probe that finds
      * the screen unchanged also gives the JPEG. */
-    jetkvm_video_screenshot_request_t probe = {
+    jetkvm_video_screenshot_settle_t settle = { 0 };
+    const jetkvm_video_screenshot_request_t probe = {
         .fingerprint_only = true,
+        .settle = &settle,
         .settle_ms = (uint16_t)(MCP_SETTLE_TIMEOUT_US / 1000),
     };
     const int64_t deadline = esp_timer_get_time() + MCP_SETTLE_TIMEOUT_US;
     for (;;) {
         const char *reason = api_screenshot(&probe, screenshot);
         if (reason || screenshot->jpeg) {
+            jetkvm_video_screenshot_settle_end(&settle);
             return reason;
         }
         if (esp_timer_get_time() > deadline) {
             break;
         }
-        probe.jpeg_if_unchanged = true;
-        probe.unchanged_fingerprint = screenshot->fingerprint;
         api_delay_ms(MCP_SETTLE_INTERVAL_MS);
     }
+    jetkvm_video_screenshot_settle_end(&settle);
     const jetkvm_video_screenshot_request_t whole = { 0 };
     return api_screenshot(&whole, screenshot);
 }
@@ -340,20 +342,41 @@ static bool abs_mouse(tool_run_t *run, int x, int y, uint8_t buttons)
     return send_event(run, &event);
 }
 
-static bool pointer(tool_run_t *run, int x, int y)
+static bool pointer_is(tool_run_t *run, const char *type, bool *is)
 {
-    if (!input_allowed(run)) {
-        return false;
+    cJSON *current = NULL;
+    char error[160];
+    if (!call_method(run, "getUsbPointerType", NULL, false, &current, error,
+                     sizeof(error))) {
+        return fail(run, "%s", error);
     }
+    *is = cJSON_IsString(current) && strcmp(current->valuestring, type) == 0;
+    cJSON_Delete(current);
+    return true;
+}
+
+static bool usb_device_on(tool_run_t *run, const char *device, bool *on)
+{
     cJSON *devices = NULL;
     char error[160];
     if (!call_method(run, "getUsbDevices", NULL, false, &devices, error,
                      sizeof(error))) {
         return fail(run, "%s", error);
     }
-    bool absolute = cJSON_IsTrue(
-        cJSON_GetObjectItemCaseSensitive(devices, "absolute_mouse"));
+    *on = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(devices, device));
     cJSON_Delete(devices);
+    return true;
+}
+
+static bool pointer(tool_run_t *run, int x, int y)
+{
+    if (!input_allowed(run)) {
+        return false;
+    }
+    bool absolute;
+    if (!usb_device_on(run, "absolute_mouse", &absolute)) {
+        return false;
+    }
     if (!absolute) {
         return fail(run, "the pointer needs the absolute mouse, and it is "
                          "off. A person can turn it on in the USB device "
@@ -402,6 +425,17 @@ static bool tool_click(tool_run_t *run)
     }
     if (button == 3) {
         return fail(run, "button must be left, right or middle");
+    }
+    bool mouse = true;
+    bool pen = false;
+    if (button != 0 && (!pointer_is(run, "mouse", &mouse) ||
+                        !pointer_is(run, "pen", &pen))) {
+        return false;
+    }
+    if (!mouse && !(pen && button == 1)) {
+        return fail(run, "the JetKVM is a %s to the computer, which has no "
+                         "%s button", pen ? "pen tablet" : "touch screen",
+                    name);
     }
     int count = 1;
     if (!arg_number_or(run, "count", 1, &count) || count < 1 || count > 3) {
@@ -539,6 +573,17 @@ static bool tool_scroll(tool_run_t *run)
         wheel.data.wheel.wheel_x = -1;
     } else {
         return fail(run, "direction must be up, down, left or right");
+    }
+    bool has_wheel;
+    bool pen;
+    if (!pointer_is(run, "mouse", &has_wheel) || !pointer_is(run, "pen", &pen) ||
+        (pen && !usb_device_on(run, "relative_mouse", &has_wheel))) {
+        return false;
+    }
+    if (!has_wheel) {
+        return fail(run, "the JetKVM is a %s to the computer, which has no "
+                         "wheel. Use drag to swipe",
+                    pen ? "pen tablet" : "touch screen");
     }
     char action[32];
     snprintf(action, sizeof(action), "Scrolled %s", direction);

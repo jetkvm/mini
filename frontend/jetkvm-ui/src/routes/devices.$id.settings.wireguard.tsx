@@ -2,19 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { LuCopy, LuTrash2 } from "react-icons/lu";
 import { Link, useNavigate } from "react-router";
 
-import { Button } from "@components/Button";
-import Card from "@components/Card";
-import { Checkbox } from "@components/Checkbox";
-import { ConfirmDialog } from "@components/ConfirmDialog";
-import LoadingSpinner from "@components/LoadingSpinner";
-import { SettingsItem } from "@components/SettingsItem";
-import { SettingsPageHeader } from "@components/SettingsPageheader";
-import { TextAreaWithLabel } from "@components/TextArea";
-import { useCopyToClipboard } from "@components/useCopyToClipBoard";
-import { type TailscaleStatus, useCapability, useRTCStore } from "@hooks/stores";
-import { useJsonRpc } from "@hooks/useJsonRpc";
-import { m } from "@localizations/messages.js";
-import type { LocalDevice } from "@routes/devices.$id";
 import api from "@/api";
 import { isOnDevice } from "@/main";
 import notifications from "@/notifications";
@@ -28,6 +15,19 @@ import {
   type WireguardSettings,
   type WireguardStatus,
 } from "@/utils/wireguard";
+import { Button } from "@components/Button";
+import Card from "@components/Card";
+import { Checkbox } from "@components/Checkbox";
+import { ConfirmDialog } from "@components/ConfirmDialog";
+import LoadingSpinner from "@components/LoadingSpinner";
+import { SettingsItem } from "@components/SettingsItem";
+import { SettingsPageHeader } from "@components/SettingsPageheader";
+import { TextAreaWithLabel } from "@components/TextArea";
+import { useCopyToClipboard } from "@components/useCopyToClipBoard";
+import { type TailscaleStatus, useCapability, useRTCStore } from "@hooks/stores";
+import { useJsonRpc } from "@hooks/useJsonRpc";
+import { m } from "@localizations/messages.js";
+import type { LocalDevice } from "@routes/devices.$id";
 
 const STATUS_POLL_CONNECTED_MS = 5000;
 const STATUS_POLL_WAITING_MS = 1000;

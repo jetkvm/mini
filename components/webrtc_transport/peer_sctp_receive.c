@@ -30,7 +30,6 @@
 /* Defined in third_party/esp_peer/src; not in its public headers. */
 extern int media_lib_mutex_lock(void *, uint32_t);
 extern int media_lib_mutex_unlock(void *);
-extern void *media_lib_realloc(void *, size_t);
 extern int jetkvm_vendor_packet_hdlr(peer_sctp_t *, const void *chunk, int control);
 
 #define DATA_HEADER 16U
@@ -38,23 +37,6 @@ extern int jetkvm_vendor_packet_hdlr(peer_sctp_t *, const void *chunk, int contr
 static uint32_t window_size(const peer_sctp_buffers_t *buffers)
 {
     return buffers->limit_size - PEER_SCTP_RECEIVE_RESERVE;
-}
-
-/* The vendor stores a chunk in the first free buffer whose block is large
- * enough and counts it at the block's size, so short fragments in reused
- * blocks counted many times their size. Shrink that block to the chunk. */
-static void fit_free_buffer(peer_sctp_buffers_t *buffers, uint32_t size)
-{
-    media_lib_mutex_lock(buffers->lock, UINT32_MAX);
-    peer_sctp_buffer_t *buffer = buffers->free_list;
-    if (buffer && buffer->allocated_size > size) {
-        void *data = media_lib_realloc(buffer->data, size);
-        if (data || size == 0U) {
-            buffer->data = data;
-            buffer->allocated_size = size;
-        }
-    }
-    media_lib_mutex_unlock(buffers->lock);
 }
 
 /* control: a DCEP message, which the vendor holds as an empty buffer. */
@@ -76,7 +58,6 @@ int jetkvm_sctp_receive_data(peer_sctp_t *sctp, const void *chunk, int control)
         sctp->sack_count = 0;
         return -1;
     }
-    fit_free_buffer(buffers, size);
     return jetkvm_vendor_packet_hdlr(sctp, chunk, control);
 }
 

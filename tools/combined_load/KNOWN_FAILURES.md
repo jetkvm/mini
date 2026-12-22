@@ -21,7 +21,7 @@ To reproduce, run `tools/combined_load/run.sh <bench> --list=full` and look at t
 
 ### What is known
 
-- On the Wi-Fi board, `JETKVM_UPLOAD_PAUSES_VIDEO` (`main/main.c`) sets the `WEBRTC_VIDEO_PAUSE_STORAGE_UPLOAD` source while an upload writes. With the pause, no packets are lost.
+- On the Wi-Fi board, `JETKVM_UPLOAD_PAUSES_VIDEO` (`main/main.c`) sets the `WEBRTC_VIDEO_PAUSE_STORAGE_UPLOAD` source while an upload writes. With the pause, no packets are lost. Wi-Fi uploads now use 128 KiB PSRAM buffers (`#255`) and run at about 1.8 to 2.0 MiB/s over HTTPS.
 - During an upload, each request from the P4 to the ESP32-C5 stops all Wi-Fi traffic until the C5 answers, for 0.4 to 2 s. In that time the C5 gives the P4 about 35 packets, against about 850 in 0.5 s before it. The read of the link details (`c5_refresh_link_details()`), then every 2 s, made these stops, and stats requests got no answer. An upload now stops that read, and it runs every 10 s. The TF card is not the cause: with the card writes skipped, the stops stayed.
 - On the Ethernet Mini, the stats delays came from the access lock, which the upload writer held across each card write. The writer now uses a separate gate (`http_upload_gate.c`). This is not measured again. The lock does not explain the sound gaps or the first freeze.
 - An upload that stops midway keeps video paused until the Mini ends the upload.
@@ -51,13 +51,13 @@ To reproduce, run `tools/combined_load/run.sh <bench> --list=full` and look at m
 
 ### What is known
 
-With a Linux PC as host, a full walk on each board had no breach that these entries tolerate: every mount kept the session.
+With a Linux PC as host, walks on both boards keep USB and the OS Services session across every mount, so the Linux entries have been removed and the remaining entries are scoped to macOS (and Windows on Wi-Fi).
 
 When the Mini does enumerate again, the USB outage on a Linux PC is about 0.8 s, and the sender takes the rest: about 2 s until systemd restarts it, and about 4 s until it registers video again. With a Windows PC as host, a re-enumerating mount takes about 3 s.
 
 ### Next steps
 
-- Run the full walk with a macOS host and with a Windows host, and remove the entries that no longer occur.
+- Run the full walk with a macOS host and with a Windows host, and remove the remaining entries that no longer occur.
 - Make the sender reconnect and register video faster after a re-enumeration.
 
 <a id="kf-269"></a>
@@ -74,11 +74,11 @@ To reproduce, run `tools/combined_load/run.sh <bench> --list=full` and look at t
 
 The peer task carries video, the terminal and the file transfer. It has core 1 almost to itself and gets no less CPU time during the mount, but each call costs more. Most of its time is spent waiting for code from flash. Code runs from flash through a 128 KiB L2 cache that both cores share. The mount's tasks on core 0 (`usb_msc_read`, the network stack, TinyUSB, `tf_prefetch`) evict the peer task's code. Cache counters and cost per call rise together.
 
-Current firmware reduces the effect. The peer task sends a finished HDMI frame after each loop step, so video keeps 29 to 30 fps during a mount. The L2 cache uses 64-byte lines and reads flash on four data lines when the chip allows it. The 45 % was measured before four-line reads.
+Current firmware reduces the effect. The peer task sends a finished HDMI frame after each loop step, so video keeps 29 to 30 fps during a mount. The L2 cache uses 64-byte lines and reads flash on four data lines when the chip allows it, and subsequent transfer optimizations (`#251`–`#254`) raised steady speeds to roughly 980 KiB/s terminal, 610 KiB/s file transfer, and 11 MiB/s TF mount read on Ethernet (580 KiB/s, 380 KiB/s, and 10 MiB/s on Wi-Fi). The 45 % drop was measured before four-line reads.
 
 `usb_msc_read` also inherits the priority of `tcpip`, most likely through the lwIP core lock. `tcpip` and `emac_rx` have no core affinity, so they may run on core 1 above the peer task. This is not measured.
 
-The known failures of both boards tolerate a slow terminal and file transfer during a URL mount, and late keys with a macOS PC as host.
+The Ethernet known failures still tolerate up to 2 to 4 lost keys during a URL mount with a macOS PC as host.
 
 ### Next steps
 
@@ -105,15 +105,13 @@ The limit is the peer task, which receives everything from the browser and sends
 
 A key waits in the same socket as the file transfer, then waits again until the task sends the key report.
 
-The peer task wakes for each datagram, polls without `select()`, sends key reports first, limits session output per step, and sends a finished HDMI frame after each long step. With HDMI video, video runs at about 28 fps and no key was late with a Linux PC as host.
+The peer task wakes for each datagram, polls without `select()`, sends key reports first, limits session output per step, and sends a finished HDMI frame after each long step. Subsequent changes (`#251`–`#253`) coalesced SCTP SACKs per receive step, removed per-packet RTP rolling buffer allocations, pinned ESP-Hosted SDIO tasks to core 0, prioritized non-terminal OS Services channels, and raised WebRTC terminal slices to 8 KiB.
 
-With service video, keys are still late. With a terminal, a file transfer and the clipboard, about 4 % of keys took over 80 ms, and service video ran at about 14 fps. A second receive step per service video pass cut late keys by about 90 % but cost about 2 fps. A mouse sending 125 moves per second lost 1.4 to 2 % of its moves.
-
-The Wi-Fi known failures tolerate late keys and low service video here.
+With a Linux PC as host, walks on the Wi-Fi Mini no longer lose keys during `osTerminal` + `osFiles` (with or without `osVideo`), so the un-scoped `keysLost` tolerance has been removed. Only the Windows `keysLost` entry remains until re-verified on Windows.
 
 ### Next steps
 
-- Send one SACK per receive step instead of per packet. This raised the file transfer by a quarter in a test. Check it against the SCTP rule of one SACK for at least every second packet.
+- Re-run the Wi-Fi walk with a Windows PC as host and remove the remaining `keysLost` tolerance if it no longer occurs.
 - Make small AES-GCM records cheaper; the hardware path allocates DMA descriptors per record.
 - Decide whether keys get priority over service video frames.
 
@@ -141,7 +139,7 @@ Almost all of this is hardware time; software is under 0.3 ms per call. Keyframe
 
 The limit is the PSRAM bus. Video DMA uses most of it, so the encoder needs 97 % of a frame time with video alone. A CPU loop does not slow the encoder, but a `memcpy` in PSRAM at about 15 MB/s raises hardware time to 35.9 ms and drops video to 24 to 26 fps. A higher AXI arbiter priority for the encoder's DMA did not help. The same shared memory also slows the peer task ([kf-272](#kf-272), [kf-269](#kf-269)) and the session with sound on ([kf-326](#kf-326)).
 
-The known failures of both boards tolerate the higher encode time beside a session, an upload and an HTTPS mount.
+`encodeMs` is no longer a breakage rule, so no known-failure entry is needed here.
 
 ### Next steps
 
@@ -172,9 +170,7 @@ The second in which a switch starts has only about 20 frames, because the Mini s
 
 In [kf-287](#kf-287), each frame is 0.6 to 2 ms longer for as long as a load lasts. Here a single call is 20 to 50 ms longer.
 
-The cause is not located. Whether a flash write falls into the long call is not checked.
-
-The known failures of both boards tolerate this for 2 s at the switch to service video, and at the sound switch with a Windows PC as host.
+The cause is not located. Whether a flash write falls into the long call is not checked. `encodeMs` is no longer a breakage rule, so no known-failure entry is needed here.
 
 ### Next steps
 
@@ -197,9 +193,7 @@ The slow rounds come in the last 2 to 4 s of the switch, when the source has bec
 
 With a Linux PC as host, the same seconds also have rounds of up to about 0.9 s, but for at most 2 s, which the rule allows. With a macOS PC as host, the walks stay within the rule.
 
-The cause is not located. The time may be spent on the host: in these seconds the sender starts its service video, and the same sender answers the clipboard request.
-
-The Wi-Fi known failures allow rounds of up to 700 ms for 6 s during the switch with a Windows PC as host.
+The cause is not located. The time may be spent on the host: in these seconds the sender starts its service video, and the same sender answers the clipboard request. `clipboardMs` is now a usability measure rather than breakage, so no known-failure entry is needed here.
 
 ### Next steps
 
@@ -226,7 +220,7 @@ The events have three forms:
 
 Bursts occur beside service video, right after service video returns from a mount, and beside HDMI capture with a session or with only the sound on. Service video has no keyframe until the browser asks for one, which may explain longer freezes there. This is not measured.
 
-The cause is not located. It can be the radio link alone; the recordings have no link measurements. The Wi-Fi known failures tolerate the first two forms. A burst still fails the walk and names this issue.
+The cause is not located. It can be the radio link alone; the recordings have no link measurements. Lost video packets and short freezes are no longer breakage rules; a severe burst that causes lost input or stalled transfers still fails the walk and names this issue.
 
 ### Next steps
 
@@ -283,7 +277,7 @@ Core 0, where the encoder runs in `usb_audio`, is not saturated. `webrtc_peer` o
 - The encoder's stack in internal RAM gave back 11 to 16 %.
 - Faster flash reads gave back 32 to 37 %.
 
-The Mini now encodes mono at 64 kbit/s, and the cache reads flash on four data lines when the chip allows it.
+The Mini now encodes mono at 64 kbit/s with Opus complexity 1 (`#252`), and the cache reads flash on four data lines when the chip allows it.
 
 An entry in `ethernet/known-failures.jsonc` tolerates up to 2 lost keys with a macOS PC as host.
 

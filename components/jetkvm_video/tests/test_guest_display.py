@@ -62,6 +62,7 @@ common = r'''
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "os_services_edid.h"
 typedef int esp_err_t;
@@ -622,6 +623,13 @@ writer_preamble = common + r'''
 #include "tc358743_regs.h"
 #define ESP_RETURN_ON_FALSE(cond, err, tag, ...) do { (void)(tag); if (!(cond)) return (err); } while (0)
 typedef struct { const char *log_tag; } jetkvm_hdmi_bridge_t;
+static esp_err_t lt7911exs_program_edid(jetkvm_hdmi_bridge_t *ctx,
+                                        const p4_edid_descriptor_t *descriptor)
+{
+    (void)ctx;
+    (void)descriptor;
+    abort();
+}
 
 /* TC358743 model: HPD output, EDID length and RAM. */
 static uint32_t s_hpd_ctl = MASK_HPD_OUT0;
@@ -711,6 +719,8 @@ int main(void)
 writer_production = "\n".join([
     next(line for line in bridge_header.splitlines()
          if line.startswith("#define TC_HPD_LOW_MIN_MS")),
+    bridge[bridge.index("typedef enum {\n    BRIDGE_UNKNOWN"):
+           bridge.index("bool tc_bridge_is_lt7911exs(")],
     function(bridge, "esp_err_t tc_program_edid(jetkvm_hdmi_bridge_t *ctx,"),
     function(bridge, "esp_err_t tc_program_edid_bytes("),
 ])

@@ -28,6 +28,7 @@ def between(source, start, end):
 production = "\n".join([
     next(line for line in video.splitlines()
          if line.startswith("#define HDMI_CONNECTION_CHECK_MS")),
+    between(bridge, "typedef enum {\n    BRIDGE_UNKNOWN", "bool tc_bridge_is_lt7911exs("),
     function(bridge, "esp_err_t tc_get_sys_status("),
     between(video, "static portMUX_TYPE s_hdmi_receiver_mux",
             "static void video_update_hdmi_connection("),
@@ -40,6 +41,7 @@ preamble = r'''
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "tc358743_regs.h"
 typedef int esp_err_t;
 typedef struct { int unused; } jetkvm_hdmi_bridge_t;
@@ -64,6 +66,12 @@ static esp_err_t tc_read_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg,
     ++reads;
     if (read_error == ESP_OK) *value = sys_status;
     return read_error;
+}
+static esp_err_t lt7911exs_get_sys_status(jetkvm_hdmi_bridge_t *ctx, uint8_t *status)
+{
+    (void)ctx;
+    (void)status;
+    abort();
 }
 '''
 

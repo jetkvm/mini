@@ -18,6 +18,9 @@ add_subdirectory("${LVGL_DIR}" "${CMAKE_BINARY_DIR}/lvgl")
 # sdkconfig defaults). compat/ stands in for the ESP-IDF headers of the
 # button code; host_ui.c holds its two pins.
 set(UI_DIR "${COMPONENT_DIR}/ui")
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(PYTHON "${Python3_EXECUTABLE}")
+include("${COMPONENT_DIR}/assets/boot_logo.cmake")
 add_library(jetkvm_ui STATIC
     host_ui.c
     "${COMPONENT_DIR}/jetkvm_screen_button.c"
@@ -44,7 +47,7 @@ add_library(jetkvm_ui STATIC
     "${UI_DIR}/images/ui_image_arrow_icon.c"
     "${UI_DIR}/images/ui_image_back_caret.c"
     "${UI_DIR}/images/ui_image_back_icon.c"
-    "${UI_DIR}/images/ui_image_boot_logo_2.c"
+    "${boot_logo_output}"
     "${UI_DIR}/images/ui_image_check_icon.c"
     "${UI_DIR}/images/ui_image_cloud.c"
     "${UI_DIR}/images/ui_image_cloud_disconnected.c"

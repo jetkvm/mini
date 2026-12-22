@@ -143,7 +143,12 @@ static int rtp_encoder_encode_h264_fu_a(rtp_encoder_t *rtp_encoder,uint8_t *buf,
 }
 static uint8_t *h264_find_nalu(uint8_t *buf_start,uint8_t *buf_end) {
     uint8_t *p=buf_start+2;
-    while (p<buf_end) { if (*(p-2)==0 && *(p-1)==0 && *p==1) return p+1; p++; }
+    while (p<buf_end) {
+        uint8_t *one=memchr(p,1,(size_t)(buf_end-p));
+        if (!one) return buf_end;
+        if (*(one-1)==0 && *(one-2)==0) return one+1;
+        p=one+1;
+    }
     return buf_end;
 }
 static int rtp_encoder_encode_h264(rtp_encoder_t *rtp_encoder,uint8_t *buf,size_t size) {

@@ -1,5 +1,3 @@
-import { test, expect } from "./helpers/test";
-
 import {
   ensureNoPasswordViaAPI,
   ensureRpcReady,
@@ -8,6 +6,7 @@ import {
   waitForDeviceDown,
   waitForDeviceReady,
 } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 // The spec reboots the device: video stops on purpose.
 test.use({ videoWatch: false });

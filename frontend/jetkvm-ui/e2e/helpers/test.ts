@@ -5,6 +5,7 @@
 // frame shows does it also read the Mini's service video counters
 // (video-freeze.ts tells an unchanged guest screen from a freeze with them).
 import { test as base, expect, type Page, type TestInfo } from "@playwright/test";
+
 import { MAX_FREEZE_MS, longestFreeze, type Sample, type SenderSample } from "./video-freeze";
 
 const SAMPLE_INTERVAL_MS = 250;

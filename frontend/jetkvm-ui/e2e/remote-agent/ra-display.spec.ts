@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect, videoStops } from "../helpers/test";
+
 import {
   callJsonRpc,
   waitForWebRTCReady,
@@ -9,6 +9,7 @@ import {
   skipWithoutDeviceShell,
   skipWithoutCapability,
 } from "../helpers";
+import { test, expect, videoStops } from "../helpers/test";
 import { agent, registerSharedSession, remoteHostSetDPMS } from "./shared";
 
 test.describe.configure({ mode: "serial" });

@@ -1,6 +1,5 @@
-import { test, expect } from "./helpers/test";
-
 import { ensureNoPasswordViaAPI, ensureRpcReady, waitForWebRTCReady } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 // A second page takes the one WebRTC session over. The page that lost the
 // session shows the other-session screen with its "Use Here" button and

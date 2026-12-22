@@ -614,6 +614,14 @@ static void test_version_1_record_is_checked_before_migration(void)
     assert(state.defaults_used);
     assert(state.slot_a_error == ESP_ERR_INVALID_STATE);
 
+    v1 = make_v1_record(3U);
+    v1.absolute_mouse = 3U;
+    v1.crc32 = test_crc32(&v1, offsetof(test_record_v1_t, crc32));
+    mock_nvs_replace_committed(MOCK_USB_SLOT_A, &v1, sizeof(v1));
+    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+    assert(state.defaults_used);
+    assert(state.slot_a_error == ESP_ERR_INVALID_STATE);
+
     /* A 160-byte record that says version 1 is rejected too. */
     mock_nvs_reset();
     load_empty(&loaded, &state);
@@ -734,6 +742,55 @@ static void test_stored_mice_load_as_stored(void)
     }
 }
 
+static void test_pointer_type_round_trips_in_the_absolute_mouse_byte(void)
+{
+    static const struct {
+        jetkvm_usb_config_pointer_t type;
+        bool enabled;
+        uint8_t stored;
+    } cases[] = {
+        {JETKVM_USB_CONFIG_POINTER_MOUSE, true, 1U},
+        {JETKVM_USB_CONFIG_POINTER_PEN, true, 3U},
+        {JETKVM_USB_CONFIG_POINTER_TOUCH, true, 5U},
+        {JETKVM_USB_CONFIG_POINTER_TOUCH, false, 4U},
+    };
+    for (size_t i = 0U; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        mock_nvs_reset();
+        jetkvm_usb_config_t loaded;
+        jetkvm_usb_config_store_state_t state;
+        load_empty(&loaded, &state);
+        jetkvm_usb_config_t config = make_config(0x4c01U, "Pointer");
+        config.absolute_mouse = false;
+        assert(jetkvm_usb_config_set_pointer_type(&config, cases[i].type) ==
+               ESP_OK);
+        assert(config.absolute_mouse);
+        config.absolute_mouse = cases[i].enabled;
+        assert(jetkvm_usb_config_save(&config, &state) == ESP_OK);
+        assert(committed_record(MOCK_USB_SLOT_A).absolute_mouse ==
+               cases[i].stored);
+        assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+        assert(!state.defaults_used && !state.degraded);
+        assert(loaded.pointer_type == cases[i].type);
+        assert(loaded.absolute_mouse == cases[i].enabled);
+        assert(jetkvm_usb_config_equal(&loaded, &config));
+    }
+
+    test_record_t invalid = committed_record(MOCK_USB_SLOT_A);
+    invalid.absolute_mouse = 7U;
+    replace_record(MOCK_USB_SLOT_A, &invalid);
+    jetkvm_usb_config_t loaded;
+    jetkvm_usb_config_store_state_t state;
+    assert(jetkvm_usb_config_load(&loaded, &state) == ESP_OK);
+    assert(state.defaults_used);
+    assert(state.slot_a_error == ESP_ERR_INVALID_STATE);
+
+    jetkvm_usb_config_t unchanged = loaded;
+    assert(jetkvm_usb_config_set_pointer_type(
+               &loaded, JETKVM_USB_CONFIG_POINTER_COUNT) ==
+           ESP_ERR_INVALID_ARG);
+    assert(jetkvm_usb_config_equal(&loaded, &unchanged));
+}
+
 static void test_invalid_microphone_and_camera_bytes_are_rejected(void)
 {
     mock_nvs_reset();
@@ -807,6 +864,7 @@ int main(void)
     test_microphone_and_camera_round_trip();
     test_record_from_firmware_before_media_loads_both_off();
     test_stored_mice_load_as_stored();
+    test_pointer_type_round_trips_in_the_absolute_mouse_byte();
     test_invalid_microphone_and_camera_bytes_are_rejected();
     puts("jetkvm_usb_config NVS tests: PASS");
     return 0;

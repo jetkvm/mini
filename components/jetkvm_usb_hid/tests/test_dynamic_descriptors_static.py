@@ -127,7 +127,7 @@ absolute_check = "active_function_enabled(HID_FUNCTION_ABSOLUTE_MOUSE)"
 relative_check = "active_function_enabled(HID_FUNCTION_RELATIVE_MOUSE)"
 assert wheel.index(absolute_check) < wheel.index(relative_check)
 assert wheel.count("jetkvm_usb_hid_absolute_wheel_report") == 1
-assert wheel.count("jetkvm_usb_hid_relative_mouse_report") == 1
+assert wheel.count("send_relative_mouse(") == 1
 assert "return ESP_OK" in wheel
 assert "ESP_ERR_NOT_SUPPORTED" not in wheel
 

@@ -1,12 +1,13 @@
-import { LuCopy, LuExternalLink } from "react-icons/lu";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { LuCopy, LuExternalLink } from "react-icons/lu";
 
+import notifications from "@/notifications";
 import { Button, LinkButton } from "@components/Button";
 import Card from "@components/Card";
-import LoadingSpinner from "@components/LoadingSpinner";
 import { Checkbox } from "@components/Checkbox";
 import { ConfirmDialog } from "@components/ConfirmDialog";
 import { InputFieldWithLabel } from "@components/InputField";
+import LoadingSpinner from "@components/LoadingSpinner";
 import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsItem } from "@components/SettingsItem";
@@ -14,7 +15,6 @@ import { useCopyToClipboard } from "@components/useCopyToClipBoard";
 import { TailscaleStatus } from "@hooks/stores";
 import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages.js";
-import notifications from "@/notifications";
 
 const defaultControlURL = "https://controlplane.tailscale.com";
 const controlServerModeDefault = "default";

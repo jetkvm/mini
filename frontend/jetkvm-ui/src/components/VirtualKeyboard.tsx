@@ -1,3 +1,10 @@
+import { ArrowSquareInIcon } from "@phosphor-icons/react/ArrowSquareIn";
+import { ArrowSquareOutIcon } from "@phosphor-icons/react/ArrowSquareOut";
+import { XIcon } from "@phosphor-icons/react/X";
+import { KeyboardIcon } from "@solar-icons/react/linear/keyboard";
+import { VolumeCrossIcon } from "@solar-icons/react/linear/volume-cross";
+import { VolumeLoudIcon } from "@solar-icons/react/linear/volume-loud";
+import { AnimatePresence, motion, useIsPresent } from "framer-motion";
 import {
   type CSSProperties,
   memo,
@@ -8,34 +15,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowSquareInIcon } from "@phosphor-icons/react/ArrowSquareIn";
-import { ArrowSquareOutIcon } from "@phosphor-icons/react/ArrowSquareOut";
-import { XIcon } from "@phosphor-icons/react/X";
-import { AnimatePresence, motion, useIsPresent } from "framer-motion";
-import { KeyboardIcon } from "@solar-icons/react/linear/keyboard";
-import { VolumeCrossIcon } from "@solar-icons/react/linear/volume-cross";
-import { VolumeLoudIcon } from "@solar-icons/react/linear/volume-loud";
 
 import { cx } from "@/cva.config";
-import { isWindows } from "@/utils";
-import { useHidStore, useSettingsStore, useUiStore, useVideoStore } from "@hooks/stores";
-import useKeyboard from "@hooks/useKeyboard";
-import useKeyboardLayout from "@hooks/useKeyboardLayout";
-import { Button, LinkButton } from "@components/Button";
-import { Panel } from "@components/Card";
-import {
-  type Board,
-  hasAltGr,
-  keyFace,
-  type KeyFace,
-  type KeySlot,
-  mainBoard,
-  navigationBoard,
-} from "@components/virtualKeyboardTemplates";
-import { type KeyboardTheme, keyboardTheme, type KeyTone } from "@components/keyboardThemes";
-import { prepareKeySound } from "@components/keyboardThemes/sound";
-import PhoneKeyboard from "@components/VirtualKeyboardPhone";
-import usePhoneLayout from "@hooks/usePhoneLayout";
 import { type KeyboardLayout } from "@/keyboardLayouts";
 import {
   altGrSyntheticThresholdMs,
@@ -48,6 +29,26 @@ import {
   latchingKeys,
   modifiers,
 } from "@/keyboardMappings";
+import { isWindows } from "@/utils";
+import { Button, LinkButton } from "@components/Button";
+import { Panel } from "@components/Card";
+import { type KeyboardTheme, keyboardTheme, type KeyTone } from "@components/keyboardThemes";
+import { prepareKeySound } from "@components/keyboardThemes/sound";
+import { MacroStrip } from "@components/MacroBar";
+import PhoneKeyboard from "@components/VirtualKeyboardPhone";
+import {
+  type Board,
+  hasAltGr,
+  keyFace,
+  type KeyFace,
+  type KeySlot,
+  mainBoard,
+  navigationBoard,
+} from "@components/virtualKeyboardTemplates";
+import { useHidStore, useSettingsStore, useUiStore, useVideoStore } from "@hooks/stores";
+import useKeyboard from "@hooks/useKeyboard";
+import useKeyboardLayout from "@hooks/useKeyboardLayout";
+import usePhoneLayout from "@hooks/usePhoneLayout";
 import { m } from "@localizations/messages.js";
 
 function CloseIcon({ className }: { className: string | undefined }) {
@@ -391,19 +392,9 @@ export function KeyboardCase({
         )}
       </div>
       {theme.printed && <div className="vk-light" aria-hidden="true" />}
-      <div className="vk-boards flex flex-col items-end gap-2 md:flex-row md:items-start">
-        <BoardView
-          board={board}
-          theme={theme}
-          className="w-full md:w-auto md:flex-[15]"
-          {...boardProps}
-        />
-        <BoardView
-          board={navigationBoard}
-          theme={theme}
-          className="w-1/3 md:w-auto md:flex-[3]"
-          {...boardProps}
-        />
+      <div className="vk-boards flex items-start gap-2">
+        <BoardView board={board} theme={theme} className="flex-[15]" {...boardProps} />
+        <BoardView board={navigationBoard} theme={theme} className="flex-[3]" {...boardProps} />
       </div>
     </div>
   );
@@ -449,8 +440,12 @@ function KeyboardWrapper() {
   const keyboardRef = useRef<HTMLDivElement>(null);
   const dragHandleRef = useRef<HTMLDivElement>(null);
   const { isAttachedVirtualKeyboardVisible, setAttachedVirtualKeyboardVisibility } = useUiStore();
-  const { keyboardLedState, keysDownState, isVirtualKeyboardEnabled, setVirtualKeyboardEnabled } =
-    useHidStore();
+  const isVirtualKeyboardEnabled = useHidStore(state => state.isVirtualKeyboardEnabled);
+  const setVirtualKeyboardEnabled = useHidStore(state => state.setVirtualKeyboardEnabled);
+  const keyboardLedState = useHidStore(state => state.keyboardLedState);
+  const keysDownState = useHidStore(state =>
+    state.isVirtualKeyboardEnabled ? state.keysDownState : null,
+  );
   const { handleKeyPress, executeMacro, typeText } = useKeyboard();
   const themeId = useSettingsStore(state => state.keyboardTheme);
   const power = useVideoStore(state => state.hdmiState === "ready");
@@ -465,12 +460,15 @@ function KeyboardWrapper() {
   const [newPosition, setNewPosition] = useState({ x: 0, y: 0 });
 
   const layer = useMemo(() => {
-    const { isShiftActive, isAltGrActive } = decodeModifiers(keysDownState.modifier);
+    const { isShiftActive, isAltGrActive } = decodeModifiers(keysDownState?.modifier ?? 0);
     const altGr = isAltGrActive && !!layout && hasAltGr(layout);
     return (isShiftActive ? 1 : 0) + (altGr ? 2 : 0);
   }, [keysDownState, layout]);
 
-  const downKeys = useMemo(() => new Set(downKeyNames(keysDownState)), [keysDownState]);
+  const downKeys = useMemo(
+    () => (keysDownState ? new Set(downKeyNames(keysDownState)) : noKeys),
+    [keysDownState],
+  );
 
   const startDrag = useCallback((e: MouseEvent | TouchEvent) => {
     if (!keyboardRef.current) return;
@@ -608,13 +606,14 @@ function KeyboardWrapper() {
           <div
             ref={dragHandleRef}
             className={cx(
-              "sticky top-0 z-10 flex h-11 items-center justify-between gap-x-3 bg-column pl-1",
+              "sticky top-0 z-10 flex h-11 items-center gap-x-3 bg-column",
               detached && "cursor-grab touch-none active:cursor-grabbing",
             )}
           >
-            <h2 className="truncate text-[13px] leading-5 font-medium text-ink select-none">
-              {m.virtual_keyboard_header()}
-            </h2>
+            <h2 className="sr-only">{m.virtual_keyboard_header()}</h2>
+            <div className={cx("flex min-w-0 flex-1", detached && "pr-10")}>
+              <MacroStrip executeMacro={executeMacro} />
+            </div>
             <div className="-mr-1 flex shrink-0 items-center gap-x-0.5">
               <div className="hidden md:block">
                 <LinkButton

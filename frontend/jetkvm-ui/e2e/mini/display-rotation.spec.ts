@@ -1,5 +1,5 @@
-import { test, expect } from "../helpers/test";
 import { callJsonRpc, waitForWebRTCReady } from "../helpers";
+import { test, expect } from "../helpers/test";
 
 // The Display Orientation menu of the Hardware page lists the four quarter
 // turns on a device that reports display_quarter_turns. Choosing one stores

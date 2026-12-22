@@ -57,7 +57,7 @@ for (const contract of [
 }
 assert.ok(
   peerTask.includes("signaling_needs_receive_fairness || media_connected") &&
-    peerTask.includes("media_connected ? 8U : 1U"),
+    peerTask.includes("media_connected ? 12U : 1U"),
   "peer loop must retain bounded media polling and one-attempt ICE fairness",
 );
 

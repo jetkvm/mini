@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Run the screenshot size plan, padding, fingerprint and JPEG size patch."""
+"""Run the screenshot size plan, padding, fingerprint, still check and JPEG
+size patch."""
 
 from pathlib import Path
 import subprocess
@@ -191,6 +192,117 @@ static void test_fingerprint(void)
     free(b);
 }
 
+enum { SW = 1200, SH = 670, SEW = 1200, SEH = 672 };
+static uint8_t scene[SEW * SEH * 3 / 2];
+static uint8_t shown[sizeof(scene)];
+static jetkvm_video_screenshot_settle_t still;
+static uint8_t means[VIDEO_SCREENSHOT_MEANS_MAX_BYTES];
+
+static void add_luma(unsigned x, unsigned y, unsigned w, unsigned h,
+                     int levels)
+{
+    for (unsigned j = y; j < y + h; j++) {
+        for (unsigned i = x; i < x + w; i++) {
+            scene[j * SEW * 3 / 2 + i / 2 * 3 + 1 + i % 2] += levels;
+        }
+    }
+}
+
+/* The noise has the sizes that a Mini measured after the PPA for a 1080p
+ * source with random dither of one level: 39% of the luma samples change by
+ * 1 level, 2.4% by 2, 0.4% by 3 and 0.2% by 4; 28% of the chroma samples
+ * change by 1 and 1.7% by 2. */
+static bool probe(bool noise)
+{
+    memcpy(shown, scene, sizeof(shown));
+    for (size_t i = 0; noise && i < sizeof(shown); i++) {
+        const int roll = rand() % 1000;
+        const int size = i % 3 == 0 ? (roll < 17) + (roll < 297) :
+            (roll < 2) + (roll < 6) + (roll < 30) + (roll < 419);
+        shown[i] += rand() % 2 ? size : -size;
+    }
+    video_screenshot_pad(shown, SW, SH, SEW, SEH);
+    return video_screenshot_still(
+        &still, means, shown, SEW, SEH,
+        video_screenshot_fingerprint(shown, SW, SH, SEW));
+}
+
+static void new_scene(void)
+{
+    memset(&still, 0, sizeof(still));
+    memset(scene, 128, sizeof(scene));
+    for (unsigned x = 0; x < SEW; x++) {
+        add_luma(x, 0, 1, SEH, (int)(x * 100 / SEW) - 88);
+    }
+}
+
+static void expect_moving(const char *change)
+{
+    if (probe(true)) {
+        fprintf(stderr, "still right after this change: %s\n", change);
+        abort();
+    }
+}
+
+static void test_still(void)
+{
+    srand(11);
+    new_scene();
+    assert(!probe(false));
+    assert(probe(false));
+
+    for (int run = 0; run < 5; run++) {
+        new_scene();
+        assert(!probe(true));
+        assert(!probe(true));
+        assert(probe(true));
+    }
+
+    /* Each change comes when the next probe would find the picture still. */
+    for (unsigned offset = 0; offset < 8; offset++) {
+        const unsigned x = 400 + offset, y = 200 + offset;
+        new_scene();
+        assert(!probe(true));
+        assert(!probe(true));
+        add_luma(x, y, 1, 14, 40);
+        expect_moving("a caret one pixel wide");
+        assert(!probe(true));
+        add_luma(x + 30, y, 6, 1, 60);
+        add_luma(x + 33, y + 1, 1, 9, 60);
+        expect_moving("a character");
+        assert(!probe(true));
+        for (unsigned i = 0; i < 12; i++) {
+            add_luma(x + 60, y + i, 1 + i / 2, 1, 70);
+        }
+        expect_moving("a mouse pointer");
+        assert(!probe(true));
+        for (unsigned row = 0; row < 16; row++) {
+            for (unsigned i = 0; i < 8; i++) {
+                scene[(y + 50 + row) * SEW * 3 / 2 + (x / 2 + i) * 3] += 30;
+            }
+        }
+        expect_moving("another colour of the same luma");
+        assert(!probe(true));
+        assert(probe(true));
+    }
+
+    new_scene();
+    for (int i = 0; i < 12; i++) {
+        expect_moving("a fade of 2 levels per probe");
+        add_luma(300, 300, 200, 100, 2);
+    }
+
+    new_scene();
+    assert(!probe(false));
+    assert(!video_screenshot_still(&still, means, shown, SEW, SEH - 16,
+                                   still.fingerprint));
+
+    memset(&still, 0, sizeof(still));
+    assert(!video_screenshot_still(&still, NULL, shown, SEW, SEH, 1));
+    assert(!video_screenshot_still(&still, NULL, shown, SEW, SEH, 2));
+    assert(video_screenshot_still(&still, NULL, shown, SEW, SEH, 2));
+}
+
 static void test_jpeg_set_size(void)
 {
     uint8_t jpeg[] = {
@@ -226,9 +338,10 @@ int main(void)
     test_plan();
     test_pad();
     test_fingerprint();
+    test_still();
     test_jpeg_set_size();
     puts("screenshot: fit to 1280x720 in eighths, even crops, MCU encode "
-         "size, edge padding, fingerprint, SOF0 size: PASS");
+         "size, edge padding, fingerprint, still check, SOF0 size: PASS");
 }
 '''
 
@@ -238,6 +351,7 @@ with tempfile.TemporaryDirectory(prefix="video-screenshot-geometry-") as directo
     subprocess.run([
         "cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-O1", "-g",
         "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-        "-I", str(component), str(path / "test.c"), "-o", str(path / "test"),
+        "-I", str(component), "-I", str(component / "include"),
+        str(path / "test.c"), "-o", str(path / "test"),
     ], check=True)
     subprocess.run([str(path / "test")], check=True)

@@ -2,6 +2,7 @@
 [
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "macos",
     "while": { "osVideo": true },
     "andOneOf": ["httpMountDisk", "tfMountCdrom"],
     "measure": "framesPerSecond",
@@ -9,6 +10,7 @@
   },
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "macos",
     "while": { "osVideo": true },
     "andOneOf": ["httpMountDisk", "tfMountCdrom"],
     "measure": "serviceVideo",
@@ -16,6 +18,7 @@
   },
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "macos",
     "while": { "osClipboard": true },
     "andOneOf": ["httpMountCdrom", "httpMountDisk", "tfMountCdrom", "tfMountDisk"],
     "measure": "clipboardWrong",
@@ -23,6 +26,7 @@
   },
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "macos",
     "while": { "osFiles": true },
     "andOneOf": ["httpMountCdrom", "httpMountDisk", "tfMountCdrom", "tfMountDisk"],
     "measure": "filesFailed",
@@ -30,6 +34,7 @@
   },
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "macos",
     "while": { "osTerminal": true },
     "andOneOf": ["httpMountCdrom", "httpMountDisk", "tfMountCdrom", "tfMountDisk"],
     "measure": "terminalBytesPerSecond",
@@ -37,11 +42,11 @@
   },
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "macos",
     "while": { "osFiles": true, "httpMountDisk": true },
     "measure": "fileBytesPerSecond",
     "tolerateSeconds": 8
   },
-
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
     "host": "macos",
@@ -81,14 +86,6 @@
     "measure": "keysLost",
     "max": 2,
     "tolerateSeconds": 2
-  },
-
-  {
-    "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
-    "host": "linux",
-    "while": { "osFiles": true, "tfMountCdrom": true },
-    "measure": "fileBytesPerSecond",
-    "tolerateSeconds": 6
   },
 
   {

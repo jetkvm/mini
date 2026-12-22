@@ -1,13 +1,20 @@
+import { execSync } from "child_process";
+import * as crypto from "crypto";
+import * as fs from "fs";
 import * as http from "http";
 import * as https from "https";
-import * as fs from "fs";
-import * as crypto from "crypto";
 import * as net from "net";
 import * as os from "os";
 import * as path from "path";
-import { execSync } from "child_process";
+
 import { expect, test } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
+
+import {
+  signDetached,
+  testReleaseKey,
+} from "../../../../tools/combined_load/runner/release_signature.mjs";
+import { ensureLocalAuthMode } from "../helpers/auth";
 import {
   callJsonRpc,
   ensureRpcReady,
@@ -19,12 +26,7 @@ import {
   waitForWebRTCReady,
   withRpcPage,
 } from "../helpers/device";
-import { ensureLocalAuthMode } from "../helpers/auth";
 import { serverKeyAndCertificate } from "./mock-cloud";
-import {
-  signDetached,
-  testReleaseKey,
-} from "../../../../tools/combined_load/runner/release_signature.mjs";
 
 /**
  * Which release component the mock serves.

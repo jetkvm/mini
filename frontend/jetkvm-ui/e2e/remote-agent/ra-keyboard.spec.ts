@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
+
 import {
   HID_KEY,
   callJsonRpc,
@@ -11,9 +11,10 @@ import {
   getLedState,
   waitForLedState,
 } from "../helpers";
+import { test, expect } from "../helpers/test";
+import { captureKeyboard } from "./keyboard-capture";
 import { waitForKeyboardReady, KEY, type KeyboardEvent as RAKeyboardEvent } from "./remote-agent";
 import { ALL_SCAN_KEYS, agent, registerSharedSession } from "./shared";
-import { captureKeyboard } from "./keyboard-capture";
 
 test.describe.configure({ mode: "serial" });
 

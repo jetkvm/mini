@@ -38,6 +38,13 @@ extern "C" {
 /* The configuration descriptor string (iConfiguration), as upstream. */
 #define JETKVM_USB_DEFAULT_CONFIGURATION "Config 1: HID"
 
+typedef enum {
+    JETKVM_USB_CONFIG_POINTER_MOUSE = 0,
+    JETKVM_USB_CONFIG_POINTER_PEN,
+    JETKVM_USB_CONFIG_POINTER_TOUCH,
+    JETKVM_USB_CONFIG_POINTER_COUNT,
+} jetkvm_usb_config_pointer_t;
+
 /**
  * Complete persistent USB identity and function selection.
  *
@@ -57,6 +64,7 @@ typedef struct {
     char configuration[JETKVM_USB_STRING_CAPACITY];
     bool keyboard;
     bool absolute_mouse;
+    jetkvm_usb_config_pointer_t pointer_type;
     bool relative_mouse;
     bool mass_storage;
     bool serial_console;
@@ -130,6 +138,9 @@ esp_err_t jetkvm_usb_config_set_devices(
     bool keyboard, bool absolute_mouse, bool relative_mouse,
     bool mass_storage, bool serial_console, bool audio,
     bool microphone, bool camera);
+
+esp_err_t jetkvm_usb_config_set_pointer_type(
+    jetkvm_usb_config_t *config, jetkvm_usb_config_pointer_t type);
 
 /**
  * Move the legacy default identity (1d6b:0104 with the default manufacturer

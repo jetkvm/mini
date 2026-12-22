@@ -101,6 +101,15 @@
 #else
 #define UPLOAD_PAYLOAD_PSRAM_FIRST 0
 #endif
+#if UPLOAD_PAYLOAD_PSRAM_FIRST
+#define UPLOAD_PSRAM_BUFFER_SIZE (128U * 1024U)
+#define UPLOAD_PSRAM_ALLOCATION_SIZE \
+    ((UPLOAD_BUFFER_COUNT / UPLOAD_ALLOCATION_COUNT) * \
+     UPLOAD_PSRAM_BUFFER_SIZE)
+#else
+#define UPLOAD_PSRAM_BUFFER_SIZE UPLOAD_BUFFER_SIZE
+#define UPLOAD_PSRAM_ALLOCATION_SIZE UPLOAD_ALLOCATION_SIZE
+#endif
 #define LOCAL_CONTROL_BODY_MAX_BYTES 512U
 #define LOCAL_CONTROL_UPLOAD_LEASE_US (60ULL * 1000ULL * 1000ULL)
 #define LOCAL_CONTROL_UPLOAD_RETRY_US (5ULL * 1000ULL * 1000ULL)
@@ -120,6 +129,9 @@ _Static_assert(UPLOAD_BUFFER_SIZE % JETKVM_VIRTUAL_MEDIA_BLOCK_SIZE == 0U,
 _Static_assert(UPLOAD_ALLOCATION_COUNT * UPLOAD_ALLOCATION_SIZE ==
                    UPLOAD_BUFFER_COUNT * UPLOAD_BUFFER_SIZE,
                "HTTP upload allocations must exactly back every buffer");
+_Static_assert(UPLOAD_ALLOCATION_COUNT * UPLOAD_PSRAM_ALLOCATION_SIZE ==
+                   UPLOAD_BUFFER_COUNT * UPLOAD_PSRAM_BUFFER_SIZE,
+               "HTTP upload PSRAM allocations must exactly back every buffer");
 #if !JETKVM_HTTP_UPLOAD_INTERNAL_DIRECT
 _Static_assert(HTTP_DISCARD_BUFFER_SIZE == UPLOAD_BUFFER_SIZE,
                "discard diagnostic must preserve HTTP receive geometry");
@@ -790,9 +802,11 @@ static void close_failed_claim(const char *upload_id,
 
 static bool allocate_upload_buffers(uint8_t **allocations, bool fallback_to_psram)
 {
+    const size_t alloc_size = fallback_to_psram ? UPLOAD_PSRAM_ALLOCATION_SIZE :
+                                                  UPLOAD_ALLOCATION_SIZE;
     for (size_t i = 0; i < UPLOAD_ALLOCATION_COUNT; ++i) {
         allocations[i] = heap_caps_aligned_alloc(
-            UPLOAD_DMA_ALIGNMENT, UPLOAD_ALLOCATION_SIZE,
+            UPLOAD_DMA_ALIGNMENT, alloc_size,
             fallback_to_psram ? UPLOAD_FALLBACK_BUFFER_CAPS :
                                 UPLOAD_BUFFER_CAPS);
         if (allocations[i] == NULL) {
@@ -945,9 +959,9 @@ static esp_err_t upload_handler_sync(httpd_req_t *request, uint32_t access_epoch
         .dma_bytes = UPLOAD_CONTROL_MEMORY_BYTES + UPLOAD_LINK_RESERVE_BYTES,
         .dma_largest_block = UPLOAD_CONTROL_MEMORY_BYTES,
         .psram_bytes = JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES +
-                       UPLOAD_BUFFER_COUNT * UPLOAD_BUFFER_SIZE +
+                       UPLOAD_BUFFER_COUNT * UPLOAD_PSRAM_BUFFER_SIZE +
                        UPLOAD_WRITER_STACK_SIZE,
-        .psram_largest_block = UPLOAD_ALLOCATION_SIZE,
+        .psram_largest_block = UPLOAD_PSRAM_ALLOCATION_SIZE,
         .psram_allocated_bytes = queued_bytes,
         .storage_ingress_bytes = JETKVM_MEMORY_HTTP_INGRESS_MAX_BYTES,
     };
@@ -1010,10 +1024,12 @@ static esp_err_t upload_handler_sync(httpd_req_t *request, uint32_t access_epoch
 #endif
         );
     }
+    const size_t chunk_buffer_size =
+        fallback_to_psram ? UPLOAD_PSRAM_BUFFER_SIZE : UPLOAD_BUFFER_SIZE;
     for (size_t i = 0; pipeline_ready && i < UPLOAD_BUFFER_COUNT; ++i) {
         pipeline_stage = "free-buffer queue";
 #if JETKVM_HTTP_UPLOAD_INTERNAL_PIPELINE
-        buffers[i] = allocations[0] + i * UPLOAD_BUFFER_SIZE;
+        buffers[i] = allocations[0] + i * chunk_buffer_size;
 #else
         buffers[i] = allocations[i];
 #endif
@@ -1116,8 +1132,8 @@ static esp_err_t upload_handler_sync(httpd_req_t *request, uint32_t access_epoch
             (void)xQueueSend(pipeline.free_buffers, &buffer, portMAX_DELAY);
             break;
         }
-        size_t target = remaining < UPLOAD_BUFFER_SIZE ? (size_t)remaining :
-                                                        UPLOAD_BUFFER_SIZE;
+        size_t target = remaining < chunk_buffer_size ? (size_t)remaining :
+                                                        chunk_buffer_size;
         if (resume_prefix != 0U && resume_prefix < target) {
             /* Finish the resumed partial sector in one bounced call. The next
              * chunk then starts at both an aligned buffer base and a sector

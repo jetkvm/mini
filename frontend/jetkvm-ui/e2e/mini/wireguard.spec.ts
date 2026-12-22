@@ -1,6 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
-import { callJsonRpc, skipWithoutCapability, waitForWebRTCReady, withRpcPage } from "../helpers";
+
 import {
   hasOwnConfig,
   NO_CONFIG,
@@ -8,6 +7,8 @@ import {
   serverRefusal,
   startServer,
 } from "../../../../tools/combined_load/runner/wireguard.mjs";
+import { callJsonRpc, skipWithoutCapability, waitForWebRTCReady, withRpcPage } from "../helpers";
+import { test, expect } from "../helpers/test";
 
 interface Server {
   conf: string;

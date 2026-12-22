@@ -1,11 +1,10 @@
-import { test, expect } from "./helpers/test";
-
 import {
   callJsonRpc,
   ensureLocalAuthMode,
   skipWithoutCapability,
   waitForWebRTCReady,
 } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 // A device that reports extra_hostnames takes other names for itself in the
 // access settings, one per line. It stores them in lower case without empty

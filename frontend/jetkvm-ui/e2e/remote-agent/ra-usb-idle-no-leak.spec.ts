@@ -1,6 +1,7 @@
 import { execSync } from "child_process";
+
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
+
 import {
   DWC3_PATH,
   SSH_OPTS,
@@ -12,6 +13,7 @@ import {
   waitForUdcState,
   skipWithoutDeviceShell,
 } from "../helpers";
+import { test, expect } from "../helpers/test";
 import { createRemoteAgent, waitForKeyboardReady, skipWithoutRemoteHost } from "./remote-agent";
 
 const agent = createRemoteAgent();

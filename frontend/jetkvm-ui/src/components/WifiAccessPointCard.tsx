@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { useRTCStore } from "@hooks/stores";
-import { useJsonRpc } from "@hooks/useJsonRpc";
+
+import notifications from "@/notifications";
 import { Button } from "@components/Button";
 import Card from "@components/Card";
 import { ConfirmDialog } from "@components/ConfirmDialog";
 import { SettingsItem } from "@components/SettingsItem";
-import notifications from "@/notifications";
+import { useRTCStore } from "@hooks/stores";
+import { useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages";
 
 interface AccessPoint {

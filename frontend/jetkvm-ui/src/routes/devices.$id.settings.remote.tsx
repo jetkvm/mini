@@ -1,15 +1,15 @@
-import { useEffect, useState } from "react";
 import { CaretRightIcon } from "@phosphor-icons/react/CaretRight";
 import { ShieldNetworkIcon } from "@solar-icons/react/linear/shield-network";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
+import { peerState, type WireguardStatus } from "@/utils/wireguard";
 import { JetKVMMarkIcon, TailscaleIcon } from "@components/Icons";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
 import { SettingsSection } from "@components/SettingsSection";
 import { type TailscaleStatus, useCapability } from "@hooks/stores";
 import { useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages.js";
-import { peerState, type WireguardStatus } from "@/utils/wireguard";
 
 import type { CloudState } from "./adopt";
 
@@ -150,28 +150,33 @@ export default function SettingsRemoteRoute() {
             key={id}
             to={`../${id}`}
             aria-label={title}
-            aria-describedby={`${id}-detail`}
+            aria-describedby={`${id}-detail ${id}-status`}
             className="flex items-center gap-3 text-sm transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
           >
             <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-strong text-ink">
               <Icon className="size-5" />
             </span>
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <div className="text-sm font-medium md:text-[13px]">{title}</div>
-              <div
-                id={`${id}-detail`}
-                className="flex flex-col gap-y-1 text-[13px] text-ink-subtle md:flex-row md:items-center md:justify-between md:gap-x-3 md:text-[12.5px]"
-              >
-                <span className="wrap-anywhere">{summary?.detail || description}</span>
-                <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-ink-muted">
-                  {!setup && (
-                    <span
-                      className={`size-2 rounded-full ${summary?.connected ? "bg-green-500" : "bg-slate-400"}`}
-                    />
-                  )}
-                  {summary?.status ?? m.loading()}
-                </span>
+            <div className="flex min-w-0 flex-1 flex-col gap-y-1 md:flex-row md:items-center md:justify-between md:gap-x-3">
+              <div className="min-w-0 space-y-0.5">
+                <div className="text-sm font-medium md:text-[13px]">{title}</div>
+                <div
+                  id={`${id}-detail`}
+                  className="text-[13px] wrap-anywhere text-ink-subtle md:text-[12.5px]"
+                >
+                  {summary?.detail || description}
+                </div>
               </div>
+              <span
+                id={`${id}-status`}
+                className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-ink-muted"
+              >
+                {!setup && (
+                  <span
+                    className={`size-2 rounded-full ${summary?.connected ? "bg-green-500" : "bg-slate-400"}`}
+                  />
+                )}
+                {summary?.status ?? m.loading()}
+              </span>
             </div>
             <CaretRightIcon className="size-4 shrink-0 text-ink-subtle" />
           </Link>

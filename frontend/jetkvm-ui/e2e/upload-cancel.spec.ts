@@ -1,9 +1,11 @@
 import { mkdtempSync, truncateSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+
 import type { Locator, Page } from "@playwright/test";
-import { test, expect, videoStops } from "./helpers/test";
+
 import { callJsonRpc, ensureNoPasswordViaAPI, ensureRpcReady } from "./helpers";
+import { test, expect, videoStops } from "./helpers/test";
 
 // Cancel Upload has to stop the request that is streaming the file, not just
 // reset the view. What the device keeps of a stopped upload, and how the

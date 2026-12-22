@@ -10,8 +10,8 @@ const QUALITY_START = 0.6;
 const BUDGET_SHARE = 0.85;
 const DELIVERY_SHARE = 0.7;
 const RATE_MIN = 50;
-const RATE_START = 300;
-const RATE_MAX = 400;
+const RATE_START = 600;
+const RATE_MAX = 1000;
 const RATE_RISE = 1.05;
 const RATE_FALL = 0.8;
 const LAG_LOW_MS = 6;
@@ -341,7 +341,7 @@ class CameraSender {
     this.lastSentAt = at;
     this.encodeAt(slot + this.stats.intervalMs - this.stats.encodeMs);
     try {
-      for (let next = 0; next < chunks.length; ) {
+      for (let next = 0; next < chunks.length;) {
         const due = chunksDue(performance.now() - at, this.stats.rate, next, chunks.length);
         while (next < due) this.channel.send(chunks[next++]);
         flight.lastAt = performance.now();

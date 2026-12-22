@@ -1,7 +1,7 @@
+import clsx from "clsx";
 import React from "react";
 import { useNavigation } from "react-router";
 import type { FetcherWithComponents } from "react-router";
-import clsx from "clsx";
 
 export default function Fieldset({
   children,

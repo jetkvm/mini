@@ -1,5 +1,4 @@
 import { test, expect } from "../helpers/test";
-import { recordRpc, rpcLog } from "./rpc-recorder";
 import {
   createMockUpdateServer,
   configureDeviceUpdateUrl,
@@ -11,6 +10,7 @@ import {
   openUpdatePage,
   ensureNoPasswordMode,
 } from "./ota";
+import { recordRpc, rpcLog } from "./rpc-recorder";
 
 /**
  * What the update page shows for a check that the Mini refuses. The Mini's

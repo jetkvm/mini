@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
+
 import {
   DWC3_PATH,
   UDC_NAME,
@@ -11,6 +11,7 @@ import {
   waitForWebRTCReady,
   skipWithoutDeviceShell,
 } from "../helpers";
+import { test, expect } from "../helpers/test";
 import { createRemoteAgent, waitForKeyboardReady } from "./remote-agent";
 
 const agent = createRemoteAgent();

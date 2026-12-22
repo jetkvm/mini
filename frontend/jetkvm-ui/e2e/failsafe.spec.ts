@@ -1,5 +1,4 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "./helpers/test";
 
 import {
   dismissSessionTakeoverDialog,
@@ -8,6 +7,7 @@ import {
   sshExec,
   skipWithoutDeviceShell,
 } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 // The app restarts and failsafe mode has no video: video stops on purpose.
 test.use({ videoWatch: false });

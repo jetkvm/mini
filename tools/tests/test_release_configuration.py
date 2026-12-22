@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -142,7 +143,7 @@ def checkout(test, stand_ins):
     test.addCleanup(temp.cleanup)
     root = Path(temp.name) / 'checkout'
     (root / 'tools').mkdir(parents=True)
-    for script in ('release_r2.sh', 'release_check.py', 'release_config.py', 'mini_image.py'):
+    for script in ('release_r2.sh', 'release_check.py', 'release_config.py', 'mini_image.py', 'build_cloud_ui.sh'):
         shutil.copy(TOOLS / script, root / 'tools' / script)
     for file in [REPOSITORY / 'partitions.csv', *REPOSITORY.glob('sdkconfig.*defaults')]:
         shutil.copy(file, root / file.name)
@@ -341,6 +342,11 @@ class ReleaseBuildTests(unittest.TestCase):
 
 
 STABLE = '0.5.1'
+
+
+def cloud_ui_assets(version):
+    archive = f'jetkvm-cloud-ui-{version}-mini.tar.gz'
+    return [archive, archive + '.sha256']
 TEST_RELEASE_KEY = re.search(r'JETKVM_OTA_TEST_RELEASE_KEY_FINGERPRINT "([0-9A-F]{40})"',
                              (REPOSITORY / 'components/jetkvm_ota/jetkvm_ota_test_key.h').read_text()).group(1)
 
@@ -609,7 +615,8 @@ class ReleaseSignatureTests(unittest.TestCase):
         result, created, assets = self.github_release(STABLE, 'y\n' * 5, GIT_TAGS=tags)
         self.assertEqual(result.returncode, 0, result.stderr)
         images = [f'{sku}{full}-{STABLE}.bin' for sku in SKUS.values() for full in ('', '-full')]
-        self.assertEqual(assets, sorted([*images, *(image + '.sig' for image in images), 'SHA256SUMS']))
+        self.assertEqual(assets, sorted([*images, *(image + '.sig' for image in images), 'SHA256SUMS',
+                                         *cloud_ui_assets(STABLE)]))
         self.assertEqual(len(created), 1, created)
         self.assertIn(f'gh release create release/{STABLE} --verify-tag --title {STABLE} --generate-notes '
                       '--notes-start-tag release/0.5.0 ', created[0])
@@ -629,10 +636,20 @@ class ReleaseSignatureTests(unittest.TestCase):
         result, created, assets = self.github_release(VERSION, 'y\n', GIT_TAGS=tags)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(assets, sorted([*(f'{sku}{full}-{VERSION}.bin' for sku in SKUS.values()
-                                           for full in ('', '-full')), 'SHA256SUMS']))
+                                           for full in ('', '-full')), 'SHA256SUMS', *cloud_ui_assets(VERSION)]))
         self.assertEqual(len(created), 1, created)
         self.assertIn(' --prerelease ', created[0])
         self.assertIn(' --notes-start-tag release/0.5.1-dev202601010000 ', created[0])
+
+    def test_the_self_hosted_cloud_ui_of_the_github_release_has_its_build_at_the_root_and_a_checksum(self):
+        result, _, _ = self.github_release(VERSION, 'y\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stage = self.root / 'build-release-stage' / 'github' / VERSION
+        archive, checksum = cloud_ui_assets(VERSION)
+        with tarfile.open(stage / archive) as tar:
+            self.assertIn('index.html', tar.getnames())
+        checked = subprocess.run(['sha256sum', '--check', checksum], cwd=stage, capture_output=True, text=True)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
     def test_a_failed_github_release_fails_the_run_and_prints_the_command_to_finish_it(self):
         result, created, _ = self.github_release(VERSION, 'y\n', GH_FAILS='1')

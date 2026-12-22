@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+
 import { Blob, Face } from "harfbuzzjs";
 import decompress from "wawoff2/decompress.js";
 

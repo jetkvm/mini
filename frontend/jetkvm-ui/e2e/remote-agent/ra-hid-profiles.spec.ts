@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
+
 import {
   callJsonRpc,
   ensureRpcReady,
@@ -8,8 +8,9 @@ import {
   skipWithoutRpc,
   withRpcPage,
 } from "../helpers";
-import { agent, registerSharedSession } from "./shared";
+import { test, expect } from "../helpers/test";
 import { skipWithoutRemoteHost, waitForKeyboardReady } from "./remote-agent";
+import { agent, registerSharedSession } from "./shared";
 
 // A macro and a jiggler schedule entered in the settings UI are stored as
 // entered and are shown again when the settings pages are opened anew, and

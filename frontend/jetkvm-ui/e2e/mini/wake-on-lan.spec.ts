@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
+
 import {
   callJsonRpc,
   ensureNoPasswordViaAPI,
@@ -7,6 +7,7 @@ import {
   selectOption,
   skipWithoutRpc,
 } from "../helpers";
+import { test, expect } from "../helpers/test";
 
 // Saved Wake-on-LAN targets, driven through the shipped UI: a target added in
 // the popover is stored on the device, and the popover's delete removes it

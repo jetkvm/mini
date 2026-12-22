@@ -1,7 +1,7 @@
+import { cx } from "@/cva.config";
 import LoadingSpinner from "@components/LoadingSpinner";
 import { SplitButtonCaret, SplitButtonGroup, SplitButtonPrimary } from "@components/SplitButton";
 import { useOsServicesInstaller, useOsServicesInstallerCard } from "@hooks/useOsServicesInstaller";
-import { cx } from "@/cva.config";
 import { m } from "@localizations/messages.js";
 
 const Spinner = ({ className }: { className: string | undefined }) => (

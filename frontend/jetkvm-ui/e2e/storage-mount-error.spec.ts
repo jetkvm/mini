@@ -1,5 +1,5 @@
-import { test, expect, videoStops } from "./helpers/test";
 import { callJsonRpc, ensureNoPasswordViaAPI, ensureRpcReady } from "./helpers";
+import { test, expect, videoStops } from "./helpers/test";
 
 // A failed storage mount must leave its error on screen. The image is deleted
 // after the popover lists it, so the device refuses the mount.

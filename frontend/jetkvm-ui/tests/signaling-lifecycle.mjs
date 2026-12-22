@@ -3,9 +3,10 @@
 // Run from frontend/jetkvm-ui after npm run build:device -- --outDir dist-p4:
 // node tests/signaling-lifecycle.mjs [build dir]
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { access, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { resolve, extname } from "node:path";
+
 import { chromium } from "@playwright/test";
 
 const dist = resolve(process.argv[2] || "dist-p4");
@@ -19,8 +20,16 @@ const mime = {
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
 };
+let refuseHost = null;
+const hostRefusalTitle = "This KVM does not answer to this name";
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
+  const page = !path.startsWith("/static/") && path !== "/device/status" && path !== "/device";
+  if (refuseHost === "all" || (refuseHost === "page" && page)) {
+    res.writeHead(421, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><title>${hostRefusalTitle}</title><h1>${hostRefusalTitle}</h1>`);
+    return;
+  }
   if (path === "/device/status" || path === "/device") {
     res.setHeader("Content-Type", "application/json");
     res.end(
@@ -378,6 +387,30 @@ try {
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForTimeout(800);
     assert.equal(sockets.length, 1);
+  });
+  const refusalShown = page =>
+    page.waitForFunction(title => document.title === title, hostRefusalTitle);
+  await test("close code 4421 loads the 421 page without a reconnect", async ({
+    page,
+    sockets,
+  }) => {
+    refuseHost = "page";
+    try {
+      sockets[0].close({ code: 4421, reason: "unknown host" });
+      await refusalShown(page);
+      assert.equal(sockets.length, 1, "the page reconnected after close code 4421");
+    } finally {
+      refuseHost = null;
+    }
+  });
+  await test("a 421 answer to the session probe loads the 421 page", async ({ page, sockets }) => {
+    refuseHost = "all";
+    try {
+      sockets[0].close({ code: 1001, reason: "offline test disconnect" });
+      await refusalShown(page);
+    } finally {
+      refuseHost = null;
+    }
   });
   const newFirmware = async ({ page, sockets }) => {
     let loads = 0;

@@ -237,6 +237,8 @@ bool rpc_get_usb_configuration(
     memcpy(snapshot->configuration, configuration.configuration,
            sizeof(configuration.configuration));
     snapshot->absolute_mouse = configuration.absolute_mouse;
+    snapshot->pointer_type =
+        (jetkvm_usb_pointer_type_t)configuration.pointer_type;
     snapshot->relative_mouse = configuration.relative_mouse;
     snapshot->keyboard = configuration.keyboard;
     snapshot->mass_storage = configuration.mass_storage;
@@ -699,6 +701,11 @@ rpc_set_usb_descriptor_config(
     return rpc_apply_usb_configuration(&configuration);
 }
 
+jetkvm_usb_wake_result_t rpc_wake_host_adapter(void *ctx)
+{
+    return jetkvm_hid_input_wake_host(ctx);
+}
+
 jetkvm_usb_configuration_change_result_t rpc_set_usb_devices_adapter(
     const jetkvm_usb_devices_t *devices, void *ctx)
 {
@@ -769,6 +776,29 @@ rpc_set_usb_device_state_adapter(jetkvm_usb_device_t device, bool enabled,
         return JETKVM_USB_CONFIGURATION_CHANGE_UNSUPPORTED;
     }
     if (error != ESP_OK) {
+        return JETKVM_USB_CONFIGURATION_CHANGE_INVALID;
+    }
+    return rpc_apply_usb_configuration(&configuration);
+}
+
+_Static_assert((int)JETKVM_USB_POINTER_MOUSE ==
+                       (int)JETKVM_USB_CONFIG_POINTER_MOUSE &&
+                   (int)JETKVM_USB_POINTER_PEN ==
+                       (int)JETKVM_USB_CONFIG_POINTER_PEN &&
+                   (int)JETKVM_USB_POINTER_TOUCH ==
+                       (int)JETKVM_USB_CONFIG_POINTER_TOUCH,
+               "pointer types must match");
+
+jetkvm_usb_configuration_change_result_t
+rpc_set_usb_pointer_type_adapter(jetkvm_usb_pointer_type_t type, void *ctx)
+{
+    (void)ctx;
+    jetkvm_usb_config_t configuration;
+    if (jetkvm_usb_service_get_configuration(&configuration) != ESP_OK) {
+        return JETKVM_USB_CONFIGURATION_CHANGE_UNAVAILABLE;
+    }
+    if (jetkvm_usb_config_set_pointer_type(
+            &configuration, (jetkvm_usb_config_pointer_t)type) != ESP_OK) {
         return JETKVM_USB_CONFIGURATION_CHANGE_INVALID;
     }
     return rpc_apply_usb_configuration(&configuration);

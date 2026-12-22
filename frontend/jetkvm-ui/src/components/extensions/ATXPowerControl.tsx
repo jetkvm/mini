@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { LuHardDrive, LuPower, LuRotateCcw } from "react-icons/lu";
 
-import { m } from "@localizations/messages.js";
-import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
+import notifications from "@/notifications";
 import { Button } from "@components/Button";
 import Card from "@components/Card";
 import LoadingSpinner from "@components/LoadingSpinner";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
-import notifications from "@/notifications";
+import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
+import { m } from "@localizations/messages.js";
 
 const LONG_PRESS_DURATION = 3000; // 3 seconds for long press
 
@@ -113,7 +113,7 @@ export function ATXPowerControl() {
           <LoadingSpinner className="h-6 w-6 text-blue-500 dark:text-blue-400" />
         </Card>
       ) : (
-        <Card className="min-h-[120px] animate-fadeIn opacity-0">
+        <Card className="animate-fadeIn min-h-[120px] opacity-0">
           <div className="space-y-4 p-3">
             {/* Control Buttons */}
             <div className="flex items-center space-x-2">
@@ -147,7 +147,9 @@ export function ATXPowerControl() {
                 }}
               />
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">{m.atx_power_control_hold_hint()}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {m.atx_power_control_hold_hint()}
+            </p>
 
             <hr className="border-slate-700/30 dark:border-slate-600/30" />
             {/* Status Indicators */}

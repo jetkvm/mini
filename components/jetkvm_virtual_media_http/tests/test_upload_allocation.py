@@ -34,12 +34,14 @@ static unsigned internal_calls, psram_calls, frees, releases, reservations;
 static unsigned failure_index;
 static bool fail_internal, fail_psram, deny_psram;
 static void *heap_caps_aligned_alloc(size_t alignment, size_t size, unsigned caps) {
-    assert(alignment == UPLOAD_DMA_ALIGNMENT && size == UPLOAD_ALLOCATION_SIZE);
+    assert(alignment == UPLOAD_DMA_ALIGNMENT);
     if (caps == UPLOAD_BUFFER_CAPS) {
+        assert(size == UPLOAD_ALLOCATION_SIZE);
         internal_calls++;
         if (fail_internal && internal_calls == failure_index) return NULL;
     } else {
         assert(caps == UPLOAD_FALLBACK_BUFFER_CAPS);
+        assert(size == UPLOAD_PSRAM_ALLOCATION_SIZE);
         assert(reservations || internal_calls == 0U);
         psram_calls++;
         if (fail_psram && psram_calls == failure_index) return NULL;
@@ -116,13 +118,19 @@ class UploadAllocationTests(unittest.TestCase):
         test_source.write_text(MODEL + function(source, "allocate_upload_buffers") +
                                function(source, "allocate_upload_buffers_with_fallback") + SCENARIOS)
         cls.binaries = []
-        # The shipped pipeline shares one 48 KiB allocation; the legacy
-        # geometry exercises cleanup after a partially allocated 24 KiB pair.
-        for count, size in ((1, 49152), (2, 24576)):
-            binary = Path(cls.temp.name) / f"allocation-{count}"
+        # The shipped pipeline shares one 48 KiB internal allocation (with 256 KiB
+        # PSRAM on Wi-Fi or 48 KiB PSRAM on Ethernet); the legacy geometry
+        # exercises cleanup after a partially allocated 24 KiB pair.
+        for label, count, size, psram_size in (
+            ("1-same", 1, 49152, 49152),
+            ("1-psram", 1, 49152, 262144),
+            ("2-same", 2, 24576, 24576),
+        ):
+            binary = Path(cls.temp.name) / f"allocation-{label}"
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                             f"-DUPLOAD_ALLOCATION_COUNT={count}U",
                             f"-DUPLOAD_ALLOCATION_SIZE={size}U",
+                            f"-DUPLOAD_PSRAM_ALLOCATION_SIZE={psram_size}U",
                             str(test_source), "-o", str(binary)], check=True)
             cls.binaries.append((count, size, binary))
 

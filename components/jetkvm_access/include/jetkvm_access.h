@@ -27,6 +27,11 @@ esp_err_t jetkvm_access_register(httpd_handle_t server, const httpd_uri_t *uri);
  * also matches with ".local" appended. */
 void jetkvm_access_set_host_names(size_t (*names)(char (*names)[JETKVM_ACCESS_HOST_NAME_CAPACITY],
                                                   size_t capacity));
+/* `lease` fills DHCP options 12 (`host`) and 15 (`domain`) of the bound
+ * DHCPv4 lease as the server sent them, and the `hostname` the device sent. */
+void jetkvm_access_set_lease_names(bool (*lease)(char host[JETKVM_ACCESS_HOST_NAME_CAPACITY],
+                                                 char domain[JETKVM_ACCESS_HOST_NAME_CAPACITY],
+                                                 char hostname[JETKVM_ACCESS_HOST_NAME_CAPACITY]));
 /* Other names for the device that a user gave it, which the Host check
  * accepts besides those above: at most JETKVM_ACCESS_EXTRA_HOST_NAMES DNS
  * host names, stored in lower case without a trailing dot. The setter
@@ -39,6 +44,9 @@ const char *jetkvm_access_set_extra_host_names(const char *const *names, size_t 
  * browser that opens a page, JSON with a hint for every other request.
  * Non-OK as for jetkvm_access_check_request(), which includes this check. */
 esp_err_t jetkvm_access_check_host(httpd_req_t *req);
+/* A WebSocket passes the Host check only at its upgrade; this repeats the
+ * check for that Host. */
+bool jetkvm_access_admits_host(int fd, const char *host);
 /* Non-OK means the rejection response was already sent; the handler must
  * then return jetkvm_access_rejection_result(). */
 esp_err_t jetkvm_access_check_request(httpd_req_t *req, bool require_origin);

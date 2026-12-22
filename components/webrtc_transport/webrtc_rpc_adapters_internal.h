@@ -66,6 +66,9 @@ jetkvm_usb_configuration_change_result_t rpc_set_usb_devices_adapter(
     const jetkvm_usb_devices_t *devices, void *ctx);
 jetkvm_usb_configuration_change_result_t rpc_set_usb_device_state_adapter(
     jetkvm_usb_device_t device, bool enabled, void *ctx);
+jetkvm_usb_configuration_change_result_t rpc_set_usb_pointer_type_adapter(
+    jetkvm_usb_pointer_type_t type, void *ctx);
+jetkvm_usb_wake_result_t rpc_wake_host_adapter(void *ctx);
 jetkvm_quality_change_result_t rpc_queue_video_quality_change(
     double factor, void *ctx);
 bool rpc_get_video_log_status_adapter(char *output, size_t output_capacity,

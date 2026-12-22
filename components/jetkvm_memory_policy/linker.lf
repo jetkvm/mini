@@ -37,3 +37,30 @@ entries:
 archive: libjetkvm_screen.a
 entries:
     screens:objects (jetkvm_extram_bss)
+
+# Hot crypto and WebRTC packet loops in IRAM so Opus/HTTP/USB on Core 0 cannot
+# evict Core 1's media and data-channel hot path from the shared 128 KiB L2.
+[mapping:jetkvm_srtp_iram]
+archive: libespressif__esp_libsrtp.a
+entries:
+    aes_icm_mbedtls (noflash_text)
+    hmac_esp_sha1 (noflash_text)
+
+[mapping:jetkvm_crypto_iram]
+archive: libtfpsacrypto.a
+entries:
+    chacha20 (noflash_text)
+    poly1305 (noflash_text)
+    chachapoly (noflash_text)
+
+[mapping:jetkvm_wireguard_crypto_iram]
+archive: libwireguard_lwip.a
+entries:
+    poly1305-donna (noflash_text)
+    chacha20poly1305 (noflash_text)
+
+[mapping:jetkvm_peer_hot_iram]
+archive: libesp_peer.a
+entries:
+    utils (noflash_text)
+    rtp (noflash_text)

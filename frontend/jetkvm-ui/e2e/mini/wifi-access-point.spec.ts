@@ -1,5 +1,5 @@
-import { test, expect } from "../helpers/test";
 import { callJsonRpc, skipWithoutRpc, waitForWebRTCReady } from "../helpers";
+import { test, expect } from "../helpers/test";
 
 // Hotspot mode of a Wi-Fi Mini (access point mode in the firmware): the
 // Network settings page shows how to

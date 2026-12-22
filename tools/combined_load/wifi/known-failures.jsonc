@@ -2,6 +2,7 @@
 [
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "macos",
     "while": { "osVideo": true },
     "andOneOf": ["httpMountDisk", "tfMountCdrom"],
     "measure": "framesPerSecond",
@@ -9,6 +10,7 @@
   },
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "macos",
     "while": { "osVideo": true },
     "andOneOf": ["httpMountDisk", "tfMountCdrom"],
     "measure": "serviceVideo",
@@ -16,6 +18,7 @@
   },
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "macos",
     "while": { "osClipboard": true },
     "andOneOf": ["httpMountCdrom", "httpMountDisk", "tfMountCdrom", "tfMountDisk"],
     "measure": "clipboardWrong",
@@ -23,6 +26,7 @@
   },
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "macos",
     "while": { "osFiles": true },
     "andOneOf": ["httpMountCdrom", "httpMountDisk", "tfMountCdrom", "tfMountDisk"],
     "measure": "filesFailed",
@@ -30,6 +34,7 @@
   },
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "macos",
     "while": { "osTerminal": true },
     "andOneOf": ["httpMountCdrom", "httpMountDisk", "tfMountCdrom", "tfMountDisk"],
     "measure": "terminalBytesPerSecond",
@@ -37,6 +42,7 @@
   },
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "macos",
     "while": { "osFiles": true },
     "andOneOf": ["httpMountDisk", "tfMountCdrom", "tfMountDisk"],
     "measure": "fileBytesPerSecond",
@@ -62,11 +68,36 @@
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
     "host": "windows",
+    "while": { "osClipboard": true },
+    "andOneOf": ["httpMountCdrom", "httpMountDisk", "tfMountCdrom", "tfMountDisk"],
+    "measure": "clipboardWrong",
+    "tolerateSeconds": 5
+  },
+  {
+    "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "windows",
+    "while": { "osFiles": true },
+    "andOneOf": ["httpMountCdrom", "httpMountDisk", "tfMountCdrom", "tfMountDisk"],
+    "measure": "filesFailed",
+    "tolerateSeconds": 2
+  },
+  {
+    "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "windows",
     "while": { "osTerminal": true },
     "andOneOf": ["httpMountCdrom", "httpMountDisk", "tfMountCdrom", "tfMountDisk"],
     "measure": "terminalBytesPerSecond",
     "tolerateSeconds": 15
   },
+  {
+    "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-268",
+    "host": "windows",
+    "while": { "osFiles": true },
+    "andOneOf": ["httpMountDisk", "tfMountCdrom", "tfMountDisk"],
+    "measure": "fileBytesPerSecond",
+    "tolerateSeconds": 9
+  },
+
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-240",
     "change": { "upload": true },
@@ -83,13 +114,6 @@
     "max": 2,
     "tolerateSeconds": 2,
     "recoverySeconds": 32
-  },
-  {
-    "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-272",
-    "while": { "osTerminal": true, "osFiles": true },
-    "measure": "keysLost",
-    "tolerateSeconds": 5,
-    "recoverySeconds": 2
   },
   {
     "issue": "https://github.com/jetkvm/mini/blob/main/tools/combined_load/KNOWN_FAILURES.md#kf-272",
@@ -120,7 +144,6 @@
     "fails": true,
     "while": { "osTerminal": true, "osFiles": true, "osVideo": false },
     "measure": "fileBytesPerSecond",
-    "max": 88000,
     "tolerateSeconds": 7
   },
 

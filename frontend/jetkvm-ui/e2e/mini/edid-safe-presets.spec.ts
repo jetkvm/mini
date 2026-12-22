@@ -1,5 +1,5 @@
-import { test, expect } from "../helpers/test";
 import { callJsonRpc, waitForWebRTCReady } from "../helpers";
+import { test, expect } from "../helpers/test";
 
 // The Mini takes only its EDID presets, no custom EDID, so the Video settings
 // page must offer exactly the presets that the Mini lists and no field for

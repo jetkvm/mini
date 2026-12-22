@@ -1,6 +1,5 @@
 import * as http from "http";
 import type { AddressInfo } from "net";
-import { test, expect } from "./helpers/test";
 
 import {
   configureDeviceUpdateUrl,
@@ -10,6 +9,7 @@ import {
   restoreDeviceUpdateUrl,
   skipWithoutDeviceShell,
 } from "./helpers";
+import { test, expect } from "./helpers/test";
 
 /**
  * The update check runs on the device. Point it at a local server that answers

@@ -24,8 +24,9 @@ table = table[:table.index('\n};\n')]
 candidates = []
 for entry in re.findall(r'\n    \{\n(.*?)\n    \},', table, re.S):
     fields = dict(re.findall(r'\.(\w+) = ([^,]+),', entry))
-    candidates.append('{%s, %s, %s}' % (fields['data_lane_num'], fields['output_rgb888'],
-                                         fields['lane_bps']))
+    candidates.append('{%s, %s, %s, %s}' % (fields['data_lane_num'], fields['output_rgb888'],
+                                             fields['lane_bps'],
+                                             fields.get('lt7911exs', 'false')))
 assert len(candidates) > 4
 
 code = r'''
@@ -41,7 +42,10 @@ typedef struct {
     uint8_t data_lane_num;
     bool output_rgb888;
     uint32_t lane_bps;
+    bool lt7911exs;
 } tc358743_capture_candidate_t;
+static bool s_lt7911exs;
+static bool tc_bridge_is_lt7911exs(void) { return s_lt7911exs; }
 static const tc358743_capture_candidate_t s_candidates[] = {
 ''' + ',\n'.join(candidates) + r'''
 };
@@ -102,7 +106,20 @@ int main(void) {
         if (s_candidates[i].lane_bps > 1000000000U) {
             assert(!tc_candidate_supports_mode(&s_candidates[i], &m1080p30, false));
         }
+        assert(!s_candidates[i].lt7911exs ||
+               !tc_candidate_supports_mode(&s_candidates[i], &m1080p30, false));
     }
+
+    s_lt7911exs = true;
+    unsigned carries_1080p30 = 0;
+    for (unsigned i = 0; i < sizeof(s_candidates) / sizeof(s_candidates[0]); i++) {
+        if (tc_candidate_supports_mode(&s_candidates[i], &m1080p30, false)) {
+            assert(s_candidates[i].lt7911exs);
+            carries_1080p30++;
+        }
+    }
+    assert(carries_1080p30 == 1);
+    assert(!any_candidate(&m1080p60, true));
     return 0;
 }
 '''

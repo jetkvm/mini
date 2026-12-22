@@ -3,11 +3,6 @@
 CONFIG_ESP_WIFI_REMOTE_ENABLED=n
 CONFIG_ESP_HOSTED_ENABLED=n
 
-# Send under the lwIP core mutex instead of a mailbox round trip per packet.
-CONFIG_LWIP_TCPIP_CORE_LOCKING=y
-# CONFIG_LWIP_TCPIP_CORE_LOCKING_INPUT is not set
-CONFIG_LWIP_CHECK_THREAD_SAFETY=y
-
 CONFIG_WEBRTC_TRANSPORT_TASK_STACK=16384
 
 # The Ethernet board carries SW2/SW3 beside the panel; they drive the local UI

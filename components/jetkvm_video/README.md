@@ -15,6 +15,7 @@ The CPU never touches pixels. On P4 revision 3, the CSI 8-bit swap and a reverse
 - H.264 output goes straight into a transport slot. With no free slot, including with no viewer, the frame is not encoded.
 - After a lost reference picture, the transport sends nothing until a fresh IDR. RTCP Picture Loss Indication (PLI) requests an IDR at most once per group of pictures.
 - An access unit that overflows its slot raises the encoder's minimum QP by six steps; IDRs using at most a quarter of the slot lower it one step (`patches/esp_h264-1.4.1-overflow-qp.patch`).
+- The TC358743 is set to send limited-range BT.601 (`VI_REP`), and the SPS says so (`patches/esp_h264-1.4.1-color-label.patch`). Without that description Chrome takes HD video for BT.709 and converts it with the wrong matrix. The stream from an LT7911EXS carries no description: the colorimetry of its firmware is not documented.
 - The per-frame path runs from IRAM (`linker.lf`) to hold 1080p30. Cold paths stay in flash to leave internal RAM for DTLS.
 - The bridge's 27 MHz oscillator shares `VDD_O3` with the P4 MIPI PHY. Firmware enables LDO channel 3 at 2.5 V with the bridge in reset and waits for the oscillator before any I²C access. See [`../jetkvm_hdmi_bridge/README.md`](../jetkvm_hdmi_bridge/README.md).
 

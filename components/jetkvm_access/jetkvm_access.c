@@ -65,6 +65,9 @@ static bool s_password_busy;
 #define LOGIN_MAX_BACKOFF 2U
 static void (*s_revoke_local)(void);
 static size_t (*s_host_names)(char (*names)[JETKVM_ACCESS_HOST_NAME_CAPACITY], size_t capacity);
+static bool (*s_lease_names)(char host[JETKVM_ACCESS_HOST_NAME_CAPACITY],
+                             char domain[JETKVM_ACCESS_HOST_NAME_CAPACITY],
+                             char hostname[JETKVM_ACCESS_HOST_NAME_CAPACITY]);
 static EXT_RAM_BSS_ATTR char s_extra_names[JETKVM_ACCESS_EXTRA_HOST_NAMES][JETKVM_ACCESS_HOST_NAME_CAPACITY];
 static size_t s_extra_count;
 static atomic_bool s_local_access_off;
@@ -243,11 +246,17 @@ void jetkvm_access_set_host_names(size_t (*names)(char (*names)[JETKVM_ACCESS_HO
 {
     s_host_names = names;
 }
-static bool is_local_address(httpd_req_t *req, int family, const uint8_t *address)
+void jetkvm_access_set_lease_names(bool (*lease)(char host[JETKVM_ACCESS_HOST_NAME_CAPACITY],
+                                                 char domain[JETKVM_ACCESS_HOST_NAME_CAPACITY],
+                                                 char hostname[JETKVM_ACCESS_HOST_NAME_CAPACITY]))
+{
+    s_lease_names = lease;
+}
+static bool is_local_address(int fd, int family, const uint8_t *address)
 {
     struct sockaddr_storage local;
     socklen_t size = sizeof(local);
-    if (getsockname(httpd_req_to_sockfd(req), (struct sockaddr *)&local, &size) != 0) return false;
+    if (getsockname(fd, (struct sockaddr *)&local, &size) != 0) return false;
     const uint8_t *own = local.ss_family == AF_INET ?
         (const uint8_t *)&((struct sockaddr_in *)&local)->sin_addr :
         (const uint8_t *)&((struct sockaddr_in6 *)&local)->sin6_addr;
@@ -418,10 +427,25 @@ static void load_extra_host_names(nvs_handle_t handle)
         if (normalize_host_name(line, s_extra_names[s_extra_count])) ++s_extra_count;
     }
 }
-static bool host_allowed(httpd_req_t *req)
+static bool lease_name_is(const char *requested, const char *name, const char *domain)
 {
-    char host[256];
-    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) return false;
+    char joined[2 * JETKVM_ACCESS_HOST_NAME_CAPACITY], normalized[JETKVM_ACCESS_HOST_NAME_CAPACITY];
+    if (!name[0] || (domain && !domain[0])) return false;
+    if (domain) snprintf(joined, sizeof(joined), "%s.%s", name, domain);
+    else snprintf(joined, sizeof(joined), "%s", name);
+    return normalize_host_name(joined, normalized) && strcasecmp(requested, normalized) == 0;
+}
+static bool lease_host_name(const char *requested)
+{
+    char host[JETKVM_ACCESS_HOST_NAME_CAPACITY], domain[JETKVM_ACCESS_HOST_NAME_CAPACITY];
+    char hostname[JETKVM_ACCESS_HOST_NAME_CAPACITY], normalized[JETKVM_ACCESS_HOST_NAME_CAPACITY];
+    if (!s_lease_names || !s_lease_names(host, domain, hostname)) return false;
+    const bool short_host = normalize_host_name(host, normalized) && !strchr(normalized, '.');
+    return lease_name_is(requested, host, NULL) || (short_host && lease_name_is(requested, normalized, domain)) ||
+        lease_name_is(requested, hostname, domain);
+}
+static bool host_allowed(int fd, char *host)
+{
     char *name = host, *rest;
     if (*name == '[') {
         rest = strchr(++name, ']');
@@ -440,11 +464,11 @@ static bool host_allowed(httpd_req_t *req)
     if (host[0] == '[') {
         static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
         if (inet_pton(AF_INET6, name, address) != 1) return false;
-        if (memcmp(address, mapped, sizeof(mapped)) != 0) return is_local_address(req, AF_INET6, address);
+        if (memcmp(address, mapped, sizeof(mapped)) != 0) return is_local_address(fd, AF_INET6, address);
         memmove(address, address + sizeof(mapped), 4);
-        return is_local_address(req, AF_INET, address);
+        return is_local_address(fd, AF_INET, address);
     }
-    if (inet_pton(AF_INET, name, address) == 1) return is_local_address(req, AF_INET, address);
+    if (inet_pton(AF_INET, name, address) == 1) return is_local_address(fd, AF_INET, address);
     size_t length = strlen(name);
     if (length && name[length - 1] == '.') name[--length] = '\0';
     if (!length) return false;
@@ -457,7 +481,7 @@ static bool host_allowed(httpd_req_t *req)
         if (own && strncasecmp(name, names[i], own) == 0 &&
             (!name[own] || strcasecmp(name + own, ".local") == 0)) return true;
     }
-    return false;
+    return lease_host_name(name);
 }
 /* What a refused Host gets. A page under a foreign name can read it, and the
  * Host is the sender's text, so both texts are constants: no address, no name
@@ -468,8 +492,9 @@ static const char HOST_REFUSAL_PAGE[] =
     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
     "<title>This KVM does not answer to this name</title></head><body>"
     "<h1>This KVM does not answer to this name</h1>"
-    "<p>This JetKVM has no password. For protection, it answers only to its IP address, "
-    "its hostname, its Tailscale name and the names in its list.</p>"
+    "<p>This JetKVM has no password. A malicious website could point its own name at your JetKVM "
+    "and use your browser to control it. To prevent this, JetKVM rejects requests for names it "
+    "does not recognize.</p>"
     "<p>To use this name:</p>"
     "<ol><li>Open the KVM by its IP address. The screen of the KVM shows the IP address. "
     "If the first setup starts, complete it.</li>"
@@ -518,9 +543,20 @@ esp_err_t jetkvm_access_check_host(httpd_req_t *req)
     /* With a password after setup, a page under another name has no login
      * cookie and gets 401, so only the setup and a Mini without a password
      * need the Host check. */
-    if ((atomic_load(&s_setup) && atomic_load(&s_enabled)) || host_allowed(req)) return ESP_OK;
+    char host[256];
+    if ((atomic_load(&s_setup) && atomic_load(&s_enabled)) ||
+        (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) == ESP_OK &&
+         host_allowed(httpd_req_to_sockfd(req), host))) return ESP_OK;
     host_refusal(req);
     return ESP_ERR_INVALID_STATE;
+}
+bool jetkvm_access_admits_host(int fd, const char *value)
+{
+    char host[256];
+    if (atomic_load(&s_setup) && atomic_load(&s_enabled)) return true;
+    if (!value || strlen(value) >= sizeof(host)) return false;
+    strcpy(host, value);
+    return host_allowed(fd, host);
 }
 /* One server has both ports. Only a connection of the HTTPS port has a
  * transport context: its TLS session. */

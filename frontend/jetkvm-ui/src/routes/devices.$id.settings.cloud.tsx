@@ -1,18 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useRTCStore } from "@hooks/stores";
-import { useNavigate } from "react-router";
 import { ShieldCheckIcon } from "@heroicons/react/24/outline";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 
-import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
-import Card from "@components/Card";
+import { isOnDevice } from "@/main";
+import notifications from "@/notifications";
 import { Button, LinkButton } from "@components/Button";
+import Card from "@components/Card";
 import { InputFieldWithLabel } from "@components/InputField";
+import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
 import { SelectMenuBasic } from "@components/SelectMenuBasic";
 import { SettingsItem } from "@components/SettingsItem";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
-import { NestedSettingsGroup } from "@components/NestedSettingsGroup";
-import notifications from "@/notifications";
-import { isOnDevice } from "@/main";
+import { useRTCStore } from "@hooks/stores";
+import { JsonRpcResponse, useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages.js";
 
 import type { CloudState } from "./adopt";

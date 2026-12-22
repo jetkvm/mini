@@ -39,11 +39,12 @@ typedef enum {
     WS_CLOSE_PEER,         /* the browser (or HTTPD on a protocol error) closed the socket */
     WS_CLOSE_EXPIRED,      /* the local login expired after inactivity */
     WS_CLOSE_NOT_ADMITTED, /* local network access turned off */
+    WS_CLOSE_UNKNOWN_HOST, /* without a password, the Host is no name of the device now */
     WS_CLOSE_COUNT,
 } ws_close_reason_t;
 static const char *const s_close_names[WS_CLOSE_COUNT] = {
     "idle", "epoch", "rebuild", "superseded", "send-failure", "peer", "expired",
-    "local-access-off",
+    "local-access-off", "unknown-host",
 };
 
 typedef struct websocket_listener websocket_listener_t;
@@ -57,6 +58,7 @@ typedef struct {
     webrtc_http_candidate_policy_t candidates;
     bool has_external;
     webrtc_http_ipv4_t external;
+    char host[256];
 } websocket_client_t;
 
 /* Client state and all socket writes belong exclusively to the HTTPD task.
@@ -164,6 +166,22 @@ static void close_revoked_client(websocket_client_t *client)
         note_close(client, WS_CLOSE_EPOCH);
     }
     close_client(client);
+}
+
+/* Without a password, the Host of the upgrade can stop being a name of the
+ * device: a DHCP lease ended, or the name left the list. Close code 4421 is
+ * upstream's signalingStatusUnknownHost; the page loads again on it. */
+static bool close_unknown_host(websocket_client_t *client)
+{
+    if (jetkvm_access_admits_host(client->fd, client->host)) return false;
+    uint8_t code[] = {0x11, 0x45}; /* private-use close code 4421 */
+    httpd_ws_frame_t frame = {
+        .type = HTTPD_WS_TYPE_CLOSE, .payload = code, .len = sizeof(code),
+    };
+    (void)httpd_ws_send_frame_async(client->owner->server, client->fd, &frame);
+    note_close(client, WS_CLOSE_UNKNOWN_HOST);
+    close_client(client);
+    return true;
 }
 
 static esp_err_t send_event(websocket_client_t *client, const webrtc_signal_event_t *event)
@@ -408,6 +426,7 @@ static esp_err_t receive_signal(websocket_client_t *client, const uint8_t *wire,
     if (size == 4 && memcmp(wire, "ping", 4) == 0) {
         return send_text(client, "pong", 4);
     }
+    if (close_unknown_host(client)) return ESP_OK;
     /* The shared codec validates complete JSON, duplicate fields, UTF-8,
      * base64 and size/depth limits before any SDP enters the peer task. */
     jetkvm_cloud_signal_offer_t offer = {0};
@@ -490,6 +509,8 @@ static esp_err_t websocket_open(httpd_req_t *req)
     websocket_client_t *client = calloc(1, sizeof(*client));
     if (!client) return ESP_ERR_NO_MEM;
     client->owner = owner;
+    if (httpd_req_get_hdr_value_str(req, "Host", client->host, sizeof(client->host)) != ESP_OK)
+        client->host[0] = '\0';
     client->has_external = external_address(req, &client->external);
     if (client->has_external) {
         const uint8_t *a = client->external.octet;

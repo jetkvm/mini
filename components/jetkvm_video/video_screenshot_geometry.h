@@ -1,12 +1,14 @@
 /* Sizes and pixel work of jetkvm_video_screenshot() that need no hardware:
  * the PPA scale of a region, the JPEG encode size, the edge padding, the
- * fingerprint and the JPEG size fields. */
+ * fingerprint, the check for a still picture and the JPEG size fields. */
 #pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+
+#include "jetkvm_video_settle.h"
 
 #define VIDEO_SCREENSHOT_MAX_WIDTH 1280U
 #define VIDEO_SCREENSHOT_MAX_HEIGHT 720U
@@ -18,6 +20,19 @@
 #define VIDEO_SCREENSHOT_MCU 16U
 #define VIDEO_SCREENSHOT_PICTURE_MAX_BYTES \
     ((size_t)VIDEO_SCREENSHOT_MAX_WIDTH * VIDEO_SCREENSHOT_MAX_HEIGHT * 3U / 2U)
+
+/* One 8x8 pixel block of the still check: the means of its four 4x4 luma
+ * cells and of its 16 U and 16 V samples. */
+#define VIDEO_SCREENSHOT_BLOCK_MEANS 6U
+#define VIDEO_SCREENSHOT_MEANS_MAX_BYTES \
+    ((size_t)VIDEO_SCREENSHOT_MAX_WIDTH / 8U * \
+     (VIDEO_SCREENSHOT_MAX_HEIGHT / 8U) * VIDEO_SCREENSHOT_BLOCK_MEANS)
+/* A source that dithers in time changes pixels by one level per frame. After
+ * the PPA that is up to 4 levels per pixel and, measured with random dither
+ * on every pixel, up to 2 levels in the mean of a 4x4 cell. */
+#define VIDEO_SCREENSHOT_NOISE_LEVELS 3
+/* Matches in a row with one reference, so that a slow fade adds up. */
+#define VIDEO_SCREENSHOT_NOISE_MATCHES 2U
 
 _Static_assert(VIDEO_SCREENSHOT_MAX_WIDTH % VIDEO_SCREENSHOT_MCU == 0 &&
                VIDEO_SCREENSHOT_MAX_HEIGHT % VIDEO_SCREENSHOT_MCU == 0,
@@ -196,6 +211,89 @@ static inline uint32_t video_screenshot_fingerprint(const uint8_t *pixels,
     hash *= 0xc2b2ae35U;
     hash ^= hash >> 16;
     return hash;
+}
+
+static inline void video_screenshot_block_means(
+    const uint8_t *block, size_t line,
+    uint8_t means[VIDEO_SCREENSHOT_BLOCK_MEANS])
+{
+    uint32_t sums[VIDEO_SCREENSHOT_BLOCK_MEANS] = {0};
+    for (uint32_t row = 0U; row < 8U; row++, block += line) {
+        uint32_t *luma = sums + (row / 4U) * 2U;
+        luma[0] += (uint32_t)block[1] + block[2] + block[4] + block[5];
+        luma[1] += (uint32_t)block[7] + block[8] + block[10] + block[11];
+        sums[4U + (row & 1U)] += (uint32_t)block[0] + block[3] + block[6] +
+                                 block[9];
+    }
+    for (uint32_t i = 0U; i < VIDEO_SCREENSHOT_BLOCK_MEANS; i++) {
+        means[i] = (uint8_t)(sums[i] / 16U);
+    }
+}
+
+static inline void video_screenshot_means(const uint8_t *pixels,
+                                          uint32_t encode_width,
+                                          uint32_t encode_height,
+                                          uint8_t *means)
+{
+    const size_t line = (size_t)encode_width * 3U / 2U;
+    for (uint32_t y = 0U; y < encode_height; y += 8U) {
+        for (size_t at = 0U; at < line; at += 12U) {
+            video_screenshot_block_means(pixels + y * line + at, line, means);
+            means += VIDEO_SCREENSHOT_BLOCK_MEANS;
+        }
+    }
+}
+
+static inline bool video_screenshot_means_match(const uint8_t *pixels,
+                                                uint32_t encode_width,
+                                                uint32_t encode_height,
+                                                const uint8_t *means)
+{
+    const size_t line = (size_t)encode_width * 3U / 2U;
+    for (uint32_t y = 0U; y < encode_height; y += 8U) {
+        for (size_t at = 0U; at < line; at += 12U) {
+            uint8_t now[VIDEO_SCREENSHOT_BLOCK_MEANS];
+            video_screenshot_block_means(pixels + y * line + at, line, now);
+            for (uint32_t i = 0U; i < VIDEO_SCREENSHOT_BLOCK_MEANS; i++) {
+                const int change = (int)now[i] - (int)means[i];
+                if (change > VIDEO_SCREENSHOT_NOISE_LEVELS ||
+                    change < -VIDEO_SCREENSHOT_NOISE_LEVELS) {
+                    return false;
+                }
+            }
+            means += VIDEO_SCREENSHOT_BLOCK_MEANS;
+        }
+    }
+    return true;
+}
+
+/* `means` is NULL when there was no memory for the reference. */
+static inline bool video_screenshot_still(
+    jetkvm_video_screenshot_settle_t *state, uint8_t *means,
+    const uint8_t *pixels, uint32_t encode_width, uint32_t encode_height,
+    uint32_t fingerprint)
+{
+    const bool comparable = state->encode_width == encode_width &&
+                            state->encode_height == encode_height;
+    if (comparable && state->fingerprint == fingerprint) {
+        return true;
+    }
+    state->fingerprint = fingerprint;
+    state->encode_width = (uint16_t)encode_width;
+    state->encode_height = (uint16_t)encode_height;
+    if (means == NULL) {
+        state->has_reference = false;
+        return false;
+    }
+    if (comparable && state->has_reference &&
+        video_screenshot_means_match(pixels, encode_width, encode_height,
+                                     means)) {
+        return ++state->matches >= VIDEO_SCREENSHOT_NOISE_MATCHES;
+    }
+    video_screenshot_means(pixels, encode_width, encode_height, means);
+    state->has_reference = true;
+    state->matches = 0U;
+    return false;
 }
 
 /* The encoder writes the encode size into SOF0. With the picture size there,

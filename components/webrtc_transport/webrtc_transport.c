@@ -1533,8 +1533,10 @@ static int rtp_transform(esp_peer_rtp_frame_t *frame, void *arg)
         ctx->retransmit_ssrc = ssrc;
         ctx->retransmit_generation = ctx->active_peer_generation;
     }
-    ctx->video_ssrc = ssrc;
-    ctx->video_ssrc_generation = ctx->active_peer_generation;
+    if (ctx->sending_video) {
+        ctx->video_ssrc = ssrc;
+        ctx->video_ssrc_generation = ctx->active_peer_generation;
+    }
     negotiated = ctx->active_playout_delay_requested &&
                  ctx->active_playout_delay_offered &&
                  ctx->active_playout_delay_negotiated &&
@@ -2835,7 +2837,7 @@ static void peer_task(void *arg)
              * their blocking receive behavior. */
             webrtc_peer_udp_rx_slice_begin(
                 signaling_needs_receive_fairness || media_connected,
-                media_connected ? 8U : 1U);
+                media_connected ? 12U : 1U);
             int ret = esp_peer_main_loop(ctx->peer);
             uint32_t attempts_left = 0U;
             const bool refused = webrtc_peer_udp_rx_slice_end(&attempts_left);
@@ -2861,7 +2863,7 @@ static void peer_task(void *arg)
              * for its turn. A service video pass keeps the receive before
              * its frame; with a second one here its frames waited, and
              * service video of 2160 lines fell from 23 to 17 fps. */
-            webrtc_peer_udp_rx_slice_begin(true, 8U);
+            webrtc_peer_udp_rx_slice_begin(true, 12U);
             (void)esp_peer_main_loop(ctx->peer);
             uint32_t attempts_left = 0U;
             const bool refused = webrtc_peer_udp_rx_slice_end(&attempts_left);
@@ -2943,12 +2945,10 @@ esp_err_t webrtc_transport_start(void)
      * second on the USB console, which blocks the logging tasks long enough
      * to trigger the task watchdog. Its warnings and errors stay. */
     esp_log_level_set("PEER_DEF", ESP_LOG_WARN);
-    /* From esp_peer's default offer (mbedTLS's own order) Chrome takes
-     * AES-256-CBC-SHA. mbedTLS checks a CBC record's MAC in constant time,
-     * finishing SHA-1 once per possible padding length: 5 ms a full record,
-     * which held a file drop to the guest at 100 kB/s. AES-128-GCM takes
-     * 0.5 ms, and every WebRTC endpoint supports it (RFC 8827 6.5). */
-    (void)esp_peer_set_dtls_cipher_pref(ESP_PEER_DTLS_CIPHER_AES_GCM);
+    /* Prefer ChaCha20-Poly1305 over AES-GCM (which falls back to software
+     * GHASH on ESP32-P4) and AES-CBC (5 ms constant-time SHA-1 MAC check);
+     * dtls_srtp_conf_cipher_pref falls back to AES-128-GCM (RFC 8827 6.5). */
+    (void)esp_peer_set_dtls_cipher_pref(ESP_PEER_DTLS_CIPHER_CHACHA);
     portENTER_CRITICAL(&ctx->lock);
     if (ctx->initializing || ctx->stopping) {
         portEXIT_CRITICAL(&ctx->lock);

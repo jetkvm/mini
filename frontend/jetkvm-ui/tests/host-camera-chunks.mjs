@@ -2,6 +2,7 @@
 // Run from frontend/jetkvm-ui with Node 22.21.1: node --test tests/host-camera-chunks.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
+
 import { chunkFrame } from "../src/hooks/useHostMedia.ts";
 
 function frame(length) {

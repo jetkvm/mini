@@ -2,6 +2,7 @@
 // Run from frontend/jetkvm-ui with Node 22.21.1: node --test tests/display-schedule.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
+
 import { isTimeOfDay, scheduleWithWindow, settingWriter } from "../src/utils/displaySchedule.ts";
 
 const ZONES = ["Asia/Tokyo", "Europe/Stockholm", "UTC"];

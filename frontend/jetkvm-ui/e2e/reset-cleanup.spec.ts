@@ -1,6 +1,6 @@
-import { test, expect } from "./helpers/test";
 import { ensureLocalAuthMode, logout } from "./helpers";
 import { registerResetCleanup } from "./helpers/reset";
+import { test, expect } from "./helpers/test";
 
 test.describe("Reset cleanup after an interrupted password test", () => {
   test.describe.configure({ mode: "serial" });

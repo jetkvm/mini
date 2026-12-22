@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+
 import { useHostMediaStore } from "../src/hooks/useHostMedia.ts";
 
 const requests = [];

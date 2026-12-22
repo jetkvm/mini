@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/test";
-import { callJsonRpc, skipWithoutRpc, waitForWebRTCReady, withRpcPage } from "../helpers";
+
 import { startMqttBroker } from "../../../../tools/integration/lib/mqtt_broker.mjs";
+import { callJsonRpc, skipWithoutRpc, waitForWebRTCReady, withRpcPage } from "../helpers";
+import { test, expect } from "../helpers/test";
 import { brokerHost } from "./mqtt-broker";
 import { recordRpc, rpcLog } from "./rpc-recorder";
 
@@ -150,6 +151,14 @@ test.describe("MQTT settings page (Mini)", () => {
       await expect.poll(() => b.connects(clientId), { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
       await expect.poll(() => mqttConnected(page), { timeout: 15_000 }).toBe(true);
       expect(await mqttSettings(page), "settings round-trip").toEqual(target);
+    });
+
+    await test.step("turning MQTT off can be saved once", async () => {
+      const save = page.getByRole("button", { name: "Save and disconnect", exact: true });
+      await setting(page, "Enable MQTT").locator('input[type="checkbox"]').setChecked(false);
+      await save.click();
+      await expect.poll(async () => (await mqttSettings(page)).enabled).toBe(false);
+      await expect(save).toBeHidden();
     });
 
     await test.step("restoring the original settings", async () => {

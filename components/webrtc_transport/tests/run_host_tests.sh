@@ -27,6 +27,7 @@ cc -std=c11 -Wall -Wextra -Werror \
   "${component_dir}/tests/test_rtcp_feedback.c" \
   -o "${rtcp_feedback_binary}"
 "${rtcp_feedback_binary}"
+python3 "${component_dir}/tests/test_rtp_transform.py"
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -I"${component_dir}" \
   "${component_dir}/h264_profile.c" \
@@ -114,6 +115,7 @@ node "${component_dir}/tests/check_peer_udp_timeout.mjs"
 echo "webrtc_transport host tests: OK (${repo_dir})"
 python3 "$component_dir/tests/test_websocket_takeover.py"
 python3 "$component_dir/tests/test_websocket_expiry.py"
+python3 "$component_dir/tests/test_websocket_unknown_host.py"
 python3 "$component_dir/tests/test_websocket_local_access.py"
 python3 "$component_dir/tests/test_close_idle_tls_queue.py"
 python3 "$component_dir/tests/test_websocket_external_address.py"

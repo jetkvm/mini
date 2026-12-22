@@ -1,5 +1,5 @@
-import { test, expect } from "../helpers/test";
 import { callJsonRpc, ensureNoPasswordViaAPI, waitForWebRTCReady } from "../helpers";
+import { test, expect } from "../helpers/test";
 import { recordRpc, rpcLog } from "./rpc-recorder";
 
 // Read-only audit of every settings page the UI links to. The test clicks

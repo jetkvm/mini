@@ -165,6 +165,8 @@ static const char *extra_hostnames_set(const char *const *names, size_t count, v
     (void)ctx;
     return jetkvm_access_set_extra_host_names(names, count);
 }
+_Static_assert(JETKVM_NETWORK_LEASE_NAME_CAPACITY == JETKVM_ACCESS_HOST_NAME_CAPACITY,
+               "the access gate takes the lease's names");
 _Static_assert(JETKVM_SESSION_TIMEOUT_MAX_MINUTES == JETKVM_ACCESS_MAX_IDLE_MINUTES,
                "the RPC carries the access gate's idle timeout");
 static unsigned session_timeout_get(void *ctx)
@@ -1492,6 +1494,7 @@ void app_main(void)
                                                     NULL);
     }
     jetkvm_access_set_host_names(access_host_names);
+    jetkvm_access_set_lease_names(jetkvm_network_lease_names);
     jetkvm_control_set_default_extra_hostnames_context(&(jetkvm_extra_hostnames_context_t){
         .get = extra_hostnames_get, .set = extra_hostnames_set});
     /* Before the transport start, which applies the saved TLS setting and so

@@ -84,6 +84,9 @@ apply_idf_patch(patches/esp-idf-6.0.2-lwip-raw-netif-state.patch)
 # The HTTP server's control socket on 127.0.0.1 carries function pointers; no
 # broadcast from the network may reach it.
 apply_idf_patch(patches/esp-idf-6.0.2-lwip-loopback-broadcast.patch)
+# The DHCP option hook's declaration names struct dhcp before lwIP declares it,
+# which fails to compile once CONFIG_LWIP_HOOK_DHCP_EXTRA_OPTION_CUSTOM is set.
+apply_idf_patch(patches/esp-idf-6.0.2-lwip-dhcp-option-hook-declaration.patch)
 # Backport from ESP-IDF release/v6.0: frees the CA subject copies that the
 # cross-signed bundle callback leaks on every TLS handshake.
 apply_idf_patch(patches/esp-idf-6.0.2-crt-bundle-cross-signed-leak.patch)
@@ -189,6 +192,11 @@ include(cmake/limit_cjson_depth.cmake)
 idf_component_get_property(_jetkvm_cjson_lib espressif__cjson COMPONENT_LIB)
 jetkvm_limit_cjson_depth(${_jetkvm_cjson_lib})
 
+# DHCP options 12 (host name) and 15 (domain name) in the parameter request
+# list: many servers send only the options that a client asks for.
+idf_component_get_property(_jetkvm_lwip_lib lwip COMPONENT_LIB)
+target_compile_definitions(${_jetkvm_lwip_lib} PRIVATE "DHCP_ADD_EXTRA_REQUEST_OPTIONS=,12,15")
+
 idf_component_get_property(_jetkvm_fatfs_lib fatfs COMPONENT_LIB)
 target_compile_definitions(${_jetkvm_fatfs_lib} PRIVATE
     JETKVM_FATFS_SEQ_WRITE_COALESCE=${JETKVM_FATFS_SEQ_WRITE_COALESCE}
@@ -220,7 +228,24 @@ endif()
 include(cmake/apply_managed_component_patch.cmake)
 apply_managed_component_patch(patches/network_provisioning-1.2.4-cjson-free.patch)
 apply_managed_component_patch(patches/esp_hosted-2.12.3-explicit-lifecycle.patch)
-apply_managed_component_patch(patches/esp_hosted-2.12.3-psram-task-lifecycle.patch)
+# The pin-core0 patch below edits lines that psram-task-lifecycle adds, so with
+# both applied only the pin-core0 patch reverse-checks.
+find_package(Git REQUIRED QUIET)
+execute_process(
+    COMMAND "${GIT_EXECUTABLE}" apply --reverse --check --whitespace=nowarn
+            --ignore-space-change --ignore-whitespace
+            "${CMAKE_SOURCE_DIR}/patches/esp_hosted-2.12.3-pin-core0.patch"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    RESULT_VARIABLE _esp_hosted_pin_core0_reverse
+    OUTPUT_QUIET
+    ERROR_QUIET
+)
+if(_esp_hosted_pin_core0_reverse EQUAL 0)
+    message(STATUS "Managed-component patch already applied: patches/esp_hosted-2.12.3-psram-task-lifecycle.patch (under pin-core0)")
+else()
+    apply_managed_component_patch(patches/esp_hosted-2.12.3-psram-task-lifecycle.patch)
+endif()
+apply_managed_component_patch(patches/esp_hosted-2.12.3-pin-core0.patch)
 apply_managed_component_patch(patches/esp_hosted-2.12.3-sdio-rx-double-buf-ownership.patch)
 # An SDIO buffer that the internal DMA heap cannot give waits for memory
 # instead of asserting (sdio_drv.c rxbuff, sendbuf).
@@ -264,6 +289,9 @@ apply_managed_component_patch(patches/esp_h264-1.4.1-overflow-qp.patch)
 # The average QP of each frame for /webrtc/stats, and the QP range that the
 # bench-only encoder toggles set (CONFIG_JETKVM_VIDEO_TUNING).
 apply_managed_component_patch(patches/esp_h264-1.4.1-frame-qp.patch)
+# The SPS can describe the color of the input (video_signal_type). Without
+# it, Chrome takes HD video for BT.709.
+apply_managed_component_patch(patches/esp_h264-1.4.1-color-label.patch)
 # These three libSRTP patches stack on the same CMakeLists, so an earlier one
 # cannot reverse-check once a later one is applied. Detect the final state.
 set(_srtp_component_cmake

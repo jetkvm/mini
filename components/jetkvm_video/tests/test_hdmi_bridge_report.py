@@ -52,6 +52,8 @@ production = "".join([
     video[video.index("static portMUX_TYPE s_hdmi_receiver_mux"):
           video.index("static void video_update_hdmi_connection(")],
     function(video, "void jetkvm_video_get_hdmi_receiver_stats("),
+    bridge[bridge.index("typedef enum {\n    BRIDGE_UNKNOWN"):
+           bridge.index("bool tc_bridge_is_lt7911exs(")],
     function(bridge, "esp_err_t tc_setup_lost("),
     function(video, "static void video_count_bridge_setup("),
     function(video, "static esp_err_t hdmi_bridge_reset("),
@@ -66,6 +68,7 @@ preamble = r'''
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "hdmi_bridge_fault.h"
 #include "tc358743_regs.h"
@@ -93,6 +96,12 @@ typedef struct {
     uint32_t fifo_level;
     const char *log_tag;
 } jetkvm_hdmi_bridge_t;
+static esp_err_t lt7911exs_setup_lost(jetkvm_hdmi_bridge_t *ctx, bool *lost)
+{
+    (void)ctx;
+    (void)lost;
+    abort();
+}
 typedef struct {
     jetkvm_hdmi_bridge_t bridge;
     hdmi_bridge_fault_t bridge_fault;

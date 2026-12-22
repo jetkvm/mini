@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { useJsonRpc } from "@hooks/useJsonRpc";
+import notifications from "@/notifications";
+import { Button } from "@components/Button";
+import Checkbox from "@components/Checkbox";
+import Fieldset from "@components/Fieldset";
+import { Select } from "@components/Select";
+import { SettingsItem } from "@components/SettingsItem";
+import { SettingsSection } from "@components/SettingsSection";
 import { useCapability, useRTCStore, useUiStore } from "@hooks/stores";
+import { useJsonRpc } from "@hooks/useJsonRpc";
 import {
   parseUsbDevices,
   sameUsbDevices,
@@ -9,13 +16,6 @@ import {
   useUsbDevices,
 } from "@hooks/useUsbDevices";
 import { m } from "@localizations/messages.js";
-import { SettingsItem } from "@components/SettingsItem";
-import Checkbox from "@components/Checkbox";
-import { Button } from "@components/Button";
-import { Select } from "@components/Select";
-import { SettingsSection } from "@components/SettingsSection";
-import Fieldset from "@components/Fieldset";
-import notifications from "@/notifications";
 
 export interface USBConfig {
   vendor_id: string;

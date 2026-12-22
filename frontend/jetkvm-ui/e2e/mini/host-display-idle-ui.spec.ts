@@ -1,5 +1,5 @@
-import { test, expect } from "../helpers/test";
 import { callJsonRpc, skipWithoutRpc, waitForWebRTCReady, withRpcPage } from "../helpers";
+import { test, expect } from "../helpers/test";
 
 // The Video settings checkbox "Hide the JetKVM display when idle" sets the host
 // display idle policy on the device. tools/integration/tests/host_display.test.mjs

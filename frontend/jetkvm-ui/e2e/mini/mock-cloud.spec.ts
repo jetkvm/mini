@@ -1,8 +1,8 @@
 import { writeFileSync } from "node:fs";
 import net from "node:net";
 import tls from "node:tls";
+
 import type { Page } from "@playwright/test";
-import { test, expect, videoStops } from "../helpers/test";
 
 import {
   callJsonRpc,
@@ -14,16 +14,17 @@ import {
   waitForWebRTCReady,
   withRpcPage,
 } from "../helpers";
+import { test, expect, videoStops } from "../helpers/test";
 import { skipWithoutRemoteHost } from "../remote-agent/remote-agent";
 import {
   expectUpdateChecksDuringHttpsImageRead,
   skipWithoutHostReads,
   stopHttpsImageRead,
 } from "./https-image-read";
-import { brokerHost } from "./mqtt-broker";
 import { isMockCloudBuild, startMockCloud, type MockCloud } from "./mock-cloud";
-import { UPDATE_CHECK_STOPS_VIDEO, fetchWebrtcStats } from "./ota";
+import { brokerHost } from "./mqtt-broker";
 import { useHdmiCapture } from "./os-services";
+import { UPDATE_CHECK_STOPS_VIDEO, fetchWebrtcStats } from "./ota";
 
 // The Mini's cloud path against a local mock of JetKVM Cloud (mock-cloud.ts),
 // where it needs the page: adoption through the settings page and the cloud's
