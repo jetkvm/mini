@@ -527,6 +527,59 @@ bool rpc_get_usb_devices(const jetkvm_control_context_t *context,
     return true;
 }
 
+static const char *const s_pointer_type_names[] = {
+    [JETKVM_USB_POINTER_MOUSE] = "mouse",
+    [JETKVM_USB_POINTER_PEN] = "pen",
+    [JETKVM_USB_POINTER_TOUCH] = "touch",
+};
+
+bool rpc_get_usb_pointer_type(const jetkvm_control_context_t *context,
+                              const cJSON *params,
+                              rpc_dispatch_result_t *dispatch)
+{
+    if (!require_no_rpc_params(params, dispatch)) {
+        return true;
+    }
+    jetkvm_usb_configuration_snapshot_t snapshot;
+    if (!get_usb_configuration_snapshot(context, &snapshot, dispatch)) {
+        return true;
+    }
+    dispatch->result =
+        cJSON_CreateString(s_pointer_type_names[snapshot.pointer_type]);
+    return dispatch->result != NULL;
+}
+
+bool rpc_set_usb_pointer_type(const jetkvm_control_context_t *context,
+                              const cJSON *params,
+                              rpc_dispatch_result_t *dispatch)
+{
+    const size_t count =
+        sizeof(s_pointer_type_names) / sizeof(s_pointer_type_names[0]);
+    size_t type = count;
+    const cJSON *item = cJSON_IsObject(params) ? params->child : NULL;
+    if (item != NULL && item->next == NULL && item->string != NULL &&
+        strcmp(item->string, "type") == 0 && cJSON_IsString(item)) {
+        for (type = 0U; type < count; ++type) {
+            if (strcmp(item->valuestring, s_pointer_type_names[type]) == 0) {
+                break;
+            }
+        }
+    }
+    if (type == count) {
+        return set_invalid_hid_params(
+            dispatch, "type must be mouse, pen or touch");
+    }
+    if (!context->usb_configuration.set_pointer_type) {
+        return set_hid_unavailable(dispatch,
+                                   "USB configuration control unavailable");
+    }
+    return dispatch_usb_configuration_change(
+        context->usb_configuration.set_pointer_type(
+            (jetkvm_usb_pointer_type_t)type,
+            context->usb_configuration.ctx),
+        dispatch);
+}
+
 bool rpc_get_camera_state(const jetkvm_control_context_t *context,
                           const cJSON *params,
                           rpc_dispatch_result_t *dispatch)

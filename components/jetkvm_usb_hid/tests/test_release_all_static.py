@@ -46,7 +46,7 @@ for name, pressed in (
 ):
     release = function(name)
     assert pressed in release, f"{name} does not check {pressed}"
-    assert re.search(r"return pressed \? send_\w+\(&released\) : ESP_OK;",
+    assert re.search(r"return pressed \? send_\w+\(&released(?:, false)?\) : ESP_OK;",
                      release), name
 
 print("idempotent release-all static contract: OK")

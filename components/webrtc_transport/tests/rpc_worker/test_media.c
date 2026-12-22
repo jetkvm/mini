@@ -172,6 +172,9 @@ jetkvm_usb_wake_result_t rpc_wake_host_adapter(void *ctx)
 jetkvm_usb_configuration_change_result_t rpc_set_usb_device_state_adapter(
     jetkvm_usb_device_t device, bool enabled, void *ctx)
 { (void)device; (void)enabled; (void)ctx; ++blocking_calls; return usb_result; }
+jetkvm_usb_configuration_change_result_t rpc_set_usb_pointer_type_adapter(
+    jetkvm_usb_pointer_type_t type, void *ctx)
+{ (void)type; (void)ctx; ++blocking_calls; return usb_result; }
 
 static const rpc_worker_origin_t origin = {
     .session_id = 7, .generation = 9, .stream_id = 11, .access_epoch = 5,
@@ -202,6 +205,7 @@ static void direct_reply(const char *request, char *json, size_t capacity)
             .set_descriptor_config = rpc_set_usb_descriptor_config,
             .set_devices = rpc_set_usb_devices_adapter,
             .set_device_state = rpc_set_usb_device_state_adapter,
+            .set_pointer_type = rpc_set_usb_pointer_type_adapter,
         },
         .virtual_media = {
             .check_url = rpc_check_virtual_media_url_adapter,

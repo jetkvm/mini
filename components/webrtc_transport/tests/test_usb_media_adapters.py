@@ -90,6 +90,23 @@ static void test_both_mice(void)
     assert(s_applied_count == 2U);
 }
 
+static void test_pointer_type(void)
+{
+    jetkvm_usb_config_defaults(&s_configuration);
+    s_configuration.absolute_mouse = false;
+    s_applied_count = 0U;
+    assert(rpc_set_usb_pointer_type_adapter(JETKVM_USB_POINTER_TOUCH, NULL) ==
+           JETKVM_USB_CONFIGURATION_CHANGE_COMPLETED);
+    assert(s_applied_count == 1U && s_applied.absolute_mouse);
+    assert(s_applied.pointer_type == JETKVM_USB_CONFIG_POINTER_TOUCH);
+
+    s_configuration = s_applied;
+    assert(rpc_set_usb_device_state_adapter(
+               JETKVM_USB_DEVICE_CAMERA, false, NULL) ==
+           JETKVM_USB_CONFIGURATION_CHANGE_COMPLETED);
+    assert(s_applied.pointer_type == JETKVM_USB_CONFIG_POINTER_TOUCH);
+}
+
 static void test_microphone_state(void)
 {
     jetkvm_usb_config_defaults(&s_configuration);
@@ -103,6 +120,7 @@ static void test_microphone_state(void)
 int main(void)
 {
     test_both_mice();
+    test_pointer_type();
     test_microphone_state();
     puts("USB device and microphone state adapters: PASS");
     return 0;
@@ -114,6 +132,7 @@ source = PREFIX + "\n".join(
     for signature in (
         "jetkvm_usb_configuration_change_result_t rpc_set_usb_devices_adapter(",
         "jetkvm_usb_configuration_change_result_t\nrpc_set_usb_device_state_adapter(",
+        "jetkvm_usb_configuration_change_result_t\nrpc_set_usb_pointer_type_adapter(",
         "bool rpc_get_microphone_state_adapter(",
     )
 ) + MAIN

@@ -45,6 +45,7 @@ import {
   AgentActivity,
   useCapability,
   useDeviceStore,
+  useMouseStore,
 } from "@hooks/stores";
 import { useDeviceUiNavigation } from "@hooks/useAppNavigation";
 import { useHiddenVideoStreamPause } from "@hooks/useHiddenVideoStreamPause";
@@ -69,7 +70,7 @@ import { RebootingOverlay } from "@components/VideoOverlay";
 import { doRpcHidHandshake, useHidRpc } from "@hooks/useHidRpc";
 import { useHostMediaStore } from "@hooks/useHostMedia";
 import useKeyboard, { handleKeyboardMessage } from "@hooks/useKeyboard";
-import { syncUsbDevices } from "@hooks/useUsbDevices";
+import { parsePointerType, syncUsbDevices } from "@hooks/useUsbDevices";
 import { m } from "@localizations/messages.js";
 
 export type AuthMode = "password" | "noPassword" | null;
@@ -515,6 +516,12 @@ export default function KvmIdRoute() {
       const devices = resp.result as UsbDeviceConfig;
       syncUsbDevices(devices);
       setUsbSerialConsoleEnabled(devices.serial_console === true);
+    });
+
+    send("getUsbPointerType", {}, (resp: JsonRpcResponse) => {
+      useMouseStore
+        .getState()
+        .setPointerType("error" in resp ? null : parsePointerType(resp.result));
     });
 
     console.log("Requesting network settings");

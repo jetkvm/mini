@@ -178,9 +178,15 @@ export interface MouseMove {
 
 export type MouseMode = "absolute" | "relative";
 
+/** What the absolute mouse is to the host. */
+export type PointerType = "mouse" | "pen" | "touch";
+
 export interface MouseState {
   mice: Record<MouseMode, boolean>;
   setMice: (mice: Record<MouseMode, boolean>) => void;
+  /** Null on firmware without pointer types. */
+  pointerType: PointerType | null;
+  setPointerType: (type: PointerType | null) => void;
   mouseX: number;
   mouseY: number;
   mouseMove?: MouseMove;
@@ -191,6 +197,8 @@ export interface MouseState {
 export const useMouseStore = create<MouseState>(set => ({
   mice: { absolute: true, relative: true },
   setMice: mice => set({ mice }),
+  pointerType: null,
+  setPointerType: pointerType => set({ pointerType }),
   mouseX: 0,
   mouseY: 0,
   setMouseMove: move => set({ mouseMove: move }),

@@ -3,7 +3,7 @@ import { createStore, type StoreApi, useStore } from "zustand";
 
 import notifications from "@/notifications";
 import type { UsbDeviceConfig } from "@components/UsbDeviceSetting";
-import { useMouseStore, useRTCStore } from "@hooks/stores";
+import { type PointerType, useMouseStore, useRTCStore } from "@hooks/stores";
 import { useHostMediaStore } from "@hooks/useHostMedia";
 import { useJsonRpc } from "@hooks/useJsonRpc";
 import { m } from "@localizations/messages.js";
@@ -23,6 +23,10 @@ export function parseUsbDevices(value: unknown): UsbDeviceConfig | null {
     "microphone",
   ];
   return fields.every(key => typeof devices[key] === "boolean") ? devices : null;
+}
+
+export function parsePointerType(value: unknown): PointerType | null {
+  return value === "mouse" || value === "pen" || value === "touch" ? value : null;
 }
 
 export function syncUsbDevices(
@@ -156,5 +160,46 @@ export function useUsbDevices(onApplied?: (set: UsbDeviceConfig) => void) {
     [update],
   );
   const enable = useCallback((device: UsbDevice) => void update(device), [update]);
-  return { busy, revision, apply, enable };
+  const setPointerType = useCallback(
+    async (type: PointerType, onSet: () => void) => {
+      const connected = () =>
+        channel?.readyState === "open" && useRTCStore.getState().rpcDataChannel === channel;
+      if (!connected() || pending.getState().busy) return;
+      pending.setState({ busy: true });
+      let changed = false;
+      try {
+        let reply = await request("setUsbPointerType", { type }, USB_WRITE_TIMEOUT_MS);
+        if (!connected() || reply === "unsent") return;
+        let current: PointerType | null = type;
+        if (reply === "timeout") {
+          reply = await request("getUsbPointerType", {});
+          if (!connected()) return;
+          current =
+            typeof reply === "object" && "result" in reply ? parsePointerType(reply.result) : null;
+        }
+        if (typeof reply === "object" && "error" in reply) {
+          notifications.error(
+            m.usb_device_failed_set({ error: String(reply.error.data || reply.error.message) }),
+          );
+          return;
+        }
+        changed = true;
+        if (current !== type) {
+          notifications.error(m.usb_device_failed_set({ error: m.unknown_error() }));
+          return;
+        }
+        const mouse = useMouseStore.getState();
+        mouse.setPointerType(type);
+        mouse.setMice({ ...mouse.mice, absolute: true });
+        onSet();
+      } finally {
+        pending.setState(state => ({
+          busy: false,
+          revision: changed ? state.revision + 1 : state.revision,
+        }));
+      }
+    },
+    [channel, pending, request],
+  );
+  return { busy, revision, apply, enable, setPointerType };
 }

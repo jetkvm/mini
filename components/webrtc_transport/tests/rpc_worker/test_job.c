@@ -125,6 +125,9 @@ jetkvm_usb_wake_result_t rpc_wake_host_adapter(void *ctx)
 jetkvm_usb_configuration_change_result_t rpc_set_usb_device_state_adapter(
     jetkvm_usb_device_t device, bool enabled, void *ctx)
 { (void)device; (void)enabled; (void)ctx; media_adapter_called(); return 0; }
+jetkvm_usb_configuration_change_result_t rpc_set_usb_pointer_type_adapter(
+    jetkvm_usb_pointer_type_t type, void *ctx)
+{ (void)type; (void)ctx; media_adapter_called(); return 0; }
 jetkvm_mqtt_context_t jetkvm_control_default_mqtt_context(void)
 {
     return (jetkvm_mqtt_context_t){ 0 };

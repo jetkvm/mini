@@ -109,6 +109,7 @@ assert "jetkvm_usb_configuration_snapshot_t" in CONTROL_HEADER
 assert "jetkvm_usb_configuration_context_t usb_configuration" in CONTROL_HEADER
 for method, handler in (
     ("getUsbDevices", "rpc_get_usb_devices"),
+    ("getUsbPointerType", "rpc_get_usb_pointer_type"),
     ("getUsbConfig", "rpc_get_usb_config"),
     ("getUsbEmulationState", "rpc_get_usb_emulation_state"),
     ("getCameraState", "rpc_get_camera_state"),
@@ -137,6 +138,7 @@ assert ".get = rpc_get_usb_configuration" in TRANSPORT_SOURCE
 assert ".set_descriptor_config = rpc_set_usb_descriptor_config" in TRANSPORT_SOURCE
 assert ".set_devices = rpc_set_usb_devices_adapter" in TRANSPORT_SOURCE
 assert ".set_device_state = rpc_set_usb_device_state_adapter" in TRANSPORT_SOURCE
+assert ".set_pointer_type = rpc_set_usb_pointer_type_adapter" in TRANSPORT_SOURCE
 assert ".set_emulation_enabled = set_emulation" in TRANSPORT_SOURCE
 
 print("jetkvm_usb_hid read-only configuration contract: PASS")

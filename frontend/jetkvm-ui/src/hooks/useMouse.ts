@@ -1,6 +1,7 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { useMouseMode, useMouseStore, useSettingsStore } from "./stores";
+import { createTouchPointer } from "./touchPointer";
 import { useHidRpc } from "./useHidRpc";
 
 export type PointerSample = Pick<MouseEvent, "offsetX" | "offsetY" | "buttons">;
@@ -19,6 +20,7 @@ export default function useMouse() {
   const setMousePosition = useMouseStore(state => state.setMousePosition);
   const setMouseMove = useMouseStore(state => state.setMouseMove);
   const mouseMode = useMouseMode();
+  const pointerType = useMouseStore(state => state.pointerType);
   // Wheel throttling must not restart the listener and drop queued movement.
   const nextScrollAt = useRef(0);
 
@@ -29,6 +31,14 @@ export default function useMouse() {
 
   // RPC hooks
   const { reportAbsMouseEvent, reportRelMouseEvent, reportWheelEvent } = useHidRpc();
+  const touchPointer = useMemo(
+    () =>
+      mouseMode === "absolute" && pointerType === "touch"
+        ? createTouchPointer(reportAbsMouseEvent)
+        : null,
+    [mouseMode, pointerType, reportAbsMouseEvent],
+  );
+  useEffect(() => () => touchPointer?.lift(), [touchPointer]);
   // Mouse-related
 
   const sendRelMouseMovement = useCallback(
@@ -68,12 +78,13 @@ export default function useMouse() {
       if (mouseMode !== "absolute") return;
       // Keep L/R/M/X1/X2; drop pen-eraser and any future high bits.
       const b = buttons & 0x1f;
-      reportAbsMouseEvent(x, y, b);
+      if (touchPointer) touchPointer.move(x, y, b);
+      else reportAbsMouseEvent(x, y, b);
       // We set that for the debug info bar
       setMousePosition(x, y);
       lastAbsPos.current = { x, y };
     },
-    [reportAbsMouseEvent, setMousePosition, mouseMode],
+    [reportAbsMouseEvent, setMousePosition, mouseMode, touchPointer],
   );
 
   const getAbsMouseMoveHandler = useCallback(
@@ -135,11 +146,12 @@ export default function useMouse() {
 
       if (wheelY === 0 && wheelX === 0) return;
 
-      reportWheelEvent(wheelY, wheelX);
+      if (touchPointer) touchPointer.wheel(wheelY, wheelX);
+      else reportWheelEvent(wheelY, wheelX);
 
       if (scrollThrottling) nextScrollAt.current = performance.now() + scrollThrottling;
     },
-    [reportWheelEvent, scrollThrottling, invertScroll],
+    [reportWheelEvent, scrollThrottling, invertScroll, touchPointer],
   );
 
   const getMouseWheelHandler = useCallback(
