@@ -82,12 +82,11 @@ The range applies to the Mini's local UDP sockets, not to the browser's ports,
 an external STUN/TURN server or NAT mappings. IPv4 and IPv6 may occupy separate
 ports; leave room for both and reconnection. If no port is left for IPv6, the
 session uses IPv4 only. If no port is left for IPv4, the session does not
-start; the Mini never binds a port outside the range. The settings page needs a
-session, so do not limit the range to a port that the Mini already uses, such
-as 51820 with Tailscale on. Ensure the firewall permits the selected range
-before changing it. The range is stored separately from network settings, so
-older firmware can still read the management configuration after a downgrade or
-OTA rollback.
+start; the Mini never binds a port outside the range. Tailscale uses port 51820,
+so the Mini refuses the range `51820-51820`. A wider range can contain 51820.
+Ensure the firewall permits the selected range before changing it. The range is
+stored separately from network settings, so older firmware can still read the
+management configuration after a downgrade or OTA rollback.
 
 ## Tests
 

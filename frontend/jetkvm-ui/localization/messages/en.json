@@ -1223,6 +1223,7 @@
     "network_title": "Network",
     "network_webrtc_udp_port_range_description": "Local ports for video and input. Empty for automatic.",
     "network_webrtc_udp_port_range_invalid": "Enter a range from 1024 to 65535, such as 49152-49159.",
+    "network_webrtc_udp_port_range_tailscale": "Tailscale uses port 51820. Enter a wider range.",
     "network_webrtc_udp_port_range_title": "WebRTC UDP ports",
     "never_seen_online": "Never seen online",
     "next": "Next",

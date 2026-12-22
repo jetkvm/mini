@@ -587,9 +587,13 @@ static void test_webrtc_udp_port_range(void)
            min == 1024 && max == 1024);
     assert(jetkvm_network_settings_udp_port_range("1024-65535", &min, &max) &&
            min == 1024 && max == 65535);
+    assert(jetkvm_network_settings_udp_port_range("51820-51821", &min, &max) &&
+           min == 51820 && max == 51821);
+    assert(jetkvm_network_settings_udp_port_range("49152-65535", &min, &max) &&
+           min == 49152 && max == 65535);
     const char *invalid[] = {"0-1", "1-10", "1023-1024", "1024-1023", "49159-49152",
                              "1024-65536", "1024", "1024-1025x", " 1024-1025", "1024-",
-                             "999999-1", "-1-2"};
+                             "999999-1", "-1-2", "51820-51820"};
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
         assert(!jetkvm_network_settings_udp_port_range(invalid[i], &min, &max));
 

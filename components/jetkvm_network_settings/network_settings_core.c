@@ -118,6 +118,9 @@ bool jetkvm_network_settings_udp_port_range(const char *range, uint16_t *min, ui
     uint16_t first, last;
     if (!parse_port(&range, &first) || *range++ != '-' ||
         !parse_port(&range, &last) || *range || first > last) return false;
+    /* Tailscale binds UDP 51820. A range of only that port leaves none for a
+     * session, and the settings page needs a session to change it back. */
+    if (first == 51820U && last == 51820U) return false;
     *min = first;
     *max = last;
     return true;

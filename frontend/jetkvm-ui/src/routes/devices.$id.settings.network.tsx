@@ -548,6 +548,9 @@ export default function SettingsNetworkRoute() {
                         ) {
                           return m.network_webrtc_udp_port_range_invalid();
                         }
+                        if (value === "51820-51820") {
+                          return m.network_webrtc_udp_port_range_tailscale();
+                        }
                         return true;
                       },
                     })}
