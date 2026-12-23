@@ -13,6 +13,15 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
   -o "$work/test"
 "$work/test" "$work"
 
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread \
+  -I"$repo_root/components/jetkvm_camera/tests/lifecycle" \
+  -I"$repo_root/components/jetkvm_camera/tests/compat" \
+  -I"$repo_root/components/jetkvm_camera/include" \
+  "$repo_root/components/jetkvm_camera/jetkvm_camera_jpeg.c" \
+  "$repo_root/components/jetkvm_camera/tests/lifecycle/test_camera_frame_memory.c" \
+  -o "$work/frame_memory"
+"$work/frame_memory"
+
 if ! command -v ffmpeg > /dev/null; then
   echo "jetkvm_camera black frame decode: SKIP (no ffmpeg)"
   exit 0

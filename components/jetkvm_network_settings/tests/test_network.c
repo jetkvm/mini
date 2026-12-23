@@ -7,15 +7,23 @@
 static jetkvm_network_settings_t saved;
 static unsigned writes, renewals;
 static const char *save_error;
+static const char *concurrent_range;
 static bool get(jetkvm_network_settings_t *settings, void *ctx)
 {
     (void)ctx; *settings = saved; return true;
 }
-static const char *set(const jetkvm_network_settings_t *requested, void *ctx)
+static const char *set(const jetkvm_network_settings_t *requested, bool udp_range_present, void *ctx)
 {
     (void)ctx;
     /* As jetkvm_network_settings_set: an empty hostname saves the default. */
     jetkvm_network_settings_t settings = *requested;
+    if (concurrent_range) {
+        snprintf(saved.webrtc_udp_port_range, sizeof(saved.webrtc_udp_port_range), "%s", concurrent_range);
+        concurrent_range = NULL;
+    }
+    if (!udp_range_present)
+        memcpy(settings.webrtc_udp_port_range, saved.webrtc_udp_port_range,
+               sizeof(settings.webrtc_udp_port_range));
     (void)jetkvm_network_settings_fill_hostname(&settings, "e8f60a01b2cf");
     const char *error = jetkvm_network_settings_validate(&settings);
     if (error) return error;
@@ -492,8 +500,8 @@ static void test_ipv6_mode(void)
     assert(jetkvm_network_settings_connectivity_equal(&a, &b));
 
     /* Blobs saved before ipv6_mode load as disabled; an unknown mode does not load. */
-    _Static_assert(sizeof(jetkvm_network_settings_t) == JETKVM_NETWORK_SETTINGS_MDNS_SIZE + 1,
-                   "ipv6_mode is the last byte");
+    _Static_assert(JETKVM_NETWORK_SETTINGS_IPV6_SIZE == JETKVM_NETWORK_SETTINGS_MDNS_SIZE + 1,
+                   "ipv6_mode is the last byte of the old layout");
     b.mdns_mode = JETKVM_MDNS_MODE_IPV4_ONLY;
     assert(jetkvm_network_settings_from_blob(&b, JETKVM_NETWORK_SETTINGS_MDNS_SIZE, &loaded));
     assert(loaded.ipv6_mode == JETKVM_IPV6_MODE_DISABLED && loaded.mdns_mode == JETKVM_MDNS_MODE_IPV4_ONLY);
@@ -566,6 +574,54 @@ static void test_static_network_binding(void)
     /* Unbound (Ethernet, or before an upgrade binds it) and no known network. */
     assert(jetkvm_network_settings_static_applies(&settings, "", "Office"));
     assert(jetkvm_network_settings_static_applies(&settings, "Home", NULL));
+}
+
+static void test_webrtc_udp_port_range(void)
+{
+    jetkvm_network_settings_defaults(&saved, "e8f60a01b2cf");
+    uint16_t min, max;
+    assert(jetkvm_network_settings_udp_port_range("", &min, &max) && !min && !max);
+    assert(jetkvm_network_settings_udp_port_range("49152-49159", &min, &max) &&
+           min == 49152 && max == 49159);
+    assert(jetkvm_network_settings_udp_port_range("1024-1024", &min, &max) &&
+           min == 1024 && max == 1024);
+    assert(jetkvm_network_settings_udp_port_range("1024-65535", &min, &max) &&
+           min == 1024 && max == 65535);
+    assert(jetkvm_network_settings_udp_port_range("51820-51821", &min, &max) &&
+           min == 51820 && max == 51821);
+    assert(jetkvm_network_settings_udp_port_range("49152-65535", &min, &max) &&
+           min == 49152 && max == 65535);
+    const char *invalid[] = {"0-1", "1-10", "1023-1024", "1024-1023", "49159-49152",
+                             "1024-65536", "1024", "1024-1025x", " 1024-1025", "1024-",
+                             "999999-1", "-1-2", "51820-51820"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
+        assert(!jetkvm_network_settings_udp_port_range(invalid[i], &min, &max));
+
+    jetkvm_control_context_t context = {
+        .get_network_settings = get, .set_network_settings = set,
+    };
+    cJSON *reply = rpc(&context, "getNetworkSettings", NULL);
+    cJSON *settings = cJSON_Duplicate(cJSON_GetObjectItemCaseSensitive(reply, "result"), true);
+    assert(!strcmp(cJSON_GetObjectItemCaseSensitive(settings, "webrtc_udp_port_range")->valuestring, ""));
+    replace(settings, "webrtc_udp_port_range", "49152-49159");
+    assert(submit(&context, settings) && !strcmp(saved.webrtc_udp_port_range, "49152-49159"));
+    jetkvm_network_settings_t loaded;
+    assert(jetkvm_network_settings_from_blob(&saved, sizeof(saved), &loaded) &&
+           !strcmp(loaded.webrtc_udp_port_range, "49152-49159"));
+    assert(jetkvm_network_settings_from_blob(&saved, JETKVM_NETWORK_SETTINGS_IPV6_SIZE, &loaded) &&
+           !loaded.webrtc_udp_port_range[0]);
+    assert(jetkvm_network_settings_connectivity_equal(&saved, &loaded));
+    replace(settings, "webrtc_udp_port_range", "49159-49152");
+    assert(!submit(&context, settings));
+    replace(settings, "webrtc_udp_port_range", "1023-1024");
+    assert(!submit(&context, settings));
+    cJSON_DeleteItemFromObjectCaseSensitive(settings, "webrtc_udp_port_range");
+    concurrent_range = "50000-50100";
+    assert(submit(&context, settings) && !strcmp(saved.webrtc_udp_port_range, "50000-50100"));
+    replace(settings, "webrtc_udp_port_range", "");
+    assert(submit(&context, settings) && !saved.webrtc_udp_port_range[0]);
+    cJSON_Delete(settings);
+    cJSON_Delete(reply);
 }
 
 int main(void)
@@ -669,5 +725,6 @@ int main(void)
     test_time_sync_settings();
     test_mdns_mode();
     test_ipv6_mode();
+    test_webrtc_udp_port_range();
     puts("network validation, RPC round-trip, unsupported fields, time sync, mDNS mode, IPv6 mode and lease tests passed");
 }

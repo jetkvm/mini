@@ -12,7 +12,7 @@ import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { FIRMWARE_INPUTS, benchBuildArguments, benchVersion, outputInCheckout } from './build.mjs';
 import { beepClock, beepDelayMs, beepDetector, levelBetween, pageSound, playsTrack, toneFinder } from './audio.mjs';
-import { CHANGE_FINISH_SECONDS, SETTLE_CAP_SECONDS, SETTLE_CONFIRM_SECONDS, allOff, drive, overHttp, settledAt, until, validateList, withoutVariables } from './driver.mjs';
+import { CHANGE_FINISH_SECONDS, SETTLE_CAP_SECONDS, SETTLE_CONFIRM_SECONDS, allOff, drive, notTestedIn, overHttp, settledAt, until, validateList, withoutVariables } from './driver.mjs';
 import { httpsCalls, httpsSwitch } from './https.mjs';
 import { EXIT, changeLine, expand, finishSeconds, judge, readJsonc, report, secondsNotNormal, toolVersion, toolVersionNotes, validateCriteria, validateKnown } from './judge.mjs';
 import { MOUNTS, RELEASES_URL, VARIABLES, adopt, checkSenderType, mediumOnHost, noisePictureOn, otherMode, parseSize, readFirmware, senderOverride, senderToInstall, serve, updateCheckSwitch } from './switches.mjs';
@@ -1646,6 +1646,42 @@ test('the tailscale switch joins with the key of its file, moves the page to the
   assert.equal(at, 'https://192.0.2.100/');
 });
 
+test('without a key file, tailscale is available only on a Mini that is in a tailnet, and the switch sends no authKey, which would erase the stored one', async () => {
+  const sent = [];
+  let loggedIn = true;
+  let at = 'http://192.0.2.100/';
+  const rpc = async (method, params) => {
+    if (method === 'setTailscaleConfig') sent.push(params);
+    return method === 'getTailscaleStatus' ? { loggedIn, running: true, self: { tailscaleIPs: ['100.64.0.7'] } } : null;
+  };
+  const sw = tailscaleSwitch({ page: { url: () => at, goto: async url => { at = url; } }, url: at, rpc, path: async () => 'direct' });
+  assert.equal(await sw.available(), true);
+  await sw.prepare();
+  await sw.on();
+  assert.equal(at, 'http://100.64.0.7/');
+  await sw.off();
+  assert.deepEqual(sent, [{ enabled: true }, { enabled: false }]);
+  loggedIn = false;
+  assert.equal(await sw.available(), false);
+  assert.equal(await tailscaleSwitch({ rpc, keyFile: '/key' }).available(), true);
+  assert.equal(await tailscaleSwitch({ rpc: async () => { throw new Error('Method not found'); } }).available(), false);
+});
+
+test('a feature that is only in left-out states is not tested either', () => {
+  const planned = [{ state: { video: true, mqtt: true, cloud: true } }, { state: { video: true, hid: true } }];
+  const list = withoutVariables(planned, ['mqtt']);
+  assert.deepEqual(notTestedIn(planned, list, [{ variable: 'mqtt', reason: '--without' }, { variable: 'ota', reason: '--without' }]),
+    [{ variable: 'mqtt', reason: '--without' }, { variable: 'cloud', reason: 'its states are left out too' }]);
+});
+
+test('the report ends with the features that the run left out and the reasons', () => {
+  const rows = recording(5, { video: true });
+  const last = notTested => report(judge([{ run: { list: 'short', notTested } }, ...rows], rules(VIDEO)), T0).split('\n').slice(-2);
+  assert.deepEqual(last([{ variable: 'tailscale', reason: 'no key' }, { variable: 'upload', reason: '--without' }]),
+    ['PASS', 'Not tested: tailscale (no key), upload (--without)']);
+  assert.equal(last([])[1], 'PASS');
+});
+
 test('an adoption has its time once, from the request for the Mini\'s /adopt page to the name page, and a second adoption has its own', () => {
   const criteria = rules({ while: { cloud: true }, measure: 'adoptMs', max: 2000 });
   const rows = adoptions => recording(20, second => ({ video: true, cloud: (second >= 2 && second < 10) || second >= 12 })).map((row, second) => {
@@ -2248,9 +2284,10 @@ test('no state change in lists.jsonc moves the page under a load that runs in th
   }
 });
 
-test('lists.jsonc defines short and full, with HTTPS folded into both', () => {
+test('lists.jsonc defines short and full, with HTTPS folded into both, and vpnUpload, with an upload beside each VPN', () => {
   const lists = readJsonc(path.join(here, '..', 'lists.jsonc'));
-  assert.deepEqual(Object.keys(lists).sort(), ['full', 'short']);
+  assert.deepEqual(Object.keys(lists).sort(), ['full', 'short', 'vpnUpload']);
+  for (const vpn of ['tailscale', 'wireguard']) assert.ok(lists.vpnUpload.some(({ state }) => state[vpn] && state.upload), vpn);
 
   assert.equal(lists.short.some(step => step.state.ota), false);
   assert.ok(lists.short.some(step => !step.state.https));
@@ -2263,7 +2300,7 @@ test('lists.jsonc defines short and full, with HTTPS folded into both', () => {
     if (state.audio) assert.deepEqual(on.filter(name => MOUNTS.includes(name) || name === 'ota'), []);
     assert.ok(MOUNTS.filter(name => state[name]).length <= 1, 'one mount at a time');
   }
-  for (const { state } of [...lists.short, ...lists.full]) assert.ok(!state.tailscale || !state.wireguard, 'one VPN at a time');
+  for (const { state } of Object.values(lists).flat()) assert.ok(!state.tailscale || !state.wireguard, 'one VPN at a time');
 
   const firstHttps = lists.full.findIndex(step => step.state.https);
   assert.ok(firstHttps > 0);
@@ -5760,6 +5797,7 @@ test('the build has the bench file\'s board, setup code and cloud key URL, USB d
     { BOARD: 'ethernet', WIFI_SETUP_LOG_CODE: '0', MOCK_CLOUD_JWKS_URL: 'https://192.168.1.102:8791/oidc/jwks', USB_DEBUGGING: '1', MEMORY_OWNERS: '1', VIDEO_TUNING: '1' });
   assert.equal(benchBuildArguments(ethernet, true).MOCK_CLOUD_JWKS_URL, 'http://192.168.1.102:8791/oidc/jwks');
   assert.equal(benchBuildArguments(ethernet, false, false).USB_DEBUGGING, '0');
+  assert.equal(benchBuildArguments(ethernet, false, true, false).MEMORY_OWNERS, '0');
   assert.deepEqual(benchBuildArguments({ JETKVM_SKU: 'jetkvm-mini-wireless', JETKVM_WIFI_SSID: 'bench' }, false),
     { BOARD: 'wifi', WIFI_SETUP_LOG_CODE: '1', MOCK_CLOUD_JWKS_URL: '', USB_DEBUGGING: '1', MEMORY_OWNERS: '1', VIDEO_TUNING: '1' });
   assert.throws(() => benchBuildArguments({ JETKVM_SKU: 'jetkvm' }, false), /JETKVM_SKU "jetkvm"/);

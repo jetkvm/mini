@@ -109,6 +109,7 @@ test('an answer to a page opened at an address that is not on the Mini also offe
       await mini.close();
     }
   });
+  const udpRange = (await mini.rpc('getNetworkSettings')).webrtc_udp_port_range;
   // A blank page: mini.page records the data channels it creates.
   const blank = await mini.page.context().browser().newPage();
   const offer = await blank.evaluate(async () => {
@@ -132,6 +133,13 @@ test('an answer to a page opened at an address that is not on the Mini also offe
 
   const own = candidates(await answerFor(url, url.hostname, cookie, offer));
   const hosts = own.filter(candidate => candidate.type === 'host' && ipv4(candidate.address));
+  if (udpRange) {
+    const [min, max] = udpRange.split('-').map(Number);
+    for (const candidate of own.filter(candidate => candidate.type === 'host')) {
+      assert.ok(candidate.port >= min && candidate.port <= max,
+        `host candidate port ${candidate.port} is within ${min}-${max}`);
+    }
+  }
   assert.ok(hosts.length > 0, `the answer has an IPv4 host candidate: ${JSON.stringify(own)}`);
   assert.deepEqual(own.filter(candidate => candidate.type === 'srflx'), [], 'the Mini\'s own address adds no candidate');
 

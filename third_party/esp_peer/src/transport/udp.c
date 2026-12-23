@@ -92,6 +92,32 @@ int WEAK udp_socket_open(udp_socket_t *udp_socket, bool ipv6_support)
     return 0;
 }
 
+bool WEAK udp_local_port_range(uint16_t *min, uint16_t *max)
+{
+    *min = *max = 0;
+    return true;
+}
+
+static int bind_udp_port(int fd, struct sockaddr *address, socklen_t length,
+                         uint16_t *network_port, uint16_t min, uint16_t max)
+{
+    uint16_t requested = ntohs(*network_port);
+    if (min && requested && (requested < min || requested > max)) {
+        errno = EADDRNOTAVAIL;
+        return -1;
+    }
+    if (min && *network_port == 0) {
+        for (unsigned port = min; port <= max; ++port) {
+            *network_port = htons(port);
+            if (bind(fd, address, length) == 0) return 0;
+            if (errno != EADDRINUSE) return -1;
+        }
+        errno = EADDRINUSE;
+        return -1;
+    }
+    return bind(fd, address, length);
+}
+
 int WEAK udp_socket_bind(udp_socket_t *udp_socket, esp_peer_addr_t *addr)
 {
     if (udp_socket->fd < 0) {
@@ -99,14 +125,20 @@ int WEAK udp_socket_bind(udp_socket_t *udp_socket, esp_peer_addr_t *addr)
         return -1;
     }
 
+    uint16_t min, max;
+    if (!udp_local_port_range(&min, &max) || (min && min > max)) {
+        ESP_LOGE(TAG, "Invalid local UDP port range");
+        return -1;
+    }
+
     if (udp_socket->fd >= 0) {
-        struct sockaddr_in sin;
+        struct sockaddr_in sin = {0};
         socklen_t sin_len = sizeof(sin);
         sin.sin_family = AF_INET;
         sin.sin_port = htons(addr->port);
         sin.sin_addr.s_addr = htonl(INADDR_ANY);
 
-        if (bind(udp_socket->fd, (struct sockaddr *)&sin, sin_len) < 0) {
+        if (bind_udp_port(udp_socket->fd, (struct sockaddr *)&sin, sin_len, &sin.sin_port, min, max) < 0) {
             ESP_LOGE(TAG, "Failed to bind ipv4 socket");
             return -1;
         }
@@ -119,9 +151,12 @@ int WEAK udp_socket_bind(udp_socket_t *udp_socket, esp_peer_addr_t *addr)
         sin6.sin6_port = htons(addr->port);
         sin6.sin6_addr = in6addr_any;
 
-        if (bind(udp_socket->ipv6_fd, (struct sockaddr *)&sin6, sizeof(sin6)) < 0) {
+        if (bind_udp_port(udp_socket->ipv6_fd, (struct sockaddr *)&sin6, sizeof(sin6), &sin6.sin6_port, min, max) < 0) {
             ESP_LOGE(TAG, "Failed to bind ipv6 socket");
-            return -1;
+            /* Keep the usable IPv4 socket. The ICE agent has not yet
+             * published either socket to the session. */
+            close(udp_socket->ipv6_fd);
+            udp_socket->ipv6_fd = -1;
         }
     }
 

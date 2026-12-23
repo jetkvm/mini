@@ -1,0 +1,16 @@
+diff --git a/managed_components/espressif__esp_hosted/host/drivers/transport/transport_drv.c b/managed_components/espressif__esp_hosted/host/drivers/transport/transport_drv.c
+--- a/managed_components/espressif__esp_hosted/host/drivers/transport/transport_drv.c
++++ b/managed_components/espressif__esp_hosted/host/drivers/transport/transport_drv.c
+@@ -39,2 +39,7 @@
+ DEFINE_LOG_TAG(transport);
++
++/* Up to this length a station frame is no video packet: ping reply, input,
++ * RTCP, TCP ACK. The slave's queue keeps room for a few of them above its
++ * throttling threshold. */
++#define H_STA_TX_SMALL_FRAME 300
+ static char chip_type = ESP_PRIV_FIRMWARE_CHIP_UNRECOGNIZED;
+@@ -285,3 +290,3 @@
+ 
+-	if (unlikely(wifi_tx_throttling)) {
++	if (unlikely(wifi_tx_throttling) && len > H_STA_TX_SMALL_FRAME) {
+ 	#if ESP_PKT_STATS

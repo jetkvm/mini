@@ -78,7 +78,8 @@ bool jetkvm_network_settings_from_blob(const void *blob, size_t size, jetkvm_net
 {
     if (!blob || !settings || (size != sizeof(*settings) && size != JETKVM_NETWORK_SETTINGS_LEGACY_SIZE &&
                                size != JETKVM_NETWORK_SETTINGS_TIME_SYNC_SIZE &&
-                               size != JETKVM_NETWORK_SETTINGS_MDNS_SIZE)) return false;
+                               size != JETKVM_NETWORK_SETTINGS_MDNS_SIZE &&
+                               size != JETKVM_NETWORK_SETTINGS_IPV6_SIZE)) return false;
     memset(settings, 0, sizeof(*settings));
     memcpy(settings, blob, size);
     return jetkvm_network_settings_validate(settings) == NULL;
@@ -95,6 +96,36 @@ bool jetkvm_network_settings_connectivity_equal(const jetkvm_network_settings_t 
 {
     return memcmp(a, b, JETKVM_NETWORK_SETTINGS_LEGACY_SIZE) == 0;
 }
+static bool parse_port(const char **cursor, uint16_t *port)
+{
+    const char *p = *cursor;
+    unsigned value = 0;
+    unsigned digits = 0;
+    while (*p >= '0' && *p <= '9') {
+        value = value * 10U + (unsigned)(*p++ - '0');
+        if (++digits > 5 || value > UINT16_MAX) return false;
+    }
+    if (!digits || value < 1024U) return false;
+    *cursor = p;
+    *port = (uint16_t)value;
+    return true;
+}
+
+bool jetkvm_network_settings_udp_port_range(const char *range, uint16_t *min, uint16_t *max)
+{
+    *min = *max = 0;
+    if (!range[0]) return true;
+    uint16_t first, last;
+    if (!parse_port(&range, &first) || *range++ != '-' ||
+        !parse_port(&range, &last) || *range || first > last) return false;
+    /* Tailscale binds UDP 51820. A range of only that port leaves none for a
+     * session, and the settings page needs a session to change it back. */
+    if (first == 51820U && last == 51820U) return false;
+    *min = first;
+    *max = last;
+    return true;
+}
+
 const char *jetkvm_network_settings_validate(const jetkvm_network_settings_t *settings)
 {
     if (!settings || !memchr(settings->hostname, 0, sizeof(settings->hostname)) ||
@@ -123,6 +154,10 @@ const char *jetkvm_network_settings_validate(const jetkvm_network_settings_t *se
             (settings->time_sync_ntp_servers[i][0] && !ntp_server(settings->time_sync_ntp_servers[i])))
             return "NTP server must be a hostname or IPv4 address";
     }
+    uint16_t min, max;
+    if (!memchr(settings->webrtc_udp_port_range, 0, sizeof(settings->webrtc_udp_port_range)) ||
+        !jetkvm_network_settings_udp_port_range(settings->webrtc_udp_port_range, &min, &max))
+        return "Invalid WebRTC UDP port range";
     /* DHCP leases need not satisfy our static subnet policy. Only require
      * bounded strings in inactive persisted fields so they remain safe to read. */
     if (settings->dhcp) return NULL;

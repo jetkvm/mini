@@ -1,0 +1,26 @@
+--- a/slave/main/esp_hosted_coprocessor.c
++++ b/slave/main/esp_hosted_coprocessor.c
+@@ -75,7 +75,7 @@
+ #define TO_HOST_QUEUE_SIZE               10
+ 
+ #define ETH_DATA_LEN                     1500
+-#define MAX_WIFI_STA_TX_RETRY            2
++#define MAX_WIFI_STA_TX_RETRY            100
+ 
+ volatile uint8_t datapath = 0;
+ volatile uint8_t station_connected = 0;
+@@ -696,12 +696,12 @@
+ #ifdef CONFIG_ESP_HOSTED_WIFI_TX_RETRY_ENABLED
+ 		do {
+ 			ret = esp_wifi_internal_tx(WIFI_IF_STA, payload, payload_len);
+-			if (ret) {
++			if (ret == ESP_ERR_NO_MEM) {
+ 				vTaskDelay(pdMS_TO_TICKS(1));
+ 			}
+ 
+ 			retry_wifi_tx--;
+-		} while (ret && retry_wifi_tx);
++		} while (ret == ESP_ERR_NO_MEM && retry_wifi_tx);
+ #else
+ 		ret = esp_wifi_internal_tx(WIFI_IF_STA, payload, payload_len);
+ #endif

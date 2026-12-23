@@ -66,6 +66,15 @@
 
 
 
+/* The peer transport's weak default is automatic. Snapshot the saved range
+ * once at bind time; existing sessions retain their sockets. */
+bool udp_local_port_range(uint16_t *min, uint16_t *max)
+{
+    jetkvm_network_settings_t settings;
+    return jetkvm_network_settings_get(&settings, NULL) &&
+           jetkvm_network_settings_udp_port_range(settings.webrtc_udp_port_range, min, max);
+}
+
 _Static_assert(JETKVM_CONTROL_WOL_MAX_DEVICES == JETKVM_WOL_MAX_DEVICES,
                "control and storage WOL list limits must match");
 _Static_assert(JETKVM_CONTROL_WOL_NAME_CAPACITY == JETKVM_WOL_NAME_CAPACITY,

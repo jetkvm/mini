@@ -2934,6 +2934,7 @@ esp_err_t jetkvm_usb_hid_deinit(void)
     if (error == ESP_OK) {
         jetkvm_audio_usb_ready(false);
         jetkvm_microphone_usb_ready(false, 0);
+        jetkvm_camera_usb_stopped();
     } else {
         jetkvm_audio_usb_pause(false);
         jetkvm_camera_usb_ready(camera);

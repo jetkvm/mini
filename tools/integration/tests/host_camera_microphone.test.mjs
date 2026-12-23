@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { hostAgent } from '../lib/host.mjs';
 import { connect, until } from '../lib/mini.mjs';
 import { hostTestUsb } from '../lib/usb.mjs';
+import { webrtcStats } from '../lib/video.mjs';
 
 const INPUT_DEVICES = ['keyboard', 'absolute_mouse', 'relative_mouse'];
 const MODES = [
@@ -72,6 +73,23 @@ test('the host gets a picture from the Mini\'s camera in every mode, also while 
   }
   await until(() => mini.rpc('getCameraState'), state => !state.streaming, 1);
   await host.inputDevices(INPUT_DEVICES, 10);
+});
+
+// A Linux host. The frames take 3 x 96 KiB. An upload to the TF card needs that
+// PSRAM when Tailscale is on too.
+test('the camera has PSRAM for its frames only while the host reads it', { timeout: 180_000 }, async t => {
+  const bench = await setup(t);
+  if (!bench) return;
+  const { host, mini } = bench;
+  await mini.rpc('setUsbDevices', { devices: { ...(await mini.rpc('getUsbDevices')), camera: true } });
+  await until(() => mini.rpc('getCameraState'), state => state.active, 30);
+  await host.inputDevices(INPUT_DEVICES, 30);
+
+  const capture = host.post('/camera/capture', { ...MODES[0], fps: 30, seconds: 4 });
+  await until(() => mini.rpc('getCameraState'), state => state.streaming, 10);
+  const { psramFree: beside } = await webrtcStats(mini);
+  await capture;
+  await until(() => webrtcStats(mini), stats => stats.psramFree - beside >= 256 * 1024, 10);
 });
 
 // A Linux host. No browser shares a microphone, so the host records silence.

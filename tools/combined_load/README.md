@@ -6,16 +6,18 @@ Runs several Mini features at once (video, audio, virtual media, uploads, OS Ser
 
 ```sh
 tools/combined_load/run.sh <bench>                # runs `short` (default)
-tools/combined_load/run.sh <bench> --list=full    # runs full pairwise coverage
+tools/combined_load/run.sh <bench> --list=full    # runs `full`
 ```
 
-`<bench>` is a bench file in `tools/benches/` (see `example.env`). The script builds this checkout for the bench's board, installs it if the Mini runs another build, and runs the `short` list by default.
+`<bench>` is a bench file in `tools/benches/` (see `example.env`). The script builds this checkout for the bench's board, installs it if the Mini runs another build, and runs the `short` list by default. Before that list it installs a second build and runs `vpnUpload` on it. The run fails if either list fails.
 
 With an existing image:
 
 ```sh
-node tools/combined_load/runner/run.mjs <bench> --image=<file> [--install] [--list=short|full] [--without=<variable>,...] [--out=<dir>] [--plain-cloud]
+node tools/combined_load/runner/run.mjs <bench> --image=<file> [--install] [--release-layout-image=<file>] [--list=short|full|vpnUpload] [--without=<variable>,...] [--out=<dir>] [--plain-cloud]
 ```
+
+With `--release-layout-image`, which needs `--install`, `vpnUpload` runs on that image before the list of `--list`. Build that image with `runner/build.mjs <bench> <dir> --memory-owners-off`.
 
 `--without=ota` skips the update; `--without=upload,tfMountCdrom,tfMountDisk` suits a Mini without a TF card; `--without=https` runs the HTTPS states over HTTP instead, and without the camera and the microphone where Tailscale or WireGuard is on: the browser shares them only on a secure page, and over HTTP it treats only the Mini's LAN address as one. Set `JETKVM_SENDER_URL` and `JETKVM_SENDER_SHA256` to test your own OS Services sender build.
 
@@ -23,10 +25,13 @@ Requirements: the Mini in no-password mode with a TF card (1.1 GiB free), and wi
 
 ## Lists
 
-`lists.jsonc` defines two lists:
+`lists.jsonc` defines three lists:
 
 - `short` (default): 7 packed states covering peak contention across HDMI, `osVideo`, cloud, MQTT, OS Services, HID, mounts, audio, packet loss, upload, Tailscale, WireGuard, and HTTPS (no OTA), and a video call (`video`, `hid`, `audio`, `microphone`, `camera`). Two short states with only video come before and after the WireGuard state, because a VPN change loads the page from another address and ends the loads that run in the page. It ends with everything off for 135 s, so that the memory that each feature keeps is judged.
-- `full`: pairwise coverage of every two features a user can combine, beside both HDMI and `osVideo`. First half runs over HTTP (including the `tlsReserveMin` update-check series and takeover); second half turns HTTPS (`self-signed` on port 443) on from the Tailscale and WireGuard blocks through the final OTA.
+- `full`: many combinations of two or more features, beside both HDMI and `osVideo`. It does not have every pair of features, for example `mqtt` or `cloud` with a VPN. First half runs over HTTP (including the `tlsReserveMin` update-check series and takeover); second half turns HTTPS (`self-signed` on port 443) on from the Tailscale and WireGuard blocks through the final OTA.
+- `vpnUpload`: an image upload with Tailscale on and one with WireGuard on, with the camera on in the USB devices. An upload needs 5.56 MB of free PSRAM. The memory count per task of a bench build takes 0.40 MB, and with Tailscale on the Mini then refuses the upload. So this list runs on a build without the count, which has the memory layout of a release.
+
+The Tailscale states need the machine running the tool to be in the Mini's tailnet. `JETKVM_TAILSCALE_AUTH_KEY_FILE` names a file with an auth key, and the tool removes the key from the Mini after the states. Without the variable, the tool uses the identity that the Mini has and keeps it and any stored key. Without both, it leaves the Tailscale states out.
 
 The WireGuard states need Linux, Go and `sudo` without a password on the machine running the tool, which starts a WireGuard server of its own (`tools/wireguard_peer`) on an unused UDP port that the Mini must reach. Without them, the tool leaves these states out. Tailscale and WireGuard are never on at the same time, because the Mini refuses it.
 
@@ -73,7 +78,7 @@ Limits of the check:
 
 ## Report
 
-Each list writes `recording.jsonl` and `report.txt` under `.e2e-out/combined-load/`. Exit status: 0 all passed, 1 a list failed or is undecided, 2 a list did not run, 3 only known failures.
+Each list writes `recording.jsonl` and `report.txt` under `.e2e-out/combined-load/`. Exit status: 0 all passed, 1 a list failed or is undecided, 2 a list did not run, 3 only known failures. A list that is left out, such as `vpnUpload` with `--without=upload`, does not change the exit status; the result names it.
 
 The first line names the list, the board and the length of the walk. Times in the report are minutes:seconds from the start of the walk. Failures, known breaches and notes come next. The report ends with the usability summary, the transfer speeds, the memory per feature, the slowest changes and the result:
 
@@ -102,6 +107,8 @@ MEMORY  per feature: the peak of its tasks in KiB, and the bytes that they kept 
 CHANGES  44, slowest: tailscale on 7.7 s, osVideo off 5.3 s, httpsMountDisk on 4.9 s
 PASS
 ```
+
+If no state of the run had a feature of the list, a line after the result names it and the reason, for example `Not tested: tailscale (no key, and the Mini is not in a tailnet)`.
 
 After each list the tool turns every variable off, retrying any failed switch once from a fresh page load. A last line `LEFT ON` names anything still on afterwards.
 

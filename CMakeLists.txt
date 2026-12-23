@@ -253,6 +253,9 @@ apply_managed_component_patch(patches/esp_hosted-2.12.3-sdio-buffer-wait.patch)
 # A station frame that finds the queue to the slave full is refused, as during
 # the slave's TX throttling, instead of holding lwIP's tcpip thread.
 apply_managed_component_patch(patches/esp_hosted-2.12.3-sta-tx-no-wait.patch)
+# While the slave throttles, only large station frames (video) are refused:
+# ping replies, input and RTCP still take a place in its queue.
+apply_managed_component_patch(patches/esp_hosted-2.12.3-small-frames-first.patch)
 # The SDIO read and write tasks hand the bus lock to each other, so a stream
 # of receive interrupts cannot starve the write task.
 apply_managed_component_patch(patches/esp_hosted-2.12.3-sdio-bus-handoff.patch)

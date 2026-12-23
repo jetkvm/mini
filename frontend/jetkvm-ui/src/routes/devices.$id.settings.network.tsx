@@ -262,6 +262,7 @@ export default function SettingsNetworkRoute() {
     async (data: FieldValues) => {
       const settings = prepareSettings(data);
       const dirty = formState.dirtyFields;
+      if (!dirty.webrtc_udp_port_range) delete settings.webrtc_udp_port_range;
 
       // Build list of critical changes for display
       const changes: { label: string; from: string; to: string }[] = [];
@@ -524,6 +525,38 @@ export default function SettingsNetworkRoute() {
                     </div>
                   )}
                 </div>
+              )}
+
+              {watch("webrtc_udp_port_range") !== undefined && (
+                <SettingsItem
+                  title={m.network_webrtc_udp_port_range_title()}
+                  description={m.network_webrtc_udp_port_range_description()}
+                >
+                  <InputField
+                    size="SM"
+                    placeholder="49152-49159"
+                    maxLength={11}
+                    {...register("webrtc_udp_port_range", {
+                      validate: value => {
+                        if (!value) return true;
+                        const match = /^(\d{1,5})-(\d{1,5})$/.exec(value);
+                        if (
+                          !match ||
+                          Number(match[1]) < 1024 ||
+                          Number(match[2]) > 65535 ||
+                          Number(match[1]) > Number(match[2])
+                        ) {
+                          return m.network_webrtc_udp_port_range_invalid();
+                        }
+                        if (value === "51820-51820") {
+                          return m.network_webrtc_udp_port_range_tailscale();
+                        }
+                        return true;
+                      },
+                    })}
+                    error={formState.errors.webrtc_udp_port_range?.message}
+                  />
+                </SettingsItem>
               )}
 
               {hasMdns && (

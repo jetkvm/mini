@@ -112,7 +112,22 @@ static esp_err_t save(const jetkvm_network_settings_t *settings)
     nvs_handle_t nvs;
     esp_err_t err = nvs_open("jk_network", NVS_READWRITE, &nvs);
     if (err != ESP_OK) return err;
-    err = nvs_set_blob(nvs, "config", settings, sizeof(*settings));
+    /* The range is independent of the management address. Preserve the old
+     * config layout even when a range is configured, so OTA rollback works.
+     * Write the separate key first, including an explicit empty range. */
+    char previous_range[sizeof(settings->webrtc_udp_port_range)] = {0};
+    size_t previous_size = sizeof(previous_range);
+    esp_err_t previous_err = nvs_get_str(nvs, "udp_range", previous_range, &previous_size);
+    err = nvs_set_str(nvs, "udp_range", settings->webrtc_udp_port_range);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(nvs, "config", settings, JETKVM_NETWORK_SETTINGS_IPV6_SIZE);
+        if (err != ESP_OK) {
+            esp_err_t restored = previous_err == ESP_OK ? nvs_set_str(nvs, "udp_range", previous_range) :
+                nvs_erase_key(nvs, "udp_range");
+            if (restored == ESP_OK) (void)nvs_commit(nvs);
+            else ESP_LOGW(TAG, "Could not restore WebRTC UDP range");
+        }
+    }
     if (err == ESP_OK) err = nvs_commit(nvs);
     nvs_close(nvs);
     return err;
@@ -311,6 +326,8 @@ static void apply_worker(void *arg)
         memcpy(&rollback, &s_settings, JETKVM_NETWORK_SETTINGS_LEGACY_SIZE);
         rollback.mdns_mode = s_settings.mdns_mode;
         rollback.ipv6_mode = s_settings.ipv6_mode;
+        memcpy(rollback.webrtc_udp_port_range, s_settings.webrtc_udp_port_range,
+               sizeof(rollback.webrtc_udp_port_range));
         s_settings = rollback;
         s_apply_failed = save(&s_settings) != ESP_OK || apply_time_sync(&s_settings) != ESP_OK;
     }
@@ -418,13 +435,26 @@ esp_err_t jetkvm_network_settings_init(esp_netif_t *netif)
                 s_binding_untrusted = true;
                 ESP_LOGW(TAG, "A static IPv4 update did not finish; Wi-Fi uses DHCP until the next save");
             }
+            char range[sizeof(s_settings.webrtc_udp_port_range)] = {0};
+            size_t range_size = sizeof(range);
+            esp_err_t range_err = nvs_get_str(nvs, "udp_range", range, &range_size);
             nvs_close(nvs);
-            if (err != ESP_OK || !jetkvm_network_settings_from_blob(blob, size, &s_settings)) {
+            bool loaded = err == ESP_OK && jetkvm_network_settings_from_blob(blob, size, &s_settings);
+            if (!loaded) {
                 jetkvm_network_settings_defaults(&s_settings, s_device_id);
                 if (err != ESP_ERR_NVS_NOT_FOUND) ESP_LOGW(TAG, "Invalid saved network settings; using DHCP");
             } else if (jetkvm_network_settings_migrate_hostname(&s_settings, s_device_id)) {
                 ESP_LOGI(TAG, "Replacing the old default hostname esp32p4 with %s", s_settings.hostname);
             }
+            uint16_t min, max;
+            if (range_err == ESP_OK && jetkvm_network_settings_udp_port_range(range, &min, &max)) {
+                memcpy(s_settings.webrtc_udp_port_range, range, sizeof(range));
+            } else if (range_err != ESP_ERR_NVS_NOT_FOUND) {
+                memset(s_settings.webrtc_udp_port_range, 0, sizeof(range));
+                ESP_LOGW(TAG, "Invalid saved WebRTC UDP range; using automatic allocation");
+            }
+            if (loaded && size == sizeof(s_settings) && save(&s_settings) != ESP_OK)
+                ESP_LOGW(TAG, "Could not migrate WebRTC UDP range storage");
         }
         (void)apply_time_sync(&s_settings);
     }
@@ -505,7 +535,8 @@ bool jetkvm_network_settings_get(jetkvm_network_settings_t *settings, void *ctx)
     xSemaphoreGive(s_lock);
     return true;
 }
-const char *jetkvm_network_settings_set(const jetkvm_network_settings_t *requested, void *ctx)
+const char *jetkvm_network_settings_set(const jetkvm_network_settings_t *requested,
+                                        bool udp_range_present, void *ctx)
 {
     (void)ctx;
     if (!requested) return "Invalid network settings";
@@ -519,6 +550,10 @@ const char *jetkvm_network_settings_set(const jetkvm_network_settings_t *request
         return "IPv6 is not supported on this Mini";
     if (!s_lock || !active_netif()) return "Network interface unavailable";
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    /* Preserve an omitted field using the current value, not an RPC snapshot. */
+    if (!udp_range_present)
+        memcpy(filled.webrtc_udp_port_range, s_settings.webrtc_udp_port_range,
+               sizeof(filled.webrtc_udp_port_range));
     if (s_pending) error = "Network settings are still being applied";
     else if (!s_apply_failed && memcmp(&s_settings, settings, sizeof(*settings)) == 0) error = NULL;
     else if (!s_apply_failed && jetkvm_network_settings_connectivity_equal(&s_settings, settings)) {

@@ -28,9 +28,26 @@
       "holdSeconds": 135 }
   ],
 
-  // Full pairwise coverage: first half over HTTP (including the tlsReserveMin
-  // update-check series and takeover), second half over HTTPS from Tailscale
-  // through the final OTA.
+  // An image upload while a VPN is on. The memory count per task leaves too
+  // little free memory for it, so run.sh runs this list on a build without the
+  // count. The camera of the USB devices also takes memory, and the state with
+  // camera makes the run refuse a Mini without it.
+  "vpnUpload": [
+    { "state": { "https": true, "video": true, "camera": true },
+      "holdSeconds": 5 },
+    { "state": { "https": true, "video": true, "tailscale": true, "upload": true },
+      "holdSeconds": 10 },
+    { "state": { "https": true, "video": true },
+      "holdSeconds": 5 },
+    { "state": { "https": true, "video": true, "wireguard": true, "upload": true },
+      "holdSeconds": 10 },
+    { "state": {},
+      "holdSeconds": 0 }
+  ],
+
+  // Broad coverage of features together: first half over HTTP (including the
+  // tlsReserveMin update-check series and takeover), second half over HTTPS
+  // from Tailscale through the final OTA.
   "full": [
     { "state": { "video": true },
       "holdSeconds": 3 },

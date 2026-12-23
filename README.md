@@ -70,6 +70,24 @@ idf.py -B build-wifi -p /dev/ttyACM0 flash monitor
 
 Once it boots, open the address shown on the device's display in a browser.
 
+### Local WebRTC UDP port range
+
+In Settings > Network, enter an inclusive range such as `49152-49159` in
+WebRTC UDP ports, then save. Leave the field empty (default) for
+automatic allocation. Ports 1024–65535 are accepted; prefer the dynamic/private
+range 49152–65535. The setting persists across reboots and applies to
+new WebRTC sessions; reconnect to use the new range.
+
+The range applies to the Mini's local UDP sockets, not to the browser's ports,
+an external STUN/TURN server or NAT mappings. IPv4 and IPv6 may occupy separate
+ports; leave room for both and reconnection. If no port is left for IPv6, the
+session uses IPv4 only. If no port is left for IPv4, the session does not
+start; the Mini never binds a port outside the range. Tailscale uses port 51820,
+so the Mini refuses the range `51820-51820`. A wider range can contain 51820.
+Ensure the firewall permits the selected range before changing it. The range is
+stored separately from network settings, so older firmware can still read the
+management configuration after a downgrade or OTA rollback.
+
 ## Tests
 
 ```sh

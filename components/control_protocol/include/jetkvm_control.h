@@ -1145,6 +1145,8 @@ typedef struct {
     /* A jetkvm_ipv6_mode_t. Appended after mdns_mode; older blobs load as 0,
      * "disabled". */
     uint8_t ipv6_mode;
+    /* Empty means automatic local ICE UDP port allocation. */
+    char webrtc_udp_port_range[12];
 } jetkvm_network_settings_t;
 
 /* The IPv6 setting (upstream ipv6_mode). The Mini takes "disabled",
@@ -1523,7 +1525,8 @@ typedef struct {
      *  its network, so the reply is the last message of the session. */
     const char *(*set_wifi_access_point)(bool enabled, void *ctx);
     bool (*get_network_settings)(jetkvm_network_settings_t *settings, void *ctx);
-    const char *(*set_network_settings)(const jetkvm_network_settings_t *settings, void *ctx);
+    const char *(*set_network_settings)(const jetkvm_network_settings_t *settings,
+                                        bool udp_range_present, void *ctx);
     /** The interface takes an ipv6_mode other than "disabled". Without it the
      *  mode is a read-only "disabled" and the UI hides the IPv6 setting. */
     bool network_ipv6;

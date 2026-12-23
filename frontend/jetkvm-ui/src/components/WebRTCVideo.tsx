@@ -26,6 +26,7 @@ import {
 import { isOnDevice } from "@/main";
 import notifications from "@/notifications";
 import { isMac, isWindows } from "@/utils";
+import { isWholeMultiple } from "@/utils/wholeMultiple";
 import Actionbar from "@components/ActionBar";
 import AgentVideoOverlay from "@components/AgentVideoOverlay";
 import DiagnosisCard from "@components/DiagnosisCard";
@@ -1180,6 +1181,9 @@ export default function WebRTCVideo({
       style.height = videoHeight / devicePixelRatio;
       style.maxHeight = "100%";
     }
+    const video = { width: videoWidth, height: videoHeight };
+    const box = { width: videoClientWidth, height: videoClientHeight };
+    if (isWholeMultiple(video, box, devicePixelRatio)) style.imageRendering = "pixelated";
     return style;
   }, [
     videoSaturation,
@@ -1188,6 +1192,8 @@ export default function WebRTCVideo({
     videoScaling,
     videoWidth,
     videoHeight,
+    videoClientWidth,
+    videoClientHeight,
     devicePixelRatio,
   ]);
 

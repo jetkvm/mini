@@ -168,8 +168,8 @@ static const c5_release_segment_t c5_release_segments[] = {
     {
         .name = "network adapter",
         .flash_offset = 0x20000,
-        .raw_size = 1267936,
-        .raw_md5 = (const uint8_t *)"b7934a97930fc6a5c2b1f300dfa22a4d",
+        .raw_size = 1251872,
+        .raw_md5 = (const uint8_t *)"387d517481fe4a2729f5a6bc42132ff0",
         .compressed_start = c5_network_adapter_zlib_start,
         .compressed_end = c5_network_adapter_zlib_end,
     },

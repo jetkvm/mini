@@ -57,3 +57,31 @@ test("Actual size shows one stream pixel per device pixel and never crops", asyn
   await openVideo();
   await expect.poll(fillsContainer).toBe(true);
 });
+
+test("A whole multiple of the stream's size shows whole pixels", async ({ page }) => {
+  test.setTimeout(120000);
+  await page.goto("/", { waitUntil: "networkidle" });
+  await ensureRpcReady(page);
+  await wakeDisplay(page);
+  await waitForVideoStream(page);
+  const { width, height } = await waitForVideoDimensions(page);
+  const ratio = await page.evaluate(() => window.devicePixelRatio);
+  const video = page.locator("video");
+  const clientSize = () => video.evaluate(v => [v.clientWidth, v.clientHeight]);
+  const imageRendering = () => video.evaluate(v => getComputedStyle(v).imageRendering);
+  const showVideoAt = async (scale: number) => {
+    const size = [Math.round((scale * width) / ratio), Math.round((scale * height) / ratio)];
+    const current = await clientSize();
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({
+      width: viewport.width + size[0] - current[0],
+      height: viewport.height + size[1] - current[1],
+    });
+    await expect.poll(clientSize).toEqual(size);
+  };
+
+  await showVideoAt(2);
+  await expect.poll(imageRendering).toBe("pixelated");
+  await showVideoAt(1.5);
+  await expect.poll(imageRendering).toBe("auto");
+});
