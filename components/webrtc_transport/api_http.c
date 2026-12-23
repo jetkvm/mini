@@ -464,8 +464,7 @@ static bool reply_has_result(const char *reply, size_t size)
     return result;
 }
 
-/* A certificate token can install a custom certificate/key pair only.
- * Require exactly these fields so future TLS settings remain Admin-only. */
+/* Require exactly these fields so future TLS settings remain Admin-only. */
 static bool certificate_update_allowed(const cJSON *params)
 {
     const cJSON *state = cJSON_GetObjectItemCaseSensitive(params, "state");
