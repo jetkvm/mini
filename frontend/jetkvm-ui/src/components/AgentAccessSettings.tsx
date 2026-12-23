@@ -444,6 +444,7 @@ function ConnectFlow({
   const localOnlyThroughCloud =
     throughCloud && addresses.every(option => option.network === "local");
 
+  const availableRoles = roles.filter(option => kind === "api" || option.value !== "certificate");
   const selectedRole = roles.find(option => option.value === role);
   const connected = tokens.find(token => token.id === connection?.id)?.lastUsedAt != null;
   const statusOf = (number: number) =>
@@ -469,6 +470,11 @@ function ConnectFlow({
     setConnection(created);
     setStep(4);
   };
+
+  const connectFields =
+    client && connection
+      ? client.fields(address.url, connection.secret, serverName, role ?? undefined)
+      : [];
 
   const labels = addressLabels(addresses);
   const addressTabs = (
@@ -606,48 +612,46 @@ function ConnectFlow({
         summary={selectedRole?.title}
       >
         <div className="space-y-2">
-          {roles
-            .filter(option => kind === "api" || option.value !== "certificate")
-            .map(option => (
-              <button
-                key={option.value}
-                type="button"
-                onClick={() => setRole(option.value)}
-                className={cx(
-                  optionCard,
-                  "w-full flex-row gap-x-3",
-                  optionTile(role === option.value),
-                )}
-              >
-                <Card className="w-auto shrink-0 rounded-md bg-column">
-                  <div className="p-1">
-                    <option.Icon className="h-4 w-4 shrink-0 text-accent-ink" />
-                  </div>
-                </Card>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-x-2">
-                    <h3 className="text-sm font-semibold text-ink">{option.title}</h3>
-                    {option.recommended && (
-                      <span className="rounded-full bg-blue-700/10 px-2 py-0.5 text-[10px] leading-none font-medium text-blue-700 dark:bg-blue-400/15 dark:text-blue-300">
-                        Recommended
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-0.5 text-xs text-ink-muted">{option.effect}</p>
-                  {option.allowed > 0 && (
-                    <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
-                      {capabilities.slice(0, option.allowed).map(capability => (
-                        <li key={capability} className="flex items-center gap-x-1 text-xs text-ink">
-                          <CheckIcon weight="bold" className="h-3 w-3 shrink-0 text-green-600" />
-                          {capability}
-                        </li>
-                      ))}
-                    </ul>
+          {availableRoles.map(option => (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => setRole(option.value)}
+              className={cx(
+                optionCard,
+                "w-full flex-row gap-x-3",
+                optionTile(role === option.value),
+              )}
+            >
+              <Card className="w-auto shrink-0 rounded-md bg-column">
+                <div className="p-1">
+                  <option.Icon className="h-4 w-4 shrink-0 text-accent-ink" />
+                </div>
+              </Card>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-x-2">
+                  <h3 className="text-sm font-semibold text-ink">{option.title}</h3>
+                  {option.recommended && (
+                    <span className="rounded-full bg-blue-700/10 px-2 py-0.5 text-[10px] leading-none font-medium text-blue-700 dark:bg-blue-400/15 dark:text-blue-300">
+                      Recommended
+                    </span>
                   )}
                 </div>
-                <Radio checked={role === option.value} />
-              </button>
-            ))}
+                <p className="mt-0.5 text-xs text-ink-muted">{option.effect}</p>
+                {option.allowed > 0 && (
+                  <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+                    {capabilities.slice(0, option.allowed).map(capability => (
+                      <li key={capability} className="flex items-center gap-x-1 text-xs text-ink">
+                        <CheckIcon weight="bold" className="h-3 w-3 shrink-0 text-green-600" />
+                        {capability}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <Radio checked={role === option.value} />
+            </button>
+          ))}
         </div>
       </Step>
 
@@ -742,15 +746,13 @@ function ConnectFlow({
                 </div>
               </div>
             )}
-            {client
-              .fields(address.url, connection.secret, serverName, role ?? undefined)
-              .map((field, index) => (
-                <Snippet
-                  key={field.label ?? index}
-                  {...field}
-                  tabs={index === 0 ? addressTabs : undefined}
-                />
-              ))}
+            {connectFields.map((field, index) => (
+              <Snippet
+                key={field.label ?? index}
+                {...field}
+                tabs={index === 0 ? addressTabs : undefined}
+              />
+            ))}
             {client.note && (
               <p className="text-xs text-ink-subtle">
                 {role === "certificate"
