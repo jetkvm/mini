@@ -114,7 +114,6 @@ test('a certificate token has no access outside custom TLS certificate managemen
     { state: custom, forceHttps: false }]) {
     assert.deepEqual(refusal(await cert.rpc('setTLSState', params)), [403, ROLE_TOO_LOW]);
   }
-  // Valid request shape reaches the existing TLS parser, but invalid PEM cannot change TLS.
   const invalid = await cert.rpc('setTLSState', { state: custom });
   assert.equal(invalid.status, 200);
   assert.equal(invalid.json.error.code, -32603);
