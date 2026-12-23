@@ -93,6 +93,9 @@ test('a certificate token has no access outside custom TLS certificate managemen
   api = await apiAccess(mini);
   const cert = await api.token('certificate');
   const admin = await api.token('admin');
+  const tokens = (await mini.rpc('getApiAccess')).tokens;
+  assert.equal(tokens.find(token => token.id === cert.id)?.role, 'certificate', 'the web UI receives the complete certificate role');
+  assert.equal(tokens.find(token => token.id === admin.id)?.role, 'admin', 'existing roles are unchanged');
   await mini.leave();
 
   for (const method of ['ping', 'getNetworkSettings', 'keyboardReport', 'factoryReset', 'createApiToken']) {
