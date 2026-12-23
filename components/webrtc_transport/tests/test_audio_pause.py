@@ -43,9 +43,9 @@ compact = RENDERER[RENDERER.index("esp_err_t webrtc_stats_json_create_bitrate(")
 assert full.count("add_paused_streams(root, stats.video_pause_sources);") == 1
 assert compact.count("add_paused_streams(root, stats.video_pause_sources);") == 1
 
-# The peer task sends sound before and after each video frame, so it also
-# sees a hold that begins or ends within one turn of its loop.
-assert TRANSPORT.count("send_pending_audio(ctx);") == 2
+# The peer task sends sound before, within and after each video frame, so it
+# also sees a hold that begins or ends within one turn of its loop.
+assert TRANSPORT.count("send_pending_audio(ctx);") == 3
 
 sources = re.search(r"typedef enum \{[^}]*\} webrtc_video_pause_source_t;", HEADER)[0]
 audio_sources = re.search(r"#define WEBRTC_AUDIO_PAUSE_SOURCES .*", HEADER)[0]
@@ -90,6 +90,7 @@ typedef struct {
     bool peer_connected;
     uint8_t video_pause_sources;
     void *peer;
+    uint8_t audio_packet_buf[JETKVM_AUDIO_PACKET_MAX];
 } transport_ctx_t;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))

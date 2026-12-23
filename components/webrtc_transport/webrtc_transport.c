@@ -63,6 +63,7 @@
 #include "webrtc_rpc_adapters_internal.h"
 #include "webrtc_data_channels_internal.h"
 #include "webrtc_sessions_internal.h"
+#include "esp_peer_default.h"
 
 
 
@@ -106,6 +107,11 @@ _Static_assert(JETKVM_CONTROL_WOL_BROADCAST_CAPACITY ==
  * 2 s. When the idle task of the peer task's core has not run for this long,
  * the peer task leaves the core for one tick, in each pass until it has. */
 #define PEER_TASK_IDLE_STARVED_US (1000 * 1000)
+
+/* A 1080p IDR is about 100 packets of 0.45 ms; reading a file transfer's
+ * datagram takes up to 2.5 ms. */
+#define SEND_TURN_INTERVAL_US 3000
+#define SEND_TURN_RX_ATTEMPTS 2U
 
 #define JETKVM_REBOOT_TASK_STACK 3072U
 #define JETKVM_REBOOT_TASK_PRIORITY 1U
@@ -479,8 +485,12 @@ bool webrtc_transport_keyboard_change_pending(void)
  * the peer task waits for this count before it deletes itself. */
 static atomic_uint s_peer_task_wakers;
 
+/* A poll of the empty socket takes 0.1 ms. */
+static atomic_bool s_datagram_waits;
+
 void webrtc_transport_datagram_arrived(void)
 {
+    atomic_store(&s_datagram_waits, true);
     notify_peer_task(&s_ctx);
 }
 
@@ -2576,6 +2586,7 @@ static void reboot_task(void *arg)
 static int64_t send_frame_between_steps(transport_ctx_t *ctx)
 {
     const int64_t start_us = esp_timer_get_time();
+    ctx->send_turn_since_us = start_us;
     send_next_access_unit(ctx, true);
     return esp_timer_get_time() - start_us;
 }
@@ -2637,12 +2648,52 @@ static void send_pending_audio(transport_ctx_t *ctx)
     const bool takes_audio = connected && !paused;
     jetkvm_audio_set_peer_connected(takes_audio);
     if (!ctx->peer || !takes_audio) return;
-    uint8_t packet[JETKVM_AUDIO_PACKET_MAX];
-    esp_peer_audio_frame_t frame = {.data = packet};
+    esp_peer_audio_frame_t frame = {.data = ctx->audio_packet_buf};
     /* Drain fairly before and after video; the queue also absorbs an IDR send. */
-    for (unsigned i = 0; i < 4 && jetkvm_audio_pop(packet, &frame.size, &frame.pts); ++i) {
+    for (unsigned i = 0; i < 4 && jetkvm_audio_pop(frame.data, &frame.size, &frame.pts); ++i) {
         (void)esp_peer_send_audio(ctx->peer, &frame);
     }
+}
+
+/* Must not run from lwip_sendto(): the packet's buffer is still in use there,
+ * and a disconnect would wait forever for the socket's user count.
+ * Receives during service video cost a quarter of its frame rate. */
+void esp_peer_video_packet_sent(void)
+{
+    transport_ctx_t *ctx = &s_ctx;
+    const int64_t start_us = esp_timer_get_time();
+    if (start_us - ctx->send_turn_since_us < SEND_TURN_INTERVAL_US) {
+        return;
+    }
+    portENTER_CRITICAL(&ctx->lock);
+    bool connected = ctx->peer_connected && ctx->peer;
+    const bool service_video = service_video_locked(ctx);
+    portEXIT_CRITICAL(&ctx->lock);
+    if (!connected) {
+        return;
+    }
+    ctx->sending_video = false;
+    int64_t receive_us = 0;
+    if (!service_video && atomic_exchange(&s_datagram_waits, false)) {
+        webrtc_peer_udp_rx_slice_begin(true, SEND_TURN_RX_ATTEMPTS);
+        (void)esp_peer_main_loop(ctx->peer);
+        uint32_t attempts_left = 0U;
+        (void)webrtc_peer_udp_rx_slice_end(&attempts_left);
+        if (!webrtc_peer_udp_rx_emptied()) {
+            atomic_store(&s_datagram_waits, true);
+        }
+        receive_us = esp_timer_get_time() - start_us;
+        ctx->send_turn_receive_us += receive_us;
+        portENTER_CRITICAL(&ctx->lock);
+        connected = ctx->peer_connected;
+        portEXIT_CRITICAL(&ctx->lock);
+    }
+    if (connected) {
+        ctx->send_turn_keyboard_us += publish_keyboard_change(ctx);
+        send_pending_audio(ctx);
+    }
+    ctx->sending_video = true;
+    ctx->send_turn_since_us = esp_timer_get_time() + receive_us;
 }
 
 /* Runs of each core's idle task, counted by its hook, and whether the core
@@ -2811,6 +2862,7 @@ static void peer_task(void *arg)
          * services ICE/DTLS/SRTP and drains network work. */
         phase_us[WEBRTC_PEER_PHASE_MEDIA] = esp_timer_get_time();
         send_pending_audio(ctx);
+        ctx->send_turn_since_us = esp_timer_get_time();
         send_next_access_unit(ctx, false);
         send_pending_audio(ctx);
         phase_us[WEBRTC_PEER_PHASE_MAIN_LOOP] = esp_timer_get_time();
@@ -2896,6 +2948,10 @@ static void peer_task(void *arg)
         send_camera_stream_state(ctx);
         const int64_t frame_after_output_us = send_frame_between_steps(ctx);
         phase_us[WEBRTC_PEER_PHASE_COUNT] = esp_timer_get_time();
+        const int64_t send_turn_receive_us = ctx->send_turn_receive_us;
+        const int64_t send_turn_keyboard_us = ctx->send_turn_keyboard_us;
+        ctx->send_turn_receive_us = 0;
+        ctx->send_turn_keyboard_us = 0;
         unsigned idle_runs_new[portNUM_PROCESSORS];
         for (UBaseType_t c = 0; c < portNUM_PROCESSORS; ++c) {
             const unsigned runs = atomic_load(&s_idle_runs[c]);
@@ -2917,13 +2973,15 @@ static void peer_task(void *arg)
             if (phase == WEBRTC_PEER_PHASE_CONTROL) {
                 duration_us -= pre_frame_main_loop_us + keyboard_before_frame_us;
             } else if (phase == WEBRTC_PEER_PHASE_MEDIA) {
-                duration_us += frame_after_receive_us + frame_after_output_us;
+                duration_us += frame_after_receive_us + frame_after_output_us -
+                               send_turn_receive_us - send_turn_keyboard_us;
             } else if (phase == WEBRTC_PEER_PHASE_MAIN_LOOP) {
                 duration_us += pre_frame_main_loop_us - frame_after_receive_us -
-                               keyboard_after_receive_us;
+                               keyboard_after_receive_us + send_turn_receive_us;
             } else if (phase == WEBRTC_PEER_PHASE_RPC) {
                 duration_us += keyboard_before_frame_us +
-                               keyboard_after_receive_us - frame_after_output_us;
+                               keyboard_after_receive_us - frame_after_output_us +
+                               send_turn_keyboard_us;
             }
             record_duration(&ctx->stats.peer_phase[phase], duration_us);
         }

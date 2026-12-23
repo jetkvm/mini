@@ -107,6 +107,15 @@ typedef struct {
 const esp_peer_ops_t *esp_peer_get_default_impl(void);
 
 /**
+ * @brief  Weak hook: one video RTP packet was sent and kept for resends
+ *
+ * @note  Runs within esp_peer_send_video(), on its task. It may call
+ *        esp_peer_main_loop(), esp_peer_send_audio() and esp_peer_send_data(),
+ *        but neither esp_peer_send_video() nor esp_peer_close().
+ */
+void esp_peer_video_packet_sent(void);
+
+/**
  * @brief  Prefer DTLS cipher
  *         Takes effect on the next DTLS handshake (stop/reconnect after changing).
  *         AUTO uses mbedTLS default order (ChaCha before AES-GCM when both enabled).

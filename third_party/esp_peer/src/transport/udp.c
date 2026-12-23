@@ -58,6 +58,11 @@ void WEAK udp_socket_recvfrom_poll_complete(int result)
     (void)result;
 }
 
+void WEAK esp_peer_udp_retry_sleep(uint32_t ms)
+{
+    media_lib_thread_sleep(ms);
+}
+
 int WEAK udp_socket_open(udp_socket_t *udp_socket, bool ipv6_support)
 {
     udp_socket->fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -260,8 +265,11 @@ RETRY:
     ret = sendto(fd, buf, len, 0, (struct sockaddr *)&addr_storage, addr_len);
     measure_stop("sendto");
     if (ret < 0) {
-        if ((errno == ENOBUFS || errno == 12) && retry_count < 2) {
-            media_lib_thread_sleep(20);
+        const bool queue_full = errno == ENOBUFS || errno == ENOMEM;
+        if (queue_full && retry_count < 7) {
+            /* lwIP's select() calls a UDP socket writable even when the
+             * driver's transmit queue is full. 39 ms in all. */
+            esp_peer_udp_retry_sleep(retry_count < 3 ? 1U << retry_count : 8U);
             fd_set write_set;
             struct timeval tv = { .tv_usec = 5000 };
             FD_ZERO(&write_set);
@@ -275,7 +283,7 @@ RETRY:
             goto RETRY;
         }
         // Special return value so that can retry
-        if (retry_count > 0) {
+        if (queue_full) {
             udp_dec_user(udp_socket);
             return -200;
         }

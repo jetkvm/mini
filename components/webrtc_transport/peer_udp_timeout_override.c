@@ -15,6 +15,7 @@
 #include <arpa/inet.h>
 
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -38,6 +39,7 @@ typedef struct {
     bool active;
     /* The slice refused a receive attempt: packets may wait in the socket. */
     bool refused;
+    bool emptied;
     /* The attempts the slice had left when it stopped at a keyboard change. */
     uint32_t left_at_key;
 } peer_rx_slice_policy_t;
@@ -45,6 +47,10 @@ typedef struct {
 static peer_rx_slice_policy_t s_peer_rx_slice;
 static portMUX_TYPE s_peer_rx_slice_lock = portMUX_INITIALIZER_UNLOCKED;
 static int64_t s_peer_rx_slice_last_report_us;
+
+static esp_timer_handle_t s_sleep_timer;
+static StaticSemaphore_t s_sleep_done_storage;
+static SemaphoreHandle_t s_sleep_done;
 
 int webrtc_peer_udp_handshake_timeout_ms(void)
 {
@@ -100,6 +106,7 @@ void webrtc_peer_udp_rx_slice_begin(bool bounded, uint32_t max_attempts)
     s_peer_rx_slice.used = 0U;
     s_peer_rx_slice.active = true;
     s_peer_rx_slice.refused = false;
+    s_peer_rx_slice.emptied = false;
     s_peer_rx_slice.left_at_key = 0U;
     s_peer_rx_slice.slices++;
     portEXIT_CRITICAL(&s_peer_rx_slice_lock);
@@ -183,6 +190,7 @@ void udp_socket_recvfrom_poll_complete(int result)
     const TaskHandle_t current = xTaskGetCurrentTaskHandle();
     portENTER_CRITICAL(&s_peer_rx_slice_lock);
     if (s_peer_rx_slice.active && s_peer_rx_slice.owner == current) {
+        s_peer_rx_slice.emptied = result == 0;
         if (result == 0) {
             s_peer_rx_slice.empty_returns++;
         } else if (result < 0) {
@@ -190,6 +198,35 @@ void udp_socket_recvfrom_poll_complete(int result)
         }
     }
     portEXIT_CRITICAL(&s_peer_rx_slice_lock);
+}
+
+bool webrtc_peer_udp_rx_emptied(void)
+{
+    portENTER_CRITICAL(&s_peer_rx_slice_lock);
+    const bool emptied = s_peer_rx_slice.emptied;
+    portEXIT_CRITICAL(&s_peer_rx_slice_lock);
+    return emptied;
+}
+
+static void sleep_timer_done(void *unused)
+{
+    (void)unused;
+    (void)xSemaphoreGive(s_sleep_done);
+}
+
+/* The waits are 1 to 8 ms, and a FreeRTOS tick is 10 ms. */
+void esp_peer_udp_retry_sleep(uint32_t ms)
+{
+    const TickType_t ticks = pdMS_TO_TICKS(ms);
+    if (s_sleep_timer != NULL) {
+        /* A timer that fired after the last wait's limit left this set. */
+        (void)xSemaphoreTake(s_sleep_done, 0);
+        if (esp_timer_start_once(s_sleep_timer, (uint64_t)ms * 1000U) == ESP_OK) {
+            (void)xSemaphoreTake(s_sleep_done, ticks + 2U);
+            return;
+        }
+    }
+    vTaskDelay(ticks + 1U);
 }
 
 /* The datagram that waits in the socket, with its sender: its length, 0
@@ -315,6 +352,15 @@ void webrtc_peer_udp_timeout_override_init(void)
         return;
     }
     reported = true;
+
+    s_sleep_done = xSemaphoreCreateBinaryStatic(&s_sleep_done_storage);
+    const esp_timer_create_args_t sleep_timer = {
+        .callback = sleep_timer_done,
+        .name = "peer_sleep",
+    };
+    if (esp_timer_create(&sleep_timer, &s_sleep_timer) != ESP_OK) {
+        ESP_LOGW(TAG, "no sleep timer: a full transmit queue costs whole ticks");
+    }
 
     const int timeout_ms = webrtc_peer_udp_handshake_timeout_ms();
     const int effective_ms = timeout_ms > 0 &&

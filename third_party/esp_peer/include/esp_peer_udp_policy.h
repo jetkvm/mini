@@ -30,6 +30,7 @@ typedef struct {
 void udp_blocking_timeout(udp_socket_t *udp_socket, long long int ms);
 bool udp_socket_recvfrom_poll_allowed(bool *nowait);
 void udp_socket_recvfrom_poll_complete(int result);
+void esp_peer_udp_retry_sleep(uint32_t ms);
 
 #ifdef __cplusplus
 }

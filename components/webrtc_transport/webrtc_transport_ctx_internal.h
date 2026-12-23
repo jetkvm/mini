@@ -26,6 +26,7 @@
 #include "controlled_session_policy.h"
 #include "adaptive_bitrate.h"
 #include "data_channel_queue.h"
+#include "jetkvm_audio.h"
 #include "jetkvm_hid_input.h"
 #include "guest_channels.h"
 #include "h264_profile.h"
@@ -211,6 +212,11 @@ typedef struct {
     /* Inside esp_peer_send_video() (peer task only), and the SSRC and peer
      * generation of its packets, whose resends network timing counts. */
     bool sending_video;
+    /* Peer task only. */
+    int64_t send_turn_since_us;
+    int64_t send_turn_receive_us;
+    int64_t send_turn_keyboard_us;
+    uint8_t audio_packet_buf[JETKVM_AUDIO_PACKET_MAX];
     uint32_t retransmit_ssrc;
     uint32_t retransmit_generation;
     uint32_t last_pli_generation;
