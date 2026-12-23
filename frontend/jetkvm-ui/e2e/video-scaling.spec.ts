@@ -82,6 +82,7 @@ test("A whole multiple of the stream's size shows whole pixels", async ({ page }
 
   await showVideoAt(2);
   await expect.poll(imageRendering).toBe("pixelated");
+  await expect(page.getByTestId("scaled-video").locator("canvas")).toHaveCount(0);
   await showVideoAt(1.5);
   await expect.poll(imageRendering).toBe("auto");
 });
