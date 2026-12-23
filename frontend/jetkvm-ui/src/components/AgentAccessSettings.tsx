@@ -81,7 +81,12 @@ interface AgentClient {
   color?: string;
   instruction: string;
   status?: { waiting: string; connected: string };
-  fields: (deviceUrl: string, secret: string, serverName: string, role?: AgentRole) => ConnectField[];
+  fields: (
+    deviceUrl: string,
+    secret: string,
+    serverName: string,
+    role?: AgentRole,
+  ) => ConnectField[];
   note?: { text: string; linkText: string; href: string };
 }
 
