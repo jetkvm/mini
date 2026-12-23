@@ -141,11 +141,14 @@ const apiClient: AgentClient = {
   name: "API token",
   Icon: KeyIcon,
   instruction: "Send the token with each call. Run this example in your terminal.",
-  fields: (deviceUrl, secret, _serverName, role) => [
-    {
-      text: `export JETKVM_TOKEN=${secret}\ncurl ${deviceUrl}/api/rpc \\\n  -H "Authorization: Bearer $JETKVM_TOKEN" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"${role === "certificate" ? "getTLSState" : "getDeviceID"}"}'`,
-    },
-  ],
+  fields: (deviceUrl, secret, _serverName, role) => {
+    const url = role === "certificate" ? deviceUrl.replace(/^http:/, "https:") : deviceUrl;
+    return [
+      {
+        text: `export JETKVM_TOKEN=${secret}\ncurl ${url}/api/rpc \\\n  -H "Authorization: Bearer $JETKVM_TOKEN" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"${role === "certificate" ? "getTLSState" : "getDeviceID"}"}'`,
+      },
+    ];
+  },
   note: {
     text: "The example reads the device ID. You can call every method that the web UI uses.",
     linkText: "API reference",
@@ -751,7 +754,7 @@ function ConnectFlow({
             {client.note && (
               <p className="text-xs text-ink-subtle">
                 {role === "certificate"
-                  ? "Use HTTPS with certificate verification. HTTP exposes the token and private key."
+                  ? "Enable HTTPS first and trust the certificate on your client (curl --cacert for a private CA or self-signed certificate)."
                   : client.note.text}{" "}
                 <a
                   href={client.note.href}
