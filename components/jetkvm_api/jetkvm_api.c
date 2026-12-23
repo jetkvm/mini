@@ -12,6 +12,7 @@
 
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -209,6 +210,22 @@ static bool sha256(const char *text, size_t size,
            written == JETKVM_API_HASH_BYTES;
 }
 
+/* Older firmware rejects token records containing the Certificate role.
+ * Do not persist one while the running image may still roll back. */
+static bool certificate_token_creation_allowed(void)
+{
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    if (running == NULL) {
+        return false;
+    }
+    if (running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) {
+        return true;
+    }
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    return esp_ota_get_state_partition(running, &state) == ESP_OK &&
+           state == ESP_OTA_IMG_VALID;
+}
+
 const char *jetkvm_api_create_token(
     const char *name, const char *role, const char *client,
     int expires_in_days, char id[JETKVM_API_TOKEN_ID_CAPACITY],
@@ -216,6 +233,10 @@ const char *jetkvm_api_create_token(
 {
     if (s_lock == NULL) {
         return "API access is not available";
+    }
+    if (jetkvm_api_role_parse(role) == JETKVM_API_ROLE_CERTIFICATE &&
+        !certificate_token_creation_allowed()) {
+        return "Certificate tokens require confirmed firmware. Wait for the update to finish and try again.";
     }
     uint8_t id_bytes[JETKVM_API_TOKEN_ID_BYTES];
     uint8_t secret_bytes[JETKVM_API_TOKEN_SECRET_BYTES];
