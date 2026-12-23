@@ -4,10 +4,11 @@ import { cx } from "@/cva.config";
 import { createVideoScaler } from "@/utils/videoScaler";
 import { useRTCStore } from "@hooks/stores";
 
-// The backlog grows by the time that drawing takes beyond a frame's 33 ms, and shrinks again when
-// it takes less. At 50 ms a frame, the drawing ends after nine seconds. A computer that sleeps
-// in the middle of a frame counts as one second.
-const frameDuration = 33;
+// The backlog grows by the time that drawing takes beyond the stream's frame interval, and shrinks
+// again when it takes less. With 25 ms a frame at 60 fps, the drawing ends after nine seconds. A
+// slow stream allows no more than 33 ms, or the picture would come late. A computer that sleeps in
+// the middle of a frame counts as one second.
+const maxInterval = 33;
 const maxDuration = 1000;
 const maxBacklog = 3000;
 
@@ -59,15 +60,6 @@ function drawTrack(track: MediaStreamTrack, video: HTMLVideoElement, layer: HTML
       giveUp(error);
     }
   };
-  const onContextLost = (event: Event) => {
-    // Without this, the browser doesn't restore the context.
-    event.preventDefault();
-    canvas.remove();
-    scaler = undefined;
-    loaded = undefined;
-  };
-  canvas.addEventListener("webglcontextlost", onContextLost, { signal });
-  canvas.addEventListener("webglcontextrestored", start, { signal });
 
   const draw = () => {
     if (!scaler || !loaded || document.hidden) return false;
@@ -80,7 +72,9 @@ function drawTrack(track: MediaStreamTrack, video: HTMLVideoElement, layer: HTML
     const columns = visibleSpan(left, width * scale, bounds.left, bounds.width);
     const rows = visibleSpan(top, height * scale, bounds.top, bounds.height);
     const unscaled = columns.span.total === width && rows.span.total === height;
-    if (unscaled || columns.span.count <= 0 || rows.span.count <= 0) {
+    const wholeMultiple = columns.span.total % width === 0 && rows.span.total % height === 0;
+    const sharpAnyway = unscaled || (wholeMultiple && video.style.imageRendering === "pixelated");
+    if (sharpAnyway || columns.span.count <= 0 || rows.span.count <= 0) {
       canvas.remove();
       return false;
     }
@@ -92,11 +86,48 @@ function drawTrack(track: MediaStreamTrack, video: HTMLVideoElement, layer: HTML
     if (!canvas.isConnected) layer.append(canvas);
     return true;
   };
+  const redraw = () => {
+    try {
+      draw();
+    } catch (error) {
+      giveUp(error);
+    }
+  };
+  let following = 0;
+  const follow = () => {
+    cancelAnimationFrame(following);
+    redraw();
+    if (video.getAnimations().length > 0) following = requestAnimationFrame(follow);
+  };
+
+  const onContextLost = (event: Event) => {
+    // Without this, the browser doesn't restore the context.
+    event.preventDefault();
+    canvas.remove();
+    scaler = undefined;
+  };
+  const onContextRestored = () => {
+    start();
+    if (loaded) scaler?.load(video);
+    redraw();
+  };
+  canvas.addEventListener("webglcontextlost", onContextLost, { signal });
+  canvas.addEventListener("webglcontextrestored", onContextRestored, { signal });
 
   let backlog = 0;
+  let last = { started: 0, totalVideoFrames: 0 };
   const show = async (frame: VideoFrame) => {
-    if (!scaler) return;
+    if (!scaler) {
+      // The video element may not show this frame yet when the context comes back.
+      loaded = undefined;
+      return;
+    }
     const started = performance.now();
+    // The buffer drops the frames that arrive during the drawing, but the video element counts them.
+    const { totalVideoFrames } = video.getVideoPlaybackQuality();
+    const arrived = Math.max(1, totalVideoFrames - last.totalVideoFrames);
+    const interval = Math.min(maxInterval, (started - last.started) / arrived);
+    last = { started, totalVideoFrames };
     // A source that only sends changes may have no other frame to give when the page is
     // resized or comes back into view, so this one is kept even if it isn't drawn now.
     scaler.load(frame);
@@ -104,7 +135,7 @@ function drawTrack(track: MediaStreamTrack, video: HTMLVideoElement, layer: HTML
     if (!draw()) return;
     await scaler.finish();
     const duration = Math.min(performance.now() - started, maxDuration);
-    backlog = Math.max(0, backlog + duration - frameDuration);
+    backlog = Math.max(0, backlog + duration - interval);
     if (backlog > maxBacklog) throw new Error("drawing takes too long");
   };
   const run = async () => {
@@ -119,23 +150,22 @@ function drawTrack(track: MediaStreamTrack, video: HTMLVideoElement, layer: HTML
     }
   };
 
-  const resized = new ResizeObserver(draw);
+  const resized = new ResizeObserver(redraw);
   resized.observe(video);
   resized.observe(layer, { box: "device-pixel-content-box" });
-  // Pinch zoom moves the video element through its style.
-  const restyled = new MutationObserver(draw);
+  const restyled = new MutationObserver(redraw);
   restyled.observe(video, { attributeFilter: ["style"] });
-  video.addEventListener("transitionend", draw, { signal });
-  document.addEventListener("visibilitychange", draw, { signal });
+  video.addEventListener("transitionrun", follow, { signal });
+  document.addEventListener("visibilitychange", redraw, { signal });
   signal.addEventListener("abort", () => {
     resized.disconnect();
     restyled.disconnect();
+    cancelAnimationFrame(following);
   });
   run().catch(giveUp);
   return stop;
 }
 
-// The video element stays underneath for input, and in view where the browser cannot draw.
 export default function ScaledVideo({
   video,
   hidden,

@@ -59,6 +59,7 @@ const html = `<!doctype html>
   body { margin: 0 }
   #view { position: relative; width: 100px; height: 80px; margin: 7px 11px; overflow: hidden }
   video { display: block; width: 100%; height: 100%; object-fit: contain; transition: scale 100ms }
+  .small { scale: 0.5 }
   [data-testid="scaled-video"] { position: absolute; inset: 0; overflow: hidden }
   canvas { position: absolute }
 </style>
@@ -74,6 +75,14 @@ async function open({ scale = 1, before } = {}) {
   page.on("pageerror", error => console.error(error));
   // Not a secure context, like the page that a Mini serves.
   await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: html }));
+  await page.addInitScript(() => {
+    const { texImage2D } = WebGL2RenderingContext.prototype;
+    window.isRejected = () => false;
+    WebGL2RenderingContext.prototype.texImage2D = function (...args) {
+      const tooWide = [args[0], 0, this.RGBA, 1 << 20, 1, 0, this.RGBA, this.UNSIGNED_BYTE, null];
+      texImage2D.apply(this, isRejected(args.at(-1)) ? tooWide : args);
+    };
+  });
   if (before) await page.addInitScript(before);
   await page.goto("http://mini.test/");
   await page.addScriptTag({ content: output[0].code });
@@ -126,23 +135,28 @@ async function open({ scale = 1, before } = {}) {
   return page;
 }
 
-async function play(page) {
-  await page.evaluate(() => {
+async function play(page, interval = 100) {
+  await page.evaluate(interval => {
     mount();
     window.connect = () => {
       const track = new MediaStreamTrackGenerator({ kind: "video" });
       const writer = track.writable.getWriter();
       window.send = colorAt => void writer.write(frameOf(64, 36, colorAt));
       clearInterval(window.sending);
-      window.resume = () => (window.sending = setInterval(send, 100, x => [4 * x, 99, 180]));
+      window.resume = () => (window.sending = setInterval(send, interval, x => [4 * x, 99, 180]));
       resume();
       const stream = new MediaStream([track]);
       document.querySelector("video").srcObject = stream;
       setStream(stream);
     };
     connect();
-  });
+  }, interval);
 }
+
+const gaveUp = page =>
+  page.waitForEvent("console", message =>
+    message.text().startsWith("The browser scales the video itself"),
+  );
 
 const canvas = '[data-testid="scaled-video"] canvas';
 const place = page =>
@@ -256,12 +270,50 @@ try {
   await restyle({ transformOrigin: "0 0", transform: "translate(-60px, -80px) scale(3)" });
   // The view covers screen pixels 16.5 to 166.5 and 10.5 to 130.5.
   await drawnAt([16, 10, 151, 121], "a zoomed picture fills the view");
-  await restyle({ transform: "", scale: "0.5" });
+  await restyle({ transform: "" });
+  await drawnAt(whole, "no longer zoomed");
+
+  await live.evaluate(() => {
+    const video = document.querySelector("video");
+    video.classList.add("small");
+    const [transition] = video.getAnimations();
+    transition.pause();
+    transition.currentTime = 50;
+  });
+  await live.waitForFunction(selector => {
+    const drawn = document.querySelector(selector).getBoundingClientRect();
+    const { width } = document.querySelector("video").getBoundingClientRect();
+    return width > 51 && width < 99 && Math.abs(drawn.width - width) < 1;
+  }, canvas);
+  await live.evaluate(() => document.querySelector("video").getAnimations()[0].play());
   await drawnAt([17, 19, 75, 42], "the end of a transition");
-  await restyle({ scale: "", width: `${64 / 1.5}px`, height: `${36 / 1.5}px` });
+  await live.evaluate(() => document.querySelector("video").classList.remove("small"));
+  await drawnAt(whole, "the end of the transition back");
+
+  const sizeOf = scale => ({ width: `${(64 * scale) / 1.5}px`, height: `${(36 * scale) / 1.5}px` });
+  await restyle(sizeOf(1));
   await live.waitForSelector(canvas, { state: "detached" });
-  await restyle({ width: "", height: "" });
+  await restyle(sizeOf(2));
+  await drawnAt([17, 11, 128, 72], "twice the size, smoothed by the browser");
+  await restyle({ imageRendering: "pixelated" });
+  await live.waitForSelector(canvas, { state: "detached" });
+  await restyle({ transform: "scale(1.1)" });
+  await drawnAt([17, 11, 141, 79], "zoomed from twice the size");
+  await restyle({ transform: "", imageRendering: "", width: "", height: "" });
   await drawnAt(whole, "scaled again after its actual size");
+
+  for (let loss = 0; loss < 5; loss++) {
+    await live.evaluate(selector => {
+      const gl = document.querySelector(selector).getContext("webgl2");
+      window.context = gl.getExtension("WEBGL_lose_context");
+      context.loseContext();
+      window.middle = undefined;
+    }, canvas);
+    await live.waitForSelector(canvas, { state: "detached" });
+    await live.evaluate(() => context.restoreContext());
+    await live.waitForSelector(canvas, { state: "attached" });
+    assert.ok(Math.abs((await live.evaluate(() => middle)) - 99) <= 2, "the same picture again");
+  }
 
   await live.evaluate(async () => {
     let hidden = true;
@@ -286,40 +338,56 @@ try {
   };
   await live.waitForFunction(replaced, canvas);
 
-  for (let loss = 0; loss < 5; loss++) {
-    await live.evaluate(selector => {
-      const gl = document.querySelector(selector).getContext("webgl2");
-      window.context = gl.getExtension("WEBGL_lose_context");
-      context.loseContext();
-    }, canvas);
-    await live.waitForSelector(canvas, { state: "detached" });
-    await live.evaluate(() => context.restoreContext());
-    await live.waitForSelector(canvas, { state: "attached" });
-  }
-
   await live.evaluate(async () => {
     clearInterval(sending);
     await new Promise(resolve => setTimeout(resolve, 300));
     for (const gray of [40, 80, 120, 160, 200]) send(() => [gray, gray, gray]);
   });
   await live.waitForFunction(() => Math.abs(middle - 200) <= 1);
+
+  const resized = gaveUp(live);
+  await live.evaluate(async () => {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    window.isRejected = source => source === null;
+  });
+  await restyle({ width: "80px" });
+  await resized;
+  assert.equal(await live.locator(canvas).count(), 0, "a size that the GPU rejects");
   await live.close();
 
+  const rejectedAfter = count =>
+    `let left = ${count}; isRejected = source => source instanceof VideoFrame && left-- <= 0`;
   const cannotDraw = {
-    "no WebGL": "HTMLCanvasElement.prototype.getContext = () => null",
-    "a GPU that hangs": "WebGL2RenderingContext.prototype.clientWaitSync = () => 0x911b",
+    "no WebGL": { before: "HTMLCanvasElement.prototype.getContext = () => null" },
+    "a GPU that rejects every frame": { before: rejectedAfter(0) },
+    "a GPU that rejects a later frame": { before: rejectedAfter(3) },
+    "a GPU that hangs": {
+      before: "WebGL2RenderingContext.prototype.clientWaitSync = () => 0x911b",
+    },
+    "a GPU that is slower than the stream": {
+      interval: 8,
+      before: `{
+        const { clientWaitSync } = WebGL2RenderingContext.prototype;
+        const asked = new WeakMap();
+        WebGL2RenderingContext.prototype.clientWaitSync = function (sync, ...args) {
+          if (!asked.has(sync)) asked.set(sync, performance.now());
+          const isDrawing = performance.now() - asked.get(sync) < 25;
+          return isDrawing ? this.TIMEOUT_EXPIRED : clientWaitSync.call(this, sync, ...args);
+        };
+      }`,
+    },
   };
-  for (const [reason, before] of Object.entries(cannotDraw)) {
-    const page = await open({ before });
-    const gaveUp = page.waitForEvent("console", message =>
-      message.text().startsWith("The browser scales the video itself"),
-    );
-    await play(page);
-    await gaveUp;
-    assert.equal(await page.locator(canvas).count(), 0, `${reason}: the canvas is gone`);
-    assert.ok(await page.locator("video").isVisible());
-    await page.close();
-  }
+  await Promise.all(
+    Object.entries(cannotDraw).map(async ([reason, { before, interval }]) => {
+      const page = await open({ before });
+      const ended = gaveUp(page);
+      await play(page, interval);
+      await ended;
+      assert.equal(await page.locator(canvas).count(), 0, `${reason}: the canvas is gone`);
+      assert.ok(await page.locator("video").isVisible());
+      await page.close();
+    }),
+  );
 
   const other = await open({ before: "delete window.MediaStreamTrackProcessor" });
   await play(other);

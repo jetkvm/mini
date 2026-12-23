@@ -110,6 +110,13 @@ export function createVideoScaler(canvas: HTMLCanvasElement) {
   gl.uniform1i(uniform("source"), 0);
   gl.uniform1i(uniform("weights"), 1);
 
+  const throwIfRejected = () => {
+    const error = gl.getError();
+    if (error !== gl.NO_ERROR && error !== gl.CONTEXT_LOST_WEBGL) {
+      throw new Error(`WebGL error ${error}`);
+    }
+  };
+
   const createTexture = () => {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -130,6 +137,7 @@ export function createVideoScaler(canvas: HTMLCanvasElement) {
         gl.bindTexture(gl.TEXTURE_2D, weights);
         const width = rest.taps + 1;
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, width, span.count, 0, gl.RED, gl.FLOAT, rows);
+        throwIfRejected();
         filter = rest;
         current = wanted;
       },
@@ -159,9 +167,9 @@ export function createVideoScaler(canvas: HTMLCanvasElement) {
   let widenedSize = "";
 
   return {
-    load(frame: VideoFrame) {
+    load(source: VideoFrame | HTMLVideoElement) {
       gl.bindTexture(gl.TEXTURE_2D, picture);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
     },
 
     draw(width: number, height: number, columns: Span, rows: Span) {
@@ -173,6 +181,7 @@ export function createVideoScaler(canvas: HTMLCanvasElement) {
         const [format, type] = [gl.RGB10_A2, gl.UNSIGNED_INT_2_10_10_10_REV];
         gl.bindTexture(gl.TEXTURE_2D, widened);
         gl.texImage2D(gl.TEXTURE_2D, 0, format, columns.count, height, 0, gl.RGBA, type, null);
+        throwIfRejected();
         widenedSize = `${columns.count}x${height}`;
       }
       across.draw(picture, framebuffer, columns.count, height);
@@ -184,8 +193,15 @@ export function createVideoScaler(canvas: HTMLCanvasElement) {
       const drawn = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       const drawing = () =>
         drawn && gl.clientWaitSync(drawn, gl.SYNC_FLUSH_COMMANDS_BIT, 0) === gl.TIMEOUT_EXPIRED;
-      while (drawing() && performance.now() < end) await new Promise(done => setTimeout(done));
+      while (drawing()) {
+        // With a GPU that hangs, getError would block the page.
+        if (performance.now() > end) return;
+        await new Promise(done => setTimeout(done));
+      }
       gl.deleteSync(drawn);
+      // This covers the frame's upload too. Right after it, getError would block the page for
+      // about 0.5 ms a frame instead of 0.1 ms.
+      throwIfRejected();
     },
 
     release() {
