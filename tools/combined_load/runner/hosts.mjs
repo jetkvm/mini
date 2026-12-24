@@ -415,13 +415,27 @@ const MACOS_CLOSE_PAGE =
 const MACOS_PAGE_PID =
   `launchctl print gui/$(id -u)/${MACOS_PAGE_LABEL} 2>/dev/null | ` +
   'sed -n "s/^[[:space:]]*pid = \\([0-9][0-9]*\\).*/\\1/p" | head -1';
-const MACOS_PAGE_TO_FRONT =
-  'osascript -e \'on run argv\' -e \'set pid to (item 1 of argv) as integer\' ' +
-  '-e \'tell application "System Events"\' -e \'repeat 150 times\' ' +
-  '-e \'set found to every process whose unix id is pid\' ' +
-  '-e \'if found is not {} and (count windows of item 1 of found) > 0 then\' ' +
-  '-e \'set frontmost of item 1 of found to true\' -e \'if frontmost of item 1 of found then return\' -e \'end if\' ' +
-  '-e \'delay 0.1\' -e \'end repeat\' -e \'end tell\' -e \'error "not in front"\' -e \'end run\' "${pg:-0}"';
+// System Events window control needs Accessibility, which an SSH session could not get on a
+// macOS 27.3.1 host. AppKit activation and lsappinfo need no permission.
+const MACOS_PAGE_TO_FRONT_SCRIPT = [
+  'ObjC.import("AppKit"); ObjC.import("CoreGraphics");',
+  'function run(argv) {',
+  'const pid = parseInt(argv[0], 10);',
+  'const shell = Application.currentApplication(); shell.includeStandardAdditions = true;',
+  'for (let i = 0; i < 150; i++) {',
+  'const windows = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(',
+  '$.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, $.kCGNullWindowID))) || [];',
+  'const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid);',
+  'if (!app.isNil() && windows.some(w => w.kCGWindowOwnerPID === pid && w.kCGWindowLayer === 0)) {',
+  'app.activateWithOptions($.NSApplicationActivateAllWindows);',
+  'if (shell.doShellScript("lsappinfo info -only pid \\"$(lsappinfo front)\\"").replace(/\\D/g, "") === String(pid)) return;',
+  '}',
+  'delay(0.1);',
+  '}',
+  'throw new Error("not in front");',
+  '}',
+].join(' ');
+const MACOS_PAGE_TO_FRONT = `osascript -l JavaScript -e '${MACOS_PAGE_TO_FRONT_SCRIPT}' "\${pg:-0}"`;
 
 const MACOS_CLOSE_DISK_DIALOGS = MACOS_LIMIT +
   'if limit 15 osascript -e \'set clicked to 0\' ' +
