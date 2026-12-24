@@ -15,7 +15,7 @@ idf_component_register(
          "webrtc_transport_rpc_adapters.c" "webrtc_stats_json.c"
          "webrtc_sessions.c" "webrtc_data_channels.c" "data_channel_queue.c" "guest_channels.c" "rtcp_feedback.c" "rpc_worker.c"
          "peer_sctp_hid.c" "peer_sctp_reconfig.c" "peer_sctp_receive.c" "peer_ice_reflexive.c"
-         "diagnostics.c" "diagnostics_zip.c" "api_http.c" "api_mcp.c" "api_terminal.c"
+         "diagnostics.c" "diagnostics_zip.c" "hdmi_trace_http.c" "api_http.c" "api_mcp.c" "api_terminal.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     REQUIRES esp_https_server jetkvm_access esp_app_format esp_eth esp_http_server esp_netif esp_ringbuf esp_timer esp_system heap lwip mbedtls
@@ -41,6 +41,17 @@ add_custom_target(webrtc_transport_acceptance_page DEPENDS "${ACCEPTANCE_PAGE_GZ
 
 target_add_binary_data(${COMPONENT_LIB} "${ACCEPTANCE_PAGE_GZ}" BINARY)
 add_dependencies(${COMPONENT_LIB} webrtc_transport_acceptance_page)
+
+set(TRACE_PAGE "${CMAKE_CURRENT_LIST_DIR}/hdmi_trace.html")
+set(TRACE_GZ "${CMAKE_CURRENT_BINARY_DIR}/hdmi_trace.html.gz")
+add_custom_command(
+    OUTPUT "${TRACE_GZ}"
+    COMMAND "${PYTHON}" -c
+            "import gzip, pathlib, sys; pathlib.Path(sys.argv[2]).write_bytes(gzip.compress(pathlib.Path(sys.argv[1]).read_bytes(), 9, mtime=0))"
+            "${TRACE_PAGE}" "${TRACE_GZ}"
+    DEPENDS "${TRACE_PAGE}"
+    VERBATIM)
+target_add_binary_data(${COMPONENT_LIB} "${TRACE_GZ}" BINARY)
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     JETKVM_HTTP_SERVER_TASK_PRIORITY=${JETKVM_HTTP_SERVER_TASK_PRIORITY}

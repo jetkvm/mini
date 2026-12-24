@@ -59,11 +59,14 @@ static esp_err_t lt7911exs_get_detected_timings(jetkvm_hdmi_bridge_t *ctx,
 
 production = "\n".join([
     structure(bridge_header, "tc358743_timings_t"),
+    structure(bridge_header, "tc358743_trace_t"),
     structure(transport_header, "webrtc_transport_hdmi_receiver_t"),
     next(line for line in video.splitlines()
          if line.startswith("#define HDMI_CONNECTION_CHECK_MS")),
     between(bridge, "typedef enum {\n    BRIDGE_UNKNOWN", "bool tc_bridge_is_lt7911exs("),
     lt7911exs_absent,
+    function(bridge, "esp_err_t tc_trace_read("),
+    function(bridge, "esp_err_t tc_restore_analog("),
     function(bridge, "esp_err_t tc_get_sys_status("),
     function(bridge, "static bool tc_has_signal("),
     function(bridge, "esp_err_t tc_get_detected_timings("),
@@ -88,7 +91,11 @@ typedef int portMUX_TYPE;
 #define portENTER_CRITICAL(mux) ((void)(mux))
 #define portEXIT_CRITICAL(mux) ((void)(mux))
 #define ESP_OK 0
+#include "jetkvm_hdmi_trace.h"
+static hdmi_trace_event_t event;
+void hdmi_trace_record(hdmi_trace_event_t sample) { event = sample; }
 #define ESP_ERR_TIMEOUT 0x107
+#define ESP_ERR_NOT_SUPPORTED 0x106
 #define ESP_ERR_NOT_FOUND 0x105
 #define ESP_ERR_INVALID_RESPONSE 0x108
 #define ESP_RETURN_ON_FALSE(condition, error, tag, ...) \
@@ -122,11 +129,24 @@ static esp_err_t tc_read_bytes(jetkvm_hdmi_bridge_t *ctx, uint16_t reg,
 static esp_err_t tc_read_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg,
                              int size, uint32_t *value)
 {
-    uint8_t byte = 0;
-    assert(size == 1);
-    esp_err_t error = tc_read_bytes(ctx, reg, &byte, 1);
-    if (error == ESP_OK) *value = byte;
+    uint8_t bytes[4] = {0};
+    assert(size == 1 || size == 4);
+    esp_err_t error = tc_read_bytes(ctx, reg, bytes, size);
+    if (error == ESP_OK) {
+        *value = 0;
+        for (int i = 0; i < size; i++) *value |= (uint32_t)bytes[i] << (8 * i);
+    }
     return error;
+}
+static unsigned writes;
+static esp_err_t tc_write_reg(jetkvm_hdmi_bridge_t *ctx, uint16_t reg,
+                              int size, uint32_t value)
+{
+    (void)ctx;
+    assert(reg == ANA_CTL && size == 1);
+    ++writes;
+    chip[reg] = value;
+    return ESP_OK;
 }
 static void chip_put16(uint16_t reg, uint16_t value)
 {
@@ -242,6 +262,35 @@ int main(void)
     jetkvm_video_get_hdmi_receiver_stats(&report);
     assert(report.status_age_ms == 0 && report.detected_width == 1280 &&
            report.detected_height == 720 && report.detected_fps == 60);
+    chip_signal(959, 1080, 2200, 1125, 333);
+    assert(video_detect_timings(&bridge, &timings) == ESP_OK);
+    assert(event.values[0] == 959 && event.values[2] == 2200 && event.values[4] == 333);
+    chip[SYS_INT] = MASK_I_HDMI | MASK_I_DVI;
+    chip[CLK_INT] = MASK_I_IN_DE_CHG;
+    chip[MISC_INT] = MASK_I_SYNC_CHG;
+    chip[ANA_CTL] = 0x31;
+    chip[VI_STATUS1] = 0x04;
+    chip[VI_STATUS3] = 0x18;
+    chip[CSI_ERR + 3] = 0x81;
+    tc358743_trace_t trace;
+    assert(tc_trace_read(&bridge, &trace) == ESP_OK);
+    assert(trace.sys_int == (MASK_I_HDMI | MASK_I_DVI));
+    assert(trace.clk_int == MASK_I_IN_DE_CHG && trace.misc_int == MASK_I_SYNC_CHG);
+    assert(trace.analog == 0x31 && trace.hpd && trace.csi_error == 0x81000000);
+    assert(trace.vi_status1 == 4 && trace.vi_status3 == 0x18);
+
+    uint32_t before = 0, after = 0;
+    chip[ANA_CTL] = 0;
+    assert(tc_restore_analog(&bridge, &before, &after) == ESP_OK);
+    assert(before == 0 && after == 0x31 && writes == 1);
+    read_error = ESP_ERR_TIMEOUT;
+    assert(tc_restore_analog(&bridge, &before, &after) == ESP_ERR_TIMEOUT && writes == 1);
+    read_error = ESP_OK;
+    s_chip = BRIDGE_LT7911EXS;
+    const unsigned reads_before = reads;
+    assert(tc_restore_analog(&bridge, &before, &after) == ESP_ERR_NOT_SUPPORTED);
+    assert(tc_trace_read(&bridge, &trace) == ESP_ERR_NOT_SUPPORTED);
+    assert(writes == 1 && reads == reads_before);
     puts("hdmiReceiver source: signal, display asleep, clock without sync, "
          "unsettled timings, I2C error: PASS");
 }
@@ -256,9 +305,11 @@ assert "tc_get_detected_timings(bridge, timings);" in function(
 
 with tempfile.TemporaryDirectory(prefix="video-hdmi-receiver-") as directory:
     path = Path(directory)
+    (path / "esp_err.h").touch()
     (path / "test.c").write_text(preamble + production + checks)
     subprocess.run([
         "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+        "-I", str(path), "-I", str(component / "include"),
         "-I", str(components / "jetkvm_hdmi_bridge"),
         str(path / "test.c"), "-o", str(path / "test"),
     ], check=True)

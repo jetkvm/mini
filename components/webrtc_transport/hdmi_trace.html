@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HDMI switch test · JetKVM Mini</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --ink: #0f172a; --muted: #475569; --line: #d3dae4; --panel: #f4f6f9;
+      --paper: white; --active: #e7edf5; --accent: #1447e6; --error: #b91c1c;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --ink: #f1f5f9; --muted: #bcc7d6; --line: #465064; --panel: #1d2534;
+        --paper: #101623; --active: #313e54; --accent: #93b4ff; --error: #fda4af;
+      }
+    }
+    * { box-sizing: border-box }
+    body {
+      margin: 0; background: var(--paper); color: var(--ink);
+      font: 14px/1.5 Inter, system-ui, sans-serif;
+    }
+    main { max-width: 42rem; margin: auto; padding: clamp(20px, 5vw, 48px) 16px }
+    header { padding: 0 4px 20px }
+    strong { color: var(--accent); font-size: 13px }
+    h1 { margin: 4px 0; font-size: 24px; letter-spacing: -.025em }
+    h2 { margin: 0; font-size: 16px; letter-spacing: -.01em }
+    p { margin: 4px 0 0; color: var(--muted) }
+    article { border-radius: 12px; background: var(--panel) }
+    section { padding: 18px }
+    section + section { border-top: 1px solid var(--line) }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px }
+    button {
+      padding: 9px 14px; border-radius: 8px; background: var(--paper); color: var(--ink);
+      border: 1px solid var(--line); font: inherit; font-weight: 500;
+      box-shadow: 0 1px 2px #0001; cursor: pointer;
+    }
+    button:hover { background: var(--active) }
+    button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px }
+    button[value="download"] { background: linear-gradient(#2c60ef, #1447e6); color: white; border-color: #1948d6 }
+    button[value="download"]:hover { filter: brightness(.92) }
+    button:disabled { opacity: .6; cursor: wait }
+    [role="status"] { color: var(--accent); margin: 12px 0 0; overflow-wrap: anywhere }
+    [role="status"]:empty { margin: 0 }
+    [role="status"].error { color: var(--error) }
+    @media (max-width: 440px) {
+      section { padding: 16px 12px }
+      button { flex: auto; min-height: 44px; padding: 8px }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <strong>JetKVM Mini</strong>
+      <h1>HDMI switch test</h1>
+      <p>Keep the Mini’s live video open in another tab or window.</p>
+    </header>
+    <article>
+      <section>
+        <h2>Mark the picture</h2>
+        <p>Switch inputs on your KVM switch. Wait 3–5 seconds, then select what you see.</p>
+        <div class="actions">
+          <button value="clean">Clean</button>
+          <button value="noise">Noise</button>
+          <button value="blank">No picture</button>
+        </div>
+        <p role="status"></p>
+      </section>
+      <section>
+        <h2>Try one recovery action</h2>
+        <p>If the picture is bad, try one action. It briefly interrupts video. Mark the result above.
+          Try another action on a separate failure.</p>
+        <div class="actions">
+          <button value="csi">Restart capture</button>
+          <button value="phy">Reset HDMI receiver</button>
+          <button value="ana">Restore HDMI input</button>
+        </div>
+        <p role="status"></p>
+      </section>
+      <section>
+        <h2>Save the trace</h2>
+        <p>Download the file after the last switch. It includes recent HDMI events and your marks.
+          It excludes screen content and network addresses.</p>
+        <div class="actions">
+          <button value="download">Download trace</button>
+        </div>
+        <p role="status"></p>
+      </section>
+    </article>
+  </main>
+  <script type="module">
+    const buttons = document.querySelectorAll("button");
+    const done = {
+      clean: "Marked a clean picture.",
+      noise: "Marked noise.",
+      blank: "Marked no picture.",
+      csi: "Capture restarted. Mark the picture again.",
+      phy: "HDMI receiver reset. Mark the picture again.",
+      ana: "HDMI input restored. Mark the picture again.",
+      download: "Download started for hdmi-trace.json."
+    };
+
+    async function run(event) {
+      const button = event.currentTarget;
+      const action = button.value;
+      const download = action === "download";
+      const status = button.closest("section").querySelector('[role="status"]');
+      for (const control of buttons) control.disabled = true;
+      for (const message of document.querySelectorAll('[role="status"]')) message.textContent = "";
+      status.className = "";
+      status.textContent = "Waiting for the Mini…";
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      try {
+        const options = { signal: controller.signal, cache: "no-store", redirect: "error" };
+        const response = download
+          ? await fetch("/diagnostics/hdmi/trace.json", options)
+          : await fetch("/diagnostics/hdmi", {
+              ...options, method: "POST", headers: { "X-JetKVM-Trace": "1" }, body: action
+            });
+        const type = response.headers.get("content-type") || "";
+        if (!response.ok) {
+          const reason = type.startsWith("text/plain") && (await response.text()).trim();
+          status.className = "error";
+          status.textContent = reason || "The Mini rejected the request. Check the session and try again.";
+          return;
+        }
+        if (download) {
+          if (!type.startsWith("application/json")) throw new Error();
+          const file = await response.blob();
+          JSON.parse(await file.text());
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(file);
+          link.download = "hdmi-trace.json";
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+        } else if (!type.startsWith("text/plain") || (await response.text()).trim() !== "OK") {
+          throw new Error();
+        }
+        status.textContent = done[action];
+      } catch {
+        status.className = "error";
+        status.textContent = "No confirmation from the Mini. Check your connection and sign-in.";
+      } finally {
+        clearTimeout(timeout);
+        for (const control of buttons) control.disabled = false;
+      }
+    }
+
+    for (const button of buttons) button.addEventListener("click", run);
+  </script>
+</body>
+</html>

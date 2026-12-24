@@ -17,6 +17,7 @@
 #include "cJSON.h"
 #include "device_api.h"
 #include "diagnostics.h"
+#include "hdmi_trace_http.h"
 #include "jetkvm_virtual_media_http.h"
 #include "jetkvm_virtual_media.h"
 #include "esp_app_desc.h"
@@ -739,6 +740,9 @@ static esp_err_t register_routes(httpd_handle_t server)
         (err = register_uri(server, "/webrtc/signal", HTTP_POST, signal_handler)) != ESP_OK ||
         (err = register_uri(server, "/webrtc/stats", HTTP_GET, stats_handler)) != ESP_OK ||
         (err = register_uri(server, "/diagnostics", HTTP_GET, diagnostics_handler)) != ESP_OK ||
+        (err = register_uri(server, "/diagnostics/hdmi", HTTP_GET, hdmi_trace_page)) != ESP_OK ||
+        (err = register_uri(server, "/diagnostics/hdmi", HTTP_POST, hdmi_trace_post)) != ESP_OK ||
+        (err = register_uri(server, "/diagnostics/hdmi/trace.json", HTTP_GET, hdmi_trace_download)) != ESP_OK ||
         (err = webrtc_websocket_start(server)) != ESP_OK ||
         (err = p4_device_api_register_handlers(server)) != ESP_OK ||
         (err = jetkvm_virtual_media_http_register(server)) != ESP_OK ||
@@ -799,7 +803,7 @@ static void configure_http(httpd_config_t *config)
      * 134 ms instead of 7 ms. */
     config->task_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
     /* Access includes the public /device/setup route on both listeners. */
-    config->max_uri_handlers = 33;
+    config->max_uri_handlers = 36;
     /* A browser page load runs six asset connections in parallel next to
      * the signaling WebSocket; six slots made every load purge one, and the
      * long-lived WebSocket lost the LRU tie. */
