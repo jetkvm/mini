@@ -1,0 +1,114 @@
+diff --git a/components/esp_eth/include/esp_eth_mac_esp.h b/components/esp_eth/include/esp_eth_mac_esp.h
+--- a/components/esp_eth/include/esp_eth_mac_esp.h
++++ b/components/esp_eth/include/esp_eth_mac_esp.h
+@@ -406,6 +406,24 @@
+ esp_err_t esp_eth_mac_set_pps_out_freq(esp_eth_mac_t *mac, uint32_t freq_hz);
+ #endif // SOC_EMAC_IEEE1588V2_SUPPORTED
+
++typedef struct {
++    uint32_t error_frames;
++    uint32_t crc_errors;
++    uint32_t receive_errors;
++    uint32_t overflow_errors;
++    uint32_t descriptor_errors;
++    uint32_t watchdog_timeouts;
++    uint32_t late_collisions;
++    uint32_t dribble_errors;
++    uint32_t last_error_status;
++    uint32_t last_error_length;
++    uint32_t no_buffer_drops;
++    uint32_t truncated_frames;
++    uint32_t copy_errors;
++} eth_esp32_emac_rx_counters_t;
++
++void esp_eth_mac_esp32_get_rx_counters(eth_esp32_emac_rx_counters_t *counters);
++
+ #endif // CONFIG_ETH_USE_ESP32_EMAC
+
+ #ifdef __cplusplus
+diff --git a/components/esp_eth/include/esp_private/eth_mac_esp_dma.h b/components/esp_eth/include/esp_private/eth_mac_esp_dma.h
+--- a/components/esp_eth/include/esp_private/eth_mac_esp_dma.h
++++ b/components/esp_eth/include/esp_private/eth_mac_esp_dma.h
+@@ -12,6 +12,7 @@
+ #include <stdbool.h>
+ #include "esp_err.h"
+ #include "esp_eth_mac.h"
++#include "esp_eth_mac_esp.h"
+
+ /**
+  * @brief Indicate to ::emac_esp_dma_receive_frame that receive frame buffer was allocated by ::emac_esp_dma_alloc_recv_buf
+@@ -94,6 +95,8 @@
+  */
+ uint8_t *emac_esp_dma_alloc_recv_buf(emac_esp_dma_handle_t emac_esp_dma, uint32_t *size);
+
++extern eth_esp32_emac_rx_counters_t emac_esp_rx_counters;
++
+ /**
+  * @brief Copy received Ethernet frame from EMAC DMA memory space to application.
+  *
+diff --git a/components/esp_eth/src/mac/esp_eth_mac_esp.c b/components/esp_eth/src/mac/esp_eth_mac_esp.c
+--- a/components/esp_eth/src/mac/esp_eth_mac_esp.c
++++ b/components/esp_eth/src/mac/esp_eth_mac_esp.c
+@@ -458,11 +458,13 @@
+ #endif
+                 uint32_t recv_len = emac_esp_dma_receive_frame(emac->emac_dma_hndl, buffer, EMAC_DMA_BUF_SIZE_AUTO, p_ts);
+                 if (recv_len == 0) {
++                    emac_esp_rx_counters.copy_errors++;
+                     ESP_LOGE(TAG, "frame copy error");
+                     free(buffer);
+                     /* ensures that interface to EMAC does not get stuck with unprocessed frames */
+                     emac_esp_dma_flush_recv_frame(emac->emac_dma_hndl);
+                 } else if (frame_len > recv_len) {
++                    emac_esp_rx_counters.truncated_frames++;
+                     ESP_LOGE(TAG, "received frame was truncated");
+                     free(buffer);
+                 } else {
+@@ -471,6 +473,7 @@
+                 }
+             /* if allocation failed and there is a waiting frame */
+             } else if (frame_len) {
++                emac_esp_rx_counters.no_buffer_drops++;
+                 ESP_LOGE(TAG, "no mem for receive buffer");
+                 /* ensures that interface to EMAC does not get stuck with unprocessed frames */
+                 emac_esp_dma_flush_recv_frame(emac->emac_dma_hndl);
+diff --git a/components/esp_eth/src/mac/esp_eth_mac_esp_dma.c b/components/esp_eth/src/mac/esp_eth_mac_esp_dma.c
+--- a/components/esp_eth/src/mac/esp_eth_mac_esp_dma.c
++++ b/components/esp_eth/src/mac/esp_eth_mac_esp_dma.c
+@@ -319,6 +319,27 @@
+     return 0;
+ }
+
++eth_esp32_emac_rx_counters_t emac_esp_rx_counters;
++
++void esp_eth_mac_esp32_get_rx_counters(eth_esp32_emac_rx_counters_t *counters)
++{
++    *counters = emac_esp_rx_counters;
++}
++
++static void emac_esp_dma_count_rx_error(const eth_dma_rx_descriptor_t *desc)
++{
++    emac_esp_rx_counters.error_frames++;
++    emac_esp_rx_counters.crc_errors += desc->RDES0.CRCErr;
++    emac_esp_rx_counters.receive_errors += desc->RDES0.ReceiveErr;
++    emac_esp_rx_counters.overflow_errors += desc->RDES0.OverflowErr;
++    emac_esp_rx_counters.descriptor_errors += desc->RDES0.DescriptorErr;
++    emac_esp_rx_counters.watchdog_timeouts += desc->RDES0.ReceiveWatchdogTimeout;
++    emac_esp_rx_counters.late_collisions += desc->RDES0.LateCollision;
++    emac_esp_rx_counters.dribble_errors += desc->RDES0.DribbleBitErr;
++    emac_esp_rx_counters.last_error_status = desc->RDES0.Value;
++    emac_esp_rx_counters.last_error_length = desc->RDES0.FrameLength;
++}
++
+ static esp_err_t emac_esp_dma_get_valid_recv_len(emac_esp_dma_handle_t emac_esp_dma, uint32_t *ret_len)
+ {
+     *ret_len = 0;
+@@ -331,6 +352,9 @@
+         used_descs++;
+         /* Last segment in frame */
+         if (desc_iter->RDES0.LastDescriptor) {
++            if (desc_iter->RDES0.ErrSummary) {
++                emac_esp_dma_count_rx_error(desc_iter);
++            }
+             /* Since Store Forward must be disabled on some targets, DMA descriptors may contain erroneous frames */
+             /* In addition, "Descriptor Error" (no free descriptors) may truncate a frame even if Store Forward is enabled */
+             if (desc_iter->RDES0.ErrSummary) {
