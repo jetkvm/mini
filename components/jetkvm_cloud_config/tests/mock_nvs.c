@@ -43,6 +43,19 @@ size_t mock_nvs_committed_size(void)
     return s_committed_size;
 }
 
+const uint8_t *mock_nvs_committed(void)
+{
+    return s_committed;
+}
+
+void mock_nvs_set_committed(const void *value, size_t length)
+{
+    assert(length <= sizeof(s_committed));
+    memcpy(s_committed, value, length);
+    s_committed_size = length;
+    s_namespace_exists = true;
+}
+
 esp_err_t nvs_open(const char *namespace_name, nvs_open_mode_t open_mode,
                    nvs_handle_t *out_handle)
 {

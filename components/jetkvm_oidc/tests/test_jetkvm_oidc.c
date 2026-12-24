@@ -29,12 +29,17 @@
         }                                                                    \
     } while (0)
 
+#define SESSION_IDENTITY "primary-client:subject-123"
+#define MAX_FETCHES 8U
+
 typedef struct {
     const char *jwks;
+    const char *discovery;
     uint32_t max_age_s;
     jetkvm_oidc_status_t fetch_status;
     unsigned fetch_count;
     unsigned release_count;
+    char urls[MAX_FETCHES][JETKVM_OIDC_MAX_URL_BYTES + 1U];
 } fake_jwks_t;
 
 static char *base64url_encode(const uint8_t *source, size_t length)
@@ -181,22 +186,41 @@ static jetkvm_oidc_status_t openssl_verify(
                          : JETKVM_OIDC_INVALID_SIGNATURE;
 }
 
+static bool ends_with(const char *value, const char *suffix)
+{
+    size_t length = strlen(value);
+    size_t suffix_length = strlen(suffix);
+    return length >= suffix_length &&
+           strcmp(value + length - suffix_length, suffix) == 0;
+}
+
 static jetkvm_oidc_status_t fake_fetch(
-    void *context, jetkvm_oidc_jwks_response_t *response)
+    void *context, const char *url, size_t max_bytes,
+    jetkvm_oidc_document_t *response)
 {
     fake_jwks_t *fake = context;
-    ++fake->fetch_count;
+    CHECK(fake->fetch_count < MAX_FETCHES);
+    CHECK(strlen(url) <= JETKVM_OIDC_MAX_URL_BYTES);
+    strcpy(fake->urls[fake->fetch_count++], url);
     if (fake->fetch_status != JETKVM_OIDC_OK) {
         return fake->fetch_status;
     }
-    response->data = fake->jwks;
-    response->length = strlen(fake->jwks);
-    response->max_age_s = fake->max_age_s;
+    bool discovery = ends_with(url, JETKVM_OIDC_DISCOVERY_PATH);
+    CHECK(max_bytes == (discovery ? JETKVM_OIDC_MAX_DISCOVERY_BYTES
+                                  : JETKVM_OIDC_MAX_JWKS_BYTES));
+    const char *document = discovery ? fake->discovery : fake->jwks;
+    if (!document || strlen(document) > max_bytes) {
+        return JETKVM_OIDC_JWKS_UNAVAILABLE;
+    }
+    response->data = document;
+    response->length = strlen(document);
+    response->max_age_s = discovery ? JETKVM_OIDC_JWKS_TTL_UNSPECIFIED
+                                    : fake->max_age_s;
     return JETKVM_OIDC_OK;
 }
 
 static void fake_release(void *context,
-                         jetkvm_oidc_jwks_response_t *response)
+                         jetkvm_oidc_document_t *response)
 {
     fake_jwks_t *fake = context;
     ++fake->release_count;
@@ -238,16 +262,16 @@ static void test_upstream_registration_and_session_semantics(void)
     char identity[JETKVM_OIDC_IDENTITY_CAPACITY];
     CHECK(jetkvm_oidc_core_validate_at(
               &validator, JETKVM_OIDC_REGISTRATION,
-              token, strlen(token), "registration-client",
+              token, strlen(token), "", "registration-client",
               TEST_NOW, 1000U, identity, sizeof(identity)) ==
           JETKVM_OIDC_OK);
-    CHECK(strcmp(identity, "primary-client:subject-123") == 0);
+    CHECK(strcmp(identity, "registration-client:subject-123") == 0);
     CHECK(fake.fetch_count == 1U && fake.release_count == 1U);
 
     memset(identity, 0xa5, sizeof(identity));
     CHECK(jetkvm_oidc_core_validate_at(
               &validator, JETKVM_OIDC_SESSION,
-              token, strlen(token), NULL,
+              token, strlen(token), "", SESSION_IDENTITY,
               TEST_NOW, 2000U, identity, sizeof(identity)) ==
           JETKVM_OIDC_OK);
     CHECK(strcmp(identity, "primary-client:subject-123") == 0);
@@ -256,7 +280,7 @@ static void test_upstream_registration_and_session_semantics(void)
     memset(identity, 0xa5, sizeof(identity));
     CHECK(jetkvm_oidc_core_validate_at(
               &validator, JETKVM_OIDC_REGISTRATION,
-              token, strlen(token), "wrong-client",
+              token, strlen(token), "", "wrong-client",
               TEST_NOW, 3000U, identity, sizeof(identity)) ==
           JETKVM_OIDC_INVALID_AUDIENCE);
     CHECK(identity[0] == '\0' && fake.fetch_count == 1U);
@@ -276,7 +300,7 @@ static jetkvm_oidc_status_t validate_claims_fixture(const char *claims,
     char *token = make_standard_token(OIDC_FIXTURE_KID, claims);
     char identity[JETKVM_OIDC_IDENTITY_CAPACITY] = "must-clear";
     jetkvm_oidc_status_t status = jetkvm_oidc_core_validate_at(
-        &validator, JETKVM_OIDC_SESSION, token, strlen(token), NULL,
+        &validator, JETKVM_OIDC_SESSION, token, strlen(token), "", "a:s",
         now, 0U, identity, sizeof(identity));
     if (status != JETKVM_OIDC_OK) {
         CHECK(identity[0] == '\0');
@@ -385,7 +409,7 @@ static void test_signature_and_header_rejection(void)
     CHECK(signature != NULL && signature[1] != '\0');
     signature[1] = signature[1] == 'A' ? 'B' : 'A';
     CHECK(jetkvm_oidc_core_validate_at(
-              &validator, JETKVM_OIDC_SESSION, token, strlen(token), NULL,
+              &validator, JETKVM_OIDC_SESSION, token, strlen(token), "", SESSION_IDENTITY,
               TEST_NOW, 0U, identity, sizeof(identity)) ==
           JETKVM_OIDC_INVALID_SIGNATURE);
     CHECK(identity[0] == '\0');
@@ -497,10 +521,10 @@ static void test_cache_and_kid_rotation(void)
     char *token = make_standard_token(OIDC_FIXTURE_KID,
                                       valid_string_audience_claims);
     CHECK(jetkvm_oidc_core_validate_at(
-              &validator, JETKVM_OIDC_SESSION, token, strlen(token), NULL,
+              &validator, JETKVM_OIDC_SESSION, token, strlen(token), "", SESSION_IDENTITY,
               TEST_NOW, 0U, identity, sizeof(identity)) == JETKVM_OIDC_OK);
     CHECK(jetkvm_oidc_core_validate_at(
-              &validator, JETKVM_OIDC_SESSION, token, strlen(token), NULL,
+              &validator, JETKVM_OIDC_SESSION, token, strlen(token), "", SESSION_IDENTITY,
               TEST_NOW, 1000U, identity, sizeof(identity)) == JETKVM_OIDC_OK);
     CHECK(fake.fetch_count == 1U);
 
@@ -508,14 +532,14 @@ static void test_cache_and_kid_rotation(void)
                                         valid_string_audience_claims);
     CHECK(jetkvm_oidc_core_validate_at(
               &validator, JETKVM_OIDC_SESSION,
-              rotated, strlen(rotated), NULL,
+              rotated, strlen(rotated), "", SESSION_IDENTITY,
               TEST_NOW, 2000U, identity, sizeof(identity)) ==
           JETKVM_OIDC_KEY_NOT_FOUND);
     CHECK(fake.fetch_count == 1U);
     fake.jwks = OIDC_FIXTURE_ROTATED_JWKS;
     CHECK(jetkvm_oidc_core_validate_at(
               &validator, JETKVM_OIDC_SESSION,
-              rotated, strlen(rotated), NULL,
+              rotated, strlen(rotated), "", SESSION_IDENTITY,
               TEST_NOW, 30000U, identity, sizeof(identity)) ==
           JETKVM_OIDC_OK);
     CHECK(fake.fetch_count == 2U);
@@ -536,18 +560,409 @@ static void test_expired_cache_is_not_used_stale(void)
     char *token = make_standard_token(OIDC_FIXTURE_KID,
                                       valid_string_audience_claims);
     CHECK(jetkvm_oidc_core_validate_at(
-              &validator, JETKVM_OIDC_SESSION, token, strlen(token), NULL,
+              &validator, JETKVM_OIDC_SESSION, token, strlen(token), "", SESSION_IDENTITY,
               TEST_NOW, 0U, identity, sizeof(identity)) == JETKVM_OIDC_OK);
     CHECK(jetkvm_oidc_core_validate_at(
-              &validator, JETKVM_OIDC_SESSION, token, strlen(token), NULL,
+              &validator, JETKVM_OIDC_SESSION, token, strlen(token), "", SESSION_IDENTITY,
               TEST_NOW, 1001U, identity, sizeof(identity)) ==
           JETKVM_OIDC_JWKS_UNAVAILABLE);
     CHECK(fake.fetch_count == 1U);
     CHECK(jetkvm_oidc_core_validate_at(
-              &validator, JETKVM_OIDC_SESSION, token, strlen(token), NULL,
+              &validator, JETKVM_OIDC_SESSION, token, strlen(token), "", SESSION_IDENTITY,
               TEST_NOW, 30000U, identity, sizeof(identity)) ==
           JETKVM_OIDC_OK);
     CHECK(fake.fetch_count == 2U);
+    free(token);
+}
+
+
+#define PROVIDER_ISSUER "https://auth.example.com/application/o/jetkvm/"
+#define PROVIDER_DISCOVERY_URL \
+    "https://auth.example.com/application/o/jetkvm" \
+    JETKVM_OIDC_DISCOVERY_PATH
+#define PROVIDER_JWKS_URL "https://auth.example.com/application/o/jetkvm/jwks/"
+#define PROVIDER_DISCOVERY                                                \
+    "{\"issuer\":\"" PROVIDER_ISSUER "\","                              \
+    "\"jwks_uri\":\"" PROVIDER_JWKS_URL "\","                           \
+    "\"id_token_signing_alg_values_supported\":[\"RS256\"]}\n"
+
+static char *provider_token(const char *issuer, const char *audience_json,
+                            const char *subject)
+{
+    char claims[1024];
+    int written = snprintf(
+        claims, sizeof(claims),
+        "{\"iss\":\"%s\",\"sub\":\"%s\",\"aud\":%s,"
+        "\"iat\":1699999900,\"exp\":1700003600}",
+        issuer, subject, audience_json);
+    CHECK(written > 0 && (size_t)written < sizeof(claims));
+    return make_standard_token(OIDC_FIXTURE_KID, claims);
+}
+
+static jetkvm_oidc_status_t validate_with(
+    jetkvm_oidc_core_validator_t *validator,
+    jetkvm_oidc_validation_mode_t mode, const char *token,
+    const char *issuer, const char *expected, uint64_t now_ms,
+    char identity[JETKVM_OIDC_IDENTITY_CAPACITY])
+{
+    return jetkvm_oidc_core_validate_at(
+        validator, mode, token, strlen(token), issuer, expected,
+        TEST_NOW, now_ms, identity, JETKVM_OIDC_IDENTITY_CAPACITY);
+}
+
+static void test_other_issuer_from_discovery_to_session(void)
+{
+    fake_jwks_t fake = {
+        .jwks = OIDC_FIXTURE_JWKS,
+        .discovery = PROVIDER_DISCOVERY,
+        .max_age_s = 3600U,
+    };
+    jetkvm_oidc_core_validator_t validator;
+    init_validator(&validator, &fake);
+    char identity[JETKVM_OIDC_IDENTITY_CAPACITY];
+
+    char *login = provider_token(PROVIDER_ISSUER, "\"cloud-client\"",
+                                 "user-1");
+    CHECK(validate_with(&validator, JETKVM_OIDC_REGISTRATION, login,
+                        PROVIDER_ISSUER, "cloud-client", 0U, identity) ==
+          JETKVM_OIDC_OK);
+    CHECK(strcmp(identity, "cloud-client:user-1") == 0);
+    CHECK(fake.fetch_count == 2U);
+    CHECK(strcmp(fake.urls[0], PROVIDER_DISCOVERY_URL) == 0);
+    CHECK(strcmp(fake.urls[1], PROVIDER_JWKS_URL) == 0);
+    CHECK(fake.release_count == 2U);
+
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, login,
+                        PROVIDER_ISSUER, "cloud-client:user-1", 1000U,
+                        identity) == JETKVM_OIDC_OK);
+    CHECK(strcmp(identity, "cloud-client:user-1") == 0);
+    CHECK(fake.fetch_count == 2U);
+
+    char *google = provider_token(JETKVM_OIDC_GOOGLE_ISSUER,
+                                  "\"cloud-client\"", "user-1");
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, google,
+                        PROVIDER_ISSUER, "cloud-client:user-1", 2000U,
+                        identity) == JETKVM_OIDC_INVALID_ISSUER);
+    char *no_slash = provider_token(
+        "https://auth.example.com/application/o/jetkvm",
+        "\"cloud-client\"", "user-1");
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, no_slash,
+                        PROVIDER_ISSUER, "cloud-client:user-1", 3000U,
+                        identity) == JETKVM_OIDC_INVALID_ISSUER);
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, login,
+                        "", "cloud-client:user-1", 4000U, identity) ==
+          JETKVM_OIDC_INVALID_ISSUER);
+    CHECK(fake.fetch_count == 2U);
+    free(no_slash);
+    free(google);
+    free(login);
+}
+
+static void test_google_makes_no_discovery_request(void)
+{
+    static const char *const google_issuers[] = {
+        "", NULL, JETKVM_OIDC_GOOGLE_ISSUER,
+    };
+    char *token = make_standard_token(OIDC_FIXTURE_KID,
+                                      valid_string_audience_claims);
+    char *legacy = provider_token(JETKVM_OIDC_GOOGLE_ISSUER_LEGACY,
+                                  "\"primary-client\"", "subject-123");
+    for (size_t i = 0U; i < sizeof(google_issuers) / sizeof(*google_issuers);
+         ++i) {
+        fake_jwks_t fake = {
+            .jwks = OIDC_FIXTURE_JWKS,
+            .discovery = PROVIDER_DISCOVERY,
+            .max_age_s = 3600U,
+        };
+        jetkvm_oidc_core_validator_t validator;
+        init_validator(&validator, &fake);
+        char identity[JETKVM_OIDC_IDENTITY_CAPACITY];
+        CHECK(validate_with(&validator, JETKVM_OIDC_REGISTRATION, token,
+                            google_issuers[i], "primary-client", 0U,
+                            identity) == JETKVM_OIDC_OK);
+        CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, legacy,
+                            google_issuers[i], SESSION_IDENTITY, 1000U,
+                            identity) == JETKVM_OIDC_OK);
+        CHECK(fake.fetch_count == 1U);
+        CHECK(strcmp(fake.urls[0], JETKVM_OIDC_GOOGLE_JWKS_URL) == 0);
+    }
+    free(legacy);
+    free(token);
+}
+
+static void test_discovery_that_names_another_issuer_is_refused(void)
+{
+    fake_jwks_t fake = {
+        .jwks = OIDC_FIXTURE_JWKS,
+        .discovery =
+            "{\"issuer\":\"https://auth.example.com/application/o/jetkvm\","
+            "\"jwks_uri\":\"" PROVIDER_JWKS_URL "\"}",
+        .max_age_s = 3600U,
+    };
+    jetkvm_oidc_core_validator_t validator;
+    init_validator(&validator, &fake);
+    char identity[JETKVM_OIDC_IDENTITY_CAPACITY];
+    char *login = provider_token(PROVIDER_ISSUER, "\"cloud-client\"",
+                                 "user-1");
+    CHECK(validate_with(&validator, JETKVM_OIDC_REGISTRATION, login,
+                        PROVIDER_ISSUER, "cloud-client", 0U, identity) ==
+          JETKVM_OIDC_INVALID_DISCOVERY);
+    CHECK(identity[0] == '\0');
+    CHECK(fake.fetch_count == 1U && fake.release_count == 1U);
+    free(login);
+}
+
+static void test_discovery_documents_are_checked_strictly(void)
+{
+    static const char *const refused[] = {
+        "",
+        "not json",
+        "[\"" PROVIDER_ISSUER "\"]",
+        "{\"issuer\":\"" PROVIDER_ISSUER "\"}",
+        "{\"jwks_uri\":\"" PROVIDER_JWKS_URL "\"}",
+        "{\"issuer\":\"" PROVIDER_ISSUER "\",\"jwks_uri\":\""
+        PROVIDER_JWKS_URL "\"} x",
+        "{\"issuer\":\"" PROVIDER_ISSUER "\",\"issuer\":\"" PROVIDER_ISSUER
+        "\",\"jwks_uri\":\"" PROVIDER_JWKS_URL "\"}",
+        "{\"issuer\":\"" PROVIDER_ISSUER "\",\"jwks_uri\":\""
+        PROVIDER_JWKS_URL "\",\"jwks_uri\":\"" PROVIDER_JWKS_URL "\"}",
+        "{\"issuer\":42,\"jwks_uri\":\"" PROVIDER_JWKS_URL "\"}",
+        "{\"issuer\":\"" PROVIDER_ISSUER "\",\"jwks_uri\":7}",
+        "{\"issuer\":\"" PROVIDER_ISSUER "\",\"jwks_uri\":\"\"}",
+        "{\"issuer\":\"" PROVIDER_ISSUER "\","
+        "\"jwks_uri\":\"ftp://auth.example.com/keys\"}",
+        "{\"issuer\":\"" PROVIDER_ISSUER "\","
+        "\"jwks_uri\":\"https:///keys\"}",
+        "{\"issuer\":\"" PROVIDER_ISSUER "\","
+        "\"jwks_uri\":\"https://auth.example.com/my keys\"}",
+        "{\"issuer\":\"" PROVIDER_ISSUER "\",\"jwks_uri\":\""
+        PROVIDER_JWKS_URL "\",\"x\":{\"a\":{\"b\":{\"c\":{\"d\":{\"e\":"
+        "{\"f\":{\"g\":{\"h\":1}}}}}}}}}",
+    };
+    char jwks_uri[JETKVM_OIDC_MAX_URL_BYTES + 1U];
+    for (size_t i = 0U; i < sizeof(refused) / sizeof(*refused); ++i) {
+        strcpy(jwks_uri, "must-clear");
+        CHECK(jetkvm_oidc_parse_discovery(
+                  refused[i], strlen(refused[i]), PROVIDER_ISSUER,
+                  jwks_uri, sizeof(jwks_uri)) ==
+              JETKVM_OIDC_INVALID_DISCOVERY);
+        CHECK(jwks_uri[0] == '\0');
+    }
+
+    static const char with_nul[] =
+        "{\"issuer\":\"" PROVIDER_ISSUER "\",\"jwks_uri\":\""
+        PROVIDER_JWKS_URL "\"}";
+    char copy[sizeof(with_nul)];
+    memcpy(copy, with_nul, sizeof(with_nul));
+    copy[3] = '\0';
+    CHECK(jetkvm_oidc_parse_discovery(copy, sizeof(copy) - 1U,
+                                      PROVIDER_ISSUER, jwks_uri,
+                                      sizeof(jwks_uri)) ==
+          JETKVM_OIDC_INVALID_DISCOVERY);
+
+    const size_t large = JETKVM_OIDC_MAX_DISCOVERY_BYTES + 1U;
+    char *padded = malloc(large + 1U);
+    CHECK(padded != NULL);
+    int head = snprintf(padded, large + 1U, "%s", with_nul);
+    CHECK(head > 0);
+    memset(padded + head - 1, ' ', large - (size_t)head);
+    padded[large - 1U] = '}';
+    padded[large] = '\0';
+    CHECK(jetkvm_oidc_parse_discovery(padded, large, PROVIDER_ISSUER,
+                                      jwks_uri, sizeof(jwks_uri)) ==
+          JETKVM_OIDC_INVALID_DISCOVERY);
+    CHECK(jetkvm_oidc_parse_discovery(padded + 1, large - 1U, PROVIDER_ISSUER,
+                                      jwks_uri, sizeof(jwks_uri)) ==
+          JETKVM_OIDC_INVALID_DISCOVERY);
+    padded[0] = '{';
+    CHECK(jetkvm_oidc_parse_discovery(padded, large - 1U, PROVIDER_ISSUER,
+                                      jwks_uri, sizeof(jwks_uri)) ==
+          JETKVM_OIDC_INVALID_DISCOVERY);
+    free(padded);
+
+    CHECK(jetkvm_oidc_parse_discovery(
+              PROVIDER_DISCOVERY, strlen(PROVIDER_DISCOVERY), PROVIDER_ISSUER,
+              jwks_uri, sizeof(jwks_uri)) == JETKVM_OIDC_OK);
+    CHECK(strcmp(jwks_uri, PROVIDER_JWKS_URL) == 0);
+}
+
+static void test_issuer_argument_must_be_an_http_url(void)
+{
+    static const char *const refused[] = {
+        "accounts.google.com", "ftp://issuer.example", "https://",
+        "javascript:alert(1)", "://issuer", "https:///path",
+        "https://issuer.example/with space",
+    };
+    fake_jwks_t fake = { .jwks = OIDC_FIXTURE_JWKS, .max_age_s = 3600U };
+    jetkvm_oidc_core_validator_t validator;
+    init_validator(&validator, &fake);
+    char identity[JETKVM_OIDC_IDENTITY_CAPACITY];
+    char *token = make_standard_token(OIDC_FIXTURE_KID,
+                                      valid_string_audience_claims);
+    for (size_t i = 0U; i < sizeof(refused) / sizeof(*refused); ++i) {
+        CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, token,
+                            refused[i], SESSION_IDENTITY, 0U, identity) ==
+              JETKVM_OIDC_INVALID_ARGUMENT);
+    }
+    CHECK(fake.fetch_count == 0U);
+    free(token);
+}
+
+static void test_keys_are_not_shared_between_issuers(void)
+{
+    fake_jwks_t fake = {
+        .jwks = OIDC_FIXTURE_JWKS,
+        .discovery = PROVIDER_DISCOVERY,
+        .max_age_s = 3600U,
+    };
+    jetkvm_oidc_core_validator_t validator;
+    init_validator(&validator, &fake);
+    char identity[JETKVM_OIDC_IDENTITY_CAPACITY];
+    char *google = make_standard_token(OIDC_FIXTURE_KID,
+                                       valid_string_audience_claims);
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, google, "",
+                        SESSION_IDENTITY, 0U, identity) == JETKVM_OIDC_OK);
+    CHECK(fake.fetch_count == 1U);
+
+    fake.fetch_status = JETKVM_OIDC_JWKS_UNAVAILABLE;
+    char *login = provider_token(PROVIDER_ISSUER, "\"cloud-client\"",
+                                 "user-1");
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, login,
+                        PROVIDER_ISSUER, "cloud-client:user-1", 1000U,
+                        identity) == JETKVM_OIDC_JWKS_UNAVAILABLE);
+    CHECK(fake.fetch_count == 2U);
+    CHECK(strcmp(fake.urls[1], PROVIDER_DISCOVERY_URL) == 0);
+    free(login);
+    free(google);
+}
+
+static void test_other_issuer_keys_last_one_refresh_interval(void)
+{
+    fake_jwks_t fake = {
+        .jwks = OIDC_FIXTURE_JWKS,
+        .discovery = PROVIDER_DISCOVERY,
+        .max_age_s = 0U,
+    };
+    jetkvm_oidc_core_validator_t validator;
+    init_validator(&validator, &fake);
+    char identity[JETKVM_OIDC_IDENTITY_CAPACITY];
+    char *login = provider_token(PROVIDER_ISSUER, "\"cloud-client\"",
+                                 "user-1");
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, login,
+                        PROVIDER_ISSUER, "cloud-client:user-1", 0U,
+                        identity) == JETKVM_OIDC_OK);
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, login,
+                        PROVIDER_ISSUER, "cloud-client:user-1", 10000U,
+                        identity) == JETKVM_OIDC_OK);
+    CHECK(fake.fetch_count == 2U);
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, login,
+                        PROVIDER_ISSUER, "cloud-client:user-1", 30000U,
+                        identity) == JETKVM_OIDC_OK);
+    CHECK(fake.fetch_count == 3U);
+    CHECK(strcmp(fake.urls[2], PROVIDER_JWKS_URL) == 0);
+
+    fake.jwks = NULL;
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, login,
+                        PROVIDER_ISSUER, "cloud-client:user-1", 60000U,
+                        identity) == JETKVM_OIDC_JWKS_UNAVAILABLE);
+    CHECK(fake.fetch_count == 4U);
+    fake.jwks = OIDC_FIXTURE_JWKS;
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, login,
+                        PROVIDER_ISSUER, "cloud-client:user-1", 90000U,
+                        identity) == JETKVM_OIDC_OK);
+    CHECK(fake.fetch_count == 6U);
+    CHECK(strcmp(fake.urls[4], PROVIDER_DISCOVERY_URL) == 0);
+    CHECK(strcmp(fake.urls[5], PROVIDER_JWKS_URL) == 0);
+    free(login);
+}
+
+static void test_session_identity_cases(void)
+{
+    fake_jwks_t fake = {
+        .jwks = OIDC_FIXTURE_JWKS,
+        .discovery = PROVIDER_DISCOVERY,
+        .max_age_s = 3600U,
+    };
+    jetkvm_oidc_core_validator_t validator;
+    init_validator(&validator, &fake);
+    char identity[JETKVM_OIDC_IDENTITY_CAPACITY];
+
+    char *adoption = provider_token(
+        PROVIDER_ISSUER, "[\"account\",\"cloud-client\"]", "user-1");
+    CHECK(validate_with(&validator, JETKVM_OIDC_REGISTRATION, adoption,
+                        PROVIDER_ISSUER, "cloud-client", 0U, identity) ==
+          JETKVM_OIDC_OK);
+    CHECK(strcmp(identity, "cloud-client:user-1") == 0);
+
+    struct {
+        const char *audience;
+        const char *subject;
+        const char *saved;
+        jetkvm_oidc_status_t expected;
+    } cases[] = {
+        { "[\"cloud-client\",\"account\"]", "user-1", "cloud-client:user-1",
+          JETKVM_OIDC_OK },
+        { "[\"account\",\"other-client\"]", "user-1", "cloud-client:user-1",
+          JETKVM_OIDC_IDENTITY_MISMATCH },
+        { "\"cloud-client\"", "user-2", "cloud-client:user-1",
+          JETKVM_OIDC_IDENTITY_MISMATCH },
+        { "\"cloud-client\"", "user-1", "cloud-client:user-1x",
+          JETKVM_OIDC_IDENTITY_MISMATCH },
+        { "\"cloud-client\"", "user-1", "cloud-client",
+          JETKVM_OIDC_IDENTITY_MISMATCH },
+        { "\"cloud-client\"", "user-1", "", JETKVM_OIDC_IDENTITY_MISMATCH },
+        { "\"urn:jetkvm\"", "user-1", "urn:jetkvm:user-1", JETKVM_OIDC_OK },
+        { "[\"account\",\"urn:jetkvm\"]", "user-1", "urn:jetkvm:user-1",
+          JETKVM_OIDC_OK },
+    };
+    for (size_t i = 0U; i < sizeof(cases) / sizeof(*cases); ++i) {
+        char *token = provider_token(PROVIDER_ISSUER, cases[i].audience,
+                                     cases[i].subject);
+        memset(identity, 0xa5, sizeof(identity));
+        CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, token,
+                            PROVIDER_ISSUER, cases[i].saved, 1000U,
+                            identity) == cases[i].expected);
+        CHECK(cases[i].expected == JETKVM_OIDC_OK
+                  ? strcmp(identity, cases[i].saved) == 0
+                  : identity[0] == '\0');
+        free(token);
+    }
+
+    char *colon = provider_token(PROVIDER_ISSUER, "\"urn:jetkvm\"", "user-1");
+    CHECK(validate_with(&validator, JETKVM_OIDC_REGISTRATION, colon,
+                        PROVIDER_ISSUER, "urn:jetkvm", 2000U, identity) ==
+          JETKVM_OIDC_OK);
+    CHECK(strcmp(identity, "urn:jetkvm:user-1") == 0);
+    free(colon);
+
+    char *no_audience = make_standard_token(
+        OIDC_FIXTURE_KID,
+        "{\"iss\":\"" PROVIDER_ISSUER "\",\"sub\":\"user-1\","
+        "\"iat\":1699999900,\"exp\":1700003600}");
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, no_audience,
+                        PROVIDER_ISSUER, "cloud-client:user-1", 3000U,
+                        identity) == JETKVM_OIDC_MISSING_CLAIM);
+    char *empty_audience = provider_token(PROVIDER_ISSUER, "[]", "user-1");
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, empty_audience,
+                        PROVIDER_ISSUER, "cloud-client:user-1", 3000U,
+                        identity) == JETKVM_OIDC_MISSING_CLAIM);
+    CHECK(fake.fetch_count == 2U);
+    free(empty_audience);
+    free(no_audience);
+    free(adoption);
+}
+
+static void test_identity_saved_by_older_firmware_still_logs_in(void)
+{
+    fake_jwks_t fake = { .jwks = OIDC_FIXTURE_JWKS, .max_age_s = 3600U };
+    jetkvm_oidc_core_validator_t validator;
+    init_validator(&validator, &fake);
+    char identity[JETKVM_OIDC_IDENTITY_CAPACITY];
+    char *token = make_standard_token(OIDC_FIXTURE_KID,
+                                      valid_string_audience_claims);
+    CHECK(validate_with(&validator, JETKVM_OIDC_SESSION, token, "",
+                        "primary-client:subject-123", 0U, identity) ==
+          JETKVM_OIDC_OK);
     free(token);
 }
 
@@ -560,6 +975,15 @@ int main(void)
     test_jwks_validation_and_cache_headers();
     test_cache_and_kid_rotation();
     test_expired_cache_is_not_used_stale();
+    test_other_issuer_from_discovery_to_session();
+    test_google_makes_no_discovery_request();
+    test_discovery_that_names_another_issuer_is_refused();
+    test_discovery_documents_are_checked_strictly();
+    test_issuer_argument_must_be_an_http_url();
+    test_keys_are_not_shared_between_issuers();
+    test_other_issuer_keys_last_one_refresh_interval();
+    test_session_identity_cases();
+    test_identity_saved_by_older_firmware_still_logs_in();
     puts("jetkvm_oidc host tests: PASS");
     return 0;
 }

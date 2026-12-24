@@ -411,11 +411,12 @@ static body_read_status_t read_request_body(httpd_req_t *req,
 }
 
 static jetkvm_cloud_registration_oidc_status_t validate_registration_oidc(
-    void *context, const char *oidc_google, const char *client_id,
-    char *identity, size_t identity_capacity)
+    void *context, const char *oidc_google, const char *oidc_issuer,
+    const char *client_id, char *identity, size_t identity_capacity)
 {
     jetkvm_oidc_status_t status = jetkvm_oidc_validate_registration(
-        context, oidc_google, client_id, identity, identity_capacity);
+        context, oidc_google, oidc_issuer, client_id, identity,
+        identity_capacity);
     switch (status) {
     case JETKVM_OIDC_OK:
         return JETKVM_CLOUD_REGISTRATION_OIDC_OK;
@@ -446,7 +447,7 @@ static esp_err_t save_registration_if_current(
     }
     return jetkvm_device_state_cloud_set_registration_if_current(
         cas->expected_generation, cas->expected_cloud_url,
-        config->cloud_token, config->google_identity);
+        config->cloud_token, config->google_identity, config->oidc_issuer);
 }
 
 static const char *registration_error_json(
@@ -463,6 +464,9 @@ static const char *registration_error_json(
         return "{\"error\":\"Invalid OIDC token\"}";
     case JETKVM_CLOUD_REGISTRATION_PERSIST_FAILED:
         return "{\"error\":\"Failed to save configuration\"}";
+    case JETKVM_CLOUD_REGISTRATION_INVALID_OIDC_ISSUER:
+        return "{\"error\":\"The cloud sent an OIDC issuer that is not an "
+               "http(s) URL\"}";
     default:
         return "{\"error\":\"Cloud registration failed\"}";
     }
@@ -597,8 +601,9 @@ static esp_err_t cloud_register_handler(httpd_req_t *req)
     memcpy(cas.expected_cloud_url, current->cloud_url,
            sizeof(cas.expected_cloud_url));
 
-    /* The token request and the key set fetch are two TLS connections, one
-     * after the other, so one connection's reservation covers both. */
+    /* The token request, the OIDC discovery and the key set fetch are TLS
+     * connections one after the other, so one connection's reservation
+     * covers them. */
     jetkvm_memory_policy_reservation_t memory_reservation = {0};
     if (!jetkvm_memory_policy_wait_reserve_tls(
             "cloud-registration-tls", &memory_reservation)) {

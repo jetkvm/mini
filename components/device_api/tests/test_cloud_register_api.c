@@ -61,6 +61,10 @@ static char s_oidc_identity[JETKVM_CLOUD_IDENTITY_CAPACITY];
 
 static unsigned s_registration_calls;
 static int s_forced_upstream_status;
+static jetkvm_cloud_registration_status_t s_forced_status;
+static const char *s_cloud_issuer;
+static char s_oidc_issuer[JETKVM_CLOUD_OIDC_ISSUER_CAPACITY];
+static char s_cas_issuer[JETKVM_CLOUD_OIDC_ISSUER_CAPACITY];
 static unsigned s_cas_calls;
 static esp_err_t s_cas_result;
 static uint32_t s_cas_generation;
@@ -137,6 +141,10 @@ static void reset_mocks(void)
                  "cloud-client-id:google-subject");
     s_registration_calls = 0U;
     s_forced_upstream_status = 0;
+    s_forced_status = JETKVM_CLOUD_REGISTRATION_OK;
+    s_cloud_issuer = "";
+    memset(s_oidc_issuer, 0, sizeof(s_oidc_issuer));
+    memset(s_cas_issuer, 0, sizeof(s_cas_issuer));
     s_cas_calls = 0U;
     s_cas_result = ESP_OK;
     s_cas_generation = 0U;
@@ -299,9 +307,11 @@ esp_err_t jetkvm_device_state_cloud_snapshot(
 
 esp_err_t jetkvm_device_state_cloud_set_registration_if_current(
     uint32_t expected_generation, const char *expected_cloud_url,
-    const char *cloud_token, const char *google_identity)
+    const char *cloud_token, const char *google_identity,
+    const char *oidc_issuer)
 {
     ++s_cas_calls;
+    copy_checked(s_cas_issuer, sizeof(s_cas_issuer), oidc_issuer);
     s_cas_generation = expected_generation;
     copy_checked(s_cas_url, sizeof(s_cas_url), expected_cloud_url);
     copy_checked(s_cas_token, sizeof(s_cas_token), cloud_token);
@@ -324,10 +334,11 @@ esp_err_t jetkvm_time_sync_wait(TickType_t timeout)
 
 jetkvm_oidc_status_t jetkvm_oidc_validate_registration(
     jetkvm_oidc_validator_t *validator,
-    const char *id_token, const char *client_id,
+    const char *id_token, const char *issuer, const char *client_id,
     char *identity, size_t identity_capacity)
 {
     assert(validator == (jetkvm_oidc_validator_t *)&s_validator_storage);
+    copy_checked(s_oidc_issuer, sizeof(s_oidc_issuer), issuer);
     assert(strcmp(id_token, "header.payload.signature") == 0);
     assert(strcmp(client_id, "cloud-client-id") == 0);
     ++s_oidc_calls;
@@ -363,10 +374,14 @@ jetkvm_cloud_registration_register_snapshot(
         };
         return JETKVM_CLOUD_REGISTRATION_UPSTREAM_HTTP_ERROR;
     }
+    if (s_forced_status != JETKVM_CLOUD_REGISTRATION_OK) {
+        result->response_http_status = 500;
+        return result->status = s_forced_status;
+    }
     char identity[JETKVM_CLOUD_IDENTITY_CAPACITY] = { 0 };
     jetkvm_cloud_registration_oidc_status_t oidc = validate_oidc(
-        oidc_context, request->oidc_google, "cloud-client-id",
-        identity, sizeof(identity));
+        oidc_context, request->oidc_google, s_cloud_issuer,
+        "cloud-client-id", identity, sizeof(identity));
     if (oidc == JETKVM_CLOUD_REGISTRATION_OIDC_INVALID) {
         result->response_http_status = 400;
         return result->status = JETKVM_CLOUD_REGISTRATION_OIDC_REJECTED;
@@ -380,6 +395,8 @@ jetkvm_cloud_registration_register_snapshot(
                  "permanent-secret");
     copy_checked(registered_config->google_identity,
                  sizeof(registered_config->google_identity), identity);
+    copy_checked(registered_config->oidc_issuer,
+                 sizeof(registered_config->oidc_issuer), s_cloud_issuer);
     esp_err_t saved = save(save_context, registered_config);
     if (saved != ESP_OK) {
         result->response_http_status = 500;
@@ -471,6 +488,16 @@ static void test_registration_success(httpd_uri_t *handler)
     assert(strcmp(s_cas_url, "https://trusted.example") == 0);
     assert(strcmp(s_cas_token, "permanent-secret") == 0);
     assert(strcmp(s_cas_identity, "cloud-client-id:google-subject") == 0);
+    assert(s_oidc_issuer[0] == '\0' && s_cas_issuer[0] == '\0');
+
+    reset_mocks();
+    s_cloud_issuer = "https://auth.example/application/o/jetkvm/";
+    io = invoke(handler, s_valid_request, strlen(s_valid_request), 0U);
+    expect_status(&io, 200,
+                  "{\"message\":\"Cloud registration successful\","
+                  "\"cloudUiVersion\":\"0.5.9-dev202610021009-mini\"}");
+    assert(strcmp(s_oidc_issuer, s_cloud_issuer) == 0);
+    assert(strcmp(s_cas_issuer, s_cloud_issuer) == 0);
 }
 
 static void *fail_response_allocation(size_t bytes)
@@ -711,6 +738,25 @@ static void test_status_mapping_and_cas(httpd_uri_t *handler)
     io = invoke(handler, s_valid_request, strlen(s_valid_request), 0U);
     expect_status(&io, 500, "{\"error\":\"Cloud registration failed\"}");
     assert(s_cas_calls == 0U);
+
+    reset_mocks();
+    s_oidc_result = JETKVM_OIDC_INVALID_ISSUER;
+    io = invoke(handler, s_valid_request, strlen(s_valid_request), 0U);
+    expect_status(&io, 400, "{\"error\":\"Invalid OIDC token\"}");
+
+    reset_mocks();
+    s_oidc_result = JETKVM_OIDC_INVALID_DISCOVERY;
+    io = invoke(handler, s_valid_request, strlen(s_valid_request), 0U);
+    expect_status(&io, 500, "{\"error\":\"Cloud registration failed\"}");
+    assert(s_cas_calls == 0U);
+
+    reset_mocks();
+    s_forced_status = JETKVM_CLOUD_REGISTRATION_INVALID_OIDC_ISSUER;
+    io = invoke(handler, s_valid_request, strlen(s_valid_request), 0U);
+    expect_status(&io, 500,
+                  "{\"error\":\"The cloud sent an OIDC issuer that is not "
+                  "an http(s) URL\"}");
+    assert(s_oidc_calls == 0U && s_cas_calls == 0U);
 
     reset_mocks();
     s_forced_upstream_status = 429;

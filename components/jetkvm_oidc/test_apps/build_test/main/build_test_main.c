@@ -16,9 +16,11 @@ void app_main(void)
         if (jetkvm_oidc_validator_create(&config, &validator) ==
             JETKVM_OIDC_OK) {
             (void)jetkvm_oidc_validate_registration(
-                validator, "invalid", "client", identity, sizeof(identity));
+                validator, "invalid", "", "client", identity,
+                sizeof(identity));
             (void)jetkvm_oidc_validate_session(
-                validator, "invalid", identity, sizeof(identity));
+                validator, "invalid", "", "client:subject", identity,
+                sizeof(identity));
             jetkvm_oidc_validator_invalidate_keys(validator);
             jetkvm_oidc_validator_destroy(validator);
         }

@@ -253,6 +253,32 @@ int main(void)
     assert(!stats.client.connected);
     assert(jetkvm_cloud_service_stop() == ESP_OK);
 
+    fake_state_reset(true, "token-8", "cloud-client:user-8");
+    fake_state_set_issuer("https://auth.example/application/o/jetkvm/");
+    starts = fake_client_start_count();
+    assert(jetkvm_cloud_service_start(&validator) == ESP_OK);
+    assert(fake_client_wait_counts(starts + 1U, 0U, 500U));
+    static const char token_8[] = "ok:cloud-client:user-8";
+    assert(fake_client_validate_token_status(token_8, strlen(token_8)) ==
+           JETKVM_CLOUD_IDENTITY_VALID);
+    assert(fake_oidc_last_check_is(
+        "https://auth.example/application/o/jetkvm/", "cloud-client:user-8"));
+    static const char invalid_discovery[] = "invalid-discovery";
+    assert(fake_client_validate_token_status(
+               invalid_discovery, strlen(invalid_discovery)) ==
+           JETKVM_CLOUD_IDENTITY_RETRYABLE);
+    assert(jetkvm_cloud_service_stop() == ESP_OK);
+
+    fake_state_reset(true, "token-9", "google-client:user-9");
+    starts = fake_client_start_count();
+    assert(jetkvm_cloud_service_start(&validator) == ESP_OK);
+    assert(fake_client_wait_counts(starts + 1U, 0U, 500U));
+    static const char token_9[] = "ok:google-client:user-9";
+    assert(fake_client_validate_token(token_9, strlen(token_9)));
+    assert(fake_oidc_last_check_is("", "google-client:user-9"));
+    assert(fake_memory_active_count() == 0U);
+    assert(jetkvm_cloud_service_stop() == ESP_OK);
+
     puts("jetkvm_cloud_service lifecycle tests passed");
     return 0;
 }

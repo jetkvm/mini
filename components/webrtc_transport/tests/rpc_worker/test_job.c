@@ -50,7 +50,7 @@ void vTaskDeleteWithCaps(void *handle) { (void)handle; }
 esp_err_t jetkvm_device_state_cloud_snapshot(jetkvm_cloud_config_t *config, uint32_t *generation)
 {
     jetkvm_cloud_config_defaults(config);
-    assert(jetkvm_cloud_config_set_registration(config, "token", "aud:sub") == ESP_OK);
+    assert(jetkvm_cloud_config_set_registration(config, "token", "aud:sub", "") == ESP_OK);
     *generation = 42;
     return ESP_OK;
 }

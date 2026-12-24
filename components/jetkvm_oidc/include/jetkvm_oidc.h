@@ -29,12 +29,12 @@ void jetkvm_oidc_validator_destroy(jetkvm_oidc_validator_t *validator);
 
 jetkvm_oidc_status_t jetkvm_oidc_validate_registration(
     jetkvm_oidc_validator_t *validator,
-    const char *id_token, const char *client_id,
+    const char *id_token, const char *issuer, const char *client_id,
     char *identity, size_t identity_capacity);
 
 jetkvm_oidc_status_t jetkvm_oidc_validate_session(
     jetkvm_oidc_validator_t *validator,
-    const char *id_token,
+    const char *id_token, const char *issuer, const char *saved_identity,
     char *identity, size_t identity_capacity);
 
 void jetkvm_oidc_validator_invalidate_keys(

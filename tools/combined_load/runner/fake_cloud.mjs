@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CLIENT_ID = 'combined-load.apps.googleusercontent.com';
+const GOOGLE_ISSUER = 'https://accounts.google.com';
 const WEBSOCKET_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const base64url = value => Buffer.from(value).toString('base64url');
 const NAME_PAGE = /^(\/v\/[^/]+)?\/devices\/[^/]+\/setup$/;
@@ -60,11 +61,13 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
   let sockets = 0;          // WebSockets of the Mini that were accepted
   let appVersion = null;    // the version that the Mini's newest WebSocket named
   let toBrowser = null;     // takes the Mini's answer and candidates of the session that session() relays
+  let issuer = null;        // the oidcIssuer of the token answer; null sends none
+  let discoveries = 0;      // answers with the discovery document of another issuer
 
-  const login = () => {
+  const login = ({ iss = issuer ?? GOOGLE_ISSUER, sub = 'combined-load' } = {}) => {
     const now = Math.floor(Date.now() / 1000);
     const head = `${base64url(JSON.stringify({ alg: 'RS256', kid, typ: 'JWT' }))}.` +
-      base64url(JSON.stringify({ iss: 'https://accounts.google.com', aud: CLIENT_ID, sub: 'combined-load', iat: now, exp: now + 3600 }));
+      base64url(JSON.stringify({ iss, aud: CLIENT_ID, sub, iat: now, exp: now + 3600 }));
     return `${head}.${base64url(sign('sha256', Buffer.from(head), privateKey))}`;
   };
   const adoption = () => {
@@ -109,6 +112,7 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
   };
   const answer = (request, response) => {
     const { pathname, searchParams } = new URL(request.url, 'http://localhost');
+    const issuerPath = issuer && issuer !== GOOGLE_ISSUER ? new URL(issuer).pathname.replace(/\/$/, '') : null;
     const page = request.method === 'GET' && (pathname === '/signup' || NAME_PAGE.test(pathname));
     if (!page) fromTheMini(request);
     else uncounted.delete(request.socket);
@@ -126,7 +130,10 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
     } else if (page) {
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end('<!doctype html><title>Name your device</title>');
-    } else if (request.method === 'GET' && pathname === '/oidc/jwks') {
+    } else if (request.method === 'GET' && issuerPath !== null && pathname === `${issuerPath}/.well-known/openid-configuration`) {
+      discoveries++;
+      json(response, 200, { issuer, jwks_uri: `${issuer.replace(/\/$/, '')}/jwks` });
+    } else if (request.method === 'GET' && (pathname === '/oidc/jwks' || (issuerPath !== null && pathname === `${issuerPath}/jwks`))) {
       keyFetches++;
       response.writeHead(200, { 'Content-Type': 'application/json' });
       response.end(jwks);
@@ -138,7 +145,7 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
         tempToken = null;
         tokenExchanges++;
         secretToken = randomBytes(20).toString('hex');
-        json(response, 200, { secretToken, googleClientId: CLIENT_ID });
+        json(response, 200, { secretToken, googleClientId: CLIENT_ID, ...(issuer === null ? {} : { oidcIssuer: issuer }) });
       });
     } else if (request.method === 'DELETE' && /^\/devices\/[^/]+$/.test(pathname)) {
       if (!secretToken || request.headers.authorization !== `Bearer ${secretToken}`) return json(response, 404, { message: 'Device not found' });
@@ -237,10 +244,12 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
     },
     isNamePage: pathname => NAME_PAGE.test(pathname),
     adoption,
+    login,
+    useIssuer: value => { issuer = value; },
     connected: () => socket !== null && Date.now() - heardAt < SILENT_MS,
     socketAt: () => socketAt,
     handshakes: () => ({ handshakes, handshakeMs }),
-    asked: () => ({ keyFetches, tokenExchanges, sockets, appVersion }),
+    asked: () => ({ keyFetches, discoveries, tokenExchanges, sockets, appVersion }),
     session(browser) {
       toBrowser = browser;
       const toMini = (type, data) => {
@@ -248,7 +257,7 @@ export function startFakeCloud(jwksUrl, { tls = true } = {}) {
         sendText(JSON.stringify({ type, data }));
       };
       return {
-        offer: (sd, iceServers = []) => toMini('offer', { sd, ip: socket?.remoteAddress ?? '', iceServers, OidcGoogle: login() }),
+        offer: (sd, iceServers = [], token = login()) => toMini('offer', { sd, ip: socket?.remoteAddress ?? '', iceServers, OidcGoogle: token }),
         candidate: data => toMini('new-ice-candidate', data),
         close: () => { if (toBrowser === browser) toBrowser = null; },
       };
