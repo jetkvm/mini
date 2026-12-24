@@ -37,7 +37,8 @@ typedef struct {
     uint16_t hid_configuration_length;
     uint8_t interface_count;
     uint16_t configuration_length;
-    uint8_t audio_interface, camera_interface, os_services_interface;
+    uint8_t audio_interface, camera_interface, mass_storage_interface,
+        os_services_interface;
     uint8_t full_speed_configuration[16], high_speed_configuration[16];
 } hid_descriptor_bank_t;
 enum { AUDIO, MICROPHONE, CAMERA };
@@ -84,10 +85,11 @@ static void reset(void) {
 }
 int main(void) {
     hid_descriptor_bank_t bank = full_bank();
-    /* Audio control 3, speaker 4, microphone 5, camera 6-7, OS Services 8,
-     * mass storage 9. */
+    /* Audio control 3, speaker 4, microphone 5, camera 6-7, mass storage 8,
+     * OS Services 9. */
     assert(bank.audio_interface == 3 && bank.camera_interface == 6 &&
-           bank.os_services_interface == 8 && bank.interface_count == 10);
+           bank.mass_storage_interface == 8 &&
+           bank.os_services_interface == 9 && bank.interface_count == 10);
     assert(bank.configuration_length == 100 + 230 + 400 + 23 + 23);
 
     reset();
@@ -101,17 +103,20 @@ int main(void) {
     assert(!bank.audio && bank.microphone && bank.camera);
     assert(prepares[MICROPHONE] == 1 && prepares[CAMERA] == 1);
     assert(bank.audio_interface == 3 && bank.camera_interface == 5 &&
-           bank.os_services_interface == 7 && bank.interface_count == 9);
+           bank.mass_storage_interface == 7 &&
+           bank.os_services_interface == 8 && bank.interface_count == 9);
     assert(bank.configuration_length == 100 + 130 + 400 + 23 + 23);
     assert(built.interface_count == 9 && !built.audio && built.microphone);
     assert(bank.full_speed_configuration[0] == 9 && bank.high_speed_configuration[0] == 9);
     assert(s_ctx.initializing && s_lock_depth == 0);
 
-    /* The camera fails: OS Services moves into the camera's two numbers. */
+    /* The camera fails: mass storage and OS Services move into the camera's
+     * two numbers. */
     reset(); bank = full_bank(); prepare_errors[CAMERA] = 7;
     assert(!prepare(&bank) && last_optional_error == 7 && builds == 2);
     assert(bank.audio && bank.microphone && !bank.camera);
-    assert(bank.os_services_interface == 6 && bank.interface_count == 8);
+    assert(bank.mass_storage_interface == 6 &&
+           bank.os_services_interface == 7 && bank.interface_count == 8);
     assert(bank.configuration_length == 100 + 230 + 23 + 23);
 
     /* Every optional function fails: the first error is kept, and the HID,
@@ -120,7 +125,8 @@ int main(void) {
     prepare_errors[AUDIO] = 3; prepare_errors[MICROPHONE] = 4; prepare_errors[CAMERA] = 5;
     assert(!prepare(&bank) && last_optional_error == 3 && builds == 2);
     assert(!bank.audio && !bank.microphone && !bank.camera);
-    assert(bank.os_services_interface == 3 && bank.interface_count == 5);
+    assert(bank.mass_storage_interface == 3 &&
+           bank.os_services_interface == 4 && bank.interface_count == 5);
     assert(bank.configuration_length == 100 + 23 + 23);
 
     /* An absent function is not prepared, and nothing is rebuilt. */
@@ -135,7 +141,8 @@ int main(void) {
     prepare_errors[MICROPHONE] = 6;
     assert(!prepare(&bank) && builds == 2 && bank.audio && !bank.microphone);
     assert(bank.os_services_interface == JETKVM_USB_HID_INTERFACE_DISABLED);
-    assert(bank.camera_interface == 5 && bank.interface_count == 8);
+    assert(bank.camera_interface == 5 && bank.mass_storage_interface == 7 &&
+           bank.interface_count == 8);
 
     /* A failed rebuild ends initialization with its error. */
     reset(); bank = full_bank(); prepare_errors[AUDIO] = 12; build_error = 1;

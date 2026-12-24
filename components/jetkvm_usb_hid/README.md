@@ -16,6 +16,8 @@ The device has these HID functions in this order: boot keyboard (with an LED OUT
 
 Interface and TinyUSB instance numbers are assigned densely in that order, and every report path resolves the saved function-to-instance map, so a disabled function never redirects reports into the next one. Wheel input goes to the absolute mouse when it is on, and `jetkvm_usb_hid_mouse_move()` (the jiggler) to the relative mouse when it is on.
 
+The other functions follow the HID functions in this order: audio, camera, mass storage, OS Services. Some BIOS flash tools look only at the first interface of a USB drive, so with the HID functions, audio and camera off, the mass storage interface is interface 0.
+
 The host keeps a button state for each mouse, so input on one mouse first releases the buttons that the other has down. Each mouse records the buttons that its last input asked for, and apart from them whether TinyUSB took a report with a button down. A move sends the first, and a release checks the second, so a release that timed out is sent again and a press that timed out is not.
 
 There is no wake function: `jetkvm_usb_hid_remote_wakeup()` signals remote wakeup for the whole device.
