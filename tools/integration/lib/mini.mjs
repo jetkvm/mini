@@ -50,6 +50,26 @@ export const SETTINGS = {
   hostDisplayIdle: { read: rpc => rpc('getHostDisplayIdleMode'), store: (rpc, { enabled }) => rpc('setHostDisplayIdleMode', { enabled }) },
 };
 
+export async function restoreSettings(rpc, found, { sameBuild, settings = SETTINGS }) {
+  const comparable = sameBuild ? value => value : sharedFields;
+  for (const [name, setting] of Object.entries(settings)) {
+    const current = await setting.read(rpc);
+    const wanted = comparable(found[name], current);
+    if (isDeepStrictEqual(comparable(current, wanted), wanted)) continue;
+    // A boolean setter answers false (no error) when storing failed, but
+    // the in-memory value still reads back.
+    const stored = await setting.store(rpc, wanted);
+    const now = comparable(await setting.read(rpc), wanted);
+    if (!isDeepStrictEqual(now, wanted) || (typeof stored === 'boolean' && stored !== wanted)) {
+      throw new Error(`the Mini did not store ${name} as ${JSON.stringify(wanted)} again`);
+    }
+  }
+}
+
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const sharedFields = (value, other) => !isRecord(value) || !isRecord(other) ? value
+  : Object.fromEntries(Object.entries(value).filter(([field]) => field in other));
+
 // Only a mock-cloud build trusts the stand-in HTTPS servers' test CA and reads
 // OS Services releases from the update server's address.
 export const mockCloudBuild = version => version.includes('mockcloud');
@@ -160,21 +180,14 @@ export async function connect() {
     // Left off on purpose: a test build is older than the latest release and
     // would auto-update away from the image under test.
     await setDefaults(rpc, { settings: { automaticUpdates: STORED_SETTINGS.automaticUpdates } });
+    const build = async () => (await status()).firmware.elfSha256;
+    const foundBuild = await build();
     const found = {};
     for (const [name, setting] of Object.entries(SETTINGS)) found[name] = await setting.read(rpc);
     const close = async () => {
       try {
         await open();
-        for (const [name, setting] of Object.entries(SETTINGS)) {
-          if (isDeepStrictEqual(await setting.read(rpc), found[name])) continue;
-          // A boolean setter answers false (no error) when storing failed, but
-          // the in-memory value still reads back.
-          const stored = await setting.store(rpc, found[name]);
-          const now = await setting.read(rpc);
-          if (!isDeepStrictEqual(now, found[name]) || (typeof stored === 'boolean' && stored !== found[name])) {
-            throw new Error(`the Mini did not store ${name} as ${JSON.stringify(found[name])} again`);
-          }
-        }
+        await restoreSettings(rpc, found, { sameBuild: await build() === foundBuild });
       } finally {
         await browser.close();
       }
