@@ -110,7 +110,7 @@ typedef struct {
 
 static const guest_timing_t s_timings[] = {
     /* CTA-861 VIC 4: 74.25 MHz, 1650 x 750 total. */
-    [OSVC_GUEST_RES_720P60] = {
+    [OSVC_GUEST_RES_720P] = {
         .pixel_clock_10khz = 7425U,
         .h_active = 1280U, .h_blank = 370U, .h_front = 110U, .h_sync = 40U,
         .v_active = 720U, .v_blank = 30U, .v_front = 5U, .v_sync = 5U,
@@ -118,7 +118,7 @@ static const guest_timing_t s_timings[] = {
         .vic = 4U,
     },
     /* CTA-861 VIC 16: 148.5 MHz, 2200 x 1125 total. */
-    [OSVC_GUEST_RES_1080P60] = {
+    [OSVC_GUEST_RES_1080P] = {
         .pixel_clock_10khz = 14850U,
         .h_active = 1920U, .h_blank = 280U, .h_front = 88U, .h_sync = 44U,
         .v_active = 1080U, .v_blank = 45U, .v_front = 4U, .v_sync = 5U,
@@ -126,7 +126,7 @@ static const guest_timing_t s_timings[] = {
         .vic = 16U,
     },
     /* VESA CVT reduced blanking: 241.5 MHz, 2720 x 1481 total. */
-    [OSVC_GUEST_RES_1440P60] = {
+    [OSVC_GUEST_RES_1440P] = {
         .pixel_clock_10khz = 24150U,
         .h_active = 2560U, .h_blank = 160U, .h_front = 48U, .h_sync = 32U,
         .v_active = 1440U, .v_blank = 41U, .v_front = 3U, .v_sync = 5U,
@@ -134,7 +134,7 @@ static const guest_timing_t s_timings[] = {
         .vic = 0U,
     },
     /* CTA-861 VIC 97: 594 MHz, 4400 x 2250 total. */
-    [OSVC_GUEST_RES_2160P60] = {
+    [OSVC_GUEST_RES_2160P] = {
         .pixel_clock_10khz = 59400U,
         .h_active = 3840U, .h_blank = 560U, .h_front = 176U, .h_sync = 88U,
         .v_active = 2160U, .v_blank = 90U, .v_front = 8U, .v_sync = 10U,
@@ -145,6 +145,42 @@ static const guest_timing_t s_timings[] = {
 };
 
 #define TIMING_COUNT (sizeof(s_timings) / sizeof(s_timings[0]))
+
+/* The preferred timings. A desktop shows a frame one to three refreshes after
+ * a program drew it, so a high refresh rate shortens that wait. 2160p has none:
+ * at 60 Hz it fills the HDMI link. The horizontal rate at 1080p, 252 kHz, is
+ * just under the 255 kHz that the range limits descriptor can hold. */
+static const guest_timing_t s_fast_timings[] = {
+    [OSVC_GUEST_RES_720P] = {
+        .pixel_clock_10khz = 29700U,
+        .h_active = 1280U, .h_blank = 370U, .h_front = 110U, .h_sync = 40U,
+        .v_active = 720U, .v_blank = 30U, .v_front = 5U, .v_sync = 5U,
+        .product = 0x4011U,
+    },
+    [OSVC_GUEST_RES_1080P] = {
+        .pixel_clock_10khz = 55440U,
+        .h_active = 1920U, .h_blank = 280U, .h_front = 88U, .h_sync = 44U,
+        .v_active = 1080U, .v_blank = 40U, .v_front = 4U, .v_sync = 5U,
+        .product = 0x4012U,
+    },
+    [OSVC_GUEST_RES_1440P] = {
+        .pixel_clock_10khz = 48340U,
+        .h_active = 2560U, .h_blank = 160U, .h_front = 48U, .h_sync = 32U,
+        .v_active = 1440U, .v_blank = 41U, .v_front = 3U, .v_sync = 5U,
+        .product = 0x4013U,
+    },
+};
+
+#define FAST_TIMING_COUNT (sizeof(s_fast_timings) / sizeof(s_fast_timings[0]))
+#define HDMI14_CLOCK_10KHZ 34000U
+#define VIC_1080P120 63U
+
+/* HDMI Forum Vendor-Specific Data Block (HDMI 2.0): OUI C4-5D-D8, version 1,
+ * 600 MHz in 5 MHz units, SCDC present. Nothing answers on SCDC, and sources
+ * drive the mode without an answer. */
+static const uint8_t s_hdmi_forum_payload[] = {
+    0xD8U, 0x5DU, 0xC4U, 0x01U, 600U / 5U, 0x80U, 0x00U,
+};
 
 /* sRGB primaries and D65 white point in 1/10000 CIE units (IEC 61966-2-1),
  * in the order EDID stores them: red x, y, green x, y, blue x, y, white
@@ -249,14 +285,24 @@ static void put_text(uint8_t d[DESCRIPTOR_LEN], uint8_t tag, const char *text,
     }
 }
 
-static void put_range_limits(uint8_t d[DESCRIPTOR_LEN])
+static uint8_t at_least(uint32_t value, uint8_t least)
 {
+    return value > least ? (uint8_t)value : least;
+}
+
+static void put_range_limits(uint8_t d[DESCRIPTOR_LEN],
+                             const guest_timing_t *t)
+{
+    const uint32_t line = (uint32_t)t->h_active + t->h_blank;
+    const uint32_t total = line * ((uint32_t)t->v_active + t->v_blank);
+    const uint32_t khz = (t->pixel_clock_10khz * 10U + line - 1U) / line;
+    const uint32_t hz = (t->pixel_clock_10khz * 10000U + total / 2U) / total;
     memset(d, 0, DESCRIPTOR_LEN);
     d[3] = TAG_RANGE_LIMITS;
     d[5] = 23U;        /* minimum vertical rate, Hz */
-    d[6] = 120U;       /* maximum vertical rate, Hz */
+    d[6] = at_least(hz, 120U);  /* maximum vertical rate, Hz */
     d[7] = 30U;        /* minimum horizontal rate, kHz */
-    d[8] = 140U;       /* maximum horizontal rate, kHz */
+    d[8] = at_least(khz, 140U); /* maximum horizontal rate, kHz */
     d[9] = 600U / 10U; /* maximum pixel clock, 10 MHz units */
     /* Byte 10 = 0: no secondary timing formula; the rest is padding. */
     d[11] = 0x0AU;
@@ -302,7 +348,7 @@ static void build_base(const guest_timing_t *t, uint32_t serial,
     descriptor += DESCRIPTOR_LEN;
     put_text(descriptor, TAG_PRODUCT_NAME, PRODUCT_NAME, PRODUCT_NAME_LEN);
     descriptor += DESCRIPTOR_LEN;
-    put_range_limits(descriptor);
+    put_range_limits(descriptor, t);
     descriptor += DESCRIPTOR_LEN;
     /* The serial number as text too, for OSes that show it. */
     char text[12] = {'J', 'K', 'V', 'G'};
@@ -328,8 +374,17 @@ static void build_cta(const guest_timing_t *preferred,
     /* Video Data Block: every RGB mode with a VIC, the preferred one marked
      * native. */
     const size_t video_block = offset++;
+    /* An output that cannot drive the preferred timing drops it, and the
+     * desktop then takes the largest mode, so no mode is larger. An HDMI 1.4
+     * output has 1080p at 120 Hz. */
+    const bool fast = preferred >= s_fast_timings &&
+                      preferred < s_fast_timings + FAST_TIMING_COUNT;
+    if (preferred == &s_fast_timings[OSVC_GUEST_RES_1080P]) {
+        cta[offset++] = VIC_1080P120;
+    }
     for (size_t i = 0U; i < TIMING_COUNT; ++i) {
-        if (s_timings[i].vic == 0U || s_timings[i].ycbcr420_only) {
+        if (s_timings[i].vic == 0U || s_timings[i].ycbcr420_only ||
+            (fast && s_timings[i].v_active > preferred->v_active)) {
             continue;
         }
         cta[offset++] = (uint8_t)(s_timings[i].vic |
@@ -340,20 +395,32 @@ static void build_cta(const guest_timing_t *preferred,
         (uint8_t)((CTA_VIDEO_BLOCK << 5) | (offset - video_block - 1U));
 
     /* YCbCr 4:2:0 Video Data Block: the modes offered only as 4:2:0. */
-    const size_t ycbcr420_block = offset++;
-    cta[offset++] = CTA_YCBCR420_VIDEO;
-    for (size_t i = 0U; i < TIMING_COUNT; ++i) {
-        if (s_timings[i].ycbcr420_only) {
-            cta[offset++] = s_timings[i].vic;
+    if (!fast) {
+        const size_t ycbcr420_block = offset++;
+        cta[offset++] = CTA_YCBCR420_VIDEO;
+        for (size_t i = 0U; i < TIMING_COUNT; ++i) {
+            if (s_timings[i].ycbcr420_only) {
+                cta[offset++] = s_timings[i].vic;
+            }
         }
+        cta[ycbcr420_block] = (uint8_t)((CTA_EXTENDED_BLOCK << 5) |
+                                        (offset - ycbcr420_block - 1U));
     }
-    cta[ycbcr420_block] = (uint8_t)((CTA_EXTENDED_BLOCK << 5) |
-                                    (offset - ycbcr420_block - 1U));
 
     cta[offset++] = (uint8_t)((CTA_VENDOR_BLOCK << 5) |
                               sizeof(s_hdmi_vsdb_payload));
     memcpy(cta + offset, s_hdmi_vsdb_payload, sizeof(s_hdmi_vsdb_payload));
     offset += sizeof(s_hdmi_vsdb_payload);
+    if (preferred->pixel_clock_10khz > HDMI14_CLOCK_10KHZ &&
+        !preferred->ycbcr420_only) {
+        /* HDMI 2.0 limits the VSDB to the HDMI 1.4 clock. */
+        cta[offset - 1U] = HDMI14_CLOCK_10KHZ / 100U / 5U;
+        cta[offset++] = (uint8_t)((CTA_VENDOR_BLOCK << 5) |
+                                  sizeof(s_hdmi_forum_payload));
+        memcpy(cta + offset, s_hdmi_forum_payload,
+               sizeof(s_hdmi_forum_payload));
+        offset += sizeof(s_hdmi_forum_payload);
+    }
 
     cta[offset++] = (uint8_t)((CTA_EXTENDED_BLOCK << 5) |
                               sizeof(s_product_info));
@@ -366,7 +433,8 @@ static void build_cta(const guest_timing_t *preferred,
     const uint16_t width_mm = size_mm(preferred->h_active);
     const uint16_t height_mm = size_mm(preferred->v_active);
     for (size_t i = 0U; i < TIMING_COUNT; ++i) {
-        if (s_timings[i].vic != 0U || &s_timings[i] == preferred) {
+        if (s_timings[i].vic != 0U || &s_timings[i] == preferred ||
+            (fast && s_timings[i].v_active > preferred->v_active)) {
             continue;
         }
         /* The image size is the panel's, the same for every timing. */
@@ -382,7 +450,9 @@ bool osvc_edid_build(osvc_guest_resolution_t resolution, uint32_t serial,
     if ((size_t)resolution >= TIMING_COUNT) {
         return false;
     }
-    const guest_timing_t *preferred = &s_timings[resolution];
+    const guest_timing_t *preferred =
+        (size_t)resolution < FAST_TIMING_COUNT ? &s_fast_timings[resolution]
+                                               : &s_timings[resolution];
     build_base(preferred, serial, out);
     build_cta(preferred, out + BLOCK_LEN);
     return true;

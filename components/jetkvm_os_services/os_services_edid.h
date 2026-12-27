@@ -9,10 +9,10 @@
  * guest display is presented, so the modes may exceed what the Mini
  * captures. */
 typedef enum {
-    OSVC_GUEST_RES_720P60 = 0,
-    OSVC_GUEST_RES_1080P60,
-    OSVC_GUEST_RES_1440P60,
-    OSVC_GUEST_RES_2160P60,
+    OSVC_GUEST_RES_720P = 0,
+    OSVC_GUEST_RES_1080P,
+    OSVC_GUEST_RES_1440P,
+    OSVC_GUEST_RES_2160P,
 } osvc_guest_resolution_t;
 
 /* Builds the guest display EDID (base block plus CTA-861 extension) for one

@@ -28,8 +28,6 @@
 #define BLOCK 128U
 
 typedef struct {
-    osvc_guest_resolution_t resolution;
-    const uint8_t *golden;
     uint16_t width;
     uint16_t height;
     uint32_t pixel_clock_khz;
@@ -39,17 +37,36 @@ typedef struct {
     bool ycbcr420_only;
 } guest_mode_t;
 
+typedef struct {
+    osvc_guest_resolution_t resolution;
+    const uint8_t *golden;
+    uint32_t refresh_hz;
+    /* An HDMI 1.4 link has at most 340 MHz. */
+    bool hdmi20;
+    guest_mode_t timing;
+} guest_display_t;
+
 static const guest_mode_t k_modes[] = {
-    {OSVC_GUEST_RES_720P60, k_golden_edid_720p60, 1280U, 720U, 74250U, 1650U,
-     750U, 4U, false},
-    {OSVC_GUEST_RES_1080P60, k_golden_edid_1080p60, 1920U, 1080U, 148500U,
-     2200U, 1125U, 16U, false},
-    {OSVC_GUEST_RES_1440P60, k_golden_edid_1440p60, 2560U, 1440U, 241500U,
-     2720U, 1481U, 0U, false},
-    {OSVC_GUEST_RES_2160P60, k_golden_edid_2160p60, 3840U, 2160U, 594000U,
-     4400U, 2250U, 97U, true},
+    {1280U, 720U, 74250U, 1650U, 750U, 4U, false},
+    {1920U, 1080U, 148500U, 2200U, 1125U, 16U, false},
+    {1920U, 1080U, 297000U, 2200U, 1125U, 63U, false},
+    {2560U, 1440U, 241500U, 2720U, 1481U, 0U, false},
+    {3840U, 2160U, 594000U, 4400U, 2250U, 97U, true},
 };
 #define MODE_COUNT (sizeof(k_modes) / sizeof(k_modes[0]))
+#define MODE_1080P120 2U
+
+static const guest_display_t k_displays[] = {
+    {OSVC_GUEST_RES_720P, k_golden_edid_720p240, 240U, false,
+     {1280U, 720U, 297000U, 1650U, 750U, 0U, false}},
+    {OSVC_GUEST_RES_1080P, k_golden_edid_1080p225, 225U, true,
+     {1920U, 1080U, 554400U, 2200U, 1120U, 0U, false}},
+    {OSVC_GUEST_RES_1440P, k_golden_edid_1440p120, 120U, true,
+     {2560U, 1440U, 483400U, 2720U, 1481U, 0U, false}},
+    {OSVC_GUEST_RES_2160P, k_golden_edid_2160p60, 60U, false,
+     {3840U, 2160U, 594000U, 4400U, 2250U, 97U, true}},
+};
+#define DISPLAY_COUNT (sizeof(k_displays) / sizeof(k_displays[0]))
 
 static void dump_difference(const char *what, const uint8_t *got,
                             const uint8_t *want)
@@ -81,12 +98,12 @@ static void build(osvc_guest_resolution_t resolution, uint32_t serial,
 
 static void test_matches_the_golden_edids(void)
 {
-    for (size_t m = 0U; m < MODE_COUNT; ++m) {
+    for (size_t m = 0U; m < DISPLAY_COUNT; ++m) {
         uint8_t got[OSVC_EDID_SIZE];
-        build(k_modes[m].resolution, GOLDEN_EDID_SERIAL, got);
+        build(k_displays[m].resolution, GOLDEN_EDID_SERIAL, got);
 
-        if (memcmp(got, k_modes[m].golden, OSVC_EDID_SIZE) != 0) {
-            dump_difference("EDID", got, k_modes[m].golden);
+        if (memcmp(got, k_displays[m].golden, OSVC_EDID_SIZE) != 0) {
+            dump_difference("EDID", got, k_displays[m].golden);
             abort();
         }
     }
@@ -96,10 +113,10 @@ static void test_checksums_vendor_and_header(void)
 {
     static const uint32_t serials[] = {1U, 0x80000000U, 0xFFFFFFFFU,
                                        0x0BADF00DU};
-    for (size_t m = 0U; m < MODE_COUNT; ++m) {
+    for (size_t m = 0U; m < DISPLAY_COUNT; ++m) {
         for (size_t s = 0U; s < sizeof(serials) / sizeof(serials[0]); ++s) {
             uint8_t edid[OSVC_EDID_SIZE];
-            build(k_modes[m].resolution, serials[s], edid);
+            build(k_displays[m].resolution, serials[s], edid);
             static const uint8_t header[8] = {0x00, 0xFF, 0xFF, 0xFF,
                                               0xFF, 0xFF, 0xFF, 0x00};
             assert(memcmp(edid, header, sizeof(header)) == 0);
@@ -138,8 +155,8 @@ static void test_serial_placement(void)
 {
     uint8_t a[OSVC_EDID_SIZE];
     uint8_t b[OSVC_EDID_SIZE];
-    build(OSVC_GUEST_RES_1080P60, 0xC0FFEE42U, a);
-    build(OSVC_GUEST_RES_1080P60, 0x00000007U, b);
+    build(OSVC_GUEST_RES_1080P, 0xC0FFEE42U, a);
+    build(OSVC_GUEST_RES_1080P, 0x00000007U, b);
 
     /* Little-endian at bytes 12-15. */
     assert(a[12] == 0x42U && a[13] == 0xEEU && a[14] == 0xFFU &&
@@ -199,13 +216,14 @@ static bool timing_is(const timing_t *t, const guest_mode_t *mode)
 
 static void test_preferred_timing_and_mode_set(void)
 {
-    for (size_t m = 0U; m < MODE_COUNT; ++m) {
-        const guest_mode_t *mode = &k_modes[m];
+    for (size_t m = 0U; m < DISPLAY_COUNT; ++m) {
+        const guest_display_t *display = &k_displays[m];
+        const guest_mode_t *mode = &display->timing;
         uint8_t edid[OSVC_EDID_SIZE];
-        build(mode->resolution, 0x13572468U, edid);
+        build(display->resolution, 0x13572468U, edid);
 
         /* The feature byte says the first descriptor is the preferred
-         * timing, and that descriptor is the requested mode at 60 Hz. */
+         * timing, and that descriptor is the requested mode. */
         assert(edid[24] & 0x02U);
         assert(!(edid[24] & 0x01U)); /* no GTF-derived modes */
         assert(edid[54] != 0U || edid[55] != 0U);
@@ -214,7 +232,12 @@ static void test_preferred_timing_and_mode_set(void)
         const uint64_t millihertz =
             (uint64_t)preferred.pixel_clock_khz * 1000000U /
             ((uint64_t)preferred.h_total * preferred.v_total);
-        assert(millihertz >= 59900U && millihertz <= 60100U);
+        assert(millihertz >= display->refresh_hz * 1000U - 100U &&
+               millihertz <= display->refresh_hz * 1000U + 100U);
+        const uint8_t *limits = find_descriptor(edid, 0xFDU);
+        assert(limits != NULL);
+        assert(limits[6] >= display->refresh_hz);
+        assert(limits[8] * preferred.h_total >= preferred.pixel_clock_khz);
         /* Positive sync, digital separate. */
         assert(edid[54 + 17] == 0x1EU);
         /* The image size there matches the base block's centimetres and
@@ -238,9 +261,9 @@ static void test_preferred_timing_and_mode_set(void)
          * 594 MHz link at 2160p60. */
         const uint8_t *cta = edid + BLOCK;
         bool seen[MODE_COUNT] = {false};
-        seen[m] = true;
         unsigned native = 0U;
         bool hdmi = false;
+        bool hdmi_forum = false;
         bool ycbcr420 = false;
         bool product_info = false;
         for (size_t offset = 4U; offset < cta[2];) {
@@ -286,6 +309,11 @@ static void test_preferred_timing_and_mode_set(void)
                 assert(cta[offset + 2U] == 0x30U && cta[offset + 3U] == 0x52U &&
                        cta[offset + 4U] == 0x53U && cta[offset + 5U] == 0U);
                 product_info = true;
+            } else if (tag == 3U && cta[offset + 1U] == 0xD8U) {
+                assert(length == 7U && hdmi);
+                assert(cta[offset + 2U] == 0x5DU && cta[offset + 3U] == 0xC4U);
+                assert(cta[offset + 5U] * 5000U >= mode->pixel_clock_khz);
+                hdmi_forum = true;
             } else if (tag == 3U) {
                 assert(length == 7U);
                 assert(cta[offset + 1U] == 0x03U && cta[offset + 2U] == 0x0CU &&
@@ -298,7 +326,8 @@ static void test_preferred_timing_and_mode_set(void)
             }
             offset += 1U + length;
         }
-        assert(hdmi && ycbcr420 && product_info);
+        assert(hdmi && product_info);
+        assert(hdmi_forum == display->hdmi20);
         assert(native ==
                (mode->vic != 0U && !mode->ycbcr420_only ? 1U : 0U));
         /* Detailed timings after the data blocks list the rest. */
@@ -311,14 +340,19 @@ static void test_preferred_timing_and_mode_set(void)
                 if (timing_is(&t, &k_modes[k])) {
                     seen[k] = true;
                     known = true;
-                    assert(k != m); /* the preferred one is not repeated */
                 }
             }
             assert(known);
         }
+        /* A desktop that cannot use the preferred timing takes the largest
+         * mode left, so none is larger than the display. */
         for (size_t k = 0U; k < MODE_COUNT; ++k) {
-            assert(seen[k]);
+            const bool offered =
+                k == MODE_1080P120 ? display->resolution == OSVC_GUEST_RES_1080P
+                                   : k_modes[k].height <= mode->height;
+            assert((seen[k] || timing_is(&preferred, &k_modes[k])) == offered);
         }
+        assert(ycbcr420 == mode->ycbcr420_only);
     }
 }
 

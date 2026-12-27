@@ -248,7 +248,7 @@ static uint32_t ram_serial(void)
 static void test_present_and_restore(void)
 {
     uint8_t edid[256];
-    build(OSVC_GUEST_RES_1440P60, 0x11111111U, edid);
+    build(OSVC_GUEST_RES_1440P, 0x11111111U, edid);
     assert(!service());
     assert(s_destroys == 0 && s_guest_writes == 0 && s_preset_writes == 0);
 
@@ -282,9 +282,9 @@ static void test_present_and_restore(void)
 static void test_repeated_requests(void)
 {
     uint8_t a[256], b[256], c[256];
-    build(OSVC_GUEST_RES_1080P60, 0x20000001U, a);
-    build(OSVC_GUEST_RES_720P60, 0x20000002U, b);
-    build(OSVC_GUEST_RES_1440P60, 0x20000003U, c);
+    build(OSVC_GUEST_RES_1080P, 0x20000001U, a);
+    build(OSVC_GUEST_RES_720P, 0x20000002U, b);
+    build(OSVC_GUEST_RES_1440P, 0x20000003U, c);
 
     /* Two presents before the task runs: one write, of the newer. */
     assert(jetkvm_video_present_guest(a) == ESP_OK);
@@ -328,8 +328,8 @@ static void restore_late(void) { assert(os_services_restore() == ESP_OK); }
 static void test_requests_during_a_write(void)
 {
     uint8_t a[256];
-    build(OSVC_GUEST_RES_1080P60, 0x30000001U, a);
-    build(OSVC_GUEST_RES_720P60, 0x30000002U, s_late);
+    build(OSVC_GUEST_RES_1080P, 0x30000001U, a);
+    build(OSVC_GUEST_RES_720P, 0x30000002U, s_late);
 
     /* A present during the first one's write: the first never reports
      * presented, the second is written next. */
@@ -360,7 +360,7 @@ static void test_requests_during_a_write(void)
 static void test_write_failures(void)
 {
     uint8_t a[256];
-    build(OSVC_GUEST_RES_1440P60, 0x40000001U, a);
+    build(OSVC_GUEST_RES_1440P, 0x40000001U, a);
 
     /* The guest EDID fails: the preset goes straight back and ownership
      * ends, which tells OS Services the handover failed. */
@@ -399,7 +399,7 @@ static void test_write_failures(void)
 static void test_capture_teardown_failure(void)
 {
     uint8_t a[256];
-    build(OSVC_GUEST_RES_1080P60, 0x90000001U, a);
+    build(OSVC_GUEST_RES_1080P, 0x90000001U, a);
     /* csi_destroy fails, as when the 3 s WebRTC mode drain times out: the
      * handover fails with the preset left in place, and nothing aborts. */
     s_destroy_error = ESP_ERR_TIMEOUT;
@@ -421,7 +421,7 @@ static void test_capture_teardown_failure(void)
 static void test_ota_suspension_defers_requests(void)
 {
     uint8_t a[256];
-    build(OSVC_GUEST_RES_1080P60, 0x50000001U, a);
+    build(OSVC_GUEST_RES_1080P, 0x50000001U, a);
     s_capture_suspended = true;
     assert(jetkvm_video_present_guest(a) == ESP_OK);
     assert(!service() && s_mutes == 0 && s_guest_writes == 0);
@@ -439,7 +439,7 @@ static void test_ota_suspension_defers_requests(void)
 static void test_bridge_setup_keeps_the_guest_edid(void)
 {
     uint8_t a[256];
-    build(OSVC_GUEST_RES_1080P60, 0x70000001U, a);
+    build(OSVC_GUEST_RES_1080P, 0x70000001U, a);
     /* With the physical display, the setup's preset is what the bridge
      * must hold: nothing more is written. */
     assert(guest_display_after_bridge_setup(&s_ctx) == ESP_OK);
@@ -469,7 +469,7 @@ static void test_bridge_setup_keeps_the_guest_edid(void)
 static void test_restore_writes_the_applied_preset(void)
 {
     uint8_t a[256];
-    build(OSVC_GUEST_RES_720P60, 0x60000001U, a);
+    build(OSVC_GUEST_RES_720P, 0x60000001U, a);
     /* The EDID mailbox applied the other preset earlier. */
     s_applied = JETKVM_VIDEO_EDID_PRESET_DEFAULT;
     memcpy(s_ram, s_preset_bytes[0], 256);
@@ -483,7 +483,7 @@ static void test_restore_writes_the_applied_preset(void)
 static void test_rejected_edids(void)
 {
     uint8_t a[256];
-    build(OSVC_GUEST_RES_1080P60, 0x70000001U, a);
+    build(OSVC_GUEST_RES_1080P, 0x70000001U, a);
     assert(jetkvm_video_present_guest(NULL) == ESP_ERR_INVALID_ARG);
     a[0] = 0x01;
     assert(jetkvm_video_present_guest(a) == ESP_ERR_INVALID_ARG);
@@ -500,7 +500,7 @@ static void test_rejected_edids(void)
 static void test_host_display_stays_advertised(void)
 {
     uint8_t a[256];
-    build(OSVC_GUEST_RES_1080P60, 0x80000001U, a);
+    build(OSVC_GUEST_RES_1080P, 0x80000001U, a);
     s_host_display_idle_enabled = true;
     assert(p4_host_display_should_advertise());   /* idle grace starts */
     s_now_us += HOST_DISPLAY_IDLE_GRACE_US + 1;
@@ -560,7 +560,7 @@ static void test_lent_buffers_hold_capture(void)
     uint8_t a[256];
     uint8_t *buffers[2] = {NULL, NULL};
     size_t bytes = 0U;
-    build(OSVC_GUEST_RES_2160P60, 0xA0000001U, a);
+    build(OSVC_GUEST_RES_2160P, 0xA0000001U, a);
     assert(jetkvm_video_lend_guest_buffers(buffers, 2U, &bytes) == ESP_ERR_INVALID_STATE);
     assert(jetkvm_video_present_guest(a) == ESP_OK);
     assert(jetkvm_video_lend_guest_buffers(buffers, 2U, &bytes) == ESP_ERR_INVALID_STATE);
@@ -688,7 +688,7 @@ int main(void)
 {
     jetkvm_hdmi_bridge_t ctx = {"test"};
     uint8_t edid[256];
-    assert(osvc_edid_build(OSVC_GUEST_RES_1440P60, 0xCAFEF00DU, edid));
+    assert(osvc_edid_build(OSVC_GUEST_RES_1440P, 0xCAFEF00DU, edid));
 
     /* The guest EDID lands byte for byte as two blocks, every RAM write
      * inside one HPD-low pulse of at least 2 s, HPD high at the end. */

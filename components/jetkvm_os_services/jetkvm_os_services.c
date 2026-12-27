@@ -1608,10 +1608,10 @@ static bool guest_resolution(uint32_t width, uint32_t height,
         uint32_t height;
         osvc_guest_resolution_t resolution;
     } modes[] = {
-        {1280U, 720U, OSVC_GUEST_RES_720P60},
-        {1920U, 1080U, OSVC_GUEST_RES_1080P60},
-        {2560U, 1440U, OSVC_GUEST_RES_1440P60},
-        {3840U, 2160U, OSVC_GUEST_RES_2160P60},
+        {1280U, 720U, OSVC_GUEST_RES_720P},
+        {1920U, 1080U, OSVC_GUEST_RES_1080P},
+        {2560U, 1440U, OSVC_GUEST_RES_1440P},
+        {3840U, 2160U, OSVC_GUEST_RES_2160P},
     };
     for (size_t i = 0U; i < sizeof(modes) / sizeof(modes[0]); ++i) {
         if (modes[i].width == width && modes[i].height == height) {
