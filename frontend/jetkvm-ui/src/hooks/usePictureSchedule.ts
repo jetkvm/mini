@@ -21,17 +21,15 @@ export default function usePictureSchedule() {
   const peerConnection = useRTCStore(state => state.peerConnection);
   const offered = useVideoStore(state => state.osServices.videoSchedule === true);
   const visible = useSyncExternalStore(subscribeVisibility, pageVisible);
-  const calls = useRef<{ send: typeof send; last: Promise<void> }>(null);
+  const lastCall = useRef(Promise.resolve());
 
   useEffect(
     function schedulePictures() {
       const receiver = peerConnection?.getReceivers().find(r => r.track.kind === "video");
       if (!receiver || !offered || !visible) return;
       const abort = new AbortController();
-      if (calls.current?.send !== send) calls.current = { send, last: Promise.resolve() };
-      const queue = calls.current;
       const steer = (periodUs: number, shiftUs: number) => {
-        queue.last = queue.last.then(
+        lastCall.current = lastCall.current.then(
           () =>
             new Promise(resolve => {
               void send("setVideoSchedule", { periodUs, shiftUs }, () => resolve(), {
