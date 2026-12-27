@@ -26,7 +26,7 @@ export const SETTINGS = {
     store: async (rpc, settings) => {
       await rpc('setNetworkSettings', { settings });
       await until(() => rpc('getNetworkState'), now => now.hostname === settings.hostname && now.ipv4_ready &&
-        Boolean(now.dhcp_lease.ip) === (settings.ipv4_mode === 'dhcp'), 60);
+        (settings.ipv4_mode === 'dhcp' ? Boolean(now.dhcp_lease.ip) : now.ipv4_address === settings.ipv4_static.address), 60);
     },
   },
   // The Mini applies a stream quality shortly after its answer.
