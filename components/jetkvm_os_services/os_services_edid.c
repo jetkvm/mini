@@ -361,7 +361,7 @@ static void build_base(const guest_timing_t *t, uint32_t serial,
     base[BLOCK_LEN - 1U] = block_checksum(base);
 }
 
-static void build_cta(const guest_timing_t *preferred,
+static void build_cta(const guest_timing_t *preferred, bool fast,
                       uint8_t cta[BLOCK_LEN])
 {
     memset(cta, 0, BLOCK_LEN);
@@ -377,8 +377,6 @@ static void build_cta(const guest_timing_t *preferred,
     /* An output that cannot drive the preferred timing drops it, and the
      * desktop then takes the largest mode, so no mode is larger. An HDMI 1.4
      * output has 1080p at 120 Hz. */
-    const bool fast = preferred >= s_fast_timings &&
-                      preferred < s_fast_timings + FAST_TIMING_COUNT;
     if (preferred == &s_fast_timings[OSVC_GUEST_RES_1080P]) {
         cta[offset++] = VIC_1080P120;
     }
@@ -450,10 +448,10 @@ bool osvc_edid_build(osvc_guest_resolution_t resolution, uint32_t serial,
     if ((size_t)resolution >= TIMING_COUNT) {
         return false;
     }
+    const bool fast = (size_t)resolution < FAST_TIMING_COUNT;
     const guest_timing_t *preferred =
-        (size_t)resolution < FAST_TIMING_COUNT ? &s_fast_timings[resolution]
-                                               : &s_timings[resolution];
+        fast ? &s_fast_timings[resolution] : &s_timings[resolution];
     build_base(preferred, serial, out);
-    build_cta(preferred, out + BLOCK_LEN);
+    build_cta(preferred, fast, out + BLOCK_LEN);
     return true;
 }
