@@ -41,6 +41,28 @@ export const SETTINGS = {
   hostDisplayIdle: { read: rpc => rpc('getHostDisplayIdleMode'), store: (rpc, { enabled }) => rpc('setHostDisplayIdleMode', { enabled }) },
 };
 
+// Stores the recorded settings that differ. A build installed after connect()
+// can have added or removed fields of a setting: the ones that both builds
+// have are stored and compared.
+export async function restoreSettings(rpc, found, settings = SETTINGS) {
+  for (const [name, setting] of Object.entries(settings)) {
+    const current = await setting.read(rpc);
+    const wanted = sharedFields(found[name], current);
+    if (isDeepStrictEqual(sharedFields(current, wanted), wanted)) continue;
+    // A boolean setter answers false (no error) when storing failed, but
+    // the in-memory value still reads back.
+    const stored = await setting.store(rpc, wanted);
+    const now = sharedFields(await setting.read(rpc), wanted);
+    if (!isDeepStrictEqual(now, wanted) || (typeof stored === 'boolean' && stored !== wanted)) {
+      throw new Error(`the Mini did not store ${name} as ${JSON.stringify(wanted)} again`);
+    }
+  }
+}
+
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const sharedFields = (value, other) => !isRecord(value) || !isRecord(other) ? value
+  : Object.fromEntries(Object.entries(value).filter(([field]) => field in other));
+
 // Only a mock-cloud build trusts the stand-in HTTPS servers' test CA and reads
 // OS Services releases from the update server's address.
 export const mockCloudBuild = version => version.includes('mockcloud');
@@ -156,16 +178,7 @@ export async function connect() {
     const close = async () => {
       try {
         await open();
-        for (const [name, setting] of Object.entries(SETTINGS)) {
-          if (isDeepStrictEqual(await setting.read(rpc), found[name])) continue;
-          // A boolean setter answers false (no error) when storing failed, but
-          // the in-memory value still reads back.
-          const stored = await setting.store(rpc, found[name]);
-          const now = await setting.read(rpc);
-          if (!isDeepStrictEqual(now, found[name]) || (typeof stored === 'boolean' && stored !== found[name])) {
-            throw new Error(`the Mini did not store ${name} as ${JSON.stringify(found[name])} again`);
-          }
-        }
+        await restoreSettings(rpc, found);
       } finally {
         await browser.close();
       }

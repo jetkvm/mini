@@ -51,6 +51,7 @@ if [ "$group" != firmware ]; then
     add_python_tests tools
     add "tools/integration stand-in TURN server" "node --test tools/integration/lib/turn.test.mjs"
     add "tools/integration input device types" "node --test tools/integration/lib/input_devices.test.mjs"
+    add "tools/integration settings restore" "node --test tools/integration/lib/mini.test.mjs"
 fi
 if [ "$group" != tools ]; then
     add_python_tests firmware
