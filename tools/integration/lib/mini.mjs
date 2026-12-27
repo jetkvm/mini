@@ -19,7 +19,16 @@ export const SETTINGS = {
   jigglerConfig: { read: rpc => rpc('getJigglerConfig'), store: (rpc, jigglerConfig) => rpc('setJigglerConfig', { jigglerConfig }) },
   jiggler: { read: rpc => rpc('getJigglerState'), store: (rpc, enabled) => rpc('setJigglerState', { enabled }) },
   wakeOnLanDevices: { read: rpc => rpc('getWakeOnLanDevices'), store: (rpc, devices) => rpc('setWakeOnLanDevices', { params: { devices } }) },
-  networkSettings: { read: rpc => rpc('getNetworkSettings'), store: (rpc, settings) => rpc('setNetworkSettings', { settings }) },
+  // The Mini applies a hostname or IPv4 settings one second after its answer,
+  // and drops its address and every TCP connection then.
+  networkSettings: {
+    read: rpc => rpc('getNetworkSettings'),
+    store: async (rpc, settings) => {
+      await rpc('setNetworkSettings', { settings });
+      await until(() => rpc('getNetworkState'), now => now.hostname === settings.hostname && now.ipv4_ready &&
+        Boolean(now.dhcp_lease.ip) === (settings.ipv4_mode === 'dhcp'), 60);
+    },
+  },
   // The Mini applies a stream quality shortly after its answer.
   streamQuality: {
     read: rpc => rpc('getStreamQualityFactor'),
