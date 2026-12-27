@@ -359,8 +359,7 @@ void jetkvm_tls_stop(void)
  * was made; with another address or host name every connection would fail
  * the name check. The worker makes the certificate again then. */
 /* A change that is being applied refuses another one. The worker tries again
- * then, once a second for up to REFRESH_TRIES seconds. An address that comes
- * while the worker runs makes it check the names once more. */
+ * then, once a second for up to REFRESH_TRIES seconds. */
 #define REFRESH_TRIES 300
 enum { REFRESH_IDLE, REFRESH_RUNNING, REFRESH_AGAIN };
 static atomic_int s_refresh;

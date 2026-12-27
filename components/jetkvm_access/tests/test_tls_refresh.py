@@ -6,8 +6,6 @@ A new address makes the worker check the self-signed certificate's names.
 A change that is being applied refuses it ("TLS service busy"). The worker
 then tries again, once a second, so that the certificate does not keep the
 old names. Another failure, and a stop of the TLS service, end it at once.
-An address that comes while the worker runs makes it check the names once
-more.
 """
 from pathlib import Path
 import subprocess
