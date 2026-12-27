@@ -358,27 +358,33 @@ void jetkvm_tls_stop(void)
  * opens. The self-signed certificate has the names of the moment when it
  * was made; with another address or host name every connection would fail
  * the name check. The worker makes the certificate again then. */
-static atomic_bool s_refreshing;
 /* A change that is being applied refuses another one. The worker tries again
- * then, once a second for up to REFRESH_TRIES seconds. */
+ * then, once a second for up to REFRESH_TRIES seconds. An address that comes
+ * while the worker runs makes it check the names once more. */
 #define REFRESH_TRIES 300
+enum { REFRESH_IDLE, REFRESH_RUNNING, REFRESH_AGAIN };
+static atomic_int s_refresh;
 static void refresh_worker(void *arg)
 {
     (void)arg;
     char error[64] = "";
-    for (int tries = 1;; ++tries) {
-        if (set_state("self-signed", "", "", error, sizeof(error), (void *)&REFRESH_NAMES)) break;
-        xSemaphoreTake(s_mutex, portMAX_DELAY);
-        bool stopping = s_stopping;
-        xSemaphoreGive(s_mutex);
-        bool later = !strcmp(error, "TLS service busy");
-        if (stopping || !later || tries >= REFRESH_TRIES) {
-            ESP_LOGW(TAG, "The self-signed certificate was not made again: %s", error);
-            break;
+    int running;
+    do {
+        atomic_store(&s_refresh, REFRESH_RUNNING);
+        for (int tries = 1;; ++tries) {
+            if (set_state("self-signed", "", "", error, sizeof(error), (void *)&REFRESH_NAMES)) break;
+            xSemaphoreTake(s_mutex, portMAX_DELAY);
+            bool stopping = s_stopping;
+            xSemaphoreGive(s_mutex);
+            bool later = !strcmp(error, "TLS service busy");
+            if (stopping || !later || tries >= REFRESH_TRIES) {
+                ESP_LOGW(TAG, "The self-signed certificate was not made again: %s", error);
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(1000));
         }
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }
-    atomic_store(&s_refreshing, false);
+        running = REFRESH_RUNNING;
+    } while (!atomic_compare_exchange_strong(&s_refresh, &running, REFRESH_IDLE));
     vTaskDeleteWithCaps(NULL);
 }
 static void refresh_names(void)
@@ -386,10 +392,10 @@ static void refresh_names(void)
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     bool wanted = !s_stopping && !strcmp(s_config->mode, "self-signed");
     xSemaphoreGive(s_mutex);
-    if (!wanted || atomic_exchange(&s_refreshing, true)) return;
+    if (!wanted || atomic_exchange(&s_refresh, REFRESH_AGAIN) != REFRESH_IDLE) return;
     /* The stack is internal: the worker stores the new record in flash. */
     if (xTaskCreateWithCaps(refresh_worker, "local_tls_names", 8192, NULL, 4, NULL,
-        MALLOC_CAP_RTCRAM | MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) != pdPASS) atomic_store(&s_refreshing, false);
+        MALLOC_CAP_RTCRAM | MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) != pdPASS) atomic_store(&s_refresh, REFRESH_IDLE);
 }
 /* A new host name comes with a new DHCP exchange, so the address event is
  * the one for both. */

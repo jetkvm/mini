@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""Run the production validity period of jetkvm_tls.c's self-signed
-certificate, with a clock that is set and with the clock of a Mini that has
-not reached a time server.
-"""
 from pathlib import Path
 import subprocess
 import tempfile

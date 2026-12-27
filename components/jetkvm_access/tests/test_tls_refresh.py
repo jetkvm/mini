@@ -6,6 +6,8 @@ A new address makes the worker check the self-signed certificate's names.
 A change that is being applied refuses it ("TLS service busy"). The worker
 then tries again, once a second, so that the certificate does not keep the
 old names. Another failure, and a stop of the TLS service, end it at once.
+An address that comes while the worker runs makes it check the names once
+more.
 """
 from pathlib import Path
 import subprocess
@@ -33,28 +35,31 @@ static void xSemaphoreGive(void *mutex) { (void)mutex; assert(--held == 0); }
 static const char REFRESH_NAMES = 0;
 /* The answers of set_state(), one per call: NULL is success. */
 static const char *answers[400];
-static int calls, delays, deleted;
+static int calls, delays, deleted, address_at;
+static atomic_int *refresh;
 static bool set_state(const char *mode, const char *certificate, const char *key, char *error, size_t capacity, void *ctx)
 {
     assert(!strcmp(mode, "self-signed") && !*certificate && !*key && ctx == &REFRESH_NAMES && held == 0);
     const char *answer = answers[calls++];
+    if (calls == address_at) atomic_store(refresh, 2);
     if (answer) snprintf(error, capacity, "%s", answer);
     return answer == NULL;
 }
 static void vTaskDelay(int ms) { assert(ms == 1000); ++delays; }
 static void vTaskDeleteWithCaps(void *task) { (void)task; deleted++; }
-static atomic_bool s_refreshing;
 @WORKER@
 static void run(void)
 {
     calls = delays = deleted = warnings = 0;
-    atomic_store(&s_refreshing, true);
+    refresh = &s_refresh;
+    atomic_store(&s_refresh, REFRESH_AGAIN);
     refresh_worker(NULL);
-    assert(deleted == 1 && !atomic_load(&s_refreshing));
+    assert(deleted == 1 && atomic_load(&s_refresh) == REFRESH_IDLE);
 }
 int main(void)
 {
     static const char *const BUSY = "TLS service busy";
+    _Static_assert(REFRESH_AGAIN == 2, "set_state() of this test uses the value");
     /* Names that are the Mini's: one call. */
     run();
     assert(calls == 1 && delays == 0 && warnings == 0);
@@ -62,7 +67,11 @@ int main(void)
     answers[0] = BUSY; answers[1] = BUSY; answers[2] = NULL;
     run();
     assert(calls == 3 && delays == 2 && warnings == 0);
-    /* Another failure is not tried again. */
+    answers[0] = answers[1] = NULL;
+    address_at = 1;
+    run();
+    assert(calls == 2 && delays == 0 && warnings == 0);
+    address_at = 0;
     answers[0] = "Certificate generation failed"; answers[1] = NULL;
     run();
     assert(calls == 1 && delays == 0 && warnings == 1);
