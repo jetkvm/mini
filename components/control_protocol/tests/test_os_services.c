@@ -116,11 +116,25 @@ static const char *update_start(void *ctx)
     return updater.reason;
 }
 
+static struct {
+    uint32_t period_us;
+    int32_t shift_us;
+    unsigned calls;
+} schedule;
+
+static void set_video_schedule(uint32_t period_us, int32_t shift_us)
+{
+    schedule.period_us = period_us;
+    schedule.shift_us = shift_us;
+    ++schedule.calls;
+}
+
 static const jetkvm_os_services_context_t os_services = {
     .get_settings = get_settings,
     .set_settings = set_settings,
     .add_video_state = add_video_state,
     .update_start = update_start,
+    .set_video_schedule = set_video_schedule,
     .ctx = &os_ctx,
 };
 
@@ -732,6 +746,32 @@ static void test_update_start(const jetkvm_control_context_t *context)
     assert(updater.calls == calls + 2U);
 }
 
+static void test_video_schedule(const jetkvm_control_context_t *context)
+{
+    expect(context, "{\"jsonrpc\":\"2.0\",\"method\":\"setVideoSchedule\",\"params\":{\"periodUs\":16667,\"shiftUs\":-16667},\"id\":7}",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":null}");
+    assert(schedule.period_us == 16667U && schedule.shift_us == -16667);
+    expect(context, "{\"jsonrpc\":\"2.0\",\"method\":\"setVideoSchedule\",\"params\":{\"periodUs\":0,\"shiftUs\":0},\"id\":7}",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":null}");
+    assert(schedule.period_us == 0U && schedule.shift_us == 0);
+    static const char *const refused[] = {
+        "{}", "{\"periodUs\":7999,\"shiftUs\":0}", "{\"periodUs\":50001,\"shiftUs\":0}",
+        "{\"periodUs\":16667,\"shiftUs\":16668}", "{\"periodUs\":16667,\"shiftUs\":-16668}",
+        "{\"periodUs\":0,\"shiftUs\":1}", "{\"periodUs\":16667.5,\"shiftUs\":0}",
+        "{\"periodUs\":\"16667\",\"shiftUs\":0}",
+    };
+    const unsigned calls = schedule.calls;
+    for (size_t i = 0U; i < sizeof(refused) / sizeof(refused[0]); ++i) {
+        char request[160];
+        snprintf(request, sizeof(request),
+                 "{\"jsonrpc\":\"2.0\",\"method\":\"setVideoSchedule\",\"params\":%s,\"id\":7}", refused[i]);
+        expect(context, request,
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":"
+            "\"periodUs must be 0 or 8000 to 50000, and shiftUs at most one period\"}}");
+    }
+    assert(schedule.calls == calls);
+}
+
 static void test_file_drop_default(void)
 {
     jetkvm_guest_file_context_t none = jetkvm_control_default_guest_file_context();
@@ -766,6 +806,7 @@ void test_os_services(void)
     test_video_state(&context);
     test_video_fields();
     test_update_start(&context);
+    test_video_schedule(&context);
 
     jetkvm_control_set_default_os_services_context(NULL);
     test_without_os_services(&context);

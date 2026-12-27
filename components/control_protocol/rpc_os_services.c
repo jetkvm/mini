@@ -14,8 +14,12 @@
 #define OS_SERVICES_UNAVAILABLE "OS Services unavailable"
 #define NO_GUEST_CLIPBOARD "no OS Services clipboard is connected"
 #define NO_GUEST_FILE "no OS Services file transfer is connected"
+#define INVALID_SCHEDULE \
+    "periodUs must be 0 or 8000 to 50000, and shiftUs at most one period"
 #define INVALID_DROP \
     "drop.files must be an array of {name: string, size: whole number}"
+#define SCHEDULE_PERIOD_MIN_US 8000
+#define SCHEDULE_PERIOD_MAX_US 50000
 /* A file's size travels as a JSON number: whole and exact up to 2^53. */
 #define GUEST_FILE_SIZE_MAX 9007199254740992.0
 
@@ -129,6 +133,32 @@ bool rpc_set_os_services_settings(const jetkvm_control_context_t *context,
     }
     dispatch->result = applied;
     return true;
+}
+
+bool rpc_set_video_schedule(const jetkvm_control_context_t *context,
+                            const cJSON *params,
+                            rpc_dispatch_result_t *dispatch)
+{
+    (void)context;
+    const cJSON *period = rpc_param(params, "periodUs");
+    const cJSON *shift = rpc_param(params, "shiftUs");
+    if (!cJSON_IsNumber(period) || !cJSON_IsNumber(shift) ||
+        period->valuedouble != period->valueint ||
+        shift->valuedouble != shift->valueint ||
+        (period->valueint != 0 &&
+         (period->valueint < SCHEDULE_PERIOD_MIN_US ||
+          period->valueint > SCHEDULE_PERIOD_MAX_US)) ||
+        shift->valueint > period->valueint ||
+        shift->valueint < -period->valueint) {
+        return invalid_params(dispatch, INVALID_SCHEDULE);
+    }
+    const jetkvm_os_services_context_t *os = &s_default_os_services;
+    if (!os->set_video_schedule) {
+        return internal_error(dispatch, OS_SERVICES_UNAVAILABLE);
+    }
+    os->set_video_schedule((uint32_t)period->valueint, shift->valueint);
+    dispatch->result = cJSON_CreateNull();
+    return dispatch->result != NULL;
 }
 
 bool rpc_guest_update_start(const jetkvm_control_context_t *context,

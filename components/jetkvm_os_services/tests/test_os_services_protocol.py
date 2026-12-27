@@ -805,7 +805,8 @@ class ProtocolTest(unittest.TestCase):
                                   "display_mode_by_sender": True,
                                   "clipboard_primary": True,
                                   "accessibility_enabled": False,
-                                  "video_snapshot": True})
+                                  "video_snapshot": True,
+                                  "video_schedule": True})
         self.assertIn((CLIPBOARD, 7, b"\x00"), got)
 
     def test_registrations_answered_as_specified(self):

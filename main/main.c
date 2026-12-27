@@ -908,6 +908,11 @@ static void os_services_channel_output(void *ctx)
     webrtc_transport_guest_output_pending();
 }
 
+static void os_services_browser_gone(void)
+{
+    jetkvm_os_services_set_video_schedule(0U, 0);
+}
+
 static bool os_services_next_output(webrtc_transport_guest_output_t *output)
 {
     jetkvm_os_services_channel_output_t next;
@@ -946,6 +951,7 @@ static void start_os_services(void)
         .set_settings = jetkvm_os_services_set_settings_json,
         .add_video_state = jetkvm_os_services_add_video_state,
         .update_start = jetkvm_os_services_update_start,
+        .set_video_schedule = jetkvm_os_services_set_video_schedule,
     };
     jetkvm_control_set_default_os_services_context(&context);
     const jetkvm_guest_clipboard_context_t clipboard = {
@@ -964,6 +970,7 @@ static void start_os_services(void)
         .closed = jetkvm_os_services_channel_closed,
         .next_output = os_services_next_output,
         .output_done = jetkvm_os_services_channel_output_done,
+        .session_ended = os_services_browser_gone,
     };
     webrtc_transport_set_guest_channels(&channels);
     const jetkvm_os_services_terminal_reader_t reader = {

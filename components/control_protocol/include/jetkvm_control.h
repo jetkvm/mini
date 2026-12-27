@@ -1489,6 +1489,9 @@ typedef struct {
      * connected sender. Returns NULL, or why it cannot start. Does not
      * block. */
     const char *(*update_start)(void *ctx);
+    /* setVideoSchedule: when the shown service video is captured. Does not
+     * block. */
+    void (*set_video_schedule)(uint32_t period_us, int32_t shift_us);
     void *ctx;
 } jetkvm_os_services_context_t;
 

@@ -274,6 +274,11 @@ typedef struct {
     bool (*write)(void *ctx, const uint8_t envelope[OSVC_ENVELOPE_LEN],
                   const uint8_t *head, size_t head_length,
                   const uint8_t *body, size_t body_length);
+    /* As write, but it does not wait for room, and false does not end the
+     * session. */
+    bool (*try_write)(void *ctx, const uint8_t envelope[OSVC_ENVELOPE_LEN],
+                      const uint8_t *head, size_t head_length,
+                      const uint8_t *body, size_t body_length);
     /* The session ended. The transport drops what is queued for the IN
      * endpoint and stops reading OUT until the next RESET. */
     void (*session_ended)(void *ctx, const char *reason);
@@ -655,6 +660,11 @@ typedef struct osvc_session {
     /* video.config with enabled 1 went out for the display presented now;
      * a new presentation owes another once it is up. */
     bool video_config_enabled;
+    uint32_t video_config_fps;
+    /* The picture period that the browser asked for, kept across sessions,
+     * and the period of the last video.schedule; 0 for none. */
+    uint32_t video_period_us;
+    uint32_t video_period_sent_us;
     /* The sender was told to enable video and has not reported it disabled
      * since: its enabled statuses are expected, if perhaps stale. */
     bool video_sender_enabled;
@@ -920,6 +930,13 @@ uint32_t osvc_session_accessibility_request(
  * follows, and a late answer is ignored. */
 void osvc_session_accessibility_cancel(osvc_session_t *session,
                                        uint32_t request_id);
+
+/* Asks the sender for one picture in each period_us, the refresh of the
+ * browser's screen, and moves the capture times by shift_us once. A period
+ * of 0 ends the schedule. */
+void osvc_session_video_schedule(osvc_session_t *session, uint32_t period_us,
+                                 int32_t shift_us);
+bool osvc_session_video_scheduled(const osvc_session_t *session);
 
 bool osvc_session_open(const osvc_session_t *session);
 /* Clipboard gestures reach the target: a sender with clipboard access is

@@ -1457,7 +1457,7 @@ static void test_session_timeout_contract(void)
     expect_rpc_context(&local, "{\"jsonrpc\":\"2.0\",\"method\":\"setLocalAuthSessionTimeout\",\"params\":{\"timeoutMinutes\":0},\"id\":11}",
         "{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":null}");
     assert(timeout_activity == 1);
-    const char *readers[] = {"getVideoState", "listStorageFiles", "checkMountUrl", "isUpdatePending", "ping"};
+    const char *readers[] = {"getVideoState", "listStorageFiles", "checkMountUrl", "isUpdatePending", "ping", "setVideoSchedule"};
     for (size_t i = 0; i < sizeof(readers) / sizeof(readers[0]); ++i)
         assert(!jetkvm_control_rpc_counts_as_activity(readers[i]));
     const char *writers[] = {"setJigglerState", "keyboardReport", "absMouseReport", "wheelReport",

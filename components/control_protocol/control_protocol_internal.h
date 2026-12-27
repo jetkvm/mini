@@ -409,6 +409,9 @@ bool rpc_guest_clipboard_set(const jetkvm_control_context_t *context,
                              rpc_dispatch_result_t *dispatch);
 bool rpc_guest_file_drop(const jetkvm_control_context_t *context,
                          const cJSON *params, rpc_dispatch_result_t *dispatch);
+bool rpc_set_video_schedule(const jetkvm_control_context_t *context,
+                            const cJSON *params,
+                            rpc_dispatch_result_t *dispatch);
 bool rpc_guest_update_start(const jetkvm_control_context_t *context,
                             const cJSON *params,
                             rpc_dispatch_result_t *dispatch);

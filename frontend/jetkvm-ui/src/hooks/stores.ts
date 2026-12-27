@@ -245,6 +245,8 @@ export interface OsServicesStatus {
   // The sender registered its video service; without it the video setting
   // has nothing to act on.
   videoRegistered: boolean;
+  // The shown stream follows setVideoSchedule.
+  videoSchedule?: boolean;
   // Why the sender's video service faulted, while it is faulted.
   videoError?: string;
   clipboard: boolean;

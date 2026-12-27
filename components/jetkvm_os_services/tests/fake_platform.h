@@ -57,6 +57,8 @@ typedef struct {
     size_t out_length;
     size_t out_read;
     bool fail_writes;
+    /* The IN endpoint has no room for a try_write. */
+    bool busy;
     unsigned writes;
     unsigned ended;
     char end_reason[128];

@@ -66,6 +66,15 @@ static bool fake_write(void *ctx, const uint8_t envelope[OSVC_ENVELOPE_LEN],
     return true;
 }
 
+static bool fake_try_write(void *ctx,
+                           const uint8_t envelope[OSVC_ENVELOPE_LEN],
+                           const uint8_t *head, size_t head_length,
+                           const uint8_t *body, size_t body_length)
+{
+    return !((fake_platform_t *)ctx)->busy &&
+           fake_write(ctx, envelope, head, head_length, body, body_length);
+}
+
 static void fake_session_ended(void *ctx, const char *reason)
 {
     fake_platform_t *fake = ctx;
@@ -186,6 +195,7 @@ void fake_platform_init(fake_platform_t *fake, osvc_platform_t *platform)
         .public_key = fake_public_key,
         .sign = fake_sign,
         .write = fake_write,
+        .try_write = fake_try_write,
         .session_ended = fake_session_ended,
         .reset_transport = fake_reset_transport,
         .state_changed = fake_state_changed,

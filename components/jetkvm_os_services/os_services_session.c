@@ -302,6 +302,7 @@ static void clear_video(osvc_session_t *s)
     s->video_switch_wanted = false;
     s->video_answer_pending = false;
     s->video_config_enabled = false;
+    s->video_period_sent_us = 0U;
     s->video_sender_enabled = false;
     s->video_disable_pending = false;
     s->video_stream_started = false;
@@ -463,7 +464,10 @@ static bool send_session_config(osvc_session_t *s)
                   NULL &&
               /* This KVM takes the snapshot flag in video.capabilities
                * (OSVC_VIDEO_FLAG_SNAPSHOT). */
-              cJSON_AddBoolToObject(config, "video_snapshot", true) != NULL;
+              cJSON_AddBoolToObject(config, "video_snapshot", true) != NULL &&
+              /* This KVM takes the schedule flag in video.capabilities
+               * (OSVC_VIDEO_FLAG_SCHEDULE). */
+              cJSON_AddBoolToObject(config, "video_schedule", true) != NULL;
     if (ok) {
         text = cJSON_PrintUnformatted(config);
         ok = text != NULL;
@@ -571,6 +575,7 @@ static bool send_video_config(osvc_session_t *s, bool enabled)
     osvc_put_u32(payload + 16, maximum_fps);
     s->video_answer_pending = false;
     s->video_config_enabled = enabled;
+    s->video_config_fps = maximum_fps;
     s->video_sender_enabled |= enabled;
     return send_message(s, OSVC_SERVICE_VIDEO, OSVC_VIDEO_CONFIG, payload,
                         sizeof(payload));
@@ -1575,7 +1580,8 @@ static void handle_video_capabilities(osvc_session_t *s, const uint8_t *payload,
     const uint32_t known = OSVC_VIDEO_CODEC_FLAG_H264 |
                            OSVC_VIDEO_CODEC_FLAG_H265 |
                            OSVC_VIDEO_FLAG_SETS_DISPLAY_MODE |
-                           OSVC_VIDEO_FLAG_SNAPSHOT;
+                           OSVC_VIDEO_FLAG_SNAPSHOT |
+                           OSVC_VIDEO_FLAG_SCHEDULE;
     if (!withdrawal &&
         ((flags & OSVC_VIDEO_CODEC_FLAG_H264) == 0U || (flags & ~known) != 0U ||
          width == 0U || width > OSVC_MAX_DIMENSION || height == 0U ||
@@ -1639,6 +1645,61 @@ static const char *enabled_status_error(const osvc_session_t *s,
     return NULL;
 }
 
+static bool video_accepting(const osvc_session_t *s)
+{
+    return s->link == OSVC_LINK_OPEN && s->video_registered &&
+           s->video_source == OSVC_SOURCE_GUEST && s->video_stream_started;
+}
+
+bool osvc_session_video_scheduled(const osvc_session_t *s)
+{
+    return video_accepting(s) &&
+           (s->video_codec_flags & OSVC_VIDEO_FLAG_SCHEDULE) != 0U;
+}
+
+/* The period of the sender's schedule: as many periods of the browser as the
+ * frame-rate cap needs. The cap passes a screen up to 3% faster, such as one
+ * of 60.3 Hz. */
+static uint32_t video_sender_period(const osvc_session_t *s)
+{
+    if (s->video_period_us == 0U) {
+        return 0U;
+    }
+    const uint64_t per_second = (uint64_t)s->video_period_us *
+                                max_u32(s->video_config_fps, 1U) * 103U / 100U;
+    const uint64_t period = (uint64_t)s->video_period_us *
+                            ((1000000U + per_second - 1U) / per_second);
+    return period > OSVC_VIDEO_SCHEDULE_MAX_US ? 0U : (uint32_t)period;
+}
+
+/* A busy IN endpoint skips the message, and the next tick sends the period
+ * again without the shift. */
+static void send_video_schedule(osvc_session_t *s, int32_t shift_us)
+{
+    if (!osvc_session_video_scheduled(s)) {
+        return;
+    }
+    const uint32_t period = video_sender_period(s);
+    uint8_t envelope[OSVC_ENVELOPE_LEN];
+    uint8_t payload[OSVC_VIDEO_SCHEDULE_LEN];
+    osvc_put_envelope(envelope, OSVC_SERVICE_VIDEO, OSVC_VIDEO_SCHEDULE,
+                      sizeof(payload));
+    osvc_put_u32(payload, period);
+    osvc_put_u32(payload + 4, period == 0U ? 0U : (uint32_t)shift_us);
+    if (s->platform.try_write(s->platform.ctx, envelope, payload,
+                              sizeof(payload), NULL, 0U)) {
+        s->counters.bytes_out += sizeof(envelope) + sizeof(payload);
+        s->video_period_sent_us = period;
+    }
+}
+
+void osvc_session_video_schedule(osvc_session_t *s, uint32_t period_us,
+                                 int32_t shift_us)
+{
+    s->video_period_us = period_us;
+    send_video_schedule(s, shift_us);
+}
+
 /* A coded sequence of width x height at fps starts with the next frame. */
 static void video_start_stream(osvc_session_t *s, uint32_t width,
                                uint32_t height, uint32_t fps, bool reset)
@@ -1677,6 +1738,10 @@ static void video_start_stream(osvc_session_t *s, uint32_t width,
     if (reset) {
         s->video_reset_pending = true;
         s->video_counters.stream_resets++;
+    }
+    if (s->video_period_us != 0U || s->video_period_sent_us != 0U) {
+        s->video_period_sent_us = UINT32_MAX;
+        send_video_schedule(s, 0);
     }
     notify_state(s);
 }
@@ -2087,6 +2152,7 @@ static void handle_video(osvc_session_t *s, const uint8_t *payload,
     case OSVC_VIDEO_CONFIG:
     case OSVC_VIDEO_REQUEST_KEYFRAME:
     case OSVC_VIDEO_SNAPSHOT:
+    case OSVC_VIDEO_SCHEDULE:
         fault_service(s, OSVC_SERVICE_VIDEO,
                       "a KVM-to-sender video message from the sender");
         return;
@@ -2138,12 +2204,6 @@ static void video_apply_settings(osvc_session_t *s,
 }
 
 /* --- Video frames ------------------------------------------------------- */
-
-static bool video_accepting(const osvc_session_t *s)
-{
-    return s->link == OSVC_LINK_OPEN && s->video_registered &&
-           s->video_source == OSVC_SOURCE_GUEST && s->video_stream_started;
-}
 
 /* Leaves the frame being read: its slot goes back and its rest is skipped. */
 static void frame_release(osvc_session_t *s)
@@ -2594,6 +2654,9 @@ static void video_tick(osvc_session_t *s, int64_t now)
         if (s->video_config_enabled) {
             video_adapt(s, now);
         }
+        if (video_sender_period(s) != s->video_period_sent_us) {
+            send_video_schedule(s, 0);
+        }
     }
 }
 
@@ -2670,7 +2733,8 @@ static bool keeps_payload(uint16_t service, uint16_t kind)
         return kind == OSVC_VIDEO_CAPABILITIES || kind == OSVC_VIDEO_STATUS ||
                kind == OSVC_VIDEO_CONFIG ||
                kind == OSVC_VIDEO_REQUEST_KEYFRAME ||
-               kind == OSVC_VIDEO_SNAPSHOT || kind == OSVC_VIDEO_IMAGE;
+               kind == OSVC_VIDEO_SNAPSHOT || kind == OSVC_VIDEO_IMAGE ||
+               kind == OSVC_VIDEO_SCHEDULE;
     case OSVC_SERVICE_CLIPBOARD:
         return (kind >= OSVC_CLIPBOARD_CAPABILITIES &&
                 kind <= OSVC_CLIPBOARD_STATUS) ||

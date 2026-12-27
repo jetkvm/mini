@@ -2165,4 +2165,7 @@ void reset_guest_channels(transport_ctx_t *ctx)
     handler = ctx->guest_handler;
     portEXIT_CRITICAL(&ctx->lock);
     guest_channels_reset(&ctx->guest_channels, &handler);
+    if (handler.session_ended != NULL) {
+        handler.session_ended();
+    }
 }

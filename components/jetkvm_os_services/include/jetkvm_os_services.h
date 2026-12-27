@@ -83,6 +83,9 @@ const char *jetkvm_os_services_target_os(void);
  * the connected sender. Returns NULL, or why it cannot start. */
 const char *jetkvm_os_services_update_start(void *ctx);
 
+void jetkvm_os_services_set_video_schedule(uint32_t period_us,
+                                           int32_t shift_us);
+
 /* {"jsonrpc":"2.0","method":"osServicesSettings","params":{"sequence":N,
  * "settings":{...}}} */
 bool jetkvm_os_services_render_settings_event(char *output, size_t capacity,

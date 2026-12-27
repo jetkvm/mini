@@ -127,6 +127,7 @@ typedef struct {
     osvc_target_os_t os;
     bool video_registered;
     osvc_video_source_t source;
+    bool video_schedule;
     char video_error[OSVC_VIDEO_ERROR_CAPACITY];
     bool terminal;
     bool file_receive;
@@ -257,6 +258,14 @@ static struct {
      * this task share the table under channels_lock. */
     SemaphoreHandle_t channels_lock;
     osvc_channels_t *channels;
+
+    /* Under listener_lock. The shifts of calls since the last pass of the
+     * task add up. */
+    struct {
+        bool pending;
+        uint32_t period_us;
+        int32_t shift_us;
+    } schedule;
 
     portMUX_TYPE listener_lock;
     jetkvm_os_services_listener_t listener;
@@ -471,6 +480,7 @@ static void fill_view(view_t *view)
     view->os = session->clipboard.os;
     view->video_registered = view->connected && session->video_registered;
     view->source = session->video_source;
+    view->video_schedule = osvc_session_video_scheduled(session);
     snprintf(view->video_error, sizeof(view->video_error), "%s",
              session->video_error);
     view->terminal = osvc_session_terminal_available(session);
@@ -577,6 +587,8 @@ bool jetkvm_os_services_add_video_state(cJSON *object, void *ctx)
                                     view->source == OSVC_SOURCE_GUEST) &&
               cJSON_AddBoolToObject(bridge, "videoRegistered",
                                     view->video_registered) &&
+              cJSON_AddBoolToObject(bridge, "videoSchedule",
+                                    view->video_schedule) &&
               (view->video_error[0] == '\0' ||
                cJSON_AddStringToObject(bridge, "videoError",
                                        view->video_error) != NULL) &&
@@ -1544,6 +1556,17 @@ static bool platform_write(void *ctx, const uint8_t envelope[OSVC_ENVELOPE_LEN],
     return osvc_usb_write(parts, lengths, 3U, WRITE_TIMEOUT_MS);
 }
 
+static bool platform_try_write(void *ctx,
+                               const uint8_t envelope[OSVC_ENVELOPE_LEN],
+                               const uint8_t *head, size_t head_length,
+                               const uint8_t *body, size_t body_length)
+{
+    (void)ctx;
+    const uint8_t *const parts[] = {envelope, head, body};
+    const size_t lengths[] = {OSVC_ENVELOPE_LEN, head_length, body_length};
+    return osvc_usb_write(parts, lengths, 3U, 0U);
+}
+
 static void platform_session_ended(void *ctx, const char *reason)
 {
     (void)ctx;
@@ -1989,6 +2012,37 @@ static bool receive(void)
     return true;
 }
 
+void jetkvm_os_services_set_video_schedule(uint32_t period_us,
+                                           int32_t shift_us)
+{
+    if (!started()) {
+        return;
+    }
+    portENTER_CRITICAL(&s_osvc.listener_lock);
+    if (s_osvc.schedule.pending && period_us != 0U &&
+        s_osvc.schedule.period_us != 0U) {
+        shift_us = (s_osvc.schedule.shift_us + shift_us) % (int32_t)period_us;
+    }
+    s_osvc.schedule.pending = true;
+    s_osvc.schedule.period_us = period_us;
+    s_osvc.schedule.shift_us = shift_us;
+    portEXIT_CRITICAL(&s_osvc.listener_lock);
+    xTaskNotifyGive(s_osvc.task);
+}
+
+static void apply_schedule(void)
+{
+    portENTER_CRITICAL(&s_osvc.listener_lock);
+    const bool pending = s_osvc.schedule.pending;
+    const uint32_t period_us = s_osvc.schedule.period_us;
+    const int32_t shift_us = s_osvc.schedule.shift_us;
+    s_osvc.schedule.pending = false;
+    portEXIT_CRITICAL(&s_osvc.listener_lock);
+    if (pending) {
+        osvc_session_video_schedule(s_osvc.session, period_us, shift_us);
+    }
+}
+
 static void service_task(void *arg)
 {
     (void)arg;
@@ -2007,6 +2061,7 @@ static void service_task(void *arg)
         }
         handle_usb_events();
         apply_settings();
+        apply_schedule();
         handle_commands();
         more = receive();
         /* The browser's keystrokes, file bytes, opens and closes. */
@@ -2109,6 +2164,7 @@ esp_err_t jetkvm_os_services_init(void)
         .public_key = platform_public_key,
         .sign = platform_sign,
         .write = platform_write,
+        .try_write = platform_try_write,
         .session_ended = platform_session_ended,
         .reset_transport = platform_reset_transport,
         .state_changed = platform_state_changed,

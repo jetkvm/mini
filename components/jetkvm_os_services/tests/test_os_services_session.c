@@ -186,6 +186,8 @@ static void check_config(const fake_message_t *config, bool terminal,
      * the flag. */
     assert(cJSON_IsTrue(
         cJSON_GetObjectItemCaseSensitive(json, "video_snapshot")));
+    assert(cJSON_IsTrue(
+        cJSON_GetObjectItemCaseSensitive(json, "video_schedule")));
     const cJSON *a =
         cJSON_GetObjectItemCaseSensitive(json, "accessibility_enabled");
     assert(cJSON_IsBool(a) &&
@@ -4209,6 +4211,83 @@ static void test_video_rate_manual_and_fixed(void)
 /* The first 2 s of a stream are its own, however long the switch took;
  * new settings start again from the static targets, also at an equal
  * ceiling; a 1 fps cap is not halved to none. */
+static void expect_video_schedule(uint32_t period_us, int32_t shift_us)
+{
+    const fake_message_t schedule =
+        expect_message(OSVC_SERVICE_VIDEO, OSVC_VIDEO_SCHEDULE);
+    assert(schedule.length == OSVC_VIDEO_SCHEDULE_LEN);
+    assert(osvc_get_u32(schedule.payload) == period_us);
+    assert((int32_t)osvc_get_u32(schedule.payload + 4) == shift_us);
+}
+
+static void video_show_scheduled(void)
+{
+    s_video_flags |= OSVC_VIDEO_FLAG_SCHEDULE;
+    video_show();
+    s_video_flags &= ~OSVC_VIDEO_FLAG_SCHEDULE;
+}
+
+static void test_video_schedule_needs_a_sender_that_takes_it(void)
+{
+    video_show();
+    assert(!osvc_session_video_scheduled(&s_session));
+    osvc_session_video_schedule(&s_session, 16667U, 0);
+    osvc_session_tick(&s_session);
+    expect_no_message();
+
+    video_show_scheduled();
+    assert(osvc_session_video_scheduled(&s_session));
+    osvc_session_video_schedule(&s_session, 16667U, -4000);
+    expect_video_schedule(16667U, -4000);
+    osvc_session_tick(&s_session);
+    expect_no_message();
+    osvc_session_video_schedule(&s_session, 0U, 0);
+    expect_video_schedule(0U, 0);
+}
+
+static void test_video_schedule_follows_the_stream(void)
+{
+    video_show_scheduled();
+    osvc_session_video_schedule(&s_session, 16667U, 2000);
+    expect_video_schedule(16667U, 2000);
+    video_status(true, true, 1920U, 1080U, 30U, 0U);
+    expect_video_schedule(16667U, 0);
+
+    s_fake.busy = true;
+    video_status(true, true, 1920U, 1080U, 30U, 0U);
+    osvc_session_video_schedule(&s_session, 0U, 0);
+    osvc_session_tick(&s_session);
+    expect_no_message();
+    assert(osvc_session_open(&s_session));
+    s_fake.busy = false;
+    osvc_session_tick(&s_session);
+    expect_video_schedule(0U, 0);
+    osvc_session_tick(&s_session);
+    expect_no_message();
+}
+
+static void test_video_schedule_keeps_to_the_frame_rate_cap(void)
+{
+    static const struct {
+        uint32_t fps;
+        uint32_t period_us;
+        uint32_t sent_us;
+    } cases[] = {
+        {60U, 16667U, 16667U}, {60U, 16584U, 16584U}, {60U, 8333U, 16666U},
+        {60U, 13333U, 26666U}, {30U, 16667U, 33334U}, {5U, 50000U, 0U},
+    };
+    for (size_t i = 0U; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        video_show_scheduled();
+        osvc_settings_t settings = settings_1080p();
+        settings.maximum_fps = cases[i].fps;
+        osvc_session_apply_settings(&s_session, &settings);
+        fake_clear_output(&s_fake);
+        osvc_session_video_schedule(&s_session, cases[i].period_us, 1000);
+        expect_video_schedule(cases[i].sent_us,
+                              cases[i].sent_us == 0U ? 0 : 1000);
+    }
+}
+
 static void test_video_rate_restarts(void)
 {
     const osvc_settings_t settings = default_settings();
@@ -5313,6 +5392,9 @@ int main(void)
     test_video_rate_halves_the_frame_rate();
     test_video_rate_manual_and_fixed();
     test_video_rate_restarts();
+    test_video_schedule_needs_a_sender_that_takes_it();
+    test_video_schedule_follows_the_stream();
+    test_video_schedule_keeps_to_the_frame_rate_cap();
     test_snapshot_size_and_jpeg_header();
     test_snapshot_request_and_answer();
     test_snapshot_image_limit();

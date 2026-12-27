@@ -10,7 +10,8 @@ bool jetkvm_control_rpc_counts_as_activity(const char *method)
     for (size_t i = 0; i < sizeof(readers) / sizeof(readers[0]); ++i) {
         if (strncmp(method, readers[i], strlen(readers[i])) == 0) return false;
     }
-    return strcmp(method, "ping") != 0;
+    return strcmp(method, "ping") != 0 &&
+           strcmp(method, "setVideoSchedule") != 0;
 }
 
 /* Upstream hidMessageCountsAsLocalAuthActivity: input, not the keepalive of

@@ -70,6 +70,7 @@ import useKeyboard from "@hooks/useKeyboard";
 import useKeyboardLayout from "@hooks/useKeyboardLayout";
 import useMouse, { type MouseMotion } from "@hooks/useMouse";
 import usePhoneLayout from "@hooks/usePhoneLayout";
+import usePictureSchedule from "@hooks/usePictureSchedule";
 import useTypeByCharacter from "@hooks/useTypeByCharacter";
 import { m } from "@localizations/messages.js";
 
@@ -698,6 +699,8 @@ export default function WebRTCVideo({
       e.preventDefault();
     }
   }, []);
+
+  usePictureSchedule();
 
   const addStreamToVideoElm = useCallback(
     (mediaStream: MediaStream) => {
@@ -1365,11 +1368,14 @@ export default function WebRTCVideo({
           </div>
         </div>
       </div>
-      {!embedded && !settings.hideStatusBar && !(isPhone && isVirtualKeyboardEnabled) && (
-        <div className="row-start-3">
-          <InfoBar deviceName={deviceName} />
-        </div>
-      )}
+      {!embedded &&
+        !settings.hideStatusBar &&
+        !isFullscreen &&
+        !(isPhone && isVirtualKeyboardEnabled) && (
+          <div className="row-start-3">
+            <InfoBar deviceName={deviceName} />
+          </div>
+        )}
     </div>
   );
 }

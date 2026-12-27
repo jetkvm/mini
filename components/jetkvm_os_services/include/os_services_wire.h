@@ -99,6 +99,7 @@ enum {
     OSVC_VIDEO_REQUEST_KEYFRAME = 6,
     OSVC_VIDEO_SNAPSHOT = 7,
     OSVC_VIDEO_IMAGE = 8,
+    OSVC_VIDEO_SCHEDULE = 9,
 };
 
 #define OSVC_VIDEO_CODEC_FLAG_H264 (1U << 0)
@@ -109,6 +110,12 @@ enum {
 /* The sender answers video.snapshot. A sender sets it only for a KVM whose
  * session.config has "video_snapshot". */
 #define OSVC_VIDEO_FLAG_SNAPSHOT (1U << 3)
+/* The sender follows video.schedule. A sender sets it only for a KVM whose
+ * session.config has "video_schedule". */
+#define OSVC_VIDEO_FLAG_SCHEDULE (1U << 4)
+/* video.schedule: period_us u32, then shift_us i32. */
+#define OSVC_VIDEO_SCHEDULE_LEN 8U
+#define OSVC_VIDEO_SCHEDULE_MAX_US 100000U
 /* video.snapshot: request_id u32, then x, y, width, height, max_width,
  * max_height, settle_ms and a reserved zero, u16 each. */
 #define OSVC_VIDEO_SNAPSHOT_LEN 20U

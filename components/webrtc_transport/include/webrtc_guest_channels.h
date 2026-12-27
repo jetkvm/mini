@@ -48,6 +48,8 @@ typedef struct {
     /* sent is false when the browser's send buffer was full; the same output
      * then comes again. */
     void (*output_done)(uint32_t channel, bool sent);
+    /* The browser's session ended, after the last closed(). */
+    void (*session_ended)(void);
 } webrtc_transport_guest_channels_t;
 
 /* Installs the handler, or removes it with NULL. Guest channels opened
