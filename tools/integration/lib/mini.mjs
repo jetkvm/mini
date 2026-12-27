@@ -41,18 +41,16 @@ export const SETTINGS = {
   hostDisplayIdle: { read: rpc => rpc('getHostDisplayIdleMode'), store: (rpc, { enabled }) => rpc('setHostDisplayIdleMode', { enabled }) },
 };
 
-// Stores the recorded settings that differ. A build installed after connect()
-// can have added or removed fields of a setting: the ones that both builds
-// have are stored and compared.
-export async function restoreSettings(rpc, found, settings = SETTINGS) {
+export async function restoreSettings(rpc, found, { sameBuild, settings = SETTINGS }) {
+  const comparable = sameBuild ? value => value : sharedFields;
   for (const [name, setting] of Object.entries(settings)) {
     const current = await setting.read(rpc);
-    const wanted = sharedFields(found[name], current);
-    if (isDeepStrictEqual(sharedFields(current, wanted), wanted)) continue;
+    const wanted = comparable(found[name], current);
+    if (isDeepStrictEqual(comparable(current, wanted), wanted)) continue;
     // A boolean setter answers false (no error) when storing failed, but
     // the in-memory value still reads back.
     const stored = await setting.store(rpc, wanted);
-    const now = sharedFields(await setting.read(rpc), wanted);
+    const now = comparable(await setting.read(rpc), wanted);
     if (!isDeepStrictEqual(now, wanted) || (typeof stored === 'boolean' && stored !== wanted)) {
       throw new Error(`the Mini did not store ${name} as ${JSON.stringify(wanted)} again`);
     }
@@ -173,12 +171,14 @@ export async function connect() {
     // Left off on purpose: a test build is older than the latest release and
     // would auto-update away from the image under test.
     await setDefaults(rpc, { settings: { automaticUpdates: STORED_SETTINGS.automaticUpdates } });
+    const build = async () => (await status()).firmware.elfSha256;
+    const foundBuild = await build();
     const found = {};
     for (const [name, setting] of Object.entries(SETTINGS)) found[name] = await setting.read(rpc);
     const close = async () => {
       try {
         await open();
-        await restoreSettings(rpc, found);
+        await restoreSettings(rpc, found, { sameBuild: await build() === foundBuild });
       } finally {
         await browser.close();
       }

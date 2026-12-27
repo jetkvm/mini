@@ -20,20 +20,36 @@ function build(state, knownFields) {
 
 test('a field that the installed build added does not count as a difference', async () => {
   const { network, writes } = build({ hostname: 'a', ports: '1-2' }, ['hostname', 'ports']);
-  await restoreSettings(null, { network: { hostname: 'a' } }, { network });
+  await restoreSettings(null, { network: { hostname: 'a' } }, { sameBuild: false, settings: { network } });
   assert.deepEqual(writes, []);
 });
 
 test('a changed field is stored again on a build with other fields', async () => {
   const added = build({ hostname: 'b', ports: '1-2' }, ['hostname', 'ports']);
-  await restoreSettings(null, { network: { hostname: 'a' } }, { network: added.network });
+  await restoreSettings(null, { network: { hostname: 'a' } }, { sameBuild: false, settings: { network: added.network } });
   assert.deepEqual(added.writes, [{ hostname: 'a' }]);
   const removed = build({ hostname: 'b' }, ['hostname']);
-  await restoreSettings(null, { network: { hostname: 'a', ports: '1-2' } }, { network: removed.network });
+  await restoreSettings(null, { network: { hostname: 'a', ports: '1-2' } }, { sameBuild: false, settings: { network: removed.network } });
   assert.deepEqual(removed.writes, [{ hostname: 'a' }]);
 });
 
 test('a field that both builds have must read back as it was found', async () => {
   const network = { read: async () => ({ hostname: 'b' }), store: async () => undefined };
-  await assert.rejects(restoreSettings(null, { network: { hostname: 'a' } }, { network }), /did not store network/);
+  await assert.rejects(restoreSettings(null, { network: { hostname: 'a' } }, { sameBuild: false, settings: { network } }), /did not store network/);
+});
+
+test('on the same build, a field that was absent or is absent now is a difference', async () => {
+  const service = (state, writes = []) => ({
+    writes,
+    service: { read: async () => ({ ...state }), store: async (rpc, value) => {
+      writes.push(value);
+      for (const field of Object.keys(state)) delete state[field];
+      Object.assign(state, value);
+    } },
+  });
+  for (const [found, current] of [[{ enabled: true }, { enabled: true, adaptation: 'fast' }], [{ enabled: true, adaptation: 'fast' }, { enabled: true }]]) {
+    const { service: setting, writes } = service({ ...current });
+    await restoreSettings(null, { service: found }, { sameBuild: true, settings: { service: setting } });
+    assert.deepEqual(writes, [found]);
+  }
 });
