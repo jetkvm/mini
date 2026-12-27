@@ -11,6 +11,8 @@ const subscribeVisibility = (changed: () => void) => {
 };
 const pageVisible = () => document.visibilityState === "visible";
 
+const replyTimeoutMs = 1000;
+
 const platform = isMac() ? "mac" : isWindows() ? "windows" : "other";
 
 /** Steers when OS Services captures, so that the pictures fit this screen. */
@@ -32,7 +34,10 @@ export default function usePictureSchedule() {
         queue.last = queue.last.then(
           () =>
             new Promise(resolve => {
-              void send("setVideoSchedule", { periodUs, shiftUs }, () => resolve()).then(sent => {
+              void send("setVideoSchedule", { periodUs, shiftUs }, () => resolve(), {
+                ms: replyTimeoutMs,
+                onTimeout: resolve,
+              }).then(sent => {
                 if (!sent) resolve();
               });
             }),

@@ -66,9 +66,13 @@ void osvc_usb_restart(void) {}
 void osvc_usb_stop(void) {}
 bool osvc_usb_receive(const uint8_t **data, size_t *length) { return false; }
 void osvc_usb_receive_done(void) {}
+static uint8_t s_schedule[OSVC_VIDEO_SCHEDULE_LEN];
 bool osvc_usb_write(const uint8_t *const parts[], const size_t lengths[],
                     size_t count, uint32_t timeout_ms)
 {
+    if (count > 1U && lengths[1] == OSVC_VIDEO_SCHEDULE_LEN) {
+        memcpy(s_schedule, parts[1], sizeof(s_schedule));
+    }
     return true;
 }
 int64_t osvc_usb_in_waiting_ms(void) { return 0; }
@@ -683,6 +687,34 @@ static void test_screen_elements_behind_held_output(void)
     heap_caps_free(text);
 }
 
+static void test_schedule_shifts_between_passes(void)
+{
+    static const struct {
+        int32_t first;
+        int32_t second;
+        int32_t sent;
+    } cases[] = {
+        {0, 16667, 16667},
+        {-3000, 1000, -2000},
+        {16667, 3000, 16667},
+        {-16667, -3000, -16667},
+    };
+    osvc_session_t *session = s_osvc.session;
+    session->link = OSVC_LINK_OPEN;
+    session->video_registered = true;
+    session->video_source = OSVC_SOURCE_GUEST;
+    session->video_stream_started = true;
+    session->video_codec_flags = OSVC_VIDEO_FLAG_SCHEDULE;
+    session->video_config_fps = 60U;
+    for (size_t i = 0U; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        jetkvm_os_services_set_video_schedule(16667U, cases[i].first);
+        jetkvm_os_services_set_video_schedule(16667U, cases[i].second);
+        apply_schedule();
+        assert(osvc_get_u32(s_schedule) == 16667U);
+        assert((int32_t)osvc_get_u32(s_schedule + 4) == cases[i].sent);
+    }
+}
+
 int main(void)
 {
     assert(jetkvm_os_services_init() == ESP_OK);
@@ -698,6 +730,7 @@ int main(void)
     test_guest_screenshot();
     test_screen_elements();
     test_screen_elements_behind_held_output();
+    test_schedule_shifts_between_passes();
     printf("os_services task tests passed\n");
     return 0;
 }

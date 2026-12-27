@@ -2021,7 +2021,10 @@ void jetkvm_os_services_set_video_schedule(uint32_t period_us,
     portENTER_CRITICAL(&s_osvc.listener_lock);
     if (s_osvc.schedule.pending && period_us != 0U &&
         s_osvc.schedule.period_us != 0U) {
-        shift_us = (s_osvc.schedule.shift_us + shift_us) % (int32_t)period_us;
+        /* A whole period leaves out a picture, and the sender takes no more. */
+        const int32_t most = (int32_t)period_us;
+        shift_us += s_osvc.schedule.shift_us;
+        shift_us = shift_us > most ? most : shift_us < -most ? -most : shift_us;
     }
     s_osvc.schedule.pending = true;
     s_osvc.schedule.period_us = period_us;

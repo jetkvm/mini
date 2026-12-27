@@ -15,10 +15,8 @@ const { PictureSchedule, keepPictureSchedule } = await import(
 const ticksAt = (hz, count = 61) =>
   Array.from({ length: count }, (_, index) => 500 + (index * 1000) / hz);
 
-// A sender that captures at the schedule's times and a screen, both simulated.
 // late(n) is how late picture n arrives, in ms. Returns when each picture
 // arrived, as a phase of the screen's refresh, and the refresh it arrived in.
-// With every, the sender captures only each nth picture.
 function run({ hz, seconds, late = () => 0, start = 0, platform = "other", every = 1 }) {
   const refresh = 1000 / hz;
   const ticks = ticksAt(hz);
@@ -111,7 +109,6 @@ for (const [hz, delay] of [
   }
 }
 
-// The page moved to a screen with another refresh rate.
 {
   for (const [from, to, platform] of [
     [60, 144, "other"],
@@ -157,7 +154,6 @@ for (const [hz, delay] of [
   assert.equal(PictureSchedule.fromTicks(ticksAt(30), "other").periodUs, 33333);
 }
 
-// Runs keepPictureSchedule on a simulated clock, and returns what it sent.
 async function keep({ hzAt, seconds }) {
   const real = { setTimeout, performance, requestAnimationFrame: globalThis.requestAnimationFrame };
   let now = 0;
@@ -216,7 +212,6 @@ async function keep({ hzAt, seconds }) {
   );
 }
 
-// The page goes to a screen that cannot have a schedule, and comes back.
 {
   const sent = await keep({ hzAt: now => (now > 4000 && now < 8000 ? 144 : 60), seconds: 16 });
   const periods = sent.map(s => s.periodUs).filter((p, i, all) => p !== all[i - 1]);
