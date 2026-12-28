@@ -35,6 +35,7 @@ typedef struct { int fd; } httpd_req_t;
 #define FIONREAD 1
 #define UPLOAD_RESERVE_ATTEMPTS 5U
 #define UPLOAD_RESERVE_RETRY_MS 20U
+#define UPLOAD_IDLE_TLS_CLOSE_WAIT_MS 250U
 #define pdMS_TO_TICKS(ms) (ms)
 /* Frames that lwIP takes between two steps of the handler. */
 #define FRAMES 33532
@@ -47,13 +48,18 @@ static int lwip_ioctl(int fd, int command, int *value) {
 }
 static unsigned internal_calls, psram_calls, frees, releases, reservations;
 static unsigned failure_index;
-static unsigned denials, delays;
+static unsigned denials, delays, closes;
 static bool fail_internal, fail_psram, deny_psram;
 static void vTaskDelay(unsigned ticks) {
     assert(ticks == UPLOAD_RESERVE_RETRY_MS);
     queued += FRAMES;
     delays++;
 }
+static void close_idle(uint32_t timeout_ms) {
+    assert(timeout_ms == UPLOAD_IDLE_TLS_CLOSE_WAIT_MS);
+    closes++;
+}
+static void (*s_close_idle_tls)(uint32_t timeout_ms) = close_idle;
 static void *heap_caps_aligned_alloc(size_t alignment, size_t size, unsigned caps) {
     assert(alignment == UPLOAD_DMA_ALIGNMENT);
     queued += FRAMES;
@@ -95,15 +101,15 @@ static void queue_grows(void) {
     for (denials = 0U; denials <= UPLOAD_RESERVE_ATTEMPTS; ++denials) {
         jetkvm_memory_policy_reservation_t r = {0};
         const bool admitted = denials < UPLOAD_RESERVE_ATTEMPTS;
-        reservations = delays = 0U;
+        reservations = delays = closes = 0U;
         queued = 304988;
         assert(!reserve_upload_memory(&http, "http-storage-upload", request, 1U, &r));
-        assert(delays == 0U);
+        assert(delays == 0U && closes == 0U);
         assert(reserve_upload_memory(&http, "http-storage-upload-psram", request,
                                      UPLOAD_RESERVE_ATTEMPTS, &r) == admitted);
         assert(r.active == admitted);
         assert(reservations == (admitted ? denials + 1U : UPLOAD_RESERVE_ATTEMPTS));
-        assert(delays == reservations - 1U);
+        assert(delays == reservations - 1U && closes == delays);
     }
 }
 static void queue_bounds(void) {

@@ -741,7 +741,7 @@ static esp_err_t register_routes(httpd_handle_t server)
         (err = register_uri(server, "/diagnostics", HTTP_GET, diagnostics_handler)) != ESP_OK ||
         (err = webrtc_websocket_start(server)) != ESP_OK ||
         (err = p4_device_api_register_handlers(server)) != ESP_OK ||
-        (err = jetkvm_virtual_media_http_register(server)) != ESP_OK ||
+        (err = jetkvm_virtual_media_http_register(server, webrtc_transport_http_close_idle_tls)) != ESP_OK ||
         (err = api_server_register(server)) != ESP_OK ||
         (web_app_is_ready() && (err = web_app_register_handlers(server)) != ESP_OK) ||
         (web_app_is_ready() && (err = web_app_register_spa_fallback(server)) != ESP_OK)) return err;

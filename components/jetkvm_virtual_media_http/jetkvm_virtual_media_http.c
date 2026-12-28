@@ -42,6 +42,7 @@
 #define UPLOAD_DMA_ALIGNMENT 128U
 #define UPLOAD_RESERVE_ATTEMPTS 5U
 #define UPLOAD_RESERVE_RETRY_MS 20U
+#define UPLOAD_IDLE_TLS_CLOSE_WAIT_MS 250U
 #ifndef JETKVM_HTTP_UPLOAD_INTERNAL_DIRECT
 #define JETKVM_HTTP_UPLOAD_INTERNAL_DIRECT 1
 #endif
@@ -837,10 +838,13 @@ static size_t queued_request_bytes(httpd_req_t *request)
         (size_t)queued : JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES;
 }
 
-/* While the body arrives, frames that lwIP has not queued yet take PSRAM that
- * no count names, and more of them arrive between the count and the reading
- * of free PSRAM. The queue is full or steady within milliseconds, so an
- * upload is refused only when the last of the attempts is denied. */
+static void (*s_close_idle_tls)(uint32_t timeout_ms);
+
+/* The connections that a browser keeps open after it loaded the page over
+ * HTTPS hold about 37 KB of PSRAM each, so a denied upload closes the idle
+ * ones. While the body arrives, frames that lwIP has not queued yet take PSRAM
+ * that no count names, and more of them arrive between the count and the
+ * reading of free PSRAM. The queue is full or steady within milliseconds. */
 static bool reserve_upload_memory(
     httpd_req_t *request, const char *owner,
     jetkvm_memory_policy_request_t memory_request, unsigned attempts,
@@ -854,6 +858,7 @@ static bool reserve_upload_memory(
         if (--attempts == 0U) {
             return false;
         }
+        s_close_idle_tls(UPLOAD_IDLE_TLS_CLOSE_WAIT_MS);
         vTaskDelay(pdMS_TO_TICKS(UPLOAD_RESERVE_RETRY_MS));
     }
 }
@@ -1643,11 +1648,13 @@ static esp_err_t register_handler(httpd_handle_t server, const char *uri,
     return jetkvm_access_register(server, &config);
 }
 
-esp_err_t jetkvm_virtual_media_http_register(httpd_handle_t server)
+esp_err_t jetkvm_virtual_media_http_register(
+    httpd_handle_t server, void (*close_idle_tls)(uint32_t timeout_ms))
 {
-    if (server == NULL) {
+    if (server == NULL || close_idle_tls == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    s_close_idle_tls = close_idle_tls;
     esp_err_t result = register_handler(
         server, UPLOAD_URI, HTTP_POST, upload_handler);
     if (result != ESP_OK) {
