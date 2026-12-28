@@ -64,11 +64,9 @@ test.describe("Upload cancel", () => {
 
   test("Cancel Upload stops the upload from the page", async ({ page }) => {
     test.setTimeout(90_000);
+    videoStops("the media dialog pauses video");
 
     const media = await openVirtualMedia(page);
-    const capabilities = (await callJsonRpc(page, "getDeviceCapabilities")) as string[];
-    if (capabilities.includes("wifi"))
-      videoStops("the Wi-Fi Mini holds video off during an upload");
 
     await media.locator('input[type="file"]').setInputFiles(localPath);
     // The upload runs: the page shows that bytes have left the browser.
