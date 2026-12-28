@@ -3857,6 +3857,12 @@ test('each host opens the page at the URL it is given, and a URL cannot end the 
   }
 });
 
+test('a macOS host brings the page to the front without System Events, which needs Accessibility over SSH', () => {
+  const show = hostFor('Darwin').openPage(PAGE_URL);
+  assert.ok(!show.includes('System Events'));
+  assert.ok(show.includes('activateWithOptions') && show.includes('lsappinfo front'));
+});
+
 test('the tool serves the target page, which loads nothing else, and keeps the page\'s newest report', async () => {
   const server = await serve('127.0.0.1', null);
   try {
