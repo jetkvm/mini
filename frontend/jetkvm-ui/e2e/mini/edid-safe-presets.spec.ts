@@ -27,5 +27,8 @@ test("the Video settings page offers only the Mini's EDID presets", async ({ pag
     values.map(v => v.toUpperCase()),
     "the page offers only the presets",
   ).toEqual(presets.map(p => p.edid.toUpperCase()));
-  await expect(page.locator("textarea:visible"), "no custom EDID field").toHaveCount(0);
+  await expect(
+    page.locator("textarea:not([data-typing-field]):visible"),
+    "no custom EDID field",
+  ).toHaveCount(0);
 });

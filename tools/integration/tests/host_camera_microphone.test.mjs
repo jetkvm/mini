@@ -28,6 +28,9 @@ async function setup(t) {
   return { host, mini };
 }
 
+// A host adds the camera shortly after the input devices.
+const hostCamera = host => until(() => host.post('/camera/try-format', MODES[0]), Boolean, 10);
+
 // Keyboard, both mice, mass storage, microphone and camera, with OS Services:
 // the USB controller's seven IN endpoints. A Linux host.
 test('the host gets every USB device of the largest set', { timeout: 180_000 }, async t => {
@@ -53,6 +56,7 @@ test('the host gets a picture from the Mini\'s camera in every mode, also while 
   await mini.rpc('setUsbDevices', { devices: { ...(await mini.rpc('getUsbDevices')), camera: true } });
   await until(() => mini.rpc('getCameraState'), state => state.active, 30);
   await host.inputDevices(INPUT_DEVICES, 30);
+  await hostCamera(host);
 
   for (const mode of MODES) {
     // A program that lists the camera's formats (PipeWire does) asks the
@@ -84,6 +88,7 @@ test('the camera has PSRAM for its frames only while the host reads it', { timeo
   await mini.rpc('setUsbDevices', { devices: { ...(await mini.rpc('getUsbDevices')), camera: true } });
   await until(() => mini.rpc('getCameraState'), state => state.active, 30);
   await host.inputDevices(INPUT_DEVICES, 30);
+  await hostCamera(host);
 
   const capture = host.post('/camera/capture', { ...MODES[0], fps: 30, seconds: 4 });
   await until(() => mini.rpc('getCameraState'), state => state.streaming, 10);

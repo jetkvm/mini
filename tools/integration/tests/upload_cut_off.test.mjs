@@ -1,17 +1,24 @@
 import assert from 'node:assert/strict';
 import { connect as connectTcp } from 'node:net';
+import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { benchFile, readBench } from '../../combined_load/runner/build.mjs';
 import { imageBytes, sha256 } from '../../combined_load/runner/content.mjs';
 import { connectHost, hostReadsImage } from '../lib/host.mjs';
 import { connect, until } from '../lib/mini.mjs';
 
-// The Mini writes whole 24 KiB blocks: a cut-off upload keeps those as
-// <name>.incomplete, and the next start resumes from their size.
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const { JETKVM_SKU } = readBench(benchFile(root, process.env.INTEGRATION_BENCH ?? ''));
+
+// The Mini writes whole blocks, of 128 KiB on the wireless model and 24 KiB on
+// the Ethernet model: a cut-off upload keeps those as <name>.incomplete, and
+// the next start resumes from their size.
 const FILE_BLOCKS = 16;
 const FILE_SIZE = FILE_BLOCKS * 1024 * 1024;
-const PIPELINE_BLOCK = 24 * 1024;
-// Not at the end of a block: 171 blocks and 4153 bytes.
+const PIPELINE_BLOCK = (JETKVM_SKU === 'jetkvm-mini-wireless' ? 128 : 24) * 1024;
+// Not at the end of a block of either size.
 const CUT_AT = 4 * 1024 * 1024 + 12_345;
 const COMMITTED = Math.floor(CUT_AT / PIPELINE_BLOCK) * PIPELINE_BLOCK;
 const SEND_CHUNK = 16 * 1024;
@@ -109,7 +116,7 @@ async function bench(t, name) {
 // what was sent, and the card has exactly that much as the partial file.
 async function startAfterCut(mini, name, params) {
   const resumed = await startWhenFree(mini, params, 20);
-  assert.equal(resumed.alreadyUploadedBytes, COMMITTED, 'the start after the cut answers with the whole 24 KiB blocks that were sent, not with 0');
+  assert.equal(resumed.alreadyUploadedBytes, COMMITTED, 'the start after the cut answers with the whole blocks that were sent, not with 0');
   assert.deepEqual(await entries(mini, name), [{ filename: `${name}.incomplete`, size: COMMITTED }], 'the card has the partial file alone, with those blocks');
   return resumed;
 }
@@ -179,7 +186,7 @@ test('an upload cut by a TCP reset resumes from the committed blocks', { timeout
 
   const before = await uploadWrite(mini);
   await sendRest(mini, name, data, resumed, 120);
-  // The rest went to the card in blocks of 24 KiB, each written straight
+  // The rest went to the card in whole blocks, each written straight
   // from the buffer that received it: no copy and no staging buffer.
   const after = await uploadWrite(mini);
   const tail = FILE_SIZE - COMMITTED;
