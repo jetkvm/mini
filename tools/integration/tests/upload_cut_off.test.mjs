@@ -18,7 +18,6 @@ const { JETKVM_SKU } = readBench(benchFile(root, process.env.INTEGRATION_BENCH ?
 const FILE_BLOCKS = 16;
 const FILE_SIZE = FILE_BLOCKS * 1024 * 1024;
 const PIPELINE_BLOCK = (JETKVM_SKU === 'jetkvm-mini-wireless' ? 128 : 24) * 1024;
-// Not at the end of a block of either size.
 const CUT_AT = 4 * 1024 * 1024 + 12_345;
 const COMMITTED = Math.floor(CUT_AT / PIPELINE_BLOCK) * PIPELINE_BLOCK;
 const SEND_CHUNK = 16 * 1024;
