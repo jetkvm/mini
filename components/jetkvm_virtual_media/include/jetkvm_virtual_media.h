@@ -233,7 +233,6 @@ bool jetkvm_virtual_media_card_in_slot(void);
 /** Copy one coherent state snapshot. It is over 2 KiB: too large for the
  * stack of a small task, which takes jetkvm_virtual_media_get_medium(). */
 esp_err_t jetkvm_virtual_media_get_state(jetkvm_virtual_media_state_t *state);
-/** The state's image_mounted, mode and medium_generation only. */
 esp_err_t jetkvm_virtual_media_get_medium(jetkvm_virtual_media_medium_t *medium);
 
 esp_err_t jetkvm_virtual_media_get_space(jetkvm_virtual_media_space_t *space);
