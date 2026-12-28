@@ -854,7 +854,7 @@ static bool reserve_with_domain(
         }
         ESP_LOGW(TAG,
                  "reservation denied owner=%s req int=%u dma=%u psram=%u "
-                 "ingress=%u "
+                 "allocated=%u ingress=%u "
                  "free int=%" PRIu32 " dma=%" PRIu32 " psram=%" PRIu32
                  " largest=%" PRIu32 " pending=%u/%u/%u ingress=%u "
                  "video-rebuild=%d",
@@ -862,6 +862,7 @@ static bool reserve_with_domain(
                  (unsigned)request->internal_bytes,
                  (unsigned)request->dma_bytes,
                  (unsigned)request->psram_bytes,
+                 (unsigned)request->psram_allocated_bytes,
                  (unsigned)request->storage_ingress_bytes,
                  memory.internal_free, memory.dma_free, memory.psram_free,
                  memory.psram_largest, (unsigned)reserved_internal,

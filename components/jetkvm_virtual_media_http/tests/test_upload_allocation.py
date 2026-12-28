@@ -9,7 +9,7 @@ import unittest
 
 
 def function(source, name):
-    start = re.search(r"static bool " + name + r"\([^;]*?\)\s*\{", source)
+    start = re.search(r"static (?:bool|size_t) " + name + r"\([^;]*?\)\s*\{", source)
     assert start, name
     end, depth = start.end(), 1
     while depth:
@@ -29,12 +29,26 @@ MODEL = r'''
 #define UPLOAD_FALLBACK_BUFFER_CAPS 2U
 #define ESP_LOGW(...) ((void)0)
 typedef struct { bool active; unsigned domain; } jetkvm_memory_policy_reservation_t;
-typedef struct { unsigned domain; } jetkvm_memory_policy_request_t;
+typedef struct { unsigned domain; size_t psram_allocated_bytes; } jetkvm_memory_policy_request_t;
+typedef struct { int fd; } httpd_req_t;
+#define JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES 1310720U
+#define FIONREAD 1
+/* lwIP's receive queue of the upload's connection: each allocation and each
+ * reservation attempt gives the sender time for more frames. */
+#define FRAMES 33532
+static int queued, queue_result;
+static int httpd_req_to_sockfd(httpd_req_t *request) { return request->fd; }
+static int lwip_ioctl(int fd, int command, int *value) {
+    assert(fd == 5 && command == FIONREAD);
+    *value = queued;
+    return queue_result;
+}
 static unsigned internal_calls, psram_calls, frees, releases, reservations;
 static unsigned failure_index;
 static bool fail_internal, fail_psram, deny_psram;
 static void *heap_caps_aligned_alloc(size_t alignment, size_t size, unsigned caps) {
     assert(alignment == UPLOAD_DMA_ALIGNMENT);
+    queued += FRAMES;
     if (caps == UPLOAD_BUFFER_CAPS) {
         assert(size == UPLOAD_ALLOCATION_SIZE);
         internal_calls++;
@@ -55,6 +69,9 @@ static void jetkvm_memory_policy_release(jetkvm_memory_policy_reservation_t *r) 
 static bool jetkvm_memory_policy_reserve(const char *owner,
     const jetkvm_memory_policy_request_t *request,
     jetkvm_memory_policy_reservation_t *r) {
+    assert(request->psram_allocated_bytes == (size_t)queued);
+    queued += FRAMES;
+    if (strcmp(owner, "http-storage-upload") == 0) return false;
     assert(strcmp(owner, "http-storage-upload-psram") == 0);
     assert(!r->active && frees == failure_index - 1U && request->domain == 2U);
     reservations++;
@@ -64,9 +81,33 @@ static bool jetkvm_memory_policy_reserve(const char *owner,
 }
 '''
 SCENARIOS = r'''
+/* The upload is refused in internal memory and asks for PSRAM next. */
+static void second_attempt(void) {
+    httpd_req_t http = {.fd = 5};
+    jetkvm_memory_policy_reservation_t r = {0};
+    const jetkvm_memory_policy_request_t request = {.domain = 2U};
+    queued = 304988;
+    assert(!reserve_upload_memory(&http, "http-storage-upload", request, &r));
+    assert(reserve_upload_memory(&http, "http-storage-upload-psram", request, &r));
+    assert(r.active);
+}
+static void queue_bounds(void) {
+    httpd_req_t http = {.fd = 5};
+    queued = (int)JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES + 1;
+    assert(queued_request_bytes(&http) == JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES);
+    queued = 1440; queue_result = -1;
+    assert(queued_request_bytes(&http) == 0U);
+    queue_result = 0; http.fd = -1;
+    assert(queued_request_bytes(&http) == 0U);
+}
 int main(int argc, char **argv) {
     assert(argc == 3);
     failure_index = (unsigned)atoi(argv[2]);
+    if (strcmp(argv[1], "second-attempt") == 0) {
+        if (failure_index == 1U) second_attempt();
+        return 0;
+    }
+    if (strcmp(argv[1], "queue-bounds") == 0) { queue_bounds(); return 0; }
     assert(failure_index >= 1U && failure_index <= UPLOAD_ALLOCATION_COUNT);
     const bool preferred = strcmp(argv[1], "preferred") == 0;
     const bool initially_external = strcmp(argv[1], "external-fail") == 0;
@@ -77,7 +118,8 @@ int main(int argc, char **argv) {
     uint8_t *allocations[UPLOAD_ALLOCATION_COUNT] = {0};
     jetkvm_memory_policy_reservation_t r = {.active = true, .domain = external ? 2U : 1U};
     jetkvm_memory_policy_request_t request = {.domain = 2U};
-    bool result = allocate_upload_buffers_with_fallback(allocations, &external, &r, &request);
+    httpd_req_t http = {.fd = 5};
+    bool result = allocate_upload_buffers_with_fallback(&http, allocations, &external, &r, &request);
     assert(result == (!fail_psram && !deny_psram));
     if (preferred) {
         assert(internal_calls == UPLOAD_ALLOCATION_COUNT && psram_calls == 0U);
@@ -115,8 +157,9 @@ class UploadAllocationTests(unittest.TestCase):
         source = Path(os.environ.get(
             "UPLOAD_SOURCE", Path(__file__).parents[1] / "jetkvm_virtual_media_http.c")).read_text()
         test_source = Path(cls.temp.name) / "allocation.c"
-        test_source.write_text(MODEL + function(source, "allocate_upload_buffers") +
-                               function(source, "allocate_upload_buffers_with_fallback") + SCENARIOS)
+        test_source.write_text(MODEL + "\n".join(function(source, name) for name in (
+            "allocate_upload_buffers", "queued_request_bytes", "reserve_upload_memory",
+            "allocate_upload_buffers_with_fallback")) + SCENARIOS)
         cls.binaries = []
         # The shipped pipeline shares one 48 KiB internal allocation (with 256 KiB
         # PSRAM on Wi-Fi or 48 KiB PSRAM on Ethernet); the legacy geometry
@@ -149,6 +192,8 @@ class UploadAllocationTests(unittest.TestCase):
     def test_admitted_but_fragmented_internal_heap(self): self.scenario("fallback")
     def test_psram_admission_denied(self): self.scenario("denied")
     def test_psram_allocation_fails(self): self.scenario("fallback-fail")
+    def test_second_attempt_counts_the_queue_again(self): self.scenario("second-attempt")
+    def test_queue_count_bounds(self): self.scenario("queue-bounds")
     def test_existing_psram_failure_does_not_retry(self): self.scenario("external-fail")
 
 
