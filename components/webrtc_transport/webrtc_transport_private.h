@@ -67,6 +67,9 @@ void webrtc_peer_udp_rx_slice_begin(bool bounded, uint32_t max_attempts);
  * slice had left when it stopped at a keyboard change, and 0 when it did
  * not stop there. */
 bool webrtc_peer_udp_rx_slice_end(uint32_t *attempts_left);
+/* The last attempt of the last slice found nothing. esp_peer also ends a
+ * receive at a packet that fails its checks, with more behind it. */
+bool webrtc_peer_udp_rx_emptied(void);
 /* The keyboard state on the host changed and the peer task has not yet
  * sent the change to the browser. */
 bool webrtc_transport_keyboard_change_pending(void);

@@ -6,7 +6,7 @@ This component sends H.264 Annex-B access units from the ESP32-P4 hardware encod
 
 ## Video pipeline
 
-The encoder delivers access units through `app_h264_frame_sink_submit()`, which derives the active mode from the encoder metadata. The callback copies each access unit into a preallocated PSRAM slot (`CONFIG_WEBRTC_TRANSPORT_AU_SLOTS`) and never runs ICE, DTLS, SRTP, RTP, or socket work. When all slots are busy, the access unit is dropped and the sender requests an IDR before it sends dependent frames. The peer task sends the newest ready access unit before its network poll.
+The encoder delivers access units through `app_h264_frame_sink_submit()`, which derives the active mode from the encoder metadata. The callback copies each access unit into a preallocated PSRAM slot (`CONFIG_WEBRTC_TRANSPORT_AU_SLOTS`) and never runs ICE, DTLS, SRTP, RTP, or socket work. When all slots are busy, the access unit is dropped and the sender requests an IDR before it sends dependent frames. The peer task sends the newest ready access unit before its network poll. Between the packets of one access unit, input, keyboard reports and sound get a turn every 3 ms; during service video, only the reports and the sound do.
 
 Timestamps cross the public boundary at 90 kHz. `esp_peer` takes milliseconds, so the component passes `pts_90khz / 90` and the RTP layer converts back. A new peer waits for an access unit with SPS, PPS, and IDR before it transmits.
 

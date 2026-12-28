@@ -670,7 +670,8 @@ LOCAL int peer_send_video(esp_peer_handle_t handle, esp_peer_video_frame_t *info
     uint8_t slot=desc ? desc->fmt_idx : PEER_FMT_N;
     if (pc->state != ESP_PEER_STATE_CONNECTED || !(pc->cfg.video_dir & ESP_PEER_MEDIA_DIR_SEND_ONLY)) return ESP_PEER_ERR_WRONG_STATE;
     if (pc->b_remote_sdp_got && (slot>=PEER_FMT_N || !peer_fmt_ok(pc->codec_fmt_id[slot]))) return ESP_PEER_ERR_WRONG_STATE;
-    return rtp_encoder_encode(&pc->vrtp_encoder,info->pts,info->data,info->size);
+    int ret=rtp_encoder_encode(&pc->vrtp_encoder,info->pts,info->data,info->size);
+    return pc->state == ESP_PEER_STATE_CONNECTED ? ret : ESP_PEER_ERR_WRONG_STATE;
 }
 LOCAL int peer_gather_audio(peer_t *pc, sdp_audio_codec_t *codecs, int max)
 {
@@ -1053,7 +1054,7 @@ LOCAL void peer_extract_sdp_info(peer_t *pc, char *start, bool update, peer_sdp_
     esp_log(3, "PEER_DEF", "I (%lu) %s: Extract SDP: stream_count=%d, audio_mid=%d (dir=%d), video_mid=%d (dir=%d), data_mid=%d, assrc=%lu, vssrc=%lu, vrtx_ssrc=%lu, vfmt=%d, vrtx_fmt=%d\n", esp_log_timestamp(), "PEER_DEF", info->stream_count, info->aud_mid, info->audio_dir, info->vid_mid, info->video_dir, info->data_mid, info->aud_ssrc, info->vssrc, info->vrtx_ssrc, info->peer_vid_fmt, info->peer_vid_rtx_fmt);
 }
 
-LOCAL void write_rtp_packet(uint8_t *data,size_t size,void *user_data,bool is_audio)
+LOCAL int write_rtp_packet(uint8_t *data,size_t size,void *user_data,bool is_audio)
 {
     peer_t *pc=user_data;
     peer_rtp_transformer_t *transformer=&pc->rtp_send_transformer;
@@ -1068,15 +1069,15 @@ LOCAL void write_rtp_packet(uint8_t *data,size_t size,void *user_data,bool is_au
         if (transformer->cb.get_encoded_size) {
             ret=transformer->cb.get_encoded_size(&frame,&inplace,transformer->ctx);
             if (ret==ESP_PEER_ERR_NOT_SUPPORT) goto send_packet;
-            if (ret) return;
+            if (ret) return ret;
         }
         if (!inplace) {
             ret=check_rtp_transformer_capacity(pc,transformer,frame.encoded_size);
-            if (ret) return;
+            if (ret) return ret;
         }
         frame.encoded_data=inplace?data:transformer->encoded_data;
         ret=transformer->cb.transform(&frame,transformer->ctx);
-        if (ret) return;
+        if (ret) return ret;
         data=frame.encoded_data;
         size=frame.encoded_size;
     }
@@ -1089,7 +1090,7 @@ send_packet:
     }
     if (pc->rtp_drop_pct) {
         uint32_t n=pc->rtp_drop_count++;
-        if ((n*pc->rtp_drop_pct)%100<pc->rtp_drop_pct) return;
+        if ((n*pc->rtp_drop_pct)%100<pc->rtp_drop_pct) return 0;
     }
     measure_start("srtp_encrypt");
     dtls_srtp_encrypt_rtp_packet(pc->dtls_srtp,data,1428,(int *)&size);
@@ -1110,6 +1111,7 @@ send_packet:
         uint32_t uuid=(ssrc<<16)|seq_num;
         rtp_rolling_buffer_insert(pc->rtp_cache,uuid,data,size,NULL);
     }
+    return ret;
 }
 
 LOCAL int peer_insert_rtp_payload(peer_t *pc,uint32_t ssrc,uint8_t *payload,uint32_t size)
@@ -1159,8 +1161,14 @@ insert_packet:
 }
 LOCAL void write_rtp_aud_packet(uint8_t *data, size_t size, void *user_data)
 {write_rtp_packet(data,size,user_data,true);}
+void __attribute__((weak)) esp_peer_video_packet_sent(void) {}
 LOCAL void write_rtp_vid_packet(uint8_t *data, size_t size, void *user_data)
-{write_rtp_packet(data,size,user_data,false);}
+{
+    peer_t *pc=user_data;
+    /* esp_peer_video_packet_sent() can disconnect the peer within a frame. */
+    if (pc->state != ESP_PEER_STATE_CONNECTED) return;
+    if (write_rtp_packet(data,size,user_data,false) > 0) esp_peer_video_packet_sent();
+}
 LOCAL int dtls_recv(void *ctx, uint8_t *buf, size_t len)
 {
     int recv_count=0;

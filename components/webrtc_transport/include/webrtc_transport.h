@@ -226,7 +226,8 @@ typedef struct {
 #define WEBRTC_TRANSPORT_IDLE_CORES 2
 
 /* esp_peer_send_video() cost for access units in one size range. srtp_us and
- * sendto_us are the per-packet SRTP and lwip_sendto time inside those sends. */
+ * sendto_us are the per-packet SRTP and lwip_sendto time inside those sends.
+ * The times and packets include the input and the sound served within them. */
 typedef struct {
     uint32_t count;
     uint32_t max_us;

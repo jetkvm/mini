@@ -78,7 +78,8 @@ with tempfile.TemporaryDirectory(prefix='udp-close-lifetime-') as directory:
     work = Path(directory)
     body = '\n'.join(function(source, signature) for signature in (
         'static void udp_add_user(', 'static void udp_dec_user(',
-        'void WEAK udp_socket_close(', 'int WEAK udp_socket_sendto(',
+        'void WEAK udp_socket_close(', 'void WEAK esp_peer_udp_retry_sleep(',
+        'int WEAK udp_socket_sendto(',
     ))
     c = work / 'test.c'
     binary = work / 'test'
