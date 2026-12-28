@@ -40,6 +40,7 @@
 #define HTTP_DISCARD_CONFIRM_HEADER "X-JetKVM-Diagnostic"
 #define HTTP_DISCARD_CONFIRM_VALUE "http-discard-v1"
 #define UPLOAD_DMA_ALIGNMENT 128U
+#define UPLOAD_QUEUED_FRAME_OVERHEAD 128U
 #define UPLOAD_RESERVE_ATTEMPTS 5U
 #define UPLOAD_RESERVE_RETRY_MS 20U
 #define UPLOAD_IDLE_TLS_CLOSE_WAIT_MS 250U
@@ -825,17 +826,20 @@ static bool allocate_upload_buffers(uint8_t **allocations, bool fallback_to_psra
 
 /* Body bytes that arrive before the handler reads them wait in lwIP's receive
  * queue, each frame in its own PSRAM block. They are part of the TCP window
- * that admission charges, and free PSRAM no longer has them. FIONREAD needs
- * CONFIG_LWIP_SO_RCVBUF. */
-static size_t queued_request_bytes(httpd_req_t *request)
+ * that admission charges, and free PSRAM no longer has them. Nor has it the
+ * headers, pbuf and heap block of each frame, 137 to 146 B on the Ethernet
+ * board. FIONREAD needs CONFIG_LWIP_SO_RCVBUF. */
+static size_t queued_request_psram(httpd_req_t *request)
 {
     int queued = 0;
     const int fd = httpd_req_to_sockfd(request);
     if (fd < 0 || lwip_ioctl(fd, FIONREAD, &queued) != 0 || queued <= 0) {
         return 0U;
     }
-    return (size_t)queued < JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES ?
-        (size_t)queued : JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES;
+    const size_t allocated = (size_t)queued +
+        (size_t)queued / CONFIG_LWIP_TCP_MSS * UPLOAD_QUEUED_FRAME_OVERHEAD;
+    return allocated < JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES ?
+        allocated : JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES;
 }
 
 static void (*s_close_idle_tls)(uint32_t timeout_ms);
@@ -851,7 +855,7 @@ static bool reserve_upload_memory(
     jetkvm_memory_policy_reservation_t *reservation)
 {
     for (;;) {
-        memory_request.psram_allocated_bytes = queued_request_bytes(request);
+        memory_request.psram_allocated_bytes = queued_request_psram(request);
         if (jetkvm_memory_policy_reserve(owner, &memory_request, reservation)) {
             return true;
         }

@@ -33,6 +33,8 @@ typedef struct { unsigned domain; size_t psram_allocated_bytes; } jetkvm_memory_
 typedef struct { int fd; } httpd_req_t;
 #define JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES 1310720U
 #define FIONREAD 1
+#define CONFIG_LWIP_TCP_MSS 1440
+#define UPLOAD_QUEUED_FRAME_OVERHEAD 128U
 #define UPLOAD_RESERVE_ATTEMPTS 5U
 #define UPLOAD_RESERVE_RETRY_MS 20U
 #define UPLOAD_IDLE_TLS_CLOSE_WAIT_MS 250U
@@ -83,7 +85,8 @@ static void jetkvm_memory_policy_release(jetkvm_memory_policy_reservation_t *r) 
 static bool jetkvm_memory_policy_reserve(const char *owner,
     const jetkvm_memory_policy_request_t *request,
     jetkvm_memory_policy_reservation_t *r) {
-    assert(request->psram_allocated_bytes == (size_t)queued);
+    assert(request->psram_allocated_bytes ==
+           (size_t)queued + (size_t)queued / 1440U * 128U);
     queued += FRAMES;
     if (strcmp(owner, "http-storage-upload") == 0) return false;
     assert(strcmp(owner, "http-storage-upload-psram") == 0);
@@ -114,12 +117,16 @@ static void queue_grows(void) {
 }
 static void queue_bounds(void) {
     httpd_req_t http = {.fd = 5};
-    queued = (int)JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES + 1;
-    assert(queued_request_bytes(&http) == JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES);
+    queued = 256 * 1440 + 832;
+    assert(queued_request_psram(&http) == 402240U);
+    queued = 1439;
+    assert(queued_request_psram(&http) == 1439U);
+    queued = (int)JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES - 1440;
+    assert(queued_request_psram(&http) == JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES);
     queued = 1440; queue_result = -1;
-    assert(queued_request_bytes(&http) == 0U);
+    assert(queued_request_psram(&http) == 0U);
     queue_result = 0; http.fd = -1;
-    assert(queued_request_bytes(&http) == 0U);
+    assert(queued_request_psram(&http) == 0U);
 }
 int main(int argc, char **argv) {
     assert(argc == 3);
@@ -180,7 +187,7 @@ class UploadAllocationTests(unittest.TestCase):
             "UPLOAD_SOURCE", Path(__file__).parents[1] / "jetkvm_virtual_media_http.c")).read_text()
         test_source = Path(cls.temp.name) / "allocation.c"
         test_source.write_text(MODEL + "\n".join(function(source, name) for name in (
-            "allocate_upload_buffers", "queued_request_bytes", "reserve_upload_memory",
+            "allocate_upload_buffers", "queued_request_psram", "reserve_upload_memory",
             "allocate_upload_buffers_with_fallback")) + SCENARIOS)
         cls.binaries = []
         # The shipped pipeline shares one 48 KiB internal allocation (with 256 KiB

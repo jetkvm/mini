@@ -12,11 +12,12 @@ const WRITER_STACK = 6144;
 const QUEUED_FOOTPRINT = 1.1;
 // lwIP queues at most 256 frames of a connection that is not read
 // (CONFIG_LWIP_TCP_RECVMBOX_SIZE), and the HTTP server's listen backlog has
-// room for 5 connections that it has not accepted: the upload and 4 more.
+// room for 5 connections that it has not accepted: 4 of these and one more.
 const HELD_BYTES_MAX = 336 * KIB;
 const HELD_CONNECTIONS = 4;
 // The server closes a connection whose request head takes longer than 5 s.
 const STALL_MS = 1500;
+const ACCEPT_MS = 300;
 const STEADY_MS = 2000;
 const STEADY_BYTES = 16 * KIB;
 
@@ -64,9 +65,10 @@ async function steadyStats(mini) {
 // of another request's head, so that the whole body is queued in lwIP when
 // the server reads the upload's head. Connections that the server has not
 // accepted yet hold more queued bytes, so that free PSRAM less the upload's
-// request is `margin` at that moment. The server accepts in arrival order,
-// so it takes the upload before them.
-async function uploadQueued(t, mini, { filename, margin, data }) {
+// request is `margin` at that moment. With `lasting`, a second request without
+// the end of its head is the first of them, so that the server does not read
+// and close the others while the upload repeats its memory check.
+async function uploadQueued(t, mini, { filename, margin, data, lasting = false }) {
   const address = new URL(mini.url);
   if (address.protocol !== 'http:') {
     t.skip('the test sends its requests over plain sockets and needs the HTTP address of the Mini');
@@ -85,24 +87,33 @@ async function uploadQueued(t, mini, { filename, margin, data }) {
     return null;
   }
   const others = [];
+  const upload = await open(address);
+  await wait(ACCEPT_MS);
   const stall = await open(address);
   try {
-    return await stallAndUpload(address, stall, others, { uploadId, held, perConnection, data });
+    return await stallAndUpload(address, upload, stall, others, { uploadId, held, perConnection, data, lasting });
   } finally {
+    upload.destroy();
     stall.destroy();
     for (const socket of others) socket.resetAndDestroy();
   }
 }
 
-async function stallAndUpload(address, stall, others, { uploadId, held, perConnection, data }) {
+async function stallAndUpload(address, upload, stall, others, { uploadId, held, perConnection, data, lasting }) {
   const { host } = address;
+  const openHead = `GET /device/status HTTP/1.1\r\nHost: ${host}\r\n`;
   const stalled = response(stall);
-  stall.write(`GET /device/status HTTP/1.1\r\nHost: ${host}\r\n`);
-  await wait(300);
-  const upload = await open(address);
+  stall.write(openHead);
+  await wait(ACCEPT_MS);
   const answer = response(upload);
   upload.write(Buffer.concat([Buffer.from(`POST /storage/upload?uploadId=${encodeURIComponent(uploadId)} HTTP/1.1\r\n` +
     `Host: ${host}\r\nContent-Type: application/octet-stream\r\nContent-Length: ${data.length}\r\n\r\n`), data]));
+  if (lasting) {
+    const socket = await open(address);
+    socket.on('error', () => undefined);
+    socket.write(openHead);
+    others.push(socket);
+  }
   const count = Math.ceil(held / perConnection);
   for (let i = 0; i < count; ++i) {
     const socket = await open(address);
@@ -145,7 +156,7 @@ test('an upload whose body reached the Mini before its head was read is admitted
 
 test('an upload that would take free PSRAM under the admission floor is refused', { timeout: 120_000 }, async t => {
   const { mini, filename } = await bench(t);
-  const result = await uploadQueued(t, mini, { filename, margin: -128 * KIB, data: seededBytes(2, 64 * KIB) });
+  const result = await uploadQueued(t, mini, { filename, margin: -128 * KIB, data: seededBytes(2, 64 * KIB), lasting: true });
   if (!result) return;
   assert.equal(result.status, 503);
   assert.match(result.body, /Insufficient memory headroom/);
