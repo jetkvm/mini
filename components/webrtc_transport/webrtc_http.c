@@ -10,6 +10,7 @@
 #include "webrtc_transport_private.h"
 
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -861,31 +862,45 @@ static StaticSemaphore_t s_server_lock_storage;
 static SemaphoreHandle_t s_server_lock;
 static StaticSemaphore_t s_idle_closed_storage;
 static SemaphoreHandle_t s_idle_closed;
+static StaticSemaphore_t s_idle_caller_storage;
+static SemaphoreHandle_t s_idle_caller;
+static uint32_t s_idle_queued;
+static atomic_uint_fast32_t s_idle_done;
 static bool tls_session(httpd_handle_t server, int fd)
 {
     return httpd_sess_get_transport_ctx(server, fd) != NULL;
 }
-static void close_idle_tls(void *server)
+static void close_idle_tls(void *ticket)
 {
-    (void)httpd_sess_close_idle(server, tls_session);
+    (void)httpd_sess_close_idle(s_server, tls_session);
+    atomic_store(&s_idle_done, (uint32_t)(uintptr_t)ticket);
     xSemaphoreGive(s_idle_closed);
 }
+/* A session offer and an upload can call this at the same time, and the work
+ * of a caller whose time ran out can still be queued. Each caller waits for
+ * its own work. */
 void webrtc_transport_http_close_idle_tls(uint32_t timeout_ms)
 {
     if (!s_server_lock) return;
     const TickType_t start = xTaskGetTickCount();
     const TickType_t wait = pdMS_TO_TICKS(timeout_ms);
     bool queued = false;
-    if (xSemaphoreTake(s_server_lock, wait) != pdTRUE) return;
-    while (xSemaphoreTake(s_idle_closed, 0) == pdTRUE) {}
-    while (s_server && xTaskGetTickCount() - start < wait) {
-        queued = httpd_queue_work(s_server, close_idle_tls, s_server) == ESP_OK;
-        if (queued) break;
-        vTaskDelay(1);
+    if (xSemaphoreTake(s_idle_caller, wait) != pdTRUE) return;
+    TickType_t used = xTaskGetTickCount() - start;
+    if (xSemaphoreTake(s_server_lock, used < wait ? wait - used : 0) == pdTRUE) {
+        const uint32_t ticket = ++s_idle_queued;
+        while (s_server && xTaskGetTickCount() - start < wait) {
+            queued = httpd_queue_work(s_server, close_idle_tls, (void *)(uintptr_t)ticket) == ESP_OK;
+            if (queued) break;
+            vTaskDelay(1);
+        }
+        xSemaphoreGive(s_server_lock);
+        while (queued && atomic_load(&s_idle_done) != ticket) {
+            used = xTaskGetTickCount() - start;
+            if (used >= wait || xSemaphoreTake(s_idle_closed, wait - used) != pdTRUE) break;
+        }
     }
-    xSemaphoreGive(s_server_lock);
-    const TickType_t used = xTaskGetTickCount() - start;
-    if (queued) (void)xSemaphoreTake(s_idle_closed, used < wait ? wait - used : 0);
+    xSemaphoreGive(s_idle_caller);
 }
 static void (*s_https_listener)(uint16_t port);
 void webrtc_transport_set_https_listener(void (*listener)(uint16_t port))
@@ -977,6 +992,7 @@ esp_err_t webrtc_transport_http_start(void)
     if (!s_server_lock) {
         s_server_lock = xSemaphoreCreateMutexStatic(&s_server_lock_storage);
         s_idle_closed = xSemaphoreCreateBinaryStatic(&s_idle_closed_storage);
+        s_idle_caller = xSemaphoreCreateMutexStatic(&s_idle_caller_storage);
     }
     esp_err_t err = jetkvm_access_init(webrtc_transport_revoke_local);
 #if CONFIG_WEBRTC_TRANSPORT_HTTPS
