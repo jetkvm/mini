@@ -22,8 +22,8 @@ typedef struct { unsigned stack_size, server_port; } httpd_config_t;
 static void *s_server;
 typedef void *SemaphoreHandle_t;
 typedef int StaticSemaphore_t;
-static StaticSemaphore_t s_server_lock_storage, s_idle_closed_storage;
-static SemaphoreHandle_t s_server_lock, s_idle_closed;
+static StaticSemaphore_t s_server_lock_storage, s_idle_closed_storage, s_idle_caller_storage;
+static SemaphoreHandle_t s_server_lock, s_idle_closed, s_idle_caller;
 static SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage) { return storage; }
 static SemaphoreHandle_t xSemaphoreCreateBinaryStatic(StaticSemaphore_t *storage) { return storage; }
 static int access_error, init_error, http_error, routes_error, tls_error, pack_error;
