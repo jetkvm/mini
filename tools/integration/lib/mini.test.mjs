@@ -69,4 +69,6 @@ test('a restore of a static address waits for the address that the Mini uses on 
   assert.equal(await reads({ ssid: 'home', static_ssid: 'office' }, [lease]), 1);
   assert.equal(await reads({ ssid: 'home', static_ssid: 'home' }, [lease, fixed]), 2);
   assert.equal(await reads({ ssid: '', static_ssid: '' }, [lease, fixed]), 2);
+  const sameAddress = { ...lease, ipv4_address: '10.0.0.9', dhcp_lease: { ip: '10.0.0.9' } };
+  assert.equal(await reads({ ssid: '', static_ssid: '' }, [sameAddress, fixed]), 2);
 });

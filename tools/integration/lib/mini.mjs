@@ -26,10 +26,12 @@ export const SETTINGS = {
     store: async (rpc, settings) => {
       await rpc('setNetworkSettings', { settings });
       // A static address applies only on the Wi-Fi network it was saved for.
-      const wifi = await rpc('getWifiSettings');
-      const dhcp = settings.ipv4_mode === 'dhcp' || (wifi.static_ssid !== '' && wifi.static_ssid !== wifi.ssid);
-      await until(() => rpc('getNetworkState'), now => now.hostname === settings.hostname && now.ipv4_ready &&
-        (dhcp ? Boolean(now.dhcp_lease.ip) : now.ipv4_address === settings.ipv4_static.address), 60);
+      await until(async () => ({ now: await rpc('getNetworkState'), wifi: await rpc('getWifiSettings') }), ({ now, wifi }) => {
+        const fixed = settings.ipv4_mode !== 'dhcp' && (wifi.static_ssid === '' || wifi.static_ssid === wifi.ssid);
+        const lease = Boolean(now.dhcp_lease.ip);
+        return now.hostname === settings.hostname && now.ipv4_ready &&
+          (fixed ? !lease && now.ipv4_address === settings.ipv4_static.address : lease);
+      }, 60);
     },
   },
   // The Mini applies a stream quality shortly after its answer.
