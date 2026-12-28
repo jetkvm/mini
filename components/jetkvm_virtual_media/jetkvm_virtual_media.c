@@ -2496,6 +2496,19 @@ esp_err_t jetkvm_virtual_media_get_state(jetkvm_virtual_media_state_t *state)
     return ESP_OK;
 }
 
+esp_err_t jetkvm_virtual_media_get_medium(jetkvm_virtual_media_medium_t *medium)
+{
+    ESP_RETURN_ON_FALSE(medium != NULL, ESP_ERR_INVALID_ARG, TAG, "medium null");
+    ESP_RETURN_ON_ERROR(lock_context(), TAG, "failed to lock");
+    *medium = (jetkvm_virtual_media_medium_t) {
+        .image_mounted = s_ctx.image_open,
+        .mode = s_ctx.mode,
+        .medium_generation = atomic_load(&s_medium_generation),
+    };
+    unlock_context();
+    return ESP_OK;
+}
+
 esp_err_t jetkvm_virtual_media_get_space(jetkvm_virtual_media_space_t *space)
 {
     ESP_RETURN_ON_FALSE(space != NULL, ESP_ERR_INVALID_ARG, TAG, "space null");

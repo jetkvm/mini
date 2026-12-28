@@ -3,4 +3,6 @@ idf_component_register(
     INCLUDE_DIRS "include"
     REQUIRES jetkvm_virtual_media esp_timer jetkvm_audio jetkvm_camera jetkvm_identity)
 
-target_compile_options(${COMPONENT_LIB} PRIVATE -Werror)
+# The USB owner's stack is 6 KiB: jetkvm_virtual_media_state_t must not be on
+# it.
+target_compile_options(${COMPONENT_LIB} PRIVATE -Werror -Wframe-larger-than=2048)

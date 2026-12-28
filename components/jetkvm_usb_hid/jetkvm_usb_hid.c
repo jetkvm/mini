@@ -1793,13 +1793,13 @@ static uint32_t msc_drive_generation(uint8_t lun)
 {
     const uint32_t generation = jetkvm_virtual_media_medium_generation();
     if (generation != s_msc_drive_looked) {
-        jetkvm_virtual_media_state_t state = {0};
-        if (jetkvm_virtual_media_get_state(&state) != ESP_OK) {
+        jetkvm_virtual_media_medium_t medium;
+        if (jetkvm_virtual_media_get_medium(&medium) != ESP_OK) {
             return 0U;
         }
         s_msc_drive_found =
-            state.image_mounted ? state.medium_generation : 0U;
-        s_msc_drive_found_mode = state.mode;
+            medium.image_mounted ? medium.medium_generation : 0U;
+        s_msc_drive_found_mode = medium.mode;
         /* A state newer than this generation is looked up once more. */
         s_msc_drive_looked = generation;
     }
@@ -2619,16 +2619,16 @@ static void msc_drive_start(void)
         s_msc_started[lun] = true;
     }
     const uint32_t generation = jetkvm_virtual_media_medium_generation();
-    jetkvm_virtual_media_state_t state = {0};
-    (void)jetkvm_virtual_media_get_state(&state);
+    jetkvm_virtual_media_medium_t medium = {0};
+    (void)jetkvm_virtual_media_get_medium(&medium);
     s_msc_cdrom_lun =
-        state.image_mounted && state.mode == JETKVM_VIRTUAL_MEDIA_MODE_DISK ?
+        medium.image_mounted && medium.mode == JETKVM_VIRTUAL_MEDIA_MODE_DISK ?
             1U : 0U;
     portENTER_CRITICAL(&s_state_lock);
     msc_forget_host_asks_locked();
     portEXIT_CRITICAL(&s_state_lock);
-    s_msc_drive_found = state.image_mounted ? state.medium_generation : 0U;
-    s_msc_drive_found_mode = state.mode;
+    s_msc_drive_found = medium.image_mounted ? medium.medium_generation : 0U;
+    s_msc_drive_found_mode = medium.mode;
     s_msc_drive_looked = generation;
     for (uint8_t lun = 0U; lun < MSC_LUN_COUNT; ++lun) {
         __atomic_store_n(&s_msc_host_generation[lun],
