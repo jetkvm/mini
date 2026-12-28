@@ -1,7 +1,10 @@
 // Requests use the page's browser, so they work after mini.leave().
 export async function apiAccess(mini) {
-  const found = (await mini.rpc('getApiAccess')).enabled;
-  if (!found) await mini.rpc('setApiAccessEnabled', { enabled: true });
+  const found = await mini.rpc('getApiAccess');
+  if (!found.enabled) await mini.rpc('setApiAccessEnabled', { enabled: true });
+  // The global switch masks the saved MCP preference when it is off.
+  const { mcpEnabled } = found.enabled ? found : await mini.rpc('getApiAccess');
+  if (mcpEnabled === false) await mini.rpc('setMcpEnabled', { enabled: true });
   const origin = new URL(mini.url).origin;
   const created = new Set();
   let calls = 0;
@@ -21,8 +24,8 @@ export async function apiAccess(mini) {
   const call = (pathname, secret, name, params) =>
     request(pathname, secret, { body: { jsonrpc: '2.0', id: ++calls, method: name, ...(params === undefined ? {} : { params }) } });
 
-  const token = async (role, name = `integration-${role}-${Date.now().toString(36)}`) => {
-    const { id, token: secret } = await mini.rpc('createApiToken', { name, role, client: 'api' });
+  const token = async (role, name = `integration-${role}-${Date.now().toString(36)}`, client = 'api') => {
+    const { id, token: secret } = await mini.rpc('createApiToken', { name, role, client });
     created.add(id);
     return {
       id,
@@ -39,9 +42,15 @@ export async function apiAccess(mini) {
     };
   };
   const restore = async () => {
-    for (const id of created) await mini.rpc('revokeApiToken', { id });
-    created.clear();
-    if (!found) await mini.rpc('setApiAccessEnabled', { enabled: false });
+    try {
+      for (const id of created) await mini.rpc('revokeApiToken', { id });
+      created.clear();
+      if (typeof mcpEnabled === 'boolean' && (await mini.rpc('getApiAccess')).mcpEnabled !== mcpEnabled) {
+        await mini.rpc('setMcpEnabled', { enabled: mcpEnabled });
+      }
+    } finally {
+      if (!found.enabled) await mini.rpc('setApiAccessEnabled', { enabled: false });
+    }
   };
   return { token, restore, anonymous: (method, params) => call('/api/rpc', null, method, params), call };
 }

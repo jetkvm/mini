@@ -197,14 +197,15 @@ void api_report_activity(const api_call_t *call, const char *action,
     cJSON_Delete(event);
 }
 
-static void api_state_changed(bool enabled, bool person_control)
+static void api_state_changed(bool enabled, bool mcp_enabled, bool person_control)
 {
-    char event[128];
+    char event[160];
     int length = snprintf(
         event, sizeof(event),
         "{\"jsonrpc\":\"2.0\",\"method\":\"apiAccessState\",\"params\":"
-        "{\"enabled\":%s,\"personControl\":%s}}",
-        enabled ? "true" : "false", person_control ? "true" : "false");
+        "{\"enabled\":%s,\"mcpEnabled\":%s,\"personControl\":%s}}",
+        enabled ? "true" : "false", mcp_enabled ? "true" : "false",
+        person_control ? "true" : "false");
     (void)webrtc_transport_send_rpc_notification((const uint8_t *)event,
                                                  (size_t)length);
 }
@@ -338,6 +339,9 @@ bool api_rpc_run(api_call_t *call, const char *request, size_t size,
     /* A method that blocks runs on its RPC worker, behind the requests of
      * the session. */
     jetkvm_api_error_t error;
+    if (!jetkvm_api_access_allowed(&call->identity, &error)) {
+        return reply_with_error(call, request, size, &error, reply, reply_size);
+    }
     if (rpc_worker_call((const uint8_t *)request, size, token_still_allowed,
                         call, &call->worker)) {
         call->worker_held = true;
@@ -507,7 +511,10 @@ static void run_rpc(const api_job_t *job, api_call_t *call)
 
     const char *reply = NULL;
     size_t reply_size = 0;
-    if (ready && api_rpc_run(call, text, size, &reply, &reply_size)) {
+    bool replied = ready && api_rpc_run(call, text, size, &reply, &reply_size);
+    if (!jetkvm_api_access_allowed(&call->identity, &error)) {
+        api_send_error(job->req, id, &error, call);
+    } else if (replied) {
         api_set_json_headers(job->req, call->rpc_status);
         (void)httpd_resp_send(job->req, reply, (ssize_t)reply_size);
         if (jetkvm_api_method_is_input(method->valuestring) &&
@@ -592,6 +599,11 @@ static void run_screenshot(const api_job_t *job, api_call_t *call)
         ESP_LOGW(TAG, "no screenshot for token %s: %s", call->identity.name,
                  reason);
         error = make_error(503, -32603, "%s", reason);
+        api_send_error(job->req, NULL, &error, call);
+        return;
+    }
+    if (!jetkvm_api_access_allowed(&call->identity, &error)) {
+        jetkvm_video_screenshot_free(&screenshot);
         api_send_error(job->req, NULL, &error, call);
         return;
     }
@@ -772,7 +784,8 @@ static esp_err_t api_handler(httpd_req_t *req)
     }
     jetkvm_api_identity_t identity;
     jetkvm_api_error_t error;
-    if (!jetkvm_api_authenticate(authorization, &identity, &error)) {
+    if (!jetkvm_api_authenticate(authorization, route == API_ROUTE_MCP,
+                                  &identity, &error)) {
         api_send_error(req, NULL, &error, NULL);
         return ESP_OK;
     }

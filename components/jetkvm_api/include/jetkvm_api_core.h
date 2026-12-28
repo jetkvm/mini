@@ -65,7 +65,9 @@ typedef struct {
     char id[JETKVM_API_TOKEN_ID_CAPACITY];
     char name[JETKVM_API_TOKEN_NAME_CAPACITY];
     char client[JETKVM_API_TOKEN_NAME_CAPACITY];
+    bool via_mcp;
     jetkvm_api_role_t role;
+    uint32_t mcp_generation;
 } jetkvm_api_identity_t;
 
 typedef struct {
@@ -126,6 +128,10 @@ void jetkvm_api_error_no_bearer(jetkvm_api_error_t *error);
 void jetkvm_api_error_revoked(jetkvm_api_error_t *error);
 void jetkvm_api_error_person_control(jetkvm_api_error_t *error);
 void jetkvm_api_error_person_input(jetkvm_api_error_t *error);
+
+bool jetkvm_api_mcp_refused(const jetkvm_api_identity_t *identity,
+                            bool paused, uint32_t generation,
+                            jetkvm_api_error_t *error);
 
 /* true, with the error, when the token cannot be used now. A token with an
  * expiry needs the time: without it the token is refused. */

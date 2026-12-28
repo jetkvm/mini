@@ -17,18 +17,19 @@ extern "C" {
 
 esp_err_t jetkvm_api_init(void);
 
-/* Called after API access is turned on or off, or a person takes or gives
- * back control. It runs on the task that made the change. */
-typedef void (*jetkvm_api_state_listener_t)(bool enabled,
+/* Called on the task that changes API access, MCP or person control. */
+typedef void (*jetkvm_api_state_listener_t)(bool enabled, bool mcp_enabled,
                                             bool person_control);
 void jetkvm_api_set_state_listener(jetkvm_api_state_listener_t listener);
 
-void jetkvm_api_get_state(jetkvm_api_tokens_t *tokens, bool *person_control);
+void jetkvm_api_get_state(jetkvm_api_tokens_t *tokens, bool *mcp_enabled,
+                          bool *person_control);
 bool jetkvm_api_enabled(void);
 
-/* The three calls below write flash: call them on a task with a stack in
+/* The four calls below write flash: call them on a task with a stack in
  * internal RAM. They return NULL, or the reason for a refusal. */
 const char *jetkvm_api_set_enabled(bool enabled);
+const char *jetkvm_api_set_mcp_enabled(bool enabled);
 const char *jetkvm_api_create_token(
     const char *name, const char *role, const char *client,
     int expires_in_days, char id[JETKVM_API_TOKEN_ID_CAPACITY],
@@ -49,7 +50,7 @@ void jetkvm_api_note_person_input(bool extends_only);
 /* The token of an Authorization header value. false with the error when the
  * request is refused. It can write flash (the time of the last use, once an
  * hour): call it on a task with a stack in internal RAM. */
-bool jetkvm_api_authenticate(const char *authorization,
+bool jetkvm_api_authenticate(const char *authorization, bool via_mcp,
                              jetkvm_api_identity_t *identity,
                              jetkvm_api_error_t *error);
 

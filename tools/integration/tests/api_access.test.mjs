@@ -79,6 +79,35 @@ test('a token calls the methods of its role without a browser session, until a p
   assert.equal((await control.rpc('getDeviceID')).status, 200, 'the token works again when API access is on');
 });
 
+test('the MCP switch pauses agents and keeps HTTP scripts working', { timeout: 120_000 }, async t => {
+  const mini = await connect();
+  let api;
+  t.after(async () => {
+    try {
+      await api?.restore();
+    } finally {
+      await mini.close();
+    }
+  });
+  api = await apiAccess(mini);
+  assert.equal((await mini.rpc('getApiAccess')).mcpEnabled, true);
+  const agent = await api.token('view', 'integration-agent', 'codex');
+  const script = await api.token('admin');
+  await mini.rpc('setMcpEnabled', { enabled: false });
+  const access = await mini.rpc('getApiAccess');
+  assert.deepEqual([access.enabled, access.mcpEnabled], [true, false]);
+  assert.deepEqual(refusal(await agent.mcp('tools/list')), [403, API_OFF]);
+  assert.deepEqual(refusal(await script.mcp('tools/list')), [403, API_OFF]);
+  assert.deepEqual(refusal(await agent.screenshot()), [403, API_OFF]);
+  assert.deepEqual(refusal(await agent.rpc('getDeviceID')), [403, API_OFF]);
+  assert.equal((await script.rpc('getDeviceID')).status, 200);
+  assert.deepEqual(refusal(await script.rpc('setMcpEnabled', { enabled: true })), [403, ROLE_TOO_LOW]);
+  assert.equal((await mini.rpc('getApiAccess')).mcpEnabled, false);
+  await mini.rpc('setMcpEnabled', { enabled: true });
+  assert.ok((await agent.mcp('tools/list')).json.result.tools.some(tool => tool.name === 'screenshot'));
+  assert.equal((await agent.rpc('getDeviceID')).status, 200);
+});
+
 // OS Services video replaces the picture of the HDMI input, so the test
 // turns it off.
 test('a screenshot is a JPEG of the screen, also with no browser session, and a region gives a part of it', { timeout: 180_000 }, async t => {

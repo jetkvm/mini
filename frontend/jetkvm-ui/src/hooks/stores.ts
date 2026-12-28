@@ -1199,7 +1199,15 @@ export interface AgentActivity {
   dragFrom?: { x: number; y: number };
 }
 
+export interface RpcApiAccess {
+  enabled: boolean;
+  mcpEnabled?: boolean;
+  personControl: boolean;
+}
+
 export interface AgentState {
+  apiEnabled: boolean;
+  mcpEnabled?: boolean;
   activity: AgentActivity | null;
   active: boolean;
   pointer: {
@@ -1213,6 +1221,7 @@ export interface AgentState {
   videoShown: boolean;
   nudge: number;
   applyActivity: (activity: AgentActivity) => void;
+  setApiAccess: (access: RpcApiAccess | null) => void;
   setPersonControl: (personControl: boolean) => void;
   setVideoShown: (videoShown: boolean) => void;
   noteBlockedInput: () => void;
@@ -1226,6 +1235,7 @@ export const agentWatching = (state: AgentState) =>
   state.active && !state.personControl && state.videoShown;
 
 export const useAgentStore = create<AgentState>((set, get) => ({
+  apiEnabled: false,
   activity: null,
   active: false,
   pointer: null,
@@ -1234,6 +1244,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   videoShown: false,
   nudge: 0,
   applyActivity: activity => {
+    if (get().mcpEnabled === false && activity.client !== "api") return;
     const now = Date.now();
     agentLastSeen.set(activity.token, now);
     for (const [token, seen] of agentLastSeen) {
@@ -1255,6 +1266,18 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       agentLastSeen.clear();
       set({ active: false, pointer: null, otherTokens: 0 });
     }, agentIdleMs);
+  },
+  setApiAccess: access => {
+    const apiEnabled = !!access?.enabled;
+    const mcpEnabled =
+      typeof access?.mcpEnabled === "boolean" ? apiEnabled && access.mcpEnabled : undefined;
+    const personControl = !!(apiEnabled && access?.personControl);
+    if (!apiEnabled || (mcpEnabled === false && get().activity?.client !== "api")) {
+      clearTimeout(agentIdleTimer);
+      agentLastSeen.clear();
+      set({ active: false, activity: null, pointer: null, otherTokens: 0 });
+    }
+    set({ apiEnabled, mcpEnabled, personControl });
   },
   setPersonControl: personControl => set({ personControl }),
   setVideoShown: videoShown => set({ videoShown }),

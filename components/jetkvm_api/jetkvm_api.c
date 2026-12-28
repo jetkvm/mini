@@ -22,6 +22,8 @@
 
 #define API_NAMESPACE "jk_api"
 #define API_KEY "access"
+/* A separate NVS key keeps the size and CRC of existing token records. */
+#define MCP_PAUSED_KEY "mcp_paused"
 #define API_MAGIC 0x49504b4aU
 #define API_VERSION 1U
 
@@ -37,6 +39,9 @@ static const char *TAG = "jetkvm_api";
 static StaticSemaphore_t s_lock_storage;
 static SemaphoreHandle_t s_lock;
 static EXT_RAM_BSS_ATTR jetkvm_api_tokens_t s_tokens;
+static bool s_mcp_paused;
+/* Calls already in the queue must stay invalid across a quick off/on. */
+static uint32_t s_mcp_generation;
 /* The last use that flash holds, by token index. */
 static EXT_RAM_BSS_ATTR int64_t s_saved_last_used[JETKVM_API_TOKEN_MAX];
 static jetkvm_api_state_listener_t s_listener;
@@ -96,6 +101,14 @@ static esp_err_t load(void)
         free(record);
         return opened == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : opened;
     }
+    uint8_t paused = 0U;
+    esp_err_t read = nvs_get_u8(handle, MCP_PAUSED_KEY, &paused);
+    if (read != ESP_OK && read != ESP_ERR_NVS_NOT_FOUND) {
+        nvs_close(handle);
+        free(record);
+        return read;
+    }
+    s_mcp_paused = paused != 0U;
     size_t size = sizeof(*record);
     esp_err_t error = nvs_get_blob(handle, API_KEY, record, &size);
     nvs_close(handle);
@@ -161,20 +174,27 @@ bool jetkvm_api_enabled(void)
 static void announce(void)
 {
     jetkvm_api_state_listener_t listener = s_listener;
-    if (listener != NULL) {
-        listener(jetkvm_api_enabled(), jetkvm_api_person_has_control());
+    if (listener != NULL && s_lock != NULL) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        const bool enabled = s_tokens.enabled;
+        const bool mcp_enabled = enabled && !s_mcp_paused;
+        xSemaphoreGive(s_lock);
+        listener(enabled, mcp_enabled, jetkvm_api_person_has_control());
     }
 }
 
-void jetkvm_api_get_state(jetkvm_api_tokens_t *tokens, bool *person_control)
+void jetkvm_api_get_state(jetkvm_api_tokens_t *tokens, bool *mcp_enabled,
+                          bool *person_control)
 {
     memset(tokens, 0, sizeof(*tokens));
+    *mcp_enabled = false;
     *person_control = jetkvm_api_person_has_control();
     if (s_lock == NULL) {
         return;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     *tokens = s_tokens;
+    *mcp_enabled = s_tokens.enabled && !s_mcp_paused;
     xSemaphoreGive(s_lock);
 }
 
@@ -189,12 +209,53 @@ const char *jetkvm_api_set_enabled(bool enabled)
     esp_err_t error = previous == enabled ? ESP_OK : save(&s_tokens);
     if (error != ESP_OK) {
         s_tokens.enabled = previous;
+    } else if (previous && !enabled) {
+        s_mcp_generation++;
     }
     xSemaphoreGive(s_lock);
     if (error != ESP_OK) {
         return "failed to save API access state";
     }
     ESP_LOGI(TAG, "API access %s", enabled ? "on" : "off");
+    announce();
+    return NULL;
+}
+
+const char *jetkvm_api_set_mcp_enabled(bool enabled)
+{
+    if (s_lock == NULL) {
+        return "API access is not available";
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (!s_tokens.enabled) {
+        xSemaphoreGive(s_lock);
+        return "Turn on API access in the JetKVM settings first";
+    }
+    const bool paused = !enabled;
+    if (s_mcp_paused == paused) {
+        xSemaphoreGive(s_lock);
+        return NULL;
+    }
+    nvs_handle_t handle = 0;
+    esp_err_t error = nvs_open(API_NAMESPACE, NVS_READWRITE, &handle);
+    if (error == ESP_OK) {
+        error = nvs_set_u8(handle, MCP_PAUSED_KEY, paused ? 1U : 0U);
+        if (error == ESP_OK) {
+            error = nvs_commit(handle);
+        }
+        nvs_close(handle);
+    }
+    if (error == ESP_OK) {
+        s_mcp_paused = paused;
+        if (paused) {
+            s_mcp_generation++;
+        }
+    }
+    xSemaphoreGive(s_lock);
+    if (error != ESP_OK) {
+        return "failed to save MCP access state";
+    }
+    ESP_LOGI(TAG, "MCP access %s", enabled ? "on" : "off");
     announce();
     return NULL;
 }
@@ -320,7 +381,7 @@ void jetkvm_api_note_person_input(bool extends_only)
     portEXIT_CRITICAL(&s_person_lock);
 }
 
-static void copy_identity(const jetkvm_api_token_t *token,
+static void copy_identity(const jetkvm_api_token_t *token, bool via_mcp,
                           jetkvm_api_identity_t *identity)
 {
     memset(identity, 0, sizeof(*identity));
@@ -328,9 +389,11 @@ static void copy_identity(const jetkvm_api_token_t *token,
     memcpy(identity->name, token->name, sizeof(identity->name));
     memcpy(identity->client, token->client, sizeof(identity->client));
     identity->role = (jetkvm_api_role_t)token->role;
+    identity->via_mcp = via_mcp;
+    identity->mcp_generation = s_mcp_generation;
 }
 
-bool jetkvm_api_authenticate(const char *authorization,
+bool jetkvm_api_authenticate(const char *authorization, bool via_mcp,
                              jetkvm_api_identity_t *identity,
                              jetkvm_api_error_t *error)
 {
@@ -360,7 +423,10 @@ bool jetkvm_api_authenticate(const char *authorization,
     } else if (!jetkvm_api_token_expired(&s_tokens.tokens[index], clock_ready,
                                          now, error)) {
         jetkvm_api_token_t *token = &s_tokens.tokens[index];
-        if (clock_ready) {
+        copy_identity(token, via_mcp, identity);
+        const bool refused = jetkvm_api_mcp_refused(
+            identity, s_mcp_paused, s_mcp_generation, error);
+        if (!refused && clock_ready) {
             token->last_used_at = now;
             if (s_saved_last_used[index] == 0 ||
                 now - s_saved_last_used[index] >=
@@ -372,7 +438,6 @@ bool jetkvm_api_authenticate(const char *authorization,
                 }
             }
         }
-        copy_identity(token, identity);
     }
     xSemaphoreGive(s_lock);
     return error->status == 0;
@@ -394,7 +459,9 @@ static bool check_access(const jetkvm_api_identity_t *identity, bool input,
         jetkvm_api_error_disabled(error);
     } else if (index < 0) {
         jetkvm_api_error_revoked(error);
-    } else if (!jetkvm_api_token_expired(&s_tokens.tokens[index], clock_ready,
+    } else if (!jetkvm_api_mcp_refused(identity, s_mcp_paused,
+                                      s_mcp_generation, error) &&
+               !jetkvm_api_token_expired(&s_tokens.tokens[index], clock_ready,
                                          now, error) && input) {
         const int64_t now_us = esp_timer_get_time();
         portENTER_CRITICAL(&s_person_lock);

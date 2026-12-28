@@ -266,7 +266,8 @@ static bool arg_point(tool_run_t *run, const jetkvm_api_screen_t *screen,
     return true;
 }
 
-static const char *settled_screenshot(jetkvm_video_screenshot_t *screenshot)
+static const char *settled_screenshot(const api_call_t *call,
+                                      jetkvm_video_screenshot_t *screenshot)
 {
     api_delay_ms(MCP_SETTLE_DELAY_MS);
     /* Each probe costs the video stream a frame, so the probe that finds
@@ -279,6 +280,11 @@ static const char *settled_screenshot(jetkvm_video_screenshot_t *screenshot)
     };
     const int64_t deadline = esp_timer_get_time() + MCP_SETTLE_TIMEOUT_US;
     for (;;) {
+        jetkvm_api_error_t refused;
+        if (!jetkvm_api_access_allowed(&call->identity, &refused)) {
+            jetkvm_video_screenshot_settle_end(&settle);
+            return "access was interrupted";
+        }
         const char *reason = api_screenshot(&probe, screenshot);
         if (reason || screenshot->jpeg) {
             jetkvm_video_screenshot_settle_end(&settle);
@@ -301,7 +307,7 @@ static bool after_action(tool_run_t *run, const char *format, ...)
     va_start(arguments, format);
     vsnprintf(text, sizeof(text), format, arguments);
     va_end(arguments);
-    const char *reason = settled_screenshot(&run->result->screenshot);
+    const char *reason = settled_screenshot(run->call, &run->result->screenshot);
     if (reason) {
         return done(run, "%s No screenshot: %s.", text, reason);
     }
@@ -1439,15 +1445,19 @@ static void send_tool_result(api_call_t *call, httpd_req_t *req,
     cJSON_Delete(first);
     cJSON_Delete(second);
     cJSON_Delete(third);
-    if (!id_text || !first_text || (result->note && !second_text) ||
-        (result->elements && !third_text) ||
-        (result->screenshot.jpeg && !encoded)) {
+    jetkvm_api_error_t refused;
+    if (!jetkvm_api_access_allowed(&call->identity, &refused)) {
+        api_send_error(req, id, &refused, call);
+    } else if (!id_text || !first_text || (result->note && !second_text) ||
+               (result->elements && !third_text) ||
+               (result->screenshot.jpeg && !encoded)) {
         send_protocol_error(call, req, id, -32603, "Internal error");
     } else {
         api_set_json_headers(req, 200);
         bool sent = send_text(req, "{\"jsonrpc\":\"2.0\",\"id\":") &&
             send_text(req, id_text) &&
             send_text(req, ",\"result\":{\"content\":[") &&
+            jetkvm_api_access_allowed(&call->identity, &refused) &&
             send_text(req, first_text) &&
             (!second_text ||
              (send_text(req, ",") && send_text(req, second_text)));
@@ -1465,15 +1475,18 @@ static void send_tool_result(api_call_t *call, httpd_req_t *req,
                            (unsigned char *)encoded,
                            MCP_BASE64_INPUT_BYTES / 3U * 4U + 1U, &written,
                            result->screenshot.jpeg + offset, size) == 0 &&
+                       jetkvm_api_access_allowed(&call->identity, &refused) &&
                        send_chunk(req, encoded, written);
             }
             sent = sent && send_text(req, "\",\"mimeType\":\"image/jpeg\"}");
         }
         sent = sent && (!third_text ||
-                        (send_text(req, ",") && send_text(req, third_text)));
+                        (jetkvm_api_access_allowed(&call->identity, &refused) &&
+                         send_text(req, ",") && send_text(req, third_text)));
         sent = sent && send_text(req, result->is_error ?
                                           "],\"isError\":true}}" : "]}}");
-        if (sent) {
+        /* After the first chunk the HTTP status can no longer change. */
+        if (sent || refused.status != 0) {
             (void)httpd_resp_send_chunk(req, NULL, 0);
         } else {
             ESP_LOGW(TAG, "the client left before the end of a tool result");
@@ -1628,7 +1641,11 @@ void api_mcp_handle(api_call_t *call, httpd_req_t *req, const char *body,
         cJSON_Delete(request);
         return;
     }
-    if (built) {
+    jetkvm_api_error_t refused;
+    if (!jetkvm_api_access_allowed(&call->identity, &refused)) {
+        cJSON_Delete(response);
+        api_send_error(req, id, &refused, call);
+    } else if (built) {
         api_send_json(req, 200, response, call);
     } else {
         cJSON_Delete(response);

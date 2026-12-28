@@ -2910,6 +2910,7 @@ static void test_keyboard_layout_rpc(void)
 
 typedef struct {
     bool enabled;
+    bool mcp_enabled;
     bool held;
     bool session;
     unsigned created;
@@ -2928,6 +2929,7 @@ static bool get_api_access(jetkvm_control_api_access_t *state, void *ctx)
         return false;
     }
     state->enabled = observed->enabled;
+    state->mcp_enabled = observed->enabled && observed->mcp_enabled;
     state->person_control = observed->held;
     state->count = 2U;
     state->tokens[0] = (jetkvm_control_api_token_t){
@@ -2945,6 +2947,14 @@ static const char *set_api_access_enabled(bool enabled, void *ctx)
 {
     observed_api_access_t *observed = ctx;
     observed->enabled = enabled;
+    return NULL;
+}
+
+static const char *set_mcp_enabled(bool enabled, void *ctx)
+{
+    observed_api_access_t *observed = ctx;
+    if (!observed->enabled) return "API access is off";
+    observed->mcp_enabled = enabled;
     return NULL;
 }
 
@@ -2992,12 +3002,16 @@ static void test_api_access_rpc(void)
     expect_rpc(
         "{\"jsonrpc\":\"2.0\",\"method\":\"createApiToken\",\"params\":{\"name\":\"n\",\"role\":\"admin\"},\"id\":2}",
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}");
+    expect_rpc(
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setMcpEnabled\",\"params\":{\"enabled\":true},\"id\":15}",
+        "{\"jsonrpc\":\"2.0\",\"id\":15,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}");
 
     observed_api_access_t observed = { .enabled = true, .session = true };
     const jetkvm_control_context_t context = {
         .api_access = {
             .get = get_api_access,
             .set_enabled = set_api_access_enabled,
+            .set_mcp_enabled = set_mcp_enabled,
             .set_person_control = set_person_control,
             .create_token = create_api_token,
             .revoke_token = revoke_api_token,
@@ -3010,13 +3024,38 @@ static void test_api_access_rpc(void)
         "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tokens\":["
         "{\"id\":\"0123456789abcdef\",\"name\":\"Build \\\"agent\\\"\",\"role\":\"control\",\"client\":\"claude-code\",\"lastUsedAt\":\"2027-01-15T08:00:00Z\",\"expiresAt\":null},"
         "{\"id\":\"1111111111111111\",\"name\":\"Script\",\"role\":\"view\",\"client\":\"api\",\"lastUsedAt\":null,\"expiresAt\":\"2027-02-14T08:00:00Z\"}],"
-        "\"enabled\":true,\"personControl\":false}}");
+        "\"enabled\":true,\"mcpEnabled\":false,\"personControl\":false}}");
+
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setMcpEnabled\",\"params\":{\"enabled\":true},\"id\":16}",
+        "{\"jsonrpc\":\"2.0\",\"id\":16,\"result\":null}");
+    assert(observed.enabled && observed.mcp_enabled && !observed.held);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setMcpEnabled\",\"params\":{\"enabled\":0},\"id\":17}",
+        "{\"jsonrpc\":\"2.0\",\"id\":17,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setMcpEnabled\",\"params\":{\"enabled\":false,\"extra\":true},\"id\":18}",
+        "{\"jsonrpc\":\"2.0\",\"id\":18,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
+    assert(observed.mcp_enabled);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setMcpEnabled\",\"params\":{\"enabled\":false},\"id\":19}",
+        "{\"jsonrpc\":\"2.0\",\"id\":19,\"result\":null}");
+    assert(observed.enabled && !observed.mcp_enabled && !observed.held);
 
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"setApiAccessEnabled\",\"params\":{\"enabled\":false},\"id\":4}",
         "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":null}");
     assert(!observed.enabled);
+    expect_rpc_context(
+        &context,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"setMcpEnabled\",\"params\":{\"enabled\":true},\"id\":20}",
+        "{\"jsonrpc\":\"2.0\",\"id\":20,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":\"API access is off\"}}");
+    assert(!observed.enabled && !observed.mcp_enabled);
     expect_rpc_context(
         &context,
         "{\"jsonrpc\":\"2.0\",\"method\":\"setApiAccessEnabled\",\"params\":{\"enabled\":\"yes\"},\"id\":5}",

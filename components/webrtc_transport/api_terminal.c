@@ -178,8 +178,8 @@ bool api_terminal_call(const api_call_t *call, const char *input, char **text,
                  "and it is not connected. %s", TERMINAL_INSTEAD);
         return false;
     }
+    jetkvm_api_error_t refused;
     if (has_input && jetkvm_api_person_has_control()) {
-        jetkvm_api_error_t refused;
         jetkvm_api_error_person_control(&refused);
         snprintf(error, error_capacity, "%s", refused.message);
         return false;
@@ -195,6 +195,26 @@ bool api_terminal_call(const api_call_t *call, const char *input, char **text,
     }
     size_t used = 0U;
     xSemaphoreTake(s_terminal.lock, portMAX_DELAY);
+    /* A new call can arrive before the one-second watch closes the old
+     * session. Never carry its shell or unread output across a pause. */
+    if (s_terminal.exists &&
+        s_terminal.owner.mcp_generation != call->identity.mcp_generation) {
+        const uint32_t previous = s_terminal.terminal;
+        const bool live = !s_terminal.stream.ended;
+        s_terminal.exists = false;
+        if (live) {
+            xSemaphoreGive(s_terminal.lock);
+            s_terminal.host.close(previous);
+            xSemaphoreTake(s_terminal.lock, portMAX_DELAY);
+        }
+    }
+    if (!jetkvm_api_access_allowed(&call->identity, &refused)) {
+        xSemaphoreGive(s_terminal.lock);
+        cJSON_free(keys);
+        cJSON_free(out);
+        snprintf(error, error_capacity, "%s", refused.message);
+        return false;
+    }
     if (!s_terminal.exists || s_terminal.stream.ended) {
         /* Under the lock: the output of the new shell waits until the
          * session has its terminal. After a refusal, the unread output of
@@ -230,6 +250,12 @@ bool api_terminal_call(const api_call_t *call, const char *input, char **text,
     xSemaphoreGive(s_terminal.lock);
 
     if (has_input) {
+        if (!jetkvm_api_access_allowed(&call->identity, &refused)) {
+            cJSON_free(keys);
+            cJSON_free(out);
+            snprintf(error, error_capacity, "%s", refused.message);
+            return false;
+        }
         report_input(call, input);
         strcpy(keys, input);
         const size_t length = enter_keys(keys);

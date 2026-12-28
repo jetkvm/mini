@@ -14,8 +14,8 @@ static bool api_access_missing(const jetkvm_control_context_t *context,
                                rpc_dispatch_result_t *dispatch)
 {
     const jetkvm_api_access_context_t *api = &context->api_access;
-    if (api->get && api->set_enabled && api->set_person_control &&
-        api->create_token && api->revoke_token) {
+    if (api->get && api->set_enabled && api->set_mcp_enabled &&
+        api->set_person_control && api->create_token && api->revoke_token) {
         return false;
     }
     dispatch->error_code = -32601;
@@ -60,6 +60,7 @@ bool rpc_get_api_access(const jetkvm_control_context_t *context,
     cJSON *tokens = result ? cJSON_AddArrayToObject(result, "tokens") : NULL;
     bool built = tokens &&
         cJSON_AddBoolToObject(result, "enabled", state->enabled) &&
+        cJSON_AddBoolToObject(result, "mcpEnabled", state->mcp_enabled) &&
         cJSON_AddBoolToObject(result, "personControl", state->person_control);
     for (size_t i = 0; built && i < state->count &&
                        i < JETKVM_CONTROL_API_TOKEN_MAX; ++i) {
@@ -98,18 +99,33 @@ static bool only_bool_param(const cJSON *params, const char *name,
     return true;
 }
 
-bool rpc_set_api_access_enabled(const jetkvm_control_context_t *context,
-                                const cJSON *params,
-                                rpc_dispatch_result_t *dispatch)
+static bool set_access_enabled(const jetkvm_control_context_t *context,
+                               const cJSON *params,
+                               rpc_dispatch_result_t *dispatch,
+                               const char *(*setter)(bool, void *))
 {
     bool enabled = false;
     if (api_access_missing(context, dispatch)) return true;
     if (!only_bool_param(params, "enabled", &enabled, dispatch)) return true;
-    const char *error =
-        context->api_access.set_enabled(enabled, context->api_access.ctx);
+    const char *error = setter(enabled, context->api_access.ctx);
     if (error) return api_access_failed(dispatch, error);
     dispatch->result = cJSON_CreateNull();
     return dispatch->result != NULL;
+}
+
+bool rpc_set_api_access_enabled(const jetkvm_control_context_t *context,
+                                const cJSON *params,
+                                rpc_dispatch_result_t *dispatch)
+{
+    return set_access_enabled(context, params, dispatch,
+                              context->api_access.set_enabled);
+}
+
+bool rpc_set_mcp_enabled(const jetkvm_control_context_t *context,
+                         const cJSON *params, rpc_dispatch_result_t *dispatch)
+{
+    return set_access_enabled(context, params, dispatch,
+                              context->api_access.set_mcp_enabled);
 }
 
 bool rpc_set_person_control(const jetkvm_control_context_t *context,
