@@ -23,23 +23,23 @@ const CLIPBOARD_OFF = /: guestClipboardGet: Internal error: clipboard sharing is
 const USER_SESSION =
   'export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; ' +
   'export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"; ';
-// One line per device, interface and endpoint with the vendor:product ID $1.
+// One line per device and interface with the vendor:product ID $1. The raw
+// descriptors have the endpoints of all alternate settings; sysfs lists those
+// of the active one, which changes when a program opens the speaker.
 const USB_LISTING =
   'r() { cat "$1" 2>/dev/null | tr -d "\\t\\n"; }; ' +
   'for d in /sys/bus/usb/devices/*; do ' +
   '[ -f "$d/idVendor" ] || continue; ' +
   '[ "$(r "$d/idVendor"):$(r "$d/idProduct")" = "$id" ] || continue; ' +
   'n=${d##*/}; ' +
-  'printf "device\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n" "$n" "$(r "$d/version" | tr -d " ")" "$(r "$d/bcdDevice")" ' +
-  '"$(r "$d/manufacturer")" "$(r "$d/product")" "$(r "$d/serial")"; ' +
+  'printf "device\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n" "$n" "$(r "$d/version" | tr -d " ")" "$(r "$d/bcdDevice")" ' +
+  '"$(r "$d/manufacturer")" "$(r "$d/product")" "$(r "$d/serial")" ' +
+  '"$(od -An -v -tx1 "$d/descriptors" | tr -d " \\n")"; ' +
   'for i in "$d/$n":*; do ' +
   '[ -f "$i/bInterfaceClass" ] || continue; ' +
   'printf "interface\\t%s\\t%s\\n" "$(r "$i/bInterfaceNumber")" ' +
   '"$(r "$i/bInterfaceClass")$(r "$i/bInterfaceSubClass")$(r "$i/bInterfaceProtocol")"; ' +
-  'for e in "$i"/ep_*; do [ -d "$e" ] || continue; ' +
-  'printf "endpoint\\t%s\\t%s\\t%s\\t%s\\n" "$(r "$e/bEndpointAddress")" "$(r "$e/type")" ' +
-  '"$(r "$e/direction")" "$(r "$e/wMaxPacketSize")"; ' +
-  'done; done; done';
+  'done; done';
 
 const hex4 = value => Number.parseInt(value, 16).toString(16).padStart(4, '0');
 
@@ -64,13 +64,10 @@ async function usbIdentity(mini, host) {
   for (const line of listing.split('\n').filter(Boolean)) {
     const [kind, ...fields] = line.split('\t');
     if (kind === 'device') {
-      const [name, version, bcdDevice, manufacturer, product, serial] = fields;
-      devices.push({ name, id, version, bcdDevice, manufacturer, product, serial, interfaces: [] });
+      const [name, version, bcdDevice, manufacturer, product, serial, descriptors] = fields;
+      devices.push({ name, id, version, bcdDevice, manufacturer, product, serial, descriptors, interfaces: [] });
     } else if (kind === 'interface') {
-      devices.at(-1).interfaces.push({ number: Number.parseInt(fields[0], 16), triple: fields[1].toLowerCase(), endpoints: [] });
-    } else if (kind === 'endpoint') {
-      const [address, type, direction, maxPacketSize] = fields;
-      devices.at(-1).interfaces.at(-1).endpoints.push(`${address} ${type} ${direction} ${Number.parseInt(maxPacketSize, 16)}`);
+      devices.at(-1).interfaces.push({ number: Number.parseInt(fields[0], 16), triple: fields[1].toLowerCase() });
     }
   }
   assert.equal(devices.length, 1, `${host.login} has one USB device ${id}: ${devices.map(device => device.name)}`);

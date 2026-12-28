@@ -84,16 +84,19 @@ const WINDOWS_LOG = WINDOWS_SHELL + WINDOWS_SENDER +
   'log="$LOCALAPPDATA/IP-KVM OS Services/logs/service.log"; ' +
   'marks="${TMPDIR:-/tmp}/jetkvm-integration-log-marks-$(stat -c %i "$log" 2>/dev/null || echo none)"; ';
 
-// Tab-separated device/interface/endpoint lines from sysfs for one vendor:product.
+// Tab-separated device/interface/endpoint lines from sysfs for one
+// vendor:product. The endpoints are those of each interface's active
+// alternate setting; the raw descriptors have all settings.
 const LINUX_USB_LISTING = id =>
   'r() { cat "$1" 2>/dev/null | tr -d "\\t\\n"; }; ' +
   'for d in /sys/bus/usb/devices/*; do ' +
   '[ -f "$d/idVendor" ] || continue; ' +
   `[ "$(r "$d/idVendor"):$(r "$d/idProduct")" = ${quote(id)} ] || continue; ` +
   'n=${d##*/}; ' +
-  'printf "device\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n" "$n" "$(r "$d/busnum")" "$(r "$d/devnum")" ' +
+  'printf "device\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n" "$n" "$(r "$d/busnum")" "$(r "$d/devnum")" ' +
   '"$(r "$d/speed")" "$(r "$d/version" | tr -d " ")" "$(r "$d/bcdDevice")" ' +
-  '"$(r "$d/manufacturer")" "$(r "$d/product")" "$(r "$d/serial")"; ' +
+  '"$(r "$d/manufacturer")" "$(r "$d/product")" "$(r "$d/serial")" ' +
+  '"$(od -An -v -tx1 "$d/descriptors" | tr -d " \\n")"; ' +
   'for i in "$d/$n":*; do ' +
   '[ -f "$i/bInterfaceClass" ] || continue; ' +
   'drv=$(readlink "$i/driver" 2>/dev/null); drv=${drv##*/}; ' +
@@ -205,7 +208,8 @@ export function senderLogCommands(system) {
 
 const hex4 = value => Number.parseInt(value, 16).toString(16).padStart(4, '0');
 
-// A device's identity without bus and device numbers.
+// A device's identity without bus and device numbers. A Linux host gives the
+// raw descriptors, which do not change when a program opens the speaker.
 export function usbIdentity(device) {
   return {
     id: device.id,
@@ -214,10 +218,11 @@ export function usbIdentity(device) {
     manufacturer: device.manufacturer,
     product: device.product,
     serial: device.serial,
+    descriptors: device.descriptors,
     interfaces: device.interfaces.map(one => ({
       number: one.number,
       triple: one.triple,
-      endpoints: one.endpoints.map(e => `${e.address} ${e.type} ${e.direction} ${e.maxPacketSize}`),
+      ...(device.descriptors ? {} : { endpoints: one.endpoints.map(e => `${e.address} ${e.type} ${e.direction} ${e.maxPacketSize}`) }),
     })).sort((a, b) => a.number - b.number),
   };
 }
@@ -252,7 +257,7 @@ export async function senderHost(mini) {
       if (kind === 'device') {
         devices.push({
           name: fields[0], id, busnum: Number(fields[1]), devnum: Number(fields[2]), speed: fields[3],
-          version: fields[4], bcdDevice: fields[5], manufacturer: fields[6], product: fields[7], serial: fields[8],
+          version: fields[4], bcdDevice: fields[5], manufacturer: fields[6], product: fields[7], serial: fields[8], descriptors: fields[9],
           interfaces: [],
         });
       } else if (kind === 'interface') {

@@ -46,14 +46,13 @@ async function offCloud(mini) {
 }
 
 // A port of this machine in front of host:port that holds back what the
-// server sends for the first holdMs of each connection, so that a TLS
-// handshake through it lasts that long. Returns { port, close }.
-function slowFront(host, port, holdMs) {
+// server sends until the promise of hold() for that connection resolves, so
+// that a TLS handshake through it lasts that long. Returns { port, close }.
+function slowFront(host, port, hold) {
   const sockets = new Set();
   const server = net.createServer(client => {
     const upstream = net.connect(port, host);
-    const openAt = Date.now() + holdMs;
-    let sent = Promise.resolve();
+    let sent = hold();
     for (const socket of [client, upstream]) {
       sockets.add(socket);
       socket.on('error', () => undefined);
@@ -66,7 +65,7 @@ function slowFront(host, port, holdMs) {
     client.pipe(upstream);
     // One after the other, so that the held chunks keep their order.
     upstream.on('data', chunk => {
-      sent = sent.then(() => sleep(Math.max(0, openAt - Date.now()))).then(() => { if (!client.destroyed) client.write(chunk); });
+      sent = sent.then(() => { if (!client.destroyed) client.write(chunk); });
     });
   });
   return new Promise(resolve => server.listen(0, () => resolve({
@@ -79,13 +78,13 @@ function slowFront(host, port, holdMs) {
 }
 
 // The bench's Mini with MQTT over TLS at a broker of this test, connected.
-// With handshakeMs each TLS handshake with the broker lasts that long.
+// With hold each TLS handshake with the broker waits for that promise.
 // Returns the broker and the settings that the Mini has now; restore()
 // stores the MQTT settings as found.
-async function mqttOverTls(mini, { handshakeMs = 0 } = {}) {
+async function mqttOverTls(mini, { hold } = {}) {
   const found = await mini.rpc('getMqttSettings');
   const broker = await mqttBroker(mini, { secure: true });
-  const front = handshakeMs ? await slowFront(broker.host, broker.port, handshakeMs) : null;
+  const front = hold ? await slowFront(broker.host, broker.port, hold) : null;
   const restore = async () => {
     try {
       await mini.rpc('setMqttSettings', { settings: found }, 30_000);
@@ -168,7 +167,7 @@ test('beside MQTT over TLS and a mounted HTTPS image, a cloud registration durin
   // registration is sent and after it is answered.
   const HANDSHAKE_MS = 2500;
   await offCloud(mini);
-  slowBroker = await slowFront(mqtt.broker.host, mqtt.broker.port, HANDSHAKE_MS);
+  slowBroker = await slowFront(mqtt.broker.host, mqtt.broker.port, () => sleep(HANDSHAKE_MS));
   const holds = answer => answer.memoryBudget.activeTlsReservations > 0 && (owner(answer, 'mqtt-test').reservedDma ?? 1) > 0;
   const firstSockets = cloud.asked().sockets;
   const firstState = await mini.rpc('startCloudAdoption');
@@ -266,15 +265,17 @@ async function restart(mini) {
   });
 }
 
-// After boot, MQTT over TLS holds a reservation while connecting. Registering
-// as soon as a reservation is held overlaps the two; a refusal would be a 503
-// for the user. The broker's 1 s handshake makes reconnects overlap too.
+// MQTT over TLS holds a reservation while connecting. The broker holds its
+// handshake from the restart until 1 s after the registration starts, so the
+// two overlap however long the browser takes; a refusal would be a 503 for the
+// user. The Mini gives up a held handshake after 10 s and tries again 10 s later.
 test('a cloud registration beside the MQTT connect after a restart is taken, 10 times', { timeout: 1_500_000, skip }, async t => {
   const ROUNDS = 10;
   const HANDSHAKE_MS = 1000;
   const mini = await connect();
   let visit;
   let mqtt;
+  let handshake = Promise.resolve();
   // Registered before the first check that can fail: the browser of
   // connect() closes also then, or the test's process does not end.
   // Each step runs also when one before it fails, as in the test above.
@@ -289,29 +290,29 @@ test('a cloud registration beside the MQTT connect after a restart is taken, 10 
   });
   cloud ??= standInCloud();
   visit = await adoption(mini, cloud);
-  mqtt = await mqttOverTls(mini, { handshakeMs: HANDSHAKE_MS });
+  mqtt = await mqttOverTls(mini, { hold: () => handshake });
   // The cloud's address, which the /adopt page sets before the registration.
   await mini.rpc('setCloudUrl', { apiUrl: cloud.url, appUrl: cloud.url });
 
   const rounds = [];
   for (let round = 1; round <= ROUNDS; round++) {
+    let finishHandshake;
+    handshake = new Promise(resolve => { finishHandshake = resolve; });
     await restart(mini);
     await mini.open();
     const state = await mini.rpc('startCloudAdoption');
     await mini.page.goto('about:blank');
-    // At the first answer in which the Mini holds a TLS reservation
-    // (memoryBudget.activeTlsReservations), 40 s after the start at the latest.
     let at = null;
     let beside = null;
     for (;;) {
       const answer = await stats(mini).catch(() => null);
       at = await uptimeMs(mini);
-      if (answer?.memoryBudget.activeTlsReservations > 0) {
-        beside = answer.memoryBudget.tlsAdmissions.filter(one => one.reservedDma > 0).map(one => one.owner).join(', ') || 'a TLS reservation';
-      }
-      if (beside || at >= 40_000) break;
+      const held = answer?.memoryBudget.tlsAdmissions.filter(one => one.reservedDma > 0).map(one => one.owner) ?? [];
+      if (held.some(name => name.startsWith('mqtt-'))) beside = held.join(', ');
+      if (beside || at >= 60_000) break;
       await sleep(20);
     }
+    setTimeout(finishHandshake, HANDSHAKE_MS);
     const answer = await register(mini, state);
     const after = await stats(mini);
     rounds.push({ round, uptimeMs: at, beside, status: answer.status, refused: owner(after, 'cloud-registration-tls').denied,
@@ -325,5 +326,5 @@ test('a cloud registration beside the MQTT connect after a restart is taken, 10 
   const refused = rounds.filter(one => one.status !== 200);
   assert.deepEqual(refused, [], `the Mini refused ${refused.length} of ${ROUNDS} registrations`);
   const alone = rounds.filter(one => !one.beside);
-  assert.deepEqual(alone, [], `${alone.length} of ${ROUNDS} registrations had no held TLS reservation beside them`);
+  assert.deepEqual(alone, [], `${alone.length} of ${ROUNDS} registrations had no MQTT connect beside them`);
 });
