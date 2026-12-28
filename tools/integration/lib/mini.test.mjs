@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { restoreSettings } from './mini.mjs';
+import { restoreSettings, SETTINGS } from './mini.mjs';
 
 function build(state, knownFields) {
   const known = settings => Object.fromEntries(Object.entries(settings).filter(([field]) => knownFields.includes(field)));
@@ -52,4 +52,23 @@ test('on the same build, a field that was absent or is absent now is a differenc
     await restoreSettings(null, { service: found }, { sameBuild: true, settings: { service: setting } });
     assert.deepEqual(writes, [found]);
   }
+});
+
+test('a restore of a static address waits for the address that the Mini uses on its Wi-Fi network', async () => {
+  const settings = { hostname: 'a', ipv4_mode: 'static', ipv4_static: { address: '10.0.0.9' } };
+  const lease = { hostname: 'a', ipv4_ready: true, ipv4_address: '10.0.0.50', dhcp_lease: { ip: '10.0.0.50' } };
+  const fixed = { hostname: 'a', ipv4_ready: true, ipv4_address: '10.0.0.9', dhcp_lease: {} };
+  const reads = async (wifi, states) => {
+    let count = 0;
+    await SETTINGS.networkSettings.store(async method => {
+      if (method === 'getWifiSettings') return wifi;
+      if (method === 'getNetworkState') return states[Math.min(count++, states.length - 1)];
+    }, settings);
+    return count;
+  };
+  assert.equal(await reads({ ssid: 'home', static_ssid: 'office' }, [lease]), 1);
+  assert.equal(await reads({ ssid: 'home', static_ssid: 'home' }, [lease, fixed]), 2);
+  assert.equal(await reads({ ssid: '', static_ssid: '' }, [lease, fixed]), 2);
+  const sameAddress = { ...lease, ipv4_address: '10.0.0.9', dhcp_lease: { ip: '10.0.0.9' } };
+  assert.equal(await reads({ ssid: '', static_ssid: '' }, [sameAddress, fixed]), 2);
 });

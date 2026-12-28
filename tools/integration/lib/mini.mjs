@@ -19,7 +19,21 @@ export const SETTINGS = {
   jigglerConfig: { read: rpc => rpc('getJigglerConfig'), store: (rpc, jigglerConfig) => rpc('setJigglerConfig', { jigglerConfig }) },
   jiggler: { read: rpc => rpc('getJigglerState'), store: (rpc, enabled) => rpc('setJigglerState', { enabled }) },
   wakeOnLanDevices: { read: rpc => rpc('getWakeOnLanDevices'), store: (rpc, devices) => rpc('setWakeOnLanDevices', { params: { devices } }) },
-  networkSettings: { read: rpc => rpc('getNetworkSettings'), store: (rpc, settings) => rpc('setNetworkSettings', { settings }) },
+  // The Mini applies a hostname or IPv4 settings one second after its answer,
+  // and drops its address and every TCP connection then.
+  networkSettings: {
+    read: rpc => rpc('getNetworkSettings'),
+    store: async (rpc, settings) => {
+      await rpc('setNetworkSettings', { settings });
+      // A static address applies only on the Wi-Fi network it was saved for.
+      await until(async () => ({ now: await rpc('getNetworkState'), wifi: await rpc('getWifiSettings') }), ({ now, wifi }) => {
+        const fixed = settings.ipv4_mode !== 'dhcp' && (wifi.static_ssid === '' || wifi.static_ssid === wifi.ssid);
+        const lease = Boolean(now.dhcp_lease.ip);
+        return now.hostname === settings.hostname && now.ipv4_ready &&
+          (fixed ? !lease && now.ipv4_address === settings.ipv4_static.address : lease);
+      }, 60);
+    },
+  },
   // The Mini applies a stream quality shortly after its answer.
   streamQuality: {
     read: rpc => rpc('getStreamQualityFactor'),
