@@ -191,6 +191,7 @@ static void test_method_roles(void)
                                  "the JetKVM web UI.") == 0);
     assert(refused(JETKVM_API_ROLE_ADMIN, "setPersonControl", &error));
     assert(refused(JETKVM_API_ROLE_ADMIN, "setApiAccessEnabled", &error));
+    assert(refused(JETKVM_API_ROLE_ADMIN, "setMcpEnabled", &error));
     assert(refused(JETKVM_API_ROLE_ADMIN, "revokeApiToken", &error));
     assert(refused(JETKVM_API_ROLE_ADMIN, "getApiAccess", &error));
     assert(refused(JETKVM_API_ROLE_ADMIN, "setUsbDebuggingState", &error));
@@ -210,6 +211,40 @@ static void test_method_roles(void)
     assert(jetkvm_api_role_parse("webui") == JETKVM_API_ROLE_NONE);
     assert(jetkvm_api_role_parse("Admin") == JETKVM_API_ROLE_NONE);
     assert(jetkvm_api_role_parse("admin") == JETKVM_API_ROLE_ADMIN);
+}
+
+static void test_mcp_pause(void)
+{
+    const char *const clients[] = {
+        "api", "codex", "claude-code", "other", "", "API",
+    };
+    for (size_t i = 0U; i < sizeof(clients) / sizeof(clients[0]); ++i) {
+        for (int mcp = 0; mcp <= 1; ++mcp) {
+            jetkvm_api_identity_t identity = {
+                .via_mcp = mcp != 0,
+                .role = JETKVM_API_ROLE_ADMIN,
+                .mcp_generation = 7U,
+            };
+            strcpy(identity.client, clients[i]);
+            const bool script = !mcp && strcmp(clients[i], "api") == 0;
+            jetkvm_api_error_t error = { 0 };
+            assert(!jetkvm_api_mcp_refused(&identity, false, 7U, &error));
+            assert(jetkvm_api_mcp_refused(&identity, true, 8U, &error) ==
+                   !script);
+            assert(jetkvm_api_mcp_refused(&identity, false, 8U, &error) ==
+                   !script);
+            if (script) {
+                assert(error.status == 0);
+            } else {
+                assert(error.status == 403);
+                assert(error.code == JETKVM_API_ERROR_DISABLED);
+            }
+            identity.mcp_generation = 8U;
+            assert(jetkvm_api_mcp_refused(&identity, true, 8U, &error) ==
+                   !script);
+            assert(!jetkvm_api_mcp_refused(&identity, false, 8U, &error));
+        }
+    }
 }
 
 static void test_person_input_hold(void)
@@ -751,6 +786,7 @@ int main(void)
     test_expiry();
     test_time_text();
     test_method_roles();
+    test_mcp_pause();
     test_person_input_hold();
     test_screen_points();
     test_screen_regions();

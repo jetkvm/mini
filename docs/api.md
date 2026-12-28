@@ -8,7 +8,7 @@ The JetKVM Mini has an HTTP API for your own code and for AI agents. A script ca
 | `GET /api/screenshot` | Get the screen of the connected computer as a JPEG image. |
 | `POST /api/mcp` | Connect an AI agent through the Model Context Protocol (MCP). |
 
-All endpoints use the same tokens, roles, and rules. The API is the API of the [JetKVM](https://github.com/jetkvm/kvm/blob/dev/API.md); [Differences from the JetKVM](#differences-from-the-jetkvm) lists what the Mini does in a different way.
+All endpoints use the same tokens and roles. The [MCP switch](#pause-mcp) also controls where an agent token can be used. See [Differences from the JetKVM](#differences-from-the-jetkvm) for how the Mini differs from the [JetKVM API](https://github.com/jetkvm/kvm/blob/dev/API.md).
 
 ## Before you begin
 
@@ -117,6 +117,16 @@ The role of the token sets the tools that the agent gets.
 - `paste_text` and `copy_text` use the clipboard of the connected computer. They need OS Services on that computer, with clipboard sharing on. Without it, the call returns an error that tells the agent to use `type_text` or to read the text from a screenshot. `copy_text` returns the text that is on the clipboard, so the agent selects the text and presses the copy shortcut first.
 - A failed tool call returns a result with `isError` and a message that says what to do.
 
+## Pause MCP
+
+Select **MCP On** next to **Virtual Keyboard** to pause agent access on this Mini. On narrow screens, open **More**. While the button reads **MCP Off**:
+
+- The Mini blocks all calls to `/api/mcp`, including screenshots.
+- Tokens from **Connect an agent** also lose access to `/api/rpc` and `/api/screenshot`.
+- Tokens from **Create API token** retain their HTTP permissions. Anyone with a script token that can take screenshots can still see the screen. Keep these tokens separate from agents.
+
+Select **MCP Off** to resume with the same valid tokens and roles. The Mini remembers the setting across restarts. **Allow agents and API access** in Settings takes precedence. Turning it off blocks both scripts and agents. **Take control** still pauses input independently.
+
 ## Roles
 
 Each token has one role. A role includes the methods of the roles before it.
@@ -141,7 +151,7 @@ A failed call has an `error` object with a `code` and a `message`. The message s
 | 400 | -32602 | A parameter of `/api/screenshot` is not valid. |
 | 401 | -32001 | The token is missing, not valid, revoked, or expired. |
 | 403 | -32002 | The role of the token does not include the method. |
-| 403 | -32004 | API access is off. |
+| 403 | -32004 | API access is off or MCP access is paused. |
 | 409 | -32005 | A person is using the keyboard or mouse, or has control of them. |
 | 200 | -32601 | The method does not exist. |
 | 200 | -32602 | A parameter of the method is not valid. |
@@ -166,7 +176,7 @@ A failed call has an `error` object with a `code` and a `message`. The message s
   - A call sends its `input`, then returns the output that arrives until the output stops for 0.3 seconds, for a maximum of 5 seconds. A call without `input` returns new output only.
   - The Mini keeps the newest 16 KB of unread output, between calls and during a call. A call says when older output was dropped.
   - The Mini reads the output of the shell at about 160 KB per second. A command that prints faster waits.
-  - All tokens use one shell session. The session closes after 10 minutes without a call, when its last token is revoked, and when API access is turned off. The Mini checks these conditions each second, for the token of the last call.
+  - All tokens use one shell session. The session closes after 10 minutes without a call, when its last token is revoked, when MCP is paused or when API access is turned off. The Mini checks these conditions each second for the token of the last call.
   - While a person has control, a call with `input` returns an error. A call without `input` still returns output.
   - The session is one of the four terminals that OS Services has at a time. While it is open, the web UI has three.
 - With **Local network access** off, the API answers only through Tailscale or WireGuard.
@@ -212,5 +222,5 @@ components/jetkvm_api/tests/test_api_reference.py --update
 
 ### Web UI only
 
-`createApiToken`, `getApiAccess`, `getLocalAccess`, `revokeApiToken`, `setApiAccessEnabled`, `setLocalAccess`, `setPersonControl`, `setUsbDebuggingState`, `setVideoSchedule`, `setVideoStreamPaused`, `startCloudAdoption`
+`createApiToken`, `getApiAccess`, `getLocalAccess`, `revokeApiToken`, `setApiAccessEnabled`, `setLocalAccess`, `setMcpEnabled`, `setPersonControl`, `setUsbDebuggingState`, `setVideoSchedule`, `setVideoStreamPaused`, `startCloudAdoption`
 <!-- methods:end -->

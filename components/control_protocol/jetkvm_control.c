@@ -400,6 +400,7 @@ static const rpc_method_t s_rpc_methods[] = {
     { "setVideoSchedule", rpc_set_video_schedule },
     { "getApiAccess", rpc_get_api_access },
     { "setApiAccessEnabled", rpc_set_api_access_enabled },
+    { "setMcpEnabled", rpc_set_mcp_enabled },
     { "setPersonControl", rpc_set_person_control },
     { "createApiToken", rpc_create_api_token },
     { "revokeApiToken", rpc_revoke_api_token },

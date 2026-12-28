@@ -44,7 +44,7 @@ static const char *const s_control_methods[] = {
  * writes the flash: it is to the Mini what developer mode is to JetKVM. */
 static const char *const s_web_ui_methods[] = {
     "setVideoStreamPaused", "getApiAccess", "setApiAccessEnabled",
-    "setPersonControl", "createApiToken", "revokeApiToken",
+    "setMcpEnabled", "setPersonControl", "createApiToken", "revokeApiToken",
     "setUsbDebuggingState", "startCloudAdoption", "getLocalAccess",
     "setLocalAccess", "setVideoSchedule",
 };
@@ -331,6 +331,20 @@ void jetkvm_api_error_disabled(jetkvm_api_error_t *error)
     set_error(error, 403, JETKVM_API_ERROR_DISABLED,
               "API access is off. A person must turn it on in the JetKVM "
               "settings.");
+}
+
+bool jetkvm_api_mcp_refused(const jetkvm_api_identity_t *identity,
+                            bool paused, uint32_t generation,
+                            jetkvm_api_error_t *error)
+{
+    if ((!paused && identity->mcp_generation == generation) ||
+        (!identity->via_mcp && strcmp(identity->client, "api") == 0)) {
+        return false;
+    }
+    set_error(error, 403, JETKVM_API_ERROR_DISABLED,
+              "MCP access was paused. A person can turn it back on in the "
+              "JetKVM toolbar.");
+    return true;
 }
 
 void jetkvm_api_error_no_bearer(jetkvm_api_error_t *error)

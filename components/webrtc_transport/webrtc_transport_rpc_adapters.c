@@ -423,7 +423,7 @@ static bool api_access_get(jetkvm_control_api_access_t *state, void *ctx)
     if (tokens == NULL) {
         return false;
     }
-    jetkvm_api_get_state(tokens, &state->person_control);
+    jetkvm_api_get_state(tokens, &state->mcp_enabled, &state->person_control);
     state->enabled = tokens->enabled;
     state->count = tokens->count;
     for (size_t i = 0U; i < tokens->count; ++i) {
@@ -449,6 +449,12 @@ static const char *api_access_set_enabled(bool enabled, void *ctx)
 {
     (void)ctx;
     return jetkvm_api_set_enabled(enabled);
+}
+
+static const char *api_access_set_mcp_enabled(bool enabled, void *ctx)
+{
+    (void)ctx;
+    return jetkvm_api_set_mcp_enabled(enabled);
 }
 
 static bool api_access_set_person_control(bool held, void *ctx)
@@ -483,6 +489,7 @@ jetkvm_api_access_context_t rpc_api_access_context(uint32_t session)
     return (jetkvm_api_access_context_t) {
         .get = api_access_get,
         .set_enabled = api_access_set_enabled,
+        .set_mcp_enabled = api_access_set_mcp_enabled,
         .set_person_control = api_access_set_person_control,
         .create_token = api_access_create_token,
         .revoke_token = api_access_revoke_token,

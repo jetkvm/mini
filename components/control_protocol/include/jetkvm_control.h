@@ -1448,6 +1448,7 @@ typedef struct {
 
 typedef struct {
     bool enabled;
+    bool mcp_enabled;
     bool person_control;
     size_t count;
     jetkvm_control_api_token_t tokens[JETKVM_CONTROL_API_TOKEN_MAX];
@@ -1455,12 +1456,13 @@ typedef struct {
 
 /* API access for AI agents and scripts, for a web UI session only: a
  * context without these callbacks answers "Method not found". The setters
- * return NULL, or why they refused; set_enabled, create_token and
- * revoke_token write flash. set_person_control returns false when the
- * request's session does not have the keyboard and mouse. */
+ * return NULL, or why they refused; set_enabled, set_mcp_enabled,
+ * create_token and revoke_token write flash. set_person_control returns
+ * false when the request's session does not have the keyboard and mouse. */
 typedef struct {
     bool (*get)(jetkvm_control_api_access_t *state, void *ctx);
     const char *(*set_enabled)(bool enabled, void *ctx);
+    const char *(*set_mcp_enabled)(bool enabled, void *ctx);
     bool (*set_person_control)(bool held, void *ctx);
     const char *(*create_token)(
         const char *name, const char *role, const char *client,

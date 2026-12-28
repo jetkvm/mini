@@ -24,8 +24,11 @@ import {
 } from "react";
 
 import { cx } from "@/cva.config";
+import notifications from "@/notifications";
+import { callJsonRpc } from "@/utils/jsonrpc";
 import { Button } from "@components/Button";
 import Container from "@components/Container";
+import { McpIcon } from "@components/Icons";
 import { Menu, type MenuTriggerProps } from "@components/Menu";
 import { Popover } from "@components/Popover";
 import ExtensionPopover from "@components/popovers/ExtensionPopover";
@@ -35,6 +38,7 @@ import PasteModal from "@components/popovers/PasteModal";
 import WakeOnLanModal from "@components/popovers/WakeOnLan/Index";
 import {
   AvailableTerminalTypes,
+  useAgentStore,
   useHidStore,
   useMountMediaStore,
   useCapability,
@@ -57,6 +61,8 @@ interface Item {
   panel?: ReactNode;
   onClick?: () => void;
   disabled?: boolean;
+  pressed?: boolean;
+  description?: string;
   signal?: "on" | "live";
   testId?: string;
   buttonId?: string;
@@ -142,7 +148,7 @@ function Hint({
           className={cx(
             "pointer-events-none absolute top-full z-20 mt-2 rounded-md bg-ink px-2 py-1",
             end ? "right-0" : "left-1/2 -translate-x-1/2",
-            "text-[11px] leading-4 font-medium whitespace-nowrap text-canvas opacity-0 transition-opacity duration-100",
+            "w-max max-w-64 text-[11px] leading-4 font-medium text-canvas opacity-0 transition-opacity duration-100",
             "group-hover/tip:opacity-100 group-hover/tip:delay-300 group-has-focus-visible/tip:opacity-100",
           )}
         >
@@ -175,6 +181,8 @@ function ActionButton({
       theme="blank"
       text={label ? action.label : undefined}
       aria-label={label ? undefined : action.label}
+      aria-pressed={action.pressed}
+      aria-description={action.description}
       id={action.buttonId}
       data-testid={action.testId}
       disabled={action.disabled}
@@ -188,9 +196,9 @@ function ActionButton({
 
   return (
     <Hint
-      lit={open}
+      lit={open || !!action.pressed}
       signal={action.signal}
-      tip={label || open ? undefined : action.label}
+      tip={action.description ?? (label || open ? undefined : action.label)}
       end={end}
     >
       {action.children ? (
@@ -236,6 +244,7 @@ function More({ actions, bar }: { actions: Action[]; bar: BarState }) {
         items={flat.map(action => ({
           id: action.id,
           label: action.label,
+          description: action.description,
           section: sections[action.group],
           icon: action.icon,
           signal: action.signal,
@@ -290,6 +299,28 @@ export default function Actionbar({
   const guestTerminal = useVideoStore(state => state.guestTerminal) && osServices;
   const hostMediaSharing = useHostMediaStore(s => !!s.camera || !!s.microphone);
   const speakerSound = useHostMediaStore(s => s.speakerSound);
+  const apiEnabled = useAgentStore(state => state.apiEnabled);
+  const mcpEnabled = useAgentStore(state => state.mcpEnabled);
+  const [changingMcp, setChangingMcp] = useState(false);
+
+  const toggleMcp = async () => {
+    if (!apiEnabled || mcpEnabled === undefined || changingMcp) return;
+    setChangingMcp(true);
+    try {
+      const { error } = await callJsonRpc({
+        method: "setMcpEnabled",
+        params: { enabled: !mcpEnabled },
+      });
+      if (error)
+        notifications.error(
+          typeof error.data === "string" && error.data ? error.data : error.message,
+        );
+    } catch (error) {
+      notifications.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setChangingMcp(false);
+    }
+  };
 
   const localKeys = useLocalKeys();
   const strip = useRef<HTMLDivElement>(null);
@@ -359,6 +390,22 @@ export default function Actionbar({
       group: "keyboard",
       priority: 5,
       onClick: () => setVirtualKeyboardEnabled(!isVirtualKeyboardEnabled),
+    },
+    mcpEnabled !== undefined && {
+      id: "mcp",
+      label: mcpEnabled ? m.action_bar_mcp_on() : m.action_bar_mcp_off(),
+      description: !apiEnabled
+        ? m.action_bar_mcp_locked({ settings: m.action_bar_settings() })
+        : mcpEnabled
+          ? m.action_bar_mcp_disable()
+          : m.action_bar_mcp_enable(),
+      icon: McpIcon,
+      group: "keyboard",
+      priority: 3,
+      pressed: mcpEnabled,
+      disabled: !apiEnabled || changingMcp,
+      onClick: toggleMcp,
+      testId: "action-bar-mcp",
     },
     {
       id: "media",
