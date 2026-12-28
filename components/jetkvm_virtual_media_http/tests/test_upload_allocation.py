@@ -86,7 +86,7 @@ static bool jetkvm_memory_policy_reserve(const char *owner,
     const jetkvm_memory_policy_request_t *request,
     jetkvm_memory_policy_reservation_t *r) {
     assert(request->psram_allocated_bytes ==
-           (size_t)queued + (size_t)queued / 1440U * 128U);
+           (size_t)queued + ((size_t)queued + 1439U) / 1440U * 128U);
     queued += FRAMES;
     if (strcmp(owner, "http-storage-upload") == 0) return false;
     assert(strcmp(owner, "http-storage-upload-psram") == 0);
@@ -118,9 +118,9 @@ static void queue_grows(void) {
 static void queue_bounds(void) {
     httpd_req_t http = {.fd = 5};
     queued = 256 * 1440 + 832;
-    assert(queued_request_psram(&http) == 402240U);
+    assert(queued_request_psram(&http) == 402368U);
     queued = 1439;
-    assert(queued_request_psram(&http) == 1439U);
+    assert(queued_request_psram(&http) == 1567U);
     queued = (int)JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES - 1440;
     assert(queued_request_psram(&http) == JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES);
     queued = 1440; queue_result = -1;

@@ -836,8 +836,10 @@ static size_t queued_request_psram(httpd_req_t *request)
     if (fd < 0 || lwip_ioctl(fd, FIONREAD, &queued) != 0 || queued <= 0) {
         return 0U;
     }
-    const size_t allocated = (size_t)queued +
-        (size_t)queued / CONFIG_LWIP_TCP_MSS * UPLOAD_QUEUED_FRAME_OVERHEAD;
+    const size_t frames =
+        ((size_t)queued + CONFIG_LWIP_TCP_MSS - 1U) / CONFIG_LWIP_TCP_MSS;
+    const size_t allocated =
+        (size_t)queued + frames * UPLOAD_QUEUED_FRAME_OVERHEAD;
     return allocated < JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES ?
         allocated : JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES;
 }
