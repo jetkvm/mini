@@ -40,6 +40,8 @@
 #define HTTP_DISCARD_CONFIRM_HEADER "X-JetKVM-Diagnostic"
 #define HTTP_DISCARD_CONFIRM_VALUE "http-discard-v1"
 #define UPLOAD_DMA_ALIGNMENT 128U
+#define UPLOAD_RESERVE_ATTEMPTS 5U
+#define UPLOAD_RESERVE_RETRY_MS 20U
 #ifndef JETKVM_HTTP_UPLOAD_INTERNAL_DIRECT
 #define JETKVM_HTTP_UPLOAD_INTERNAL_DIRECT 1
 #endif
@@ -835,15 +837,25 @@ static size_t queued_request_bytes(httpd_req_t *request)
         (size_t)queued : JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES;
 }
 
-/* The queue grows until the handler reads the body, also between two
- * reservation attempts, so each attempt counts the queue again. */
+/* While the body arrives, frames that lwIP has not queued yet take PSRAM that
+ * no count names, and more of them arrive between the count and the reading
+ * of free PSRAM. The queue is full or steady within milliseconds, so an
+ * upload is refused only when the last of the attempts is denied. */
 static bool reserve_upload_memory(
     httpd_req_t *request, const char *owner,
-    jetkvm_memory_policy_request_t memory_request,
+    jetkvm_memory_policy_request_t memory_request, unsigned attempts,
     jetkvm_memory_policy_reservation_t *reservation)
 {
-    memory_request.psram_allocated_bytes = queued_request_bytes(request);
-    return jetkvm_memory_policy_reserve(owner, &memory_request, reservation);
+    for (;;) {
+        memory_request.psram_allocated_bytes = queued_request_bytes(request);
+        if (jetkvm_memory_policy_reserve(owner, &memory_request, reservation)) {
+            return true;
+        }
+        if (--attempts == 0U) {
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(UPLOAD_RESERVE_RETRY_MS));
+    }
 }
 
 static bool allocate_upload_buffers_with_fallback(
@@ -864,7 +876,8 @@ static bool allocate_upload_buffers_with_fallback(
     ESP_LOGW(TAG, "Internal/DMA upload allocation failed; trying external-DMA PSRAM pipeline");
     jetkvm_memory_policy_release(reservation);
     if (!reserve_upload_memory(request, "http-storage-upload-psram",
-                               *fallback_request, reservation)) {
+                               *fallback_request, UPLOAD_RESERVE_ATTEMPTS,
+                               reservation)) {
         return false;
     }
     *fallback_to_psram = true;
@@ -976,11 +989,13 @@ static esp_err_t upload_handler_sync(httpd_req_t *request, uint32_t access_epoch
     bool memory_reserved = !UPLOAD_PAYLOAD_PSRAM_FIRST &&
         reserve_upload_memory(
             request, "http-storage-upload", memory_request,
+            JETKVM_HTTP_UPLOAD_INTERNAL_DIRECT ? 1U : UPLOAD_RESERVE_ATTEMPTS,
             &memory_reservation);
 #if JETKVM_HTTP_UPLOAD_INTERNAL_DIRECT
     if (!memory_reserved) {
         memory_reserved = reserve_upload_memory(
             request, "http-storage-upload-psram", fallback_memory_request,
+            UPLOAD_RESERVE_ATTEMPTS,
             &memory_reservation);
         fallback_to_psram = memory_reserved;
         if (fallback_to_psram && !UPLOAD_PAYLOAD_PSRAM_FIRST) {

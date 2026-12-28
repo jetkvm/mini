@@ -33,8 +33,10 @@ typedef struct { unsigned domain; size_t psram_allocated_bytes; } jetkvm_memory_
 typedef struct { int fd; } httpd_req_t;
 #define JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES 1310720U
 #define FIONREAD 1
-/* lwIP's receive queue of the upload's connection: each allocation and each
- * reservation attempt gives the sender time for more frames. */
+#define UPLOAD_RESERVE_ATTEMPTS 5U
+#define UPLOAD_RESERVE_RETRY_MS 20U
+#define pdMS_TO_TICKS(ms) (ms)
+/* Frames that lwIP takes between two steps of the handler. */
 #define FRAMES 33532
 static int queued, queue_result;
 static int httpd_req_to_sockfd(httpd_req_t *request) { return request->fd; }
@@ -45,7 +47,13 @@ static int lwip_ioctl(int fd, int command, int *value) {
 }
 static unsigned internal_calls, psram_calls, frees, releases, reservations;
 static unsigned failure_index;
+static unsigned denials, delays;
 static bool fail_internal, fail_psram, deny_psram;
+static void vTaskDelay(unsigned ticks) {
+    assert(ticks == UPLOAD_RESERVE_RETRY_MS);
+    queued += FRAMES;
+    delays++;
+}
 static void *heap_caps_aligned_alloc(size_t alignment, size_t size, unsigned caps) {
     assert(alignment == UPLOAD_DMA_ALIGNMENT);
     queued += FRAMES;
@@ -75,21 +83,28 @@ static bool jetkvm_memory_policy_reserve(const char *owner,
     assert(strcmp(owner, "http-storage-upload-psram") == 0);
     assert(!r->active && frees == failure_index - 1U && request->domain == 2U);
     reservations++;
-    if (deny_psram) return false;
+    if (deny_psram || reservations <= denials) return false;
     r->active = true; r->domain = request->domain;
     return true;
 }
 '''
 SCENARIOS = r'''
-/* The upload is refused in internal memory and asks for PSRAM next. */
-static void second_attempt(void) {
+static void queue_grows(void) {
     httpd_req_t http = {.fd = 5};
-    jetkvm_memory_policy_reservation_t r = {0};
     const jetkvm_memory_policy_request_t request = {.domain = 2U};
-    queued = 304988;
-    assert(!reserve_upload_memory(&http, "http-storage-upload", request, &r));
-    assert(reserve_upload_memory(&http, "http-storage-upload-psram", request, &r));
-    assert(r.active);
+    for (denials = 0U; denials <= UPLOAD_RESERVE_ATTEMPTS; ++denials) {
+        jetkvm_memory_policy_reservation_t r = {0};
+        const bool admitted = denials < UPLOAD_RESERVE_ATTEMPTS;
+        reservations = delays = 0U;
+        queued = 304988;
+        assert(!reserve_upload_memory(&http, "http-storage-upload", request, 1U, &r));
+        assert(delays == 0U);
+        assert(reserve_upload_memory(&http, "http-storage-upload-psram", request,
+                                     UPLOAD_RESERVE_ATTEMPTS, &r) == admitted);
+        assert(r.active == admitted);
+        assert(reservations == (admitted ? denials + 1U : UPLOAD_RESERVE_ATTEMPTS));
+        assert(delays == reservations - 1U);
+    }
 }
 static void queue_bounds(void) {
     httpd_req_t http = {.fd = 5};
@@ -103,8 +118,8 @@ static void queue_bounds(void) {
 int main(int argc, char **argv) {
     assert(argc == 3);
     failure_index = (unsigned)atoi(argv[2]);
-    if (strcmp(argv[1], "second-attempt") == 0) {
-        if (failure_index == 1U) second_attempt();
+    if (strcmp(argv[1], "queue-grows") == 0) {
+        if (failure_index == 1U) queue_grows();
         return 0;
     }
     if (strcmp(argv[1], "queue-bounds") == 0) { queue_bounds(); return 0; }
@@ -127,7 +142,8 @@ int main(int argc, char **argv) {
     } else if (initially_external) {
         assert(internal_calls == 0U && psram_calls == failure_index && reservations == 0U);
     } else {
-        assert(internal_calls == failure_index && releases == 1U && reservations == 1U);
+        assert(internal_calls == failure_index && releases == 1U);
+        assert(reservations == (deny_psram ? UPLOAD_RESERVE_ATTEMPTS : 1U));
         assert(psram_calls == (deny_psram ? 0U :
                                fail_psram ? failure_index : UPLOAD_ALLOCATION_COUNT));
         assert(external == !deny_psram);
@@ -192,7 +208,7 @@ class UploadAllocationTests(unittest.TestCase):
     def test_admitted_but_fragmented_internal_heap(self): self.scenario("fallback")
     def test_psram_admission_denied(self): self.scenario("denied")
     def test_psram_allocation_fails(self): self.scenario("fallback-fail")
-    def test_second_attempt_counts_the_queue_again(self): self.scenario("second-attempt")
+    def test_admission_while_the_queue_grows(self): self.scenario("queue-grows")
     def test_queue_count_bounds(self): self.scenario("queue-bounds")
     def test_existing_psram_failure_does_not_retry(self): self.scenario("external-fail")
 

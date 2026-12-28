@@ -188,7 +188,7 @@ assert setup_close_at < setup_close_failure_at < track_live_fil_at < return_setu
 # that exact capability; data/terminal paths always carry it into VM APIs.
 http_handler = body(HTTP, "upload_handler_sync(")
 claim_at = http_handler.index("jetkvm_virtual_media_claim_upload")
-reserve_at = http_handler.index("jetkvm_memory_policy_reserve")
+reserve_at = http_handler.index("reserve_upload_memory(")
 assert claim_at < reserve_at
 admission_failure = http_handler[
     reserve_at : http_handler.index("uint8_t *buffers", reserve_at)
