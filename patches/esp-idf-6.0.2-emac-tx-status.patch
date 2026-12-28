@@ -1,0 +1,80 @@
+diff --git a/components/esp_eth/include/esp_eth_mac_esp.h b/components/esp_eth/include/esp_eth_mac_esp.h
+--- a/components/esp_eth/include/esp_eth_mac_esp.h
++++ b/components/esp_eth/include/esp_eth_mac_esp.h
+@@ -181,6 +181,22 @@
+     }
+ #endif // SOC_EMAC_IEEE1588V2_SUPPORTED
+ 
++typedef struct {
++    uint32_t error_frames;
++    uint32_t underflows;
++    uint32_t late_collisions;
++    uint32_t excessive_collisions;
++    uint32_t collisions;
++    uint32_t no_carrier;
++    uint32_t loss_of_carrier;
++    uint32_t deferred;
++    uint32_t excessive_deferral;
++    uint32_t jabber_timeouts;
++    uint32_t flushed;
++} eth_esp32_emac_tx_counters_t;
++
++void esp_eth_mac_esp32_get_tx_counters(eth_esp32_emac_tx_counters_t *counters);
++
+ /**
+  * @brief Default ESP32's EMAC specific configuration
+  *
+diff --git a/components/esp_eth/src/mac/esp_eth_mac_esp_dma.c b/components/esp_eth/src/mac/esp_eth_mac_esp_dma.c
+--- a/components/esp_eth/src/mac/esp_eth_mac_esp_dma.c
++++ b/components/esp_eth/src/mac/esp_eth_mac_esp_dma.c
+@@ -135,6 +135,34 @@
+     }
+ }
+ 
++static eth_esp32_emac_tx_counters_t emac_esp_tx_counters;
++
++void esp_eth_mac_esp32_get_tx_counters(eth_esp32_emac_tx_counters_t *counters)
++{
++    *counters = emac_esp_tx_counters;
++}
++
++/* The DMA writes a frame's transmit status into its last descriptor when it
++   gives the descriptor back; it is read once, at reuse, and then cleared. */
++static void emac_esp_dma_count_tx_status(eth_dma_tx_descriptor_t *desc)
++{
++    if (!desc->TDES0.LastSegment) {
++        return;
++    }
++    emac_esp_tx_counters.error_frames += desc->TDES0.ErrSummary;
++    emac_esp_tx_counters.underflows += desc->TDES0.UnderflowErr;
++    emac_esp_tx_counters.late_collisions += desc->TDES0.LateCollision;
++    emac_esp_tx_counters.excessive_collisions += desc->TDES0.ExcessiveCollision;
++    emac_esp_tx_counters.collisions += desc->TDES0.CollisionCount;
++    emac_esp_tx_counters.no_carrier += desc->TDES0.NoCarrier;
++    emac_esp_tx_counters.loss_of_carrier += desc->TDES0.LossCarrier;
++    emac_esp_tx_counters.deferred += desc->TDES0.Deferred;
++    emac_esp_tx_counters.excessive_deferral += desc->TDES0.ExcessiveDeferral;
++    emac_esp_tx_counters.jabber_timeouts += desc->TDES0.JabberTimeout;
++    emac_esp_tx_counters.flushed += desc->TDES0.FrameFlushed;
++    desc->TDES0.Value &= ~0x1FFFFU;
++}
++
+ uint32_t emac_esp_dma_transmit_frame(emac_esp_dma_handle_t emac_esp_dma, uint8_t *buf, uint32_t length)
+ {
+     /* Get the number of Tx buffers to use for the frame */
+@@ -160,6 +188,7 @@
+         if (desc_iter->TDES0.Own != EMAC_LL_DMADESC_OWNER_CPU) {
+             goto err;
+         }
++        emac_esp_dma_count_tx_status(desc_iter);
+         /* Clear FIRST and LAST segment bits */
+         desc_iter->TDES0.FirstSegment = 0;
+         desc_iter->TDES0.LastSegment = 0;
+@@ -222,6 +251,7 @@
+         if (desc_iter->TDES0.Own != EMAC_LL_DMADESC_OWNER_CPU) {
+             goto err;
+         }
++        emac_esp_dma_count_tx_status(desc_iter);
+         /* Clear FIRST and LAST segment bits */
+         desc_iter->TDES0.FirstSegment = 0;
+         desc_iter->TDES0.LastSegment = 0;

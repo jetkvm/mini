@@ -23,6 +23,7 @@
 #include "jetkvm_board_config.h"
 #include "jetkvm_cloud_service.h"
 #include "jetkvm_device_state.h"
+#include "jetkvm_ethernet_selftest.h"
 #include "jetkvm_ethernet_stats.h"
 #include "jetkvm_screen.h"
 #include "jetkvm_usb_debugging.h"
@@ -553,6 +554,8 @@ static void eth_event_handler(void *arg, esp_event_base_t event_base,
                 (void)esp_eth_ioctl(eth_handle, ETH_CMD_G_SPEED, &speed);
                 (void)esp_eth_ioctl(eth_handle, ETH_CMD_G_DUPLEX_MODE, &duplex);
             }
+            jetkvm_ethernet_set_link(true, speed == ETH_SPEED_100M ? 100U : 10U,
+                                     duplex == ETH_DUPLEX_FULL);
             screen_network_set_link(true, eth_handle);
             jetkvm_network_settings_link_up();
             ESP_LOGI(ETH_TAG,
@@ -564,6 +567,7 @@ static void eth_event_handler(void *arg, esp_event_base_t event_base,
             break;
         }
         case ETHERNET_EVENT_DISCONNECTED:
+            jetkvm_ethernet_set_link(false, 0U, false);
             screen_network_set_link(false, eth_handle);
             ESP_LOGI(ETH_TAG, "Link Down");
             break;
@@ -571,6 +575,7 @@ static void eth_event_handler(void *arg, esp_event_base_t event_base,
             ESP_LOGI(ETH_TAG, "Started");
             break;
         case ETHERNET_EVENT_STOP:
+            jetkvm_ethernet_set_link(false, 0U, false);
             screen_network_set_link(false, eth_handle);
             ESP_LOGI(ETH_TAG, "Stopped");
             break;
@@ -658,12 +663,14 @@ void jetkvm_board_network_ethernet_start(void)
         ESP_LOGE(ETH_TAG, "EMAC init failed: %s", esp_err_to_name(eth_ret));
         return;
     }
+    jetkvm_ethernet_set_installed(eth_handle, phy);
     uint8_t mac_addr[6] = {0};
     if (esp_eth_ioctl(eth_handle, ETH_CMD_G_MAC_ADDR, mac_addr) == ESP_OK) {
         screen_network_set_mac(mac_addr);
     }
 
     ESP_ERROR_CHECK(esp_netif_attach(eth_netif, esp_eth_new_netif_glue(eth_handle)));
+    jetkvm_ethernet_selftest_attach(eth_handle, eth_netif);
 
     /* The EMAC passes only the multicast addresses in its 8-entry perfect
      * filter, which esp_netif fills from lwIP's MLD groups. lwIP never joins

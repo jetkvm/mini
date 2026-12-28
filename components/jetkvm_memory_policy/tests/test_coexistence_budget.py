@@ -248,7 +248,7 @@ assert http_upload_control == 3 * KIB
 assert http_pipeline_half_kib == 24
 assert http_upload_pipeline_payload == 48 * KIB
 assert screen_viewport == 9_600
-assert ethernet_dma_payload == 36_864
+assert ethernet_dma_payload == 46_080
 
 
 # The control heap is physically pre-carved, and its sub-budgets must fit it

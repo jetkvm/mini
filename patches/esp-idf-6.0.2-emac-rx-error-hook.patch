@@ -1,0 +1,48 @@
+diff --git a/components/esp_eth/include/esp_eth_mac_esp.h b/components/esp_eth/include/esp_eth_mac_esp.h
+--- a/components/esp_eth/include/esp_eth_mac_esp.h
++++ b/components/esp_eth/include/esp_eth_mac_esp.h
+@@ -140,6 +140,12 @@
+     ETH_MAC_ESP_CMD_DUMP_REGS,                                              /*!< Dump EMAC registers (debug option) */
+ } eth_mac_esp_io_cmd_t;
+ 
++/* Called on the EMAC receive task with an error frame that fits one DMA
++   buffer, before the driver drops it; length includes the 4 FCS bytes. */
++typedef void (*eth_esp32_emac_rx_error_hook_t)(const uint8_t *frame, uint32_t length, uint32_t status);
++
++void esp_eth_mac_esp32_set_rx_error_hook(eth_esp32_emac_rx_error_hook_t hook);
++
+ #ifdef SOC_EMAC_IEEE1588V2_SUPPORTED
+ /**
+  * @brief Configuration of PTP module
+diff --git a/components/esp_eth/src/mac/esp_eth_mac_esp_dma.c b/components/esp_eth/src/mac/esp_eth_mac_esp_dma.c
+--- a/components/esp_eth/src/mac/esp_eth_mac_esp_dma.c
++++ b/components/esp_eth/src/mac/esp_eth_mac_esp_dma.c
+@@ -520,11 +520,28 @@
+     return ret_len;
+ }
+ 
++static eth_esp32_emac_rx_error_hook_t emac_esp_rx_error_hook;
++
++void esp_eth_mac_esp32_set_rx_error_hook(eth_esp32_emac_rx_error_hook_t hook)
++{
++    emac_esp_rx_error_hook = hook;
++}
++
+ void emac_esp_dma_flush_recv_frame(emac_esp_dma_handle_t emac_esp_dma)
+ {
+     eth_dma_rx_descriptor_t *desc_iter = emac_esp_dma->rx_desc;
+ 
+     DMA_CACHE_INVALIDATE(desc_iter, EMAC_HAL_DMA_DESC_SIZE);
++    eth_esp32_emac_rx_error_hook_t hook = emac_esp_rx_error_hook;
++    if (hook != NULL && desc_iter->RDES0.FirstDescriptor && desc_iter->RDES0.LastDescriptor &&
++            desc_iter->RDES0.ErrSummary) {
++        uint32_t length = desc_iter->RDES0.FrameLength;
++        if (length > CONFIG_ETH_DMA_BUFFER_SIZE) {
++            length = CONFIG_ETH_DMA_BUFFER_SIZE;
++        }
++        DMA_CACHE_INVALIDATE(desc_iter->Buffer1Addr, CONFIG_ETH_DMA_BUFFER_SIZE);
++        hook((const uint8_t *)desc_iter->Buffer1Addr, length, desc_iter->RDES0.Value);
++    }
+     /* While not last descriptor => return back to DMA */
+     while (!desc_iter->RDES0.LastDescriptor) {
+         desc_iter->RDES0.Own = EMAC_LL_DMADESC_OWNER_DMA;
