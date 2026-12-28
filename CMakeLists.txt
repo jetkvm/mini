@@ -350,6 +350,11 @@ apply_managed_component_patch(patches/tinyusb-0.19.0-video-probe-while-streaming
 # without its first packet. The patch makes the driver try the microframe after
 # that.
 apply_managed_component_patch(patches/tinyusb-0.19.0-dwc2-iso-in-retry.patch)
+# Backport from TinyUSB (e42fa93570, a36960adcc): DWC2 latches GINTSTS.USBSUSP
+# while masked, so unmasking USBSUSPM on wakeup or ENUMDNE can fire a stale
+# suspend interrupt after DSTS.SUSPSTS has already cleared, and concurrent task
+# and ISR GINTMSK/DAINTMSK writes need usbd_spin_lock.
+apply_managed_component_patch(patches/tinyusb-0.19.0-dwc2-stale-suspend-irq.patch)
 apply_managed_component_patch(patches/esp_tinyusb-2.2.1-custom-msc-backend.patch)
 # A ninth string descriptor, for the configuration name (iConfiguration).
 apply_managed_component_patch(patches/esp_tinyusb-2.2.1-nine-strings.patch)
