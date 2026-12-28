@@ -71,7 +71,8 @@ static uint32_t cloud_changes(const jetkvm_cloud_config_t *before,
         changes |= JETKVM_DEVICE_CLOUD_CHANGE_APP_URL;
     }
     if (strcmp(before->cloud_token, after->cloud_token) != 0 ||
-        strcmp(before->google_identity, after->google_identity) != 0) {
+        strcmp(before->google_identity, after->google_identity) != 0 ||
+        strcmp(before->oidc_issuer, after->oidc_issuer) != 0) {
         changes |= JETKVM_DEVICE_CLOUD_CHANGE_REGISTRATION;
     }
     return changes;
@@ -242,7 +243,7 @@ esp_err_t jetkvm_device_state_cloud_set_urls(
 static esp_err_t set_registration_transaction(
     bool require_current, uint32_t expected_generation,
     const char *expected_cloud_url, const char *cloud_token,
-    const char *google_identity)
+    const char *google_identity, const char *oidc_issuer)
 {
     if (require_initialized() != ESP_OK) {
         return ESP_ERR_INVALID_STATE;
@@ -271,7 +272,7 @@ static esp_err_t set_registration_transaction(
     }
     *staged = s_state.cloud;
     esp_err_t err = jetkvm_cloud_config_set_registration(
-        staged, cloud_token, google_identity);
+        staged, cloud_token, google_identity, oidc_issuer);
     if (err != ESP_OK) {
         xSemaphoreGive(s_state.lock);
         cloud_config_free(staged);
@@ -294,19 +295,21 @@ static esp_err_t set_registration_transaction(
 }
 
 esp_err_t jetkvm_device_state_cloud_set_registration(
-    const char *cloud_token, const char *google_identity)
+    const char *cloud_token, const char *google_identity,
+    const char *oidc_issuer)
 {
     return set_registration_transaction(false, 0U, NULL, cloud_token,
-                                        google_identity);
+                                        google_identity, oidc_issuer);
 }
 
 esp_err_t jetkvm_device_state_cloud_set_registration_if_current(
     uint32_t expected_generation, const char *expected_cloud_url,
-    const char *cloud_token, const char *google_identity)
+    const char *cloud_token, const char *google_identity,
+    const char *oidc_issuer)
 {
     return set_registration_transaction(true, expected_generation,
                                         expected_cloud_url, cloud_token,
-                                        google_identity);
+                                        google_identity, oidc_issuer);
 }
 
 static esp_err_t clear_registration_transaction(

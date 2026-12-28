@@ -14,7 +14,10 @@
 #define CLOUD_NVS_NAMESPACE "jkvm_cloud"
 #define CLOUD_NVS_CONFIG_KEY "config"
 #define CLOUD_NVS_RECORD_MAGIC 0x46434b4aU /* "JKCF" in little endian */
+#define CLOUD_NVS_RECORD_V2_VERSION 2U
 
+/* A registration without an OIDC issuer (Google) keeps this version 1 record,
+ * so firmware from before the issuer field still reads it. */
 typedef struct {
     uint32_t magic;
     uint32_t schema_version;
@@ -23,11 +26,34 @@ typedef struct {
     char cloud_token[JETKVM_CLOUD_TOKEN_CAPACITY];
     char google_identity[JETKVM_CLOUD_IDENTITY_CAPACITY];
     uint32_t crc32;
+} cloud_nvs_record_v1_t;
+
+typedef struct {
+    uint32_t magic;
+    uint32_t schema_version;
+    char cloud_url[JETKVM_CLOUD_URL_CAPACITY];
+    char cloud_app_url[JETKVM_CLOUD_APP_URL_CAPACITY];
+    char cloud_token[JETKVM_CLOUD_TOKEN_CAPACITY];
+    char google_identity[JETKVM_CLOUD_IDENTITY_CAPACITY];
+    char oidc_issuer[JETKVM_CLOUD_OIDC_ISSUER_CAPACITY];
+    uint32_t crc32;
+} cloud_nvs_record_v2_t;
+
+typedef union {
+    cloud_nvs_record_v1_t v1;
+    cloud_nvs_record_v2_t v2;
 } cloud_nvs_record_t;
 
-_Static_assert(offsetof(cloud_nvs_record_t, crc32) + sizeof(uint32_t) ==
-                   sizeof(cloud_nvs_record_t),
+_Static_assert(offsetof(cloud_nvs_record_v1_t, crc32) + sizeof(uint32_t) ==
+                   sizeof(cloud_nvs_record_v1_t),
                "cloud record CRC must be the final field");
+_Static_assert(offsetof(cloud_nvs_record_v2_t, crc32) +
+                       sizeof(uint32_t) ==
+                   sizeof(cloud_nvs_record_v2_t),
+               "cloud record CRC must be the final field");
+_Static_assert(sizeof(cloud_nvs_record_v1_t) !=
+                   sizeof(cloud_nvs_record_v2_t),
+               "the record size tells the two versions apart");
 
 static uint32_t record_crc32(const void *data, size_t size)
 {
@@ -69,45 +95,65 @@ static void record_free(cloud_nvs_record_t *record)
     }
 }
 
-static bool record_valid(const cloud_nvs_record_t *record)
-{
-    return record && record->magic == CLOUD_NVS_RECORD_MAGIC &&
-           record->schema_version == JETKVM_CLOUD_CONFIG_SCHEMA_VERSION &&
-           record->crc32 == record_crc32(record,
-                                         offsetof(cloud_nvs_record_t, crc32));
-}
+#define COPY_FIELD(destination, source, field) \
+    memcpy((destination)->field, (source)->field, sizeof((destination)->field))
+#define COPY_REGISTRATION_FIELDS(destination, source)       \
+    do {                                                    \
+        COPY_FIELD(destination, source, cloud_url);         \
+        COPY_FIELD(destination, source, cloud_app_url);     \
+        COPY_FIELD(destination, source, cloud_token);       \
+        COPY_FIELD(destination, source, google_identity);   \
+    } while (0)
 
-static void record_to_config(const cloud_nvs_record_t *record,
-                             jetkvm_cloud_config_t *config)
+static esp_err_t record_to_config(const cloud_nvs_record_t *record,
+                                  size_t record_size,
+                                  jetkvm_cloud_config_t *config)
 {
+    bool has_issuer = record_size == sizeof(record->v2);
+    uint32_t expected_version = has_issuer
+                                    ? CLOUD_NVS_RECORD_V2_VERSION
+                                    : JETKVM_CLOUD_CONFIG_SCHEMA_VERSION;
+    if (record->v1.magic != CLOUD_NVS_RECORD_MAGIC ||
+        record->v1.schema_version != expected_version) {
+        return ESP_ERR_INVALID_VERSION;
+    }
+    uint32_t stored_crc = has_issuer ? record->v2.crc32
+                                     : record->v1.crc32;
+    size_t crc_offset = has_issuer
+                            ? offsetof(cloud_nvs_record_v2_t, crc32)
+                            : offsetof(cloud_nvs_record_v1_t, crc32);
+    if (stored_crc != record_crc32(record, crc_offset)) {
+        return ESP_ERR_INVALID_CRC;
+    }
     memset(config, 0, sizeof(*config));
-    config->schema_version = record->schema_version;
-    memcpy(config->cloud_url, record->cloud_url,
-           sizeof(config->cloud_url));
-    memcpy(config->cloud_app_url, record->cloud_app_url,
-           sizeof(config->cloud_app_url));
-    memcpy(config->cloud_token, record->cloud_token,
-           sizeof(config->cloud_token));
-    memcpy(config->google_identity, record->google_identity,
-           sizeof(config->google_identity));
+    config->schema_version = JETKVM_CLOUD_CONFIG_SCHEMA_VERSION;
+    if (has_issuer) {
+        COPY_REGISTRATION_FIELDS(config, &record->v2);
+        COPY_FIELD(config, &record->v2, oidc_issuer);
+    } else {
+        COPY_REGISTRATION_FIELDS(config, &record->v1);
+    }
+    return ESP_OK;
 }
 
-static void config_to_record(const jetkvm_cloud_config_t *config,
-                             cloud_nvs_record_t *record)
+static size_t config_to_record(const jetkvm_cloud_config_t *config,
+                               cloud_nvs_record_t *record)
 {
     memset(record, 0, sizeof(*record));
-    record->magic = CLOUD_NVS_RECORD_MAGIC;
-    record->schema_version = JETKVM_CLOUD_CONFIG_SCHEMA_VERSION;
-    memcpy(record->cloud_url, config->cloud_url,
-           sizeof(record->cloud_url));
-    memcpy(record->cloud_app_url, config->cloud_app_url,
-           sizeof(record->cloud_app_url));
-    memcpy(record->cloud_token, config->cloud_token,
-           sizeof(record->cloud_token));
-    memcpy(record->google_identity, config->google_identity,
-           sizeof(record->google_identity));
-    record->crc32 = record_crc32(record,
-                                 offsetof(cloud_nvs_record_t, crc32));
+    record->v1.magic = CLOUD_NVS_RECORD_MAGIC;
+    if (config->oidc_issuer[0] == '\0') {
+        record->v1.schema_version = JETKVM_CLOUD_CONFIG_SCHEMA_VERSION;
+        COPY_REGISTRATION_FIELDS(&record->v1, config);
+        record->v1.crc32 = record_crc32(
+            record, offsetof(cloud_nvs_record_v1_t, crc32));
+        return sizeof(record->v1);
+    }
+    record->v2.schema_version = CLOUD_NVS_RECORD_V2_VERSION;
+    COPY_REGISTRATION_FIELDS(&record->v2, config);
+    COPY_FIELD(&record->v2, config, oidc_issuer);
+    record->v2.crc32 = record_crc32(
+        record, offsetof(cloud_nvs_record_v2_t, crc32));
+    return sizeof(record->v2);
 }
 
 esp_err_t jetkvm_cloud_config_load(jetkvm_cloud_config_t *config)
@@ -136,7 +182,8 @@ esp_err_t jetkvm_cloud_config_load(jetkvm_cloud_config_t *config)
         nvs_close(handle);
         return err;
     }
-    if (record_size != sizeof(cloud_nvs_record_t)) {
+    if (record_size != sizeof(cloud_nvs_record_v1_t) &&
+        record_size != sizeof(cloud_nvs_record_v2_t)) {
         nvs_close(handle);
         return ESP_ERR_INVALID_SIZE;
     }
@@ -152,17 +199,11 @@ esp_err_t jetkvm_cloud_config_load(jetkvm_cloud_config_t *config)
         record_free(record);
         return err;
     }
-    if (record->magic != CLOUD_NVS_RECORD_MAGIC ||
-        record->schema_version != JETKVM_CLOUD_CONFIG_SCHEMA_VERSION) {
-        record_free(record);
-        return ESP_ERR_INVALID_VERSION;
-    }
-    if (!record_valid(record)) {
-        record_free(record);
-        return ESP_ERR_INVALID_CRC;
-    }
-    record_to_config(record, config);
+    err = record_to_config(record, record_size, config);
     record_free(record);
+    if (err != ESP_OK) {
+        return err;
+    }
     return jetkvm_cloud_config_validate(config) ? ESP_OK :
                                                   ESP_ERR_INVALID_STATE;
 }
@@ -176,7 +217,7 @@ esp_err_t jetkvm_cloud_config_save(const jetkvm_cloud_config_t *config)
     if (!record) {
         return ESP_ERR_NO_MEM;
     }
-    config_to_record(config, record);
+    size_t record_size = config_to_record(config, record);
 
     nvs_handle_t handle;
     esp_err_t err = nvs_open(CLOUD_NVS_NAMESPACE, NVS_READWRITE, &handle);
@@ -184,8 +225,7 @@ esp_err_t jetkvm_cloud_config_save(const jetkvm_cloud_config_t *config)
         record_free(record);
         return err;
     }
-    err = nvs_set_blob(handle, CLOUD_NVS_CONFIG_KEY,
-                       record, sizeof(*record));
+    err = nvs_set_blob(handle, CLOUD_NVS_CONFIG_KEY, record, record_size);
     if (err == ESP_OK) {
         err = nvs_commit(handle);
     }

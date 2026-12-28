@@ -20,6 +20,10 @@ extern "C" {
 
 #define JETKVM_OIDC_MAX_TOKEN_BYTES 8192U
 #define JETKVM_OIDC_MAX_JWKS_BYTES 32768U
+#define JETKVM_OIDC_MAX_DISCOVERY_BYTES 16384U
+#define JETKVM_OIDC_MAX_ISSUER_BYTES 255U
+#define JETKVM_OIDC_MAX_URL_BYTES 512U
+#define JETKVM_OIDC_DISCOVERY_PATH "/.well-known/openid-configuration"
 #define JETKVM_OIDC_MAX_KEYS 8U
 #define JETKVM_OIDC_MAX_KID_BYTES 128U
 #define JETKVM_OIDC_MAX_AUDIENCES 8U
@@ -52,6 +56,8 @@ typedef enum {
     JETKVM_OIDC_BUSY,
     JETKVM_OIDC_NO_MEMORY,
     JETKVM_OIDC_CRYPTO_ERROR,
+    JETKVM_OIDC_INVALID_DISCOVERY,
+    JETKVM_OIDC_IDENTITY_MISMATCH,
 } jetkvm_oidc_status_t;
 
 typedef enum {
@@ -65,7 +71,7 @@ typedef struct {
     uint8_t signature[JETKVM_OIDC_MAX_SIGNATURE_BYTES];
     size_t signature_length;
     char kid[JETKVM_OIDC_MAX_KID_BYTES + 1U];
-    char issuer[sizeof(JETKVM_OIDC_GOOGLE_ISSUER)];
+    char issuer[JETKVM_OIDC_MAX_ISSUER_BYTES + 1U];
     char audiences[JETKVM_OIDC_MAX_AUDIENCES]
                   [JETKVM_OIDC_MAX_AUDIENCE_BYTES + 1U];
     size_t audience_count;
@@ -89,12 +95,13 @@ typedef struct {
     size_t length;
     uint32_t max_age_s;
     void *handle;
-} jetkvm_oidc_jwks_response_t;
+} jetkvm_oidc_document_t;
 
-typedef jetkvm_oidc_status_t (*jetkvm_oidc_fetch_jwks_fn)(
-    void *context, jetkvm_oidc_jwks_response_t *response);
-typedef void (*jetkvm_oidc_release_jwks_fn)(
-    void *context, jetkvm_oidc_jwks_response_t *response);
+typedef jetkvm_oidc_status_t (*jetkvm_oidc_fetch_fn)(
+    void *context, const char *url, size_t max_bytes,
+    jetkvm_oidc_document_t *document);
+typedef void (*jetkvm_oidc_release_fn)(
+    void *context, jetkvm_oidc_document_t *document);
 typedef jetkvm_oidc_status_t (*jetkvm_oidc_verify_rs256_fn)(
     void *context, const jetkvm_oidc_jwk_t *key,
     const uint8_t *message, size_t message_length,
@@ -105,15 +112,18 @@ typedef struct {
     uint32_t default_jwks_ttl_s;
     uint32_t max_jwks_ttl_s;
     uint32_t minimum_refresh_interval_s;
+    const char *google_jwks_url;
 } jetkvm_oidc_core_config_t;
 
 typedef struct {
     jetkvm_oidc_core_config_t config;
-    jetkvm_oidc_fetch_jwks_fn fetch_jwks;
-    jetkvm_oidc_release_jwks_fn release_jwks;
+    jetkvm_oidc_fetch_fn fetch;
+    jetkvm_oidc_release_fn release;
     jetkvm_oidc_verify_rs256_fn verify_rs256;
     void *io_context;
     void *crypto_context;
+    char issuer[JETKVM_OIDC_MAX_ISSUER_BYTES + 1U];
+    char jwks_uri[JETKVM_OIDC_MAX_URL_BYTES + 1U];
     jetkvm_oidc_jwk_t keys[JETKVM_OIDC_MAX_KEYS];
     size_t key_count;
     uint64_t cache_expires_at_ms;
@@ -133,14 +143,21 @@ jetkvm_oidc_status_t jetkvm_oidc_parse_jwks(
     jetkvm_oidc_jwk_t *keys, size_t keys_capacity,
     size_t *key_count);
 
+jetkvm_oidc_status_t jetkvm_oidc_parse_discovery(
+    const char *document, size_t document_length, const char *issuer,
+    char *jwks_uri, size_t jwks_uri_capacity);
+
 const jetkvm_oidc_jwk_t *jetkvm_oidc_find_key(
     const jetkvm_oidc_jwk_t *keys, size_t key_count,
     const char *kid);
 
+/* An empty or NULL issuer, or JETKVM_OIDC_GOOGLE_ISSUER, means Google.
+ * `expected` is the cloud's client ID for a registration and the saved
+ * identity for a session. */
 jetkvm_oidc_status_t jetkvm_oidc_validate_claims(
     const jetkvm_oidc_token_t *token,
     jetkvm_oidc_validation_mode_t mode,
-    const char *registration_client_id,
+    const char *issuer, const char *expected,
     int64_t now_s, uint32_t clock_skew_s,
     char *identity, size_t identity_capacity);
 
@@ -151,8 +168,8 @@ bool jetkvm_oidc_parse_cache_max_age(
 jetkvm_oidc_status_t jetkvm_oidc_core_validator_init(
     jetkvm_oidc_core_validator_t *validator,
     const jetkvm_oidc_core_config_t *config,
-    jetkvm_oidc_fetch_jwks_fn fetch_jwks,
-    jetkvm_oidc_release_jwks_fn release_jwks,
+    jetkvm_oidc_fetch_fn fetch,
+    jetkvm_oidc_release_fn release,
     void *io_context,
     jetkvm_oidc_verify_rs256_fn verify_rs256,
     void *crypto_context);
@@ -164,7 +181,7 @@ jetkvm_oidc_status_t jetkvm_oidc_core_validate_at(
     jetkvm_oidc_core_validator_t *validator,
     jetkvm_oidc_validation_mode_t mode,
     const char *compact_token, size_t token_length,
-    const char *registration_client_id,
+    const char *issuer, const char *expected,
     int64_t wall_clock_now_s, uint64_t monotonic_now_ms,
     char *identity, size_t identity_capacity);
 

@@ -23,4 +23,5 @@ esp_err_t jetkvm_device_state_cloud_public_snapshot(
     jetkvm_device_cloud_public_state_t *state);
 esp_err_t jetkvm_device_state_cloud_set_registration_if_current(
     uint32_t expected_generation, const char *expected_cloud_url,
-    const char *cloud_token, const char *google_identity);
+    const char *cloud_token, const char *google_identity,
+    const char *oidc_issuer);

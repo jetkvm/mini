@@ -546,6 +546,13 @@ void fake_state_reset(bool registered, const char *token,
     (void)pthread_mutex_unlock(&s_state_lock);
 }
 
+void fake_state_set_issuer(const char *issuer)
+{
+    (void)pthread_mutex_lock(&s_state_lock);
+    copy_string(s_config.oidc_issuer, sizeof(s_config.oidc_issuer), issuer);
+    (void)pthread_mutex_unlock(&s_state_lock);
+}
+
 uint32_t fake_state_replace(bool registered, const char *token,
                             const char *identity, bool notify)
 {
@@ -712,13 +719,36 @@ void jetkvm_time_sync_stop(void)
     (void)pthread_mutex_unlock(&s_time_lock);
 }
 
+static pthread_mutex_t s_oidc_lock = PTHREAD_MUTEX_INITIALIZER;
+static char s_oidc_issuer[JETKVM_CLOUD_OIDC_ISSUER_CAPACITY];
+static char s_oidc_saved_identity[JETKVM_CLOUD_IDENTITY_CAPACITY];
+
+bool fake_oidc_last_check_is(const char *issuer, const char *saved_identity)
+{
+    (void)pthread_mutex_lock(&s_oidc_lock);
+    bool same = strcmp(s_oidc_issuer, issuer) == 0 &&
+                strcmp(s_oidc_saved_identity, saved_identity) == 0;
+    (void)pthread_mutex_unlock(&s_oidc_lock);
+    return same;
+}
+
 jetkvm_oidc_status_t jetkvm_oidc_validate_session(
     jetkvm_oidc_validator_t *validator, const char *id_token,
+    const char *issuer, const char *saved_identity,
     char *identity, size_t identity_capacity)
 {
+    (void)pthread_mutex_lock(&s_oidc_lock);
+    copy_string(s_oidc_issuer, sizeof(s_oidc_issuer), issuer);
+    copy_string(s_oidc_saved_identity, sizeof(s_oidc_saved_identity),
+                saved_identity);
+    (void)pthread_mutex_unlock(&s_oidc_lock);
     if (validator && id_token &&
         strcmp(id_token, "jwks-unavailable") == 0) {
         return JETKVM_OIDC_JWKS_UNAVAILABLE;
+    }
+    if (validator && id_token &&
+        strcmp(id_token, "invalid-discovery") == 0) {
+        return JETKVM_OIDC_INVALID_DISCOVERY;
     }
     if (!validator || !id_token || strncmp(id_token, "ok:", 3U) != 0) {
         return JETKVM_OIDC_INVALID;

@@ -112,12 +112,21 @@ bool jetkvm_cloud_config_validate(const jetkvm_cloud_config_t *config)
                         sizeof(config->cloud_app_url)) ||
         !visible_ascii(config->cloud_token, sizeof(config->cloud_token), true) ||
         !visible_ascii(config->google_identity,
-                       sizeof(config->google_identity), true)) {
+                       sizeof(config->google_identity), true) ||
+        (config->oidc_issuer[0] != '\0' &&
+         !valid_base_url(config->oidc_issuer,
+                         sizeof(config->oidc_issuer)))) {
         return false;
     }
     bool has_token = config->cloud_token[0] != '\0';
     bool has_identity = config->google_identity[0] != '\0';
-    return has_token == has_identity;
+    return has_token == has_identity &&
+           (has_token || config->oidc_issuer[0] == '\0');
+}
+
+bool jetkvm_cloud_config_oidc_issuer_valid(const char *issuer)
+{
+    return valid_base_url(issuer, JETKVM_CLOUD_OIDC_ISSUER_CAPACITY);
 }
 
 bool jetkvm_cloud_config_is_registered(const jetkvm_cloud_config_t *config)
@@ -152,16 +161,21 @@ esp_err_t jetkvm_cloud_config_set_urls(
 
 esp_err_t jetkvm_cloud_config_set_registration(
     jetkvm_cloud_config_t *config,
-    const char *cloud_token, const char *google_identity)
+    const char *cloud_token, const char *google_identity,
+    const char *oidc_issuer)
 {
     if (!config ||
         !visible_ascii(cloud_token, JETKVM_CLOUD_TOKEN_CAPACITY, false) ||
         !visible_ascii(google_identity,
-                       JETKVM_CLOUD_IDENTITY_CAPACITY, false)) {
+                       JETKVM_CLOUD_IDENTITY_CAPACITY, false) ||
+        !oidc_issuer ||
+        (oidc_issuer[0] != '\0' &&
+         !jetkvm_cloud_config_oidc_issuer_valid(oidc_issuer))) {
         return ESP_ERR_INVALID_ARG;
     }
     char token_copy[JETKVM_CLOUD_TOKEN_CAPACITY];
     char identity_copy[JETKVM_CLOUD_IDENTITY_CAPACITY];
+    char issuer_copy[JETKVM_CLOUD_OIDC_ISSUER_CAPACITY] = { 0 };
     esp_err_t err = copy_value(token_copy, sizeof(token_copy),
                                cloud_token, false);
     if (err != ESP_OK) {
@@ -172,8 +186,13 @@ esp_err_t jetkvm_cloud_config_set_registration(
     if (err != ESP_OK) {
         return err;
     }
+    err = copy_value(issuer_copy, sizeof(issuer_copy), oidc_issuer, true);
+    if (err != ESP_OK) {
+        return err;
+    }
     memcpy(config->cloud_token, token_copy, sizeof(token_copy));
     memcpy(config->google_identity, identity_copy, sizeof(identity_copy));
+    memcpy(config->oidc_issuer, issuer_copy, sizeof(issuer_copy));
     return ESP_OK;
 }
 
@@ -184,4 +203,5 @@ void jetkvm_cloud_config_clear_registration(jetkvm_cloud_config_t *config)
     }
     memset(config->cloud_token, 0, sizeof(config->cloud_token));
     memset(config->google_identity, 0, sizeof(config->google_identity));
+    memset(config->oidc_issuer, 0, sizeof(config->oidc_issuer));
 }

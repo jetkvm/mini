@@ -480,6 +480,7 @@ void jetkvm_oidc_core_default_config(jetkvm_oidc_core_config_t *config)
     config->default_jwks_ttl_s = 3600U;
     config->max_jwks_ttl_s = OIDC_MAX_CACHE_TTL_S;
     config->minimum_refresh_interval_s = 30U;
+    config->google_jwks_url = JETKVM_OIDC_GOOGLE_JWKS_URL;
 }
 
 jetkvm_oidc_status_t jetkvm_oidc_parse_token(
@@ -573,6 +574,91 @@ static bool valid_rsa_exponent(const uint8_t *exponent, size_t length)
     return greater_than_two;
 }
 
+static cJSON *parse_json_document(const char *document, size_t length)
+{
+    if (memchr(document, '\0', length) ||
+        !json_prescan((const uint8_t *)document, length,
+                      OIDC_MAX_JSON_DEPTH)) {
+        return NULL;
+    }
+    const char *parse_end = NULL;
+    cJSON *root = cJSON_ParseWithLengthOpts(document, length,
+                                            &parse_end, false);
+    /* cJSON stops at the closing brace; Google's document ends in "}\n". */
+    while (parse_end && parse_end < document + length &&
+           (*parse_end == ' ' || *parse_end == '\t' ||
+            *parse_end == '\n' || *parse_end == '\r')) {
+        ++parse_end;
+    }
+    if (!root || !cJSON_IsObject(root) || parse_end != document + length) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    return root;
+}
+
+static bool http_url_with_host(const char *url, size_t length)
+{
+    size_t authority = 0U;
+    if (length > 8U && memcmp(url, "https://", 8U) == 0) {
+        authority = 8U;
+    } else if (length > 7U && memcmp(url, "http://", 7U) == 0) {
+        authority = 7U;
+    } else {
+        return false;
+    }
+    if (url[authority] == '/' || url[authority] == '?' ||
+        url[authority] == '#') {
+        return false;
+    }
+    for (size_t index = 0U; index < length; ++index) {
+        unsigned char c = (unsigned char)url[index];
+        if (c < 0x21U || c > 0x7eU) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool is_google_issuer(const char *issuer)
+{
+    return !issuer || issuer[0] == '\0' ||
+           strcmp(issuer, JETKVM_OIDC_GOOGLE_ISSUER) == 0;
+}
+
+jetkvm_oidc_status_t jetkvm_oidc_parse_discovery(
+    const char *document, size_t document_length, const char *issuer,
+    char *jwks_uri, size_t jwks_uri_capacity)
+{
+    if (!document || !issuer || !jwks_uri || jwks_uri_capacity == 0U) {
+        return JETKVM_OIDC_INVALID_ARGUMENT;
+    }
+    jwks_uri[0] = '\0';
+    if (document_length == 0U ||
+        document_length > JETKVM_OIDC_MAX_DISCOVERY_BYTES) {
+        return JETKVM_OIDC_INVALID_DISCOVERY;
+    }
+    cJSON *root = parse_json_document(document, document_length);
+    if (!root) {
+        return JETKVM_OIDC_INVALID_DISCOVERY;
+    }
+    bool duplicate = false;
+    cJSON *reported = unique_object_item(root, "issuer", &duplicate);
+    bool valid = !duplicate && cJSON_IsString(reported) &&
+                 strcmp(reported->valuestring, issuer) == 0;
+    cJSON *uri = valid ? unique_object_item(root, "jwks_uri", &duplicate)
+                       : NULL;
+    valid = valid && !duplicate &&
+            copy_json_string(uri, jwks_uri, jwks_uri_capacity, false) &&
+            http_url_with_host(jwks_uri, strlen(jwks_uri));
+    cJSON_Delete(root);
+    if (!valid) {
+        jwks_uri[0] = '\0';
+        return JETKVM_OIDC_INVALID_DISCOVERY;
+    }
+    return JETKVM_OIDC_OK;
+}
+
 jetkvm_oidc_status_t jetkvm_oidc_parse_jwks(
     const char *jwks, size_t jwks_length,
     jetkvm_oidc_jwk_t *keys, size_t keys_capacity,
@@ -582,28 +668,13 @@ jetkvm_oidc_status_t jetkvm_oidc_parse_jwks(
         return JETKVM_OIDC_INVALID_ARGUMENT;
     }
     *key_count = 0U;
-    if (jwks_length == 0U || jwks_length > JETKVM_OIDC_MAX_JWKS_BYTES ||
-        memchr(jwks, '\0', jwks_length)) {
+    if (jwks_length == 0U || jwks_length > JETKVM_OIDC_MAX_JWKS_BYTES) {
         return jwks_length > JETKVM_OIDC_MAX_JWKS_BYTES
                    ? JETKVM_OIDC_INPUT_TOO_LARGE
                    : JETKVM_OIDC_INVALID_JWKS;
     }
-    if (!json_prescan((const uint8_t *)jwks, jwks_length,
-                      OIDC_MAX_JSON_DEPTH)) {
-        return JETKVM_OIDC_INVALID_JWKS;
-    }
-
-    const char *parse_end = NULL;
-    cJSON *root = cJSON_ParseWithLengthOpts(jwks, jwks_length,
-                                            &parse_end, false);
-    /* cJSON stops at the closing brace; Google's document ends in "}\n". */
-    while (parse_end && parse_end < jwks + jwks_length &&
-           (*parse_end == ' ' || *parse_end == '\t' ||
-            *parse_end == '\n' || *parse_end == '\r')) {
-        ++parse_end;
-    }
-    if (!root || !cJSON_IsObject(root) || parse_end != jwks + jwks_length) {
-        cJSON_Delete(root);
+    cJSON *root = parse_json_document(jwks, jwks_length);
+    if (!root) {
         return JETKVM_OIDC_INVALID_JWKS;
     }
     bool duplicate = false;
@@ -722,10 +793,23 @@ const jetkvm_oidc_jwk_t *jetkvm_oidc_find_key(
     return NULL;
 }
 
+static bool identity_matches(const char *identity, size_t identity_length,
+                             const char *audience, const char *subject)
+{
+    size_t audience_length = strlen(audience);
+    size_t subject_length = strlen(subject);
+    return audience_length < identity_length &&
+           identity_length - audience_length - 1U == subject_length &&
+           memcmp(identity, audience, audience_length) == 0 &&
+           identity[audience_length] == ':' &&
+           memcmp(identity + audience_length + 1U, subject,
+                  subject_length) == 0;
+}
+
 jetkvm_oidc_status_t jetkvm_oidc_validate_claims(
     const jetkvm_oidc_token_t *token,
     jetkvm_oidc_validation_mode_t mode,
-    const char *registration_client_id,
+    const char *issuer, const char *expected,
     int64_t now_s, uint32_t clock_skew_s,
     char *identity, size_t identity_capacity)
 {
@@ -739,8 +823,10 @@ jetkvm_oidc_status_t jetkvm_oidc_validate_claims(
     if (now_s < OIDC_MIN_TRUSTED_UNIX_TIME) {
         return JETKVM_OIDC_CLOCK_NOT_READY;
     }
-    if (strcmp(token->issuer, JETKVM_OIDC_GOOGLE_ISSUER) != 0 &&
-        strcmp(token->issuer, JETKVM_OIDC_GOOGLE_ISSUER_LEGACY) != 0) {
+    if (is_google_issuer(issuer)
+            ? strcmp(token->issuer, JETKVM_OIDC_GOOGLE_ISSUER) != 0 &&
+                  strcmp(token->issuer, JETKVM_OIDC_GOOGLE_ISSUER_LEGACY) != 0
+            : strcmp(token->issuer, issuer) != 0) {
         return JETKVM_OIDC_INVALID_ISSUER;
     }
     if (token->audience_count == 0U ||
@@ -765,34 +851,55 @@ jetkvm_oidc_status_t jetkvm_oidc_validate_claims(
         return JETKVM_OIDC_TOKEN_NOT_YET_VALID;
     }
 
-    if (mode == JETKVM_OIDC_REGISTRATION) {
-        size_t client_length = bounded_string_length(
-            registration_client_id, JETKVM_OIDC_MAX_AUDIENCE_BYTES + 1U);
-        if (client_length == 0U ||
-            client_length > JETKVM_OIDC_MAX_AUDIENCE_BYTES) {
-            return JETKVM_OIDC_INVALID_AUDIENCE;
+    if (mode == JETKVM_OIDC_SESSION) {
+        size_t identity_length = bounded_string_length(
+            expected, JETKVM_OIDC_IDENTITY_CAPACITY);
+        if (identity_length == 0U ||
+            identity_length >= JETKVM_OIDC_IDENTITY_CAPACITY) {
+            return JETKVM_OIDC_IDENTITY_MISMATCH;
         }
         bool matched = false;
         for (size_t index = 0U; index < token->audience_count; ++index) {
-            if (strcmp(token->audiences[index], registration_client_id) == 0) {
+            if (identity_matches(expected, identity_length,
+                                 token->audiences[index], token->subject)) {
                 matched = true;
                 break;
             }
         }
         if (!matched) {
-            return JETKVM_OIDC_INVALID_AUDIENCE;
+            return JETKVM_OIDC_IDENTITY_MISMATCH;
         }
+        if (identity_length + 1U > identity_capacity) {
+            return JETKVM_OIDC_IDENTITY_TOO_LARGE;
+        }
+        memcpy(identity, expected, identity_length + 1U);
+        return JETKVM_OIDC_OK;
     }
 
-    size_t audience_length = strlen(token->audiences[0]);
+    size_t client_length = bounded_string_length(
+        expected, JETKVM_OIDC_MAX_AUDIENCE_BYTES + 1U);
+    if (client_length == 0U ||
+        client_length > JETKVM_OIDC_MAX_AUDIENCE_BYTES) {
+        return JETKVM_OIDC_INVALID_AUDIENCE;
+    }
+    bool matched = false;
+    for (size_t index = 0U; index < token->audience_count; ++index) {
+        if (strcmp(token->audiences[index], expected) == 0) {
+            matched = true;
+            break;
+        }
+    }
+    if (!matched) {
+        return JETKVM_OIDC_INVALID_AUDIENCE;
+    }
+
     size_t subject_length = strlen(token->subject);
-    if (audience_length > SIZE_MAX - subject_length - 2U ||
-        audience_length + subject_length + 2U > identity_capacity) {
+    if (client_length + subject_length + 2U > identity_capacity) {
         return JETKVM_OIDC_IDENTITY_TOO_LARGE;
     }
-    memcpy(identity, token->audiences[0], audience_length);
-    identity[audience_length] = ':';
-    memcpy(identity + audience_length + 1U, token->subject,
+    memcpy(identity, expected, client_length);
+    identity[client_length] = ':';
+    memcpy(identity + client_length + 1U, token->subject,
            subject_length + 1U);
     return JETKVM_OIDC_OK;
 }
@@ -933,6 +1040,12 @@ bool jetkvm_oidc_parse_cache_max_age(
     return found;
 }
 
+static bool valid_url_argument(const char *url, size_t maximum)
+{
+    size_t length = bounded_string_length(url, maximum + 1U);
+    return length <= maximum && http_url_with_host(url, length);
+}
+
 static bool valid_core_config(const jetkvm_oidc_core_config_t *config)
 {
     return config && config->clock_skew_s <= OIDC_MAX_CLOCK_SKEW_S &&
@@ -940,26 +1053,28 @@ static bool valid_core_config(const jetkvm_oidc_core_config_t *config)
            config->max_jwks_ttl_s <= OIDC_MAX_CACHE_TTL_S &&
            config->minimum_refresh_interval_s > 0U &&
            config->minimum_refresh_interval_s <=
-               OIDC_MAX_REFRESH_INTERVAL_S;
+               OIDC_MAX_REFRESH_INTERVAL_S &&
+           valid_url_argument(config->google_jwks_url,
+                              JETKVM_OIDC_MAX_URL_BYTES);
 }
 
 jetkvm_oidc_status_t jetkvm_oidc_core_validator_init(
     jetkvm_oidc_core_validator_t *validator,
     const jetkvm_oidc_core_config_t *config,
-    jetkvm_oidc_fetch_jwks_fn fetch_jwks,
-    jetkvm_oidc_release_jwks_fn release_jwks,
+    jetkvm_oidc_fetch_fn fetch,
+    jetkvm_oidc_release_fn release,
     void *io_context,
     jetkvm_oidc_verify_rs256_fn verify_rs256,
     void *crypto_context)
 {
-    if (!validator || !valid_core_config(config) || !fetch_jwks ||
+    if (!validator || !valid_core_config(config) || !fetch ||
         !verify_rs256) {
         return JETKVM_OIDC_INVALID_ARGUMENT;
     }
     memset(validator, 0, sizeof(*validator));
     validator->config = *config;
-    validator->fetch_jwks = fetch_jwks;
-    validator->release_jwks = release_jwks;
+    validator->fetch = fetch;
+    validator->release = release;
     validator->verify_rs256 = verify_rs256;
     validator->io_context = io_context;
     validator->crypto_context = crypto_context;
@@ -974,6 +1089,7 @@ void jetkvm_oidc_core_validator_invalidate(
     }
     secure_clear(validator->keys, sizeof(validator->keys));
     validator->key_count = 0U;
+    validator->jwks_uri[0] = '\0';
     validator->cache_expires_at_ms = 0U;
     validator->cache_installed = false;
     validator->last_refresh_attempt_ms = 0U;
@@ -994,28 +1110,81 @@ static bool refresh_allowed(const jetkvm_oidc_core_validator_t *validator,
     return now_ms - validator->last_refresh_attempt_ms >= interval_ms;
 }
 
+static void release_document(jetkvm_oidc_core_validator_t *validator,
+                             jetkvm_oidc_document_t *document)
+{
+    if (validator->release) {
+        validator->release(validator->io_context, document);
+    }
+}
+
+/* As go-oidc: GET <issuer without one trailing slash> + DISCOVERY_PATH, the
+ * document must name the same issuer, and its jwks_uri holds the keys. */
+static jetkvm_oidc_status_t discover_jwks_uri(
+    jetkvm_oidc_core_validator_t *validator, char *url, size_t capacity)
+{
+    size_t issuer_length = strlen(validator->issuer);
+    if (validator->issuer[issuer_length - 1U] == '/') {
+        --issuer_length;
+    }
+    if (issuer_length + sizeof(JETKVM_OIDC_DISCOVERY_PATH) > capacity) {
+        return JETKVM_OIDC_INVALID_ARGUMENT;
+    }
+    memcpy(url, validator->issuer, issuer_length);
+    memcpy(url + issuer_length, JETKVM_OIDC_DISCOVERY_PATH,
+           sizeof(JETKVM_OIDC_DISCOVERY_PATH));
+
+    jetkvm_oidc_document_t document = {
+        .max_age_s = JETKVM_OIDC_JWKS_TTL_UNSPECIFIED,
+    };
+    jetkvm_oidc_status_t status = validator->fetch(
+        validator->io_context, url, JETKVM_OIDC_MAX_DISCOVERY_BYTES,
+        &document);
+    if (status == JETKVM_OIDC_OK) {
+        status = document.data
+                     ? jetkvm_oidc_parse_discovery(
+                           document.data, document.length,
+                           validator->issuer, url, capacity)
+                     : JETKVM_OIDC_INVALID_DISCOVERY;
+    }
+    release_document(validator, &document);
+    return status;
+}
+
 static jetkvm_oidc_status_t refresh_keys(
     jetkvm_oidc_core_validator_t *validator, uint64_t now_ms)
 {
     validator->refresh_attempted = true;
     validator->last_refresh_attempt_ms = now_ms;
 
-    jetkvm_oidc_jwks_response_t response = {
+    bool google = validator->issuer[0] == '\0';
+    if (!google && validator->jwks_uri[0] == '\0') {
+        jetkvm_oidc_status_t discovery_status = discover_jwks_uri(
+            validator, validator->jwks_uri, sizeof(validator->jwks_uri));
+        if (discovery_status != JETKVM_OIDC_OK) {
+            validator->jwks_uri[0] = '\0';
+            return discovery_status;
+        }
+    }
+
+    jetkvm_oidc_document_t response = {
         .max_age_s = JETKVM_OIDC_JWKS_TTL_UNSPECIFIED,
     };
-    jetkvm_oidc_status_t status =
-        validator->fetch_jwks(validator->io_context, &response);
+    jetkvm_oidc_status_t status = validator->fetch(
+        validator->io_context,
+        google ? validator->config.google_jwks_url : validator->jwks_uri,
+        JETKVM_OIDC_MAX_JWKS_BYTES, &response);
+    /* A key set that fails sends the next refresh through discovery again,
+     * in case the provider moved its jwks_uri. */
     if (status != JETKVM_OIDC_OK) {
-        if (validator->release_jwks) {
-            validator->release_jwks(validator->io_context, &response);
-        }
+        validator->jwks_uri[0] = '\0';
+        release_document(validator, &response);
         return status;
     }
     if (!response.data || response.length == 0U ||
         response.length > JETKVM_OIDC_MAX_JWKS_BYTES) {
-        if (validator->release_jwks) {
-            validator->release_jwks(validator->io_context, &response);
-        }
+        validator->jwks_uri[0] = '\0';
+        release_document(validator, &response);
         return response.length > JETKVM_OIDC_MAX_JWKS_BYTES
                    ? JETKVM_OIDC_INPUT_TOO_LARGE
                    : JETKVM_OIDC_INVALID_JWKS;
@@ -1025,9 +1194,7 @@ static jetkvm_oidc_status_t refresh_keys(
         JETKVM_OIDC_MAX_KEYS * sizeof(jetkvm_oidc_jwk_t);
     jetkvm_oidc_jwk_t *fresh_keys = cJSON_malloc(fresh_keys_bytes);
     if (!fresh_keys) {
-        if (validator->release_jwks) {
-            validator->release_jwks(validator->io_context, &response);
-        }
+        release_document(validator, &response);
         return JETKVM_OIDC_NO_MEMORY;
     }
     memset(fresh_keys, 0, fresh_keys_bytes);
@@ -1042,10 +1209,14 @@ static jetkvm_oidc_status_t refresh_keys(
     if (ttl_s > validator->config.max_jwks_ttl_s) {
         ttl_s = validator->config.max_jwks_ttl_s;
     }
-    if (validator->release_jwks) {
-        validator->release_jwks(validator->io_context, &response);
+    /* Keycloak serves its keys with "no-cache". Keys that expire before the
+     * next refresh is allowed would refuse every login in between. */
+    if (!google && ttl_s < validator->config.minimum_refresh_interval_s) {
+        ttl_s = validator->config.minimum_refresh_interval_s;
     }
+    release_document(validator, &response);
     if (status != JETKVM_OIDC_OK) {
+        validator->jwks_uri[0] = '\0';
         secure_clear(fresh_keys, fresh_keys_bytes);
         cJSON_free(fresh_keys);
         return status;
@@ -1068,7 +1239,7 @@ jetkvm_oidc_status_t jetkvm_oidc_core_validate_at(
     jetkvm_oidc_core_validator_t *validator,
     jetkvm_oidc_validation_mode_t mode,
     const char *compact_token, size_t token_length,
-    const char *registration_client_id,
+    const char *issuer, const char *expected,
     int64_t wall_clock_now_s, uint64_t monotonic_now_ms,
     char *identity, size_t identity_capacity)
 {
@@ -1076,6 +1247,11 @@ jetkvm_oidc_status_t jetkvm_oidc_core_validate_at(
         return JETKVM_OIDC_INVALID_ARGUMENT;
     }
     identity[0] = '\0';
+    if (is_google_issuer(issuer)) {
+        issuer = "";
+    } else if (!valid_url_argument(issuer, JETKVM_OIDC_MAX_ISSUER_BYTES)) {
+        return JETKVM_OIDC_INVALID_ARGUMENT;
+    }
     jetkvm_oidc_token_t *token = cJSON_malloc(sizeof(*token));
     if (!token) {
         return JETKVM_OIDC_NO_MEMORY;
@@ -1086,7 +1262,7 @@ jetkvm_oidc_status_t jetkvm_oidc_core_validate_at(
     char candidate_identity[JETKVM_OIDC_IDENTITY_CAPACITY] = { 0 };
     if (status == JETKVM_OIDC_OK) {
         status = jetkvm_oidc_validate_claims(
-            token, mode, registration_client_id, wall_clock_now_s,
+            token, mode, issuer, expected, wall_clock_now_s,
             validator->config.clock_skew_s, candidate_identity,
             sizeof(candidate_identity));
     }
@@ -1095,6 +1271,11 @@ jetkvm_oidc_status_t jetkvm_oidc_core_validate_at(
         cJSON_free(token);
         secure_clear(candidate_identity, sizeof(candidate_identity));
         return status;
+    }
+
+    if (strcmp(validator->issuer, issuer) != 0) {
+        jetkvm_oidc_core_validator_invalidate(validator);
+        memcpy(validator->issuer, issuer, strlen(issuer) + 1U);
     }
 
     bool refreshed_this_call = false;
@@ -1181,6 +1362,8 @@ const char *jetkvm_oidc_status_name(jetkvm_oidc_status_t status)
     case JETKVM_OIDC_BUSY: return "busy";
     case JETKVM_OIDC_NO_MEMORY: return "no_memory";
     case JETKVM_OIDC_CRYPTO_ERROR: return "crypto_error";
+    case JETKVM_OIDC_INVALID_DISCOVERY: return "invalid_discovery";
+    case JETKVM_OIDC_IDENTITY_MISMATCH: return "identity_mismatch";
     default: return "unknown";
     }
 }

@@ -58,7 +58,7 @@ int main(void)
 {
     jetkvm_cloud_config_t config;
     jetkvm_cloud_config_defaults(&config);
-    assert(jetkvm_cloud_config_set_registration(&config, "test-token", "aud:sub") == ESP_OK);
+    assert(jetkvm_cloud_config_set_registration(&config, "test-token", "aud:sub", "") == ESP_OK);
     const int statuses[] = {200, 204, 299, 404, 301, 401, 500};
     for (size_t i = 0; i < sizeof(statuses) / sizeof(statuses[0]); ++i) {
         reset();

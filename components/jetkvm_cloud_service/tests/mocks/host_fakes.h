@@ -90,6 +90,7 @@ void fake_log(const char *tag, const char *format, ...);
 #define JETKVM_CLOUD_APP_URL_CAPACITY 513U
 #define JETKVM_CLOUD_TOKEN_CAPACITY 1025U
 #define JETKVM_CLOUD_IDENTITY_CAPACITY 384U
+#define JETKVM_CLOUD_OIDC_ISSUER_CAPACITY 256U
 #define JETKVM_DEVICE_ID_CAPACITY 13U
 #define JETKVM_OIDC_MAX_TOKEN_BYTES 16384U
 
@@ -99,6 +100,7 @@ typedef struct {
     char cloud_app_url[JETKVM_CLOUD_APP_URL_CAPACITY];
     char cloud_token[JETKVM_CLOUD_TOKEN_CAPACITY];
     char google_identity[JETKVM_CLOUD_IDENTITY_CAPACITY];
+    char oidc_issuer[JETKVM_CLOUD_OIDC_ISSUER_CAPACITY];
 } jetkvm_cloud_config_t;
 
 typedef void (*jetkvm_device_cloud_change_cb_t)(
@@ -134,10 +136,13 @@ typedef enum {
     JETKVM_OIDC_BUSY,
     JETKVM_OIDC_NO_MEMORY,
     JETKVM_OIDC_CRYPTO_ERROR,
+    JETKVM_OIDC_INVALID_DISCOVERY,
 } jetkvm_oidc_status_t;
 jetkvm_oidc_status_t jetkvm_oidc_validate_session(
     jetkvm_oidc_validator_t *validator, const char *id_token,
+    const char *issuer, const char *saved_identity,
     char *identity, size_t identity_capacity);
+bool fake_oidc_last_check_is(const char *issuer, const char *saved_identity);
 const char *jetkvm_oidc_status_name(jetkvm_oidc_status_t status);
 
 typedef struct jetkvm_cloud_client *jetkvm_cloud_client_handle_t;
@@ -227,6 +232,7 @@ esp_err_t jetkvm_time_sync_wait(TickType_t timeout);
 bool jetkvm_time_sync_ready(void);
 void jetkvm_time_sync_stop(void);
 
+void fake_state_set_issuer(const char *issuer);
 void fake_state_reset(bool registered, const char *token,
                       const char *identity);
 uint32_t fake_state_replace(bool registered, const char *token,

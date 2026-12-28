@@ -20,7 +20,9 @@
 #include "jetkvm_memory_policy.h"
 
 #define OIDC_DEFAULT_HTTP_TIMEOUT_MS 10000U
-#define OIDC_DEFAULT_LOCK_TIMEOUT_MS 12000U
+/* The first key refresh for an issuer other than Google makes two
+ * requests. */
+#define OIDC_DEFAULT_LOCK_TIMEOUT_MS 22000U
 #define OIDC_MIN_HTTP_TIMEOUT_MS 1000U
 #define OIDC_MAX_HTTP_TIMEOUT_MS 30000U
 #define OIDC_MAX_LOCK_TIMEOUT_MS 60000U
@@ -37,6 +39,7 @@
 typedef struct {
     char *body;
     size_t body_length;
+    size_t capacity;
     bool overflow;
     char cache_control[OIDC_HEADER_CAPACITY];
     char content_type[OIDC_HEADER_CAPACITY];
@@ -99,9 +102,8 @@ static esp_err_t oidc_http_event(esp_http_client_event_t *event)
     } else if (event->event_id == HTTP_EVENT_ON_DATA &&
                event->data && event->data_len > 0) {
         size_t chunk_length = (size_t)event->data_len;
-        if (response->body_length > JETKVM_OIDC_MAX_JWKS_BYTES ||
-            chunk_length >
-                JETKVM_OIDC_MAX_JWKS_BYTES - response->body_length) {
+        if (response->body_length > response->capacity ||
+            chunk_length > response->capacity - response->body_length) {
             response->overflow = true;
             return ESP_FAIL;
         }
@@ -182,24 +184,25 @@ static bool has_cache_directive(const char *header, const char *wanted)
     return false;
 }
 
-static jetkvm_oidc_status_t esp_fetch_jwks(
-    void *context, jetkvm_oidc_jwks_response_t *result)
+static jetkvm_oidc_status_t esp_fetch(
+    void *context, const char *url, size_t max_bytes,
+    jetkvm_oidc_document_t *result)
 {
     jetkvm_oidc_validator_t *validator = context;
-    if (!validator || !result) {
+    if (!validator || !url || !result || max_bytes == 0U) {
         return JETKVM_OIDC_INVALID_ARGUMENT;
     }
     memset(result, 0, sizeof(*result));
     result->max_age_s = JETKVM_OIDC_JWKS_TTL_UNSPECIFIED;
 
-    oidc_http_response_t response = { 0 };
-    response.body = cJSON_malloc(JETKVM_OIDC_MAX_JWKS_BYTES + 1U);
+    oidc_http_response_t response = { .capacity = max_bytes };
+    response.body = cJSON_malloc(max_bytes + 1U);
     if (!response.body) {
         return JETKVM_OIDC_NO_MEMORY;
     }
 
     esp_http_client_config_t http_config = {
-        .url = OIDC_JWKS_URL,
+        .url = url,
         .user_agent = "JetKVM-ESP32P4-OIDC/1",
         .method = HTTP_METHOD_GET,
         .timeout_ms = (int)validator->http_timeout_ms,
@@ -249,8 +252,7 @@ static jetkvm_oidc_status_t esp_fetch_jwks(
     return JETKVM_OIDC_OK;
 }
 
-static void esp_release_jwks(void *context,
-                             jetkvm_oidc_jwks_response_t *response)
+static void esp_release(void *context, jetkvm_oidc_document_t *response)
 {
     (void)context;
     if (!response) {
@@ -269,6 +271,7 @@ void jetkvm_oidc_default_config(jetkvm_oidc_config_t *config)
     config->http_timeout_ms = OIDC_DEFAULT_HTTP_TIMEOUT_MS;
     config->lock_timeout_ms = OIDC_DEFAULT_LOCK_TIMEOUT_MS;
     jetkvm_oidc_core_default_config(&config->core);
+    config->core.google_jwks_url = OIDC_JWKS_URL;
 }
 
 jetkvm_oidc_status_t jetkvm_oidc_validator_create(
@@ -306,7 +309,7 @@ jetkvm_oidc_status_t jetkvm_oidc_validator_create(
     }
     jetkvm_oidc_status_t status = jetkvm_oidc_core_validator_init(
         &validator->core, &configuration->core,
-        esp_fetch_jwks, esp_release_jwks, validator,
+        esp_fetch, esp_release, validator,
         jetkvm_oidc_mbedtls_verify_rs256, NULL);
     if (status != JETKVM_OIDC_OK) {
         vSemaphoreDelete(validator->mutex);
@@ -331,7 +334,7 @@ void jetkvm_oidc_validator_destroy(jetkvm_oidc_validator_t *validator)
 static jetkvm_oidc_status_t validate(
     jetkvm_oidc_validator_t *validator,
     jetkvm_oidc_validation_mode_t mode,
-    const char *id_token, const char *client_id,
+    const char *id_token, const char *issuer, const char *expected,
     char *identity, size_t identity_capacity)
 {
     if (!validator || !id_token || !identity || identity_capacity == 0U) {
@@ -356,7 +359,7 @@ static jetkvm_oidc_status_t validate(
     time_t now = time(NULL);
     int64_t monotonic_us = esp_timer_get_time();
     jetkvm_oidc_status_t status = jetkvm_oidc_core_validate_at(
-        &validator->core, mode, id_token, token_length, client_id,
+        &validator->core, mode, id_token, token_length, issuer, expected,
         (int64_t)now,
         monotonic_us < 0 ? 0U : (uint64_t)monotonic_us / 1000U,
         identity, identity_capacity);
@@ -369,7 +372,7 @@ static jetkvm_oidc_status_t validate(
 
 jetkvm_oidc_status_t jetkvm_oidc_validate_registration(
     jetkvm_oidc_validator_t *validator,
-    const char *id_token, const char *client_id,
+    const char *id_token, const char *issuer, const char *client_id,
     char *identity, size_t identity_capacity)
 {
     if (!client_id) {
@@ -378,17 +381,17 @@ jetkvm_oidc_status_t jetkvm_oidc_validate_registration(
         }
         return JETKVM_OIDC_INVALID_ARGUMENT;
     }
-    return validate(validator, JETKVM_OIDC_REGISTRATION,
-                    id_token, client_id, identity, identity_capacity);
+    return validate(validator, JETKVM_OIDC_REGISTRATION, id_token, issuer,
+                    client_id, identity, identity_capacity);
 }
 
 jetkvm_oidc_status_t jetkvm_oidc_validate_session(
     jetkvm_oidc_validator_t *validator,
-    const char *id_token,
+    const char *id_token, const char *issuer, const char *saved_identity,
     char *identity, size_t identity_capacity)
 {
-    return validate(validator, JETKVM_OIDC_SESSION,
-                    id_token, NULL, identity, identity_capacity);
+    return validate(validator, JETKVM_OIDC_SESSION, id_token, issuer,
+                    saved_identity, identity, identity_capacity);
 }
 
 void jetkvm_oidc_validator_invalidate_keys(

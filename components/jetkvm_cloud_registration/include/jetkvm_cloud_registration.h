@@ -36,6 +36,7 @@ typedef enum {
     JETKVM_CLOUD_REGISTRATION_OIDC_FAILED,
     JETKVM_CLOUD_REGISTRATION_CONFIG_UPDATE_FAILED,
     JETKVM_CLOUD_REGISTRATION_PERSIST_FAILED,
+    JETKVM_CLOUD_REGISTRATION_INVALID_OIDC_ISSUER,
 } jetkvm_cloud_registration_status_t;
 
 typedef enum {
@@ -73,10 +74,11 @@ typedef esp_err_t (*jetkvm_cloud_registration_exchange_fn)(
     char *response, size_t response_capacity, size_t *response_length,
     int *http_status);
 
+/** `oidc_issuer` is empty for Google. */
 typedef jetkvm_cloud_registration_oidc_status_t
 (*jetkvm_cloud_registration_validate_oidc_fn)(
-    void *context, const char *oidc_google, const char *client_id,
-    char *identity, size_t identity_capacity);
+    void *context, const char *oidc_google, const char *oidc_issuer,
+    const char *client_id, char *identity, size_t identity_capacity);
 
 typedef esp_err_t (*jetkvm_cloud_registration_save_fn)(
     void *context, const jetkvm_cloud_config_t *config);

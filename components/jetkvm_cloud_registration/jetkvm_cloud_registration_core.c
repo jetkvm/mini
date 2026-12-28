@@ -14,6 +14,7 @@
 #include "cJSON.h"
 
 #define TOKEN_ENDPOINT_SUFFIX "/devices/token"
+#define GOOGLE_OIDC_ISSUER "https://accounts.google.com"
 
 bool jetkvm_cloud_public_ip_parse(const char *trace, char *ip,
                                   size_t ip_capacity, int64_t *seen_at)
@@ -67,6 +68,7 @@ typedef struct {
     char secret_token[JETKVM_CLOUD_TOKEN_CAPACITY];
     char client_id[JETKVM_CLOUD_REGISTRATION_CLIENT_ID_MAX_LENGTH + 1U];
     char identity[JETKVM_CLOUD_IDENTITY_CAPACITY];
+    char oidc_issuer[JETKVM_CLOUD_OIDC_ISSUER_CAPACITY];
 } registration_workspace_t;
 
 static void release_workspace(registration_workspace_t *workspace)
@@ -154,13 +156,38 @@ static bool copy_response_string(const cJSON *root, const char *name,
     return valid;
 }
 
-static bool parse_token_response(
+/* A missing, null or empty oidcIssuer, and Google's own issuer, leave
+ * `issuer` empty: older clouds and the hosted cloud use Google. */
+static jetkvm_cloud_registration_status_t read_oidc_issuer(
+    const cJSON *root, char issuer[JETKVM_CLOUD_OIDC_ISSUER_CAPACITY])
+{
+    issuer[0] = '\0';
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, "oidcIssuer");
+    if (!item || cJSON_IsNull(item)) {
+        return JETKVM_CLOUD_REGISTRATION_OK;
+    }
+    if (!cJSON_IsString(item) || item->valuestring == NULL) {
+        return JETKVM_CLOUD_REGISTRATION_INVALID_TOKEN_RESPONSE;
+    }
+    if (item->valuestring[0] == '\0' ||
+        strcmp(item->valuestring, GOOGLE_OIDC_ISSUER) == 0) {
+        return JETKVM_CLOUD_REGISTRATION_OK;
+    }
+    if (!jetkvm_cloud_config_oidc_issuer_valid(item->valuestring)) {
+        return JETKVM_CLOUD_REGISTRATION_INVALID_OIDC_ISSUER;
+    }
+    memcpy(issuer, item->valuestring, strlen(item->valuestring) + 1U);
+    return JETKVM_CLOUD_REGISTRATION_OK;
+}
+
+static jetkvm_cloud_registration_status_t parse_token_response(
     const char *response, size_t response_length,
     char token[JETKVM_CLOUD_TOKEN_CAPACITY],
-    char client_id[JETKVM_CLOUD_REGISTRATION_CLIENT_ID_MAX_LENGTH + 1U])
+    char client_id[JETKVM_CLOUD_REGISTRATION_CLIENT_ID_MAX_LENGTH + 1U],
+    char issuer[JETKVM_CLOUD_OIDC_ISSUER_CAPACITY])
 {
     if (!response || memchr(response, '\0', response_length) != NULL) {
-        return false;
+        return JETKVM_CLOUD_REGISTRATION_INVALID_TOKEN_RESPONSE;
     }
     const char *parse_end = NULL;
     cJSON *root = cJSON_ParseWithLengthOpts(
@@ -168,15 +195,19 @@ static bool parse_token_response(
     if (!root || !cJSON_IsObject(root) ||
         parse_end != response + response_length) {
         cJSON_Delete(root);
-        return false;
+        return JETKVM_CLOUD_REGISTRATION_INVALID_TOKEN_RESPONSE;
     }
     bool token_valid = copy_response_string(
         root, "secretToken", token, JETKVM_CLOUD_TOKEN_CAPACITY);
     bool client_id_valid = copy_response_string(
         root, "googleClientId", client_id,
         JETKVM_CLOUD_REGISTRATION_CLIENT_ID_MAX_LENGTH + 1U);
+    jetkvm_cloud_registration_status_t status =
+        token_valid && client_id_valid
+            ? read_oidc_issuer(root, issuer)
+            : JETKVM_CLOUD_REGISTRATION_INVALID_TOKEN_RESPONSE;
     cJSON_Delete(root);
-    return token_valid && client_id_valid;
+    return status;
 }
 
 jetkvm_cloud_registration_status_t
@@ -280,24 +311,23 @@ jetkvm_cloud_registration_run_transaction(
                     500, upstream_status, ESP_ERR_NO_MEM);
     }
     memset(workspace, 0, sizeof(*workspace));
-    bool response_valid = parse_token_response(
+    jetkvm_cloud_registration_status_t response_status = parse_token_response(
         response, response_length, workspace->secret_token,
-        workspace->client_id);
+        workspace->client_id, workspace->oidc_issuer);
     secure_zero(response,
                 JETKVM_CLOUD_REGISTRATION_RESPONSE_MAX_LENGTH + 1U);
     cJSON_free(response);
-    if (!response_valid) {
+    if (response_status != JETKVM_CLOUD_REGISTRATION_OK) {
         release_workspace(workspace);
-        return fail(result,
-                    JETKVM_CLOUD_REGISTRATION_INVALID_TOKEN_RESPONSE,
-                    500, upstream_status, ESP_ERR_INVALID_RESPONSE);
+        return fail(result, response_status, 500, upstream_status,
+                    ESP_ERR_INVALID_RESPONSE);
     }
 
     jetkvm_cloud_registration_oidc_status_t oidc_result =
         operations->validate_oidc(
             operations->oidc_context, request->oidc_google,
-            workspace->client_id, workspace->identity,
-            sizeof(workspace->identity));
+            workspace->oidc_issuer, workspace->client_id,
+            workspace->identity, sizeof(workspace->identity));
     if (oidc_result != JETKVM_CLOUD_REGISTRATION_OIDC_OK) {
         release_workspace(workspace);
         if (oidc_result == JETKVM_CLOUD_REGISTRATION_OIDC_INVALID) {
@@ -311,7 +341,8 @@ jetkvm_cloud_registration_run_transaction(
 
     workspace->staged = *current_config;
     esp_err_t update_result = jetkvm_cloud_config_set_registration(
-        &workspace->staged, workspace->secret_token, workspace->identity);
+        &workspace->staged, workspace->secret_token, workspace->identity,
+        workspace->oidc_issuer);
     secure_zero(workspace->secret_token, sizeof(workspace->secret_token));
     secure_zero(workspace->identity, sizeof(workspace->identity));
     if (update_result != ESP_OK ||
@@ -369,6 +400,8 @@ const char *jetkvm_cloud_registration_status_name(
         return "config_update_failed";
     case JETKVM_CLOUD_REGISTRATION_PERSIST_FAILED:
         return "persist_failed";
+    case JETKVM_CLOUD_REGISTRATION_INVALID_OIDC_ISSUER:
+        return "invalid_oidc_issuer";
     default:
         return "unknown";
     }

@@ -49,9 +49,11 @@ esp_err_t jetkvm_device_state_cloud_set_urls(
     const char *cloud_url, const char *cloud_app_url,
     uint32_t *changes);
 
-/** Persist and publish a verified permanent token + aud:sub pair. */
+/** Persist and publish a verified permanent token, its client:sub owner and
+ *  the owner's OIDC issuer (empty for Google). */
 esp_err_t jetkvm_device_state_cloud_set_registration(
-    const char *cloud_token, const char *google_identity);
+    const char *cloud_token, const char *google_identity,
+    const char *oidc_issuer);
 
 /**
  * Commit registration only if the CloudURL snapshot used for token exchange
@@ -60,7 +62,8 @@ esp_err_t jetkvm_device_state_cloud_set_registration(
  */
 esp_err_t jetkvm_device_state_cloud_set_registration_if_current(
     uint32_t expected_generation, const char *expected_cloud_url,
-    const char *cloud_token, const char *google_identity);
+    const char *cloud_token, const char *google_identity,
+    const char *oidc_issuer);
 
 /** Persist and publish an unregistered state without changing cloud URLs. */
 esp_err_t jetkvm_device_state_cloud_clear_registration(void);

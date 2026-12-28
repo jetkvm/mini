@@ -25,6 +25,7 @@ typedef struct {
     char observed_url[600];
     char observed_body[1400];
     char observed_client_id[600];
+    char observed_issuer[600];
 } mock_context_t;
 
 static esp_err_t mock_exchange(
@@ -53,12 +54,14 @@ static esp_err_t mock_exchange(
 }
 
 static jetkvm_cloud_registration_oidc_status_t mock_oidc(
-    void *opaque, const char *oidc_google, const char *client_id,
-    char *identity, size_t identity_capacity)
+    void *opaque, const char *oidc_google, const char *oidc_issuer,
+    const char *client_id, char *identity, size_t identity_capacity)
 {
     mock_context_t *context = opaque;
     ++context->oidc_calls;
     assert(strcmp(oidc_google, "header.payload.signature") == 0);
+    snprintf(context->observed_issuer, sizeof(context->observed_issuer),
+             "%s", oidc_issuer);
     snprintf(context->observed_client_id,
              sizeof(context->observed_client_id), "%s", client_id);
     if (context->oidc_result == JETKVM_CLOUD_REGISTRATION_OIDC_OK) {
@@ -144,6 +147,8 @@ static void test_success_exact_request_and_commit(void)
     assert(strcmp(context.observed_client_id, "jetkvm-client") == 0);
     assert(strcmp(output.cloud_token, "opaque-permanent-token") == 0);
     assert(strcmp(output.google_identity, "jetkvm-client:user-123") == 0);
+    assert(context.observed_issuer[0] == '\0');
+    assert(output.oidc_issuer[0] == '\0');
     assert(memcmp(&output, &context.persisted, sizeof(output)) == 0);
     assert(!jetkvm_cloud_config_is_registered(&current));
 }
@@ -449,6 +454,101 @@ static void test_public_ip_trace_parse(void)
     assert(!jetkvm_cloud_public_ip_parse("<html>not a trace</html>", ip, sizeof(ip), &seen_at));
 }
 
+
+#define TOKEN_ANSWER_WITH_ISSUER(issuer_json)                          \
+    "{\"secretToken\":\"opaque-permanent-token\","                     \
+    "\"googleClientId\":\"jetkvm-client\",\"oidcIssuer\":" issuer_json "}"
+
+static void test_cloud_issuer_reaches_the_validator_and_is_saved(void)
+{
+    jetkvm_cloud_config_t current;
+    jetkvm_cloud_registration_request_t request;
+    mock_context_t context;
+    jetkvm_cloud_registration_operations_t operations;
+    make_fixture(&current, &request, &context, &operations);
+    context.response = TOKEN_ANSWER_WITH_ISSUER(
+        "\"https://auth.example.com/application/o/jetkvm/\"");
+    jetkvm_cloud_config_t output;
+    assert(jetkvm_cloud_registration_run_transaction(
+               &current, &request, &operations, &output, NULL) ==
+           JETKVM_CLOUD_REGISTRATION_OK);
+    assert(strcmp(context.observed_issuer,
+                  "https://auth.example.com/application/o/jetkvm/") == 0);
+    assert(strcmp(output.oidc_issuer,
+                  "https://auth.example.com/application/o/jetkvm/") == 0);
+    assert(strcmp(context.persisted.oidc_issuer, output.oidc_issuer) == 0);
+}
+
+static void test_google_answers_save_no_issuer(void)
+{
+    static const char *const answers[] = {
+        "{\"secretToken\":\"opaque-permanent-token\","
+        "\"googleClientId\":\"jetkvm-client\"}",
+        TOKEN_ANSWER_WITH_ISSUER("\"\""),
+        TOKEN_ANSWER_WITH_ISSUER("null"),
+        TOKEN_ANSWER_WITH_ISSUER("\"https://accounts.google.com\""),
+    };
+    for (size_t i = 0U; i < sizeof(answers) / sizeof(*answers); ++i) {
+        jetkvm_cloud_config_t current;
+        jetkvm_cloud_registration_request_t request;
+        mock_context_t context;
+        jetkvm_cloud_registration_operations_t operations;
+        make_fixture(&current, &request, &context, &operations);
+        context.response = answers[i];
+        memcpy(context.observed_issuer, "not-called", sizeof("not-called"));
+        jetkvm_cloud_config_t output;
+        assert(jetkvm_cloud_registration_run_transaction(
+                   &current, &request, &operations, &output, NULL) ==
+               JETKVM_CLOUD_REGISTRATION_OK);
+        assert(context.observed_issuer[0] == '\0');
+        assert(output.oidc_issuer[0] == '\0');
+    }
+}
+
+static void test_issuer_that_is_not_an_http_url_is_refused(void)
+{
+    static const struct {
+        const char *answer;
+        jetkvm_cloud_registration_status_t status;
+    } cases[] = {
+        { TOKEN_ANSWER_WITH_ISSUER("\"accounts.google.com\""),
+          JETKVM_CLOUD_REGISTRATION_INVALID_OIDC_ISSUER },
+        { TOKEN_ANSWER_WITH_ISSUER("\"ftp://issuer.example\""),
+          JETKVM_CLOUD_REGISTRATION_INVALID_OIDC_ISSUER },
+        { TOKEN_ANSWER_WITH_ISSUER("\"https://\""),
+          JETKVM_CLOUD_REGISTRATION_INVALID_OIDC_ISSUER },
+        { TOKEN_ANSWER_WITH_ISSUER("\"javascript:alert(1)\""),
+          JETKVM_CLOUD_REGISTRATION_INVALID_OIDC_ISSUER },
+        { TOKEN_ANSWER_WITH_ISSUER("\"://issuer\""),
+          JETKVM_CLOUD_REGISTRATION_INVALID_OIDC_ISSUER },
+        { TOKEN_ANSWER_WITH_ISSUER("\"https://issuer.example/a b\""),
+          JETKVM_CLOUD_REGISTRATION_INVALID_OIDC_ISSUER },
+        { TOKEN_ANSWER_WITH_ISSUER("42"),
+          JETKVM_CLOUD_REGISTRATION_INVALID_TOKEN_RESPONSE },
+    };
+    for (size_t i = 0U; i < sizeof(cases) / sizeof(*cases); ++i) {
+        jetkvm_cloud_config_t current;
+        jetkvm_cloud_registration_request_t request;
+        mock_context_t context;
+        jetkvm_cloud_registration_operations_t operations;
+        make_fixture(&current, &request, &context, &operations);
+        assert(jetkvm_cloud_config_set_registration(
+                   &current, "existing-token", "existing:identity",
+                   "https://existing-issuer.example") == ESP_OK);
+        context.persisted = current;
+        context.response = cases[i].answer;
+        jetkvm_cloud_config_t output;
+        jetkvm_cloud_registration_result_t result;
+        assert(jetkvm_cloud_registration_run_transaction(
+                   &current, &request, &operations, &output, &result) ==
+               cases[i].status);
+        assert(result.response_http_status == 500);
+        assert(context.oidc_calls == 0 && context.save_calls == 0);
+        assert(memcmp(&output, &current, sizeof(output)) == 0);
+        assert(memcmp(&context.persisted, &current, sizeof(current)) == 0);
+    }
+}
+
 int main(void)
 {
     test_public_ip_trace_parse();
@@ -465,6 +565,9 @@ int main(void)
     test_nvs_commit_failure_keeps_previous_single_blob();
     test_oversized_response_is_rejected();
     test_http_cloud_url_only_in_mock_cloud_builds();
+    test_cloud_issuer_reaches_the_validator_and_is_saved();
+    test_google_answers_save_no_issuer();
+    test_issuer_that_is_not_an_http_url_is_refused();
     puts("jetkvm cloud registration tests passed");
     return 0;
 }

@@ -291,3 +291,65 @@ test('a cloud session connects to a browser that has relay candidates only', { t
   // The Mini's JSON-RPC answers over the relay.
   assert.equal(typeof await pageRpc(page)('getDeviceID'), 'string');
 });
+
+// A cloud session offer as the cloud's page sends it, made on a blank page.
+async function offerSd(page) {
+  return page.evaluate(async () => {
+    const peer = new RTCPeerConnection();
+    peer.createDataChannel('rpc');
+    await peer.setLocalDescription(await peer.createOffer());
+    const sd = btoa(JSON.stringify({ type: 'offer', sdp: peer.localDescription.sdp }));
+    peer.close();
+    return sd;
+  });
+}
+
+// Whether the Mini answers an offer that carries `token` within `seconds`.
+async function answered(sd, token, seconds) {
+  let resolve;
+  const answer = new Promise(done => { resolve = done; });
+  const session = cloud.session(message => { if (message.type === 'answer') resolve(true); });
+  try {
+    session.offer(sd, [], token);
+    return await Promise.race([answer, new Promise(done => setTimeout(() => done(false), seconds * 1000))]);
+  } finally {
+    session.close();
+  }
+}
+
+test('the Mini adopts with a cloud whose login provider is not Google and takes only that provider\'s logins, also after a restart', { timeout: 300_000, skip }, async t => {
+  const { mini, adopt } = await miniAtCloud(t);
+  cloud.useIssuer(`${cloud.url}/issuer/`);
+  t.after(() => cloud.useIssuer(null));
+  const before = cloud.asked();
+  await adopt();
+  assert.ok(cloud.asked().discoveries > before.discoveries, 'the Mini read the provider\'s discovery document');
+  assert.ok(cloud.asked().keyFetches > before.keyFetches, 'the Mini fetched the provider\'s key set');
+
+  await mini.leave();
+  const sd = await offerSd(mini.page);
+  assert.equal(await answered(sd, cloud.login({ iss: 'https://accounts.google.com' }), 15), false, 'a login from Google');
+  assert.equal(await answered(sd, cloud.login({ sub: 'someone-else' }), 15), false, 'a login of another user');
+  assert.equal(await answered(sd, cloud.login(), 30), true, 'a login from the provider');
+
+  const { discoveries } = cloud.asked();
+  const startedAt = Date.now();
+  await mini.open();
+  mini.rpc('reboot', { force: true }, 5000).catch(() => undefined);
+  await until(() => mini.restarted(startedAt), restarted => restarted, 120);
+  await until(() => cloud.connected(), Boolean, 60);
+  await mini.leave();
+  assert.equal(await answered(sd, cloud.login(), 30), true, 'a login from the provider after the restart');
+  assert.ok(cloud.asked().discoveries > discoveries, 'the Mini read the discovery document again after the restart');
+});
+
+test('a cloud that names Google\'s issuer keeps the Mini on Google\'s key set, without discovery', { timeout: 180_000, skip }, async t => {
+  const { mini, adopt } = await miniAtCloud(t);
+  cloud.useIssuer('https://accounts.google.com');
+  t.after(() => cloud.useIssuer(null));
+  const before = cloud.asked();
+  await adopt();
+  assert.equal(cloud.asked().discoveries, before.discoveries, 'the Mini asked for no discovery document');
+  await mini.leave();
+  assert.equal(await answered(await offerSd(mini.page), cloud.login(), 30), true, 'a login from Google');
+});
