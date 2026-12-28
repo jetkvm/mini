@@ -88,13 +88,14 @@ async function uploadQueued(t, mini, { filename, margin, data, lasting = false }
   }
   const others = [];
   const upload = await open(address);
-  await wait(ACCEPT_MS);
-  const stall = await open(address);
+  let stall;
   try {
+    await wait(ACCEPT_MS);
+    stall = await open(address);
     return await stallAndUpload(address, upload, stall, others, { uploadId, held, perConnection, data, lasting });
   } finally {
     upload.destroy();
-    stall.destroy();
+    stall?.destroy();
     for (const socket of others) socket.resetAndDestroy();
   }
 }
