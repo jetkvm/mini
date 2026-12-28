@@ -52,6 +52,7 @@
 #include "device_contract.h"
 #include "jetkvm_board_config.h"
 #include "jetkvm_hdmi_bridge.h"
+#include "jetkvm_hdmi_trace.h"
 #include "tc358743_regs.h"
 #include "jetkvm_memory_policy.h"
 #include "jetkvm_screen.h"
@@ -257,6 +258,13 @@ static esp_err_t video_detect_timings(jetkvm_hdmi_bridge_t *bridge,
 {
     const esp_err_t result = tc_get_detected_timings(bridge, timings);
     const int64_t now_us = esp_timer_get_time();
+    hdmi_trace_record((hdmi_trace_event_t){
+        .event = "detector", .result = result,
+        .fields = "width,height,htotal,vtotal,interval100us,fps,interlaced",
+        .values = {timings->width, timings->height, timings->frame_width,
+                   timings->frame_height, timings->frame_interval_x10ms,
+                   timings->fps, timings->interlaced},
+    });
     portENTER_CRITICAL(&s_hdmi_receiver_mux);
     s_hdmi_receiver.detect_ran = true;
     s_hdmi_receiver.detect_result = result;
@@ -3888,13 +3896,25 @@ static esp_err_t csi_restart_rx_phase(app_ctx_t *ctx, uint32_t attempt, const ch
 {
     ESP_LOGI(TAG, "frame-boundary CSI rearm attempt=%" PRIu32 " reason=%s",
              attempt, reason ? reason : "?");
-    return csi_sync_rx_to_next_frame(ctx);
+    esp_err_t result = csi_sync_rx_to_next_frame(ctx);
+    hdmi_trace_record((hdmi_trace_event_t){
+        .event = reason, .result = result,
+        .fields = "rearmAttempt", .values = {attempt},
+    });
+    return result;
 }
+
+static esp_err_t trace_service(app_ctx_t *ctx);
 
 static esp_err_t tc_capture_one_with_rearms(app_ctx_t *ctx, uint32_t retries, const char *reason)
 {
     esp_err_t last_ret = ESP_ERR_TIMEOUT;
     for (uint32_t attempt = 0; attempt < retries; attempt++) {
+        if (hdmi_trace_pending() && !ctx->preview_only_active &&
+            !__atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE)) {
+            esp_err_t result = trace_service(ctx);
+            if (result != ESP_OK) return result;
+        }
         last_ret = tc_capture_one(ctx);
         if (last_ret == ESP_OK || last_ret != ESP_ERR_TIMEOUT) {
             return last_ret;
@@ -4096,6 +4116,10 @@ static esp_err_t tc_try_candidates_held(app_ctx_t *ctx,
 
 retry_candidate:
             ESP_RETURN_ON_ERROR(csi_destroy(ctx), TAG, "csi destroy failed");
+            if (hdmi_trace_pending() && !ctx->preview_only_active &&
+                !__atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE)) {
+                (void)trace_service(ctx);
+            }
             size_t video_working_set = 0U;
             esp_err_t ret = video_mode_prepare(
                 ctx, timings, candidate, &video_working_set);
@@ -4126,6 +4150,13 @@ retry_candidate:
                 continue;
             }
             ret = tc_start_streaming(ctx, timings, candidate);
+            hdmi_trace_record((hdmi_trace_event_t){
+                .event = "streamStart", .result = ret,
+                .fields = "width,height,fps,lanes,laneBps,phyResets",
+                .values = {timings->width, timings->height, timings->fps,
+                           candidate->data_lane_num, candidate->lane_bps,
+                           ctx->bridge.phy_resets},
+            });
             if (ret != ESP_OK) {
                 ESP_LOGW(TAG, "candidate=%s start failed: %s", candidate->name, esp_err_to_name(ret));
                 esp_err_t cleanup_ret = csi_destroy(ctx);
@@ -4150,6 +4181,10 @@ retry_candidate:
             }
 
             ret = tc_capture_one_with_rearms(ctx, CSI_REARM_CAPTURE_RETRIES, "candidate-lock");
+            hdmi_trace_record((hdmi_trace_event_t){
+                .event = "captureLock", .result = ret,
+                .fields = "width,height,fps", .values = {timings->width, timings->height, timings->fps},
+            });
             if (ret == ESP_OK) {
                 esp_err_t finish_ret =
                     jetkvm_memory_policy_video_rebuild_finish(
@@ -5176,6 +5211,15 @@ static bool hdmi_health_check(app_ctx_t *ctx, hdmi_health_t *health,
         health, esp_timer_get_time(),
         __atomic_load_n(&ctx->metrics.capture_frames, __ATOMIC_RELAXED),
         timings->fps, streamable);
+    if (!health->open) {
+        hdmi_trace_record((hdmi_trace_event_t){
+            .event = "healthWindow",
+            .fields = "frames,expected,unstreamable,badWindows,resets,reset,gaveUp",
+            .values = {health->frames, health->expected_fps_us / 1000000,
+                       health->unstreamable, health->bad_windows, health->resets,
+                       action == HDMI_HEALTH_RESET, health->gave_up},
+        });
+    }
     if (action == HDMI_HEALTH_GIVE_UP) {
         ESP_LOGI(TAG,
                  "HDMI recovery: no usable video after %d bridge resets; no "
@@ -5194,13 +5238,121 @@ static bool hdmi_health_check(app_ctx_t *ctx, hdmi_health_t *health,
              health->resets, HDMI_HEALTH_MAX_RESETS);
     hdmi_stream_stop(ctx);
     ESP_ERROR_CHECK(csi_destroy(ctx));
+    hdmi_trace_bridge_unavailable(true);
     const esp_err_t reset_ret = hdmi_bridge_reset(ctx);
+    hdmi_trace_bridge_unavailable(reset_ret != ESP_OK);
+    hdmi_trace_record((hdmi_trace_event_t){.event = "healthReset", .result = reset_ret});
     if (reset_ret != ESP_OK) {
         hdmi_bridge_fault(ctx, "setup after a recovery reset", reset_ret);
     }
     /* The EDID write of the reset raised HPD again. */
     hdmi_hpd_retry_arm(hpd_retry);
     return true;
+}
+
+static void trace_health_pause(hdmi_health_t *health)
+{
+    if (health->open) {
+        hdmi_trace_record((hdmi_trace_event_t){
+            .event = "healthPause", .fields = "frames,expected,badWindows",
+            .values = {health->frames, health->expected_fps_us / 1000000,
+                       health->bad_windows},
+        });
+    }
+    hdmi_health_pause(health);
+}
+
+static void trace_receiver(app_ctx_t *ctx, bool force)
+{
+    static int64_t next_status_us;
+    static int64_t next_detail_us;
+    static uint8_t previous;
+    const int64_t now = esp_timer_get_time();
+    if (!force && now < next_status_us) return;
+    next_status_us = now + 80000;
+    uint8_t status = 0;
+    esp_err_t result = tc_get_sys_status(&ctx->bridge, &status);
+    if (!force && result == ESP_OK && status == previous && now < next_detail_us) return;
+    previous = status;
+    next_detail_us = now + 1000000;
+    if (result != ESP_OK) {
+        hdmi_trace_record((hdmi_trace_event_t){.event = "statusReadError", .result = result});
+        return;
+    }
+    hdmi_trace_record((hdmi_trace_event_t){
+        .event = "signal",
+        .fields = "sysStatus,cable5v,tmdsClock,phyPll,phyScdt,sync,hdmi,avMute",
+        .values = {status, !!(status & MASK_S_DDC5V), !!(status & MASK_S_TMDS),
+                   !!(status & MASK_S_PHY_PLL), !!(status & MASK_S_PHY_SCDT),
+                   !!(status & MASK_S_SYNC), !!(status & MASK_S_HDMI),
+                   !!(status & MASK_S_AVMUTE)},
+    });
+    tc358743_trace_t regs = {0};
+    result = tc_trace_read(&ctx->bridge, &regs);
+    hdmi_trace_record((hdmi_trace_event_t){
+        .event = "receiver", .result = result,
+        .fields = "sysInt,clkInt,miscInt,hpd,anaCtl,csiError,viStatus1,viStatus3",
+        .values = {regs.sys_int, regs.clk_int, regs.misc_int, regs.hpd, regs.analog,
+                   regs.csi_error, regs.vi_status1, regs.vi_status3},
+    });
+    if (ctx->cam) {
+        portENTER_CRITICAL(&s_video_metrics_mux);
+        uint32_t encoded = ctx->metrics.encode_frames;
+        uint32_t failed = ctx->metrics.encode_failures;
+        portEXIT_CRITICAL(&s_video_metrics_mux);
+        hdmi_trace_record((hdmi_trace_event_t){
+            .event = "capture",
+            .fields = "activeWidth,activeHeight,frames,encoded,encodeFailures,noFreeDrops,csiMain,csiBridge",
+            .values = {ctx->active_timings.width, ctx->active_timings.height,
+                       __atomic_load_n(&ctx->metrics.capture_frames, __ATOMIC_RELAXED),
+                       encoded, failed, ctx->metrics.capture_nofree_drops,
+                       MIPI_CSI_HOST.int_st_main.val, MIPI_CSI_BRIDGE.int_raw.val},
+        });
+    }
+}
+
+/* Only a failed CSI rearm needs the caller's normal pipeline teardown. */
+static esp_err_t trace_service(app_ctx_t *ctx)
+{
+    bool pending = hdmi_trace_pending();
+    trace_receiver(ctx, !ctx->cam || pending);
+    if (!pending) return ESP_OK;
+    hdmi_trace_action_t action = hdmi_trace_take();
+    if (!action) return ESP_OK;
+    hdmi_trace_record((hdmi_trace_event_t){
+        .event = action == HDMI_TRACE_CSI ? "manualCsi" :
+            action == HDMI_TRACE_PHY ? "manualPhy" : "manualAnalog",
+    });
+    esp_err_t result = ESP_ERR_INVALID_STATE;
+    esp_err_t rearm = ESP_OK;
+    if (__atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE)) {
+        hdmi_trace_finish(action, ESP_ERR_INVALID_STATE);
+        return ESP_OK;
+    }
+    if (action == HDMI_TRACE_PHY) {
+        result = tc_reset_phy(&ctx->bridge);
+    } else if (action == HDMI_TRACE_ANALOG) {
+        uint32_t before = 0;
+        uint32_t after = 0;
+        result = tc_restore_analog(&ctx->bridge, &before, &after);
+        if (result == ESP_OK) {
+            hdmi_trace_record((hdmi_trace_event_t){
+                .event = "analogControl", .fields = "before,after",
+                .values = {before, after},
+            });
+        }
+    } else if (ctx->cam) {
+        tc358743_timings_t signal = {0};
+        if (video_detect_timings(&ctx->bridge, &signal) == ESP_OK &&
+            timings_equal(&ctx->active_timings, &signal) &&
+            !__atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE)) {
+            result = csi_restart_rx_phase(ctx, 0, "manualRearm");
+            rearm = result;
+        }
+    }
+    hdmi_trace_finish(action, result);
+    trace_receiver(ctx, true);
+    return rearm;
 }
 
 static void hdmi_capture_task(void *arg)
@@ -5289,6 +5441,8 @@ static void hdmi_capture_task(void *arg)
                                      initial_edid);
     }
     video_count_bridge_setup(false, setup_ret);
+    hdmi_trace_record((hdmi_trace_event_t){.event = "setup", .result = setup_ret,
+                                           .fields = "edid", .values = {stored_edid}});
     if (setup_ret == ESP_OK) {
         ctx.bridge_fault.up_since_us = esp_timer_get_time();
         ESP_LOGI(TAG, "init:done");
@@ -5310,22 +5464,25 @@ static void hdmi_capture_task(void *arg)
         const bool bridge_recovery_held = __atomic_load_n(
             &s_capture_suspended, __ATOMIC_ACQUIRE);
         if (ctx.bridge_fault.faulted && !bridge_recovery_held) {
+            hdmi_trace_bridge_unavailable(true);
             if (ctx.cam) {
                 ESP_ERROR_CHECK(csi_destroy(&ctx));
             }
-            hdmi_health_pause(&health);
+            trace_health_pause(&health);
             if (!hdmi_bridge_fault_setup_due(&ctx.bridge_fault,
                                              esp_timer_get_time())) {
                 vTaskDelay(pdMS_TO_TICKS(50));
                 continue;
             }
             esp_err_t reset_ret = hdmi_bridge_reset(&ctx);
+            hdmi_trace_record((hdmi_trace_event_t){.event = "faultReset", .result = reset_ret});
             if (reset_ret == ESP_OK) {
                 reset_ret = guest_display_after_bridge_setup(&ctx);
             }
             const int64_t reset_done_us = esp_timer_get_time();
             hdmi_bridge_fault_setup_done(&ctx.bridge_fault, reset_done_us,
                                          reset_ret == ESP_OK);
+            hdmi_trace_bridge_unavailable(ctx.bridge_fault.faulted);
             if (reset_ret != ESP_OK) {
                 ESP_LOGE(TAG,
                          "HDMI bridge setup %" PRIu32 " after fault %" PRIu32
@@ -5398,7 +5555,7 @@ static void hdmi_capture_task(void *arg)
             }
             ESP_LOGI(TAG, "video mode switched to %s; rebuilding capture",
                      requested_preview ? "screen-only" : "h264-only");
-            hdmi_health_pause(&health);
+            trace_health_pause(&health);
             no_signal_count = 0;
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
@@ -5435,7 +5592,7 @@ static void hdmi_capture_task(void *arg)
                 hdmi_hpd_retry_arm(&hpd_retry);
                 hdmi_health_arm(&health);
             }
-            hdmi_health_pause(&health);
+            trace_health_pause(&health);
             video_sleep_idle_since_us = 0;
             if (__atomic_exchange_n(&s_video_sleep_active, false,
                                     __ATOMIC_ACQ_REL)) {
@@ -5456,12 +5613,12 @@ static void hdmi_capture_task(void *arg)
             __atomic_store_n(&s_video_sleep_active, false,
                              __ATOMIC_RELEASE);
             video_sleep_idle_since_us = esp_timer_get_time();
-            hdmi_health_pause(&health);
+            trace_health_pause(&health);
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
         if (__atomic_load_n(&s_video_sleep_active, __ATOMIC_ACQUIRE)) {
-            hdmi_health_pause(&health);
+            trace_health_pause(&health);
             no_signal_count = 0;
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
@@ -5477,7 +5634,7 @@ static void hdmi_capture_task(void *arg)
             ctx.high_rate_capture = force_1080p60;
             ESP_LOGI(TAG, "1080p60 capture %s; rebuilding capture",
                      force_1080p60 ? "forced" : "not forced");
-            hdmi_health_pause(&health);
+            trace_health_pause(&health);
             no_signal_count = 0;
             continue;
         }
@@ -5512,6 +5669,14 @@ static void hdmi_capture_task(void *arg)
             next_active_timing_check_us = esp_timer_get_time() + 750000;
             continue;
         }
+        if (!ctx.preview_only_active &&
+            !__atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE)) {
+            if (trace_service(&ctx) != ESP_OK) {
+                hdmi_stream_stop(&ctx);
+                ESP_ERROR_CHECK(csi_destroy(&ctx));
+                continue;
+            }
+        }
         if (ctx.cam) {
             /* An OTA install holds the capture suspended: its sequential
              * flash writes disable the cache in bursts that stall CSI frame
@@ -5522,12 +5687,12 @@ static void hdmi_capture_task(void *arg)
              * consecutive_timeouts is left untouched and clears on the first
              * frame captured after resume. */
             if (__atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE)) {
-                hdmi_health_pause(&health);
+                trace_health_pause(&health);
                 vTaskDelay(pdMS_TO_TICKS(200));
                 continue;
             }
             if (ctx.preview_only_active) {
-                hdmi_health_pause(&health);
+                trace_health_pause(&health);
             } else if (hdmi_health_check(&ctx, &health, &hpd_retry,
                                          &ctx.active_timings,
                                          !ctx.h264_mode_refused)) {
@@ -5567,10 +5732,17 @@ static void hdmi_capture_task(void *arg)
                  * same as the loop-top gate, so an in-flight frame cannot
                  * tear the OTA session down through csi_destroy. */
                 if (__atomic_load_n(&s_capture_suspended, __ATOMIC_ACQUIRE)) {
-                    hdmi_health_pause(&health);
+                    trace_health_pause(&health);
                     vTaskDelay(pdMS_TO_TICKS(200));
                     continue;
                 }
+                hdmi_trace_record((hdmi_trace_event_t){
+                    .event = "captureFailure", .result = ret,
+                    .fields = "csiMain,csiBridge,priorTimeouts",
+                    .values = {MIPI_CSI_HOST.int_st_main.val, MIPI_CSI_BRIDGE.int_raw.val,
+                               ctx.consecutive_timeouts},
+                });
+                trace_receiver(&ctx, true);
                 bool timing_changed_during_timeout = false;
                 if (ret == ESP_ERR_TIMEOUT) {
                     ctx.consecutive_timeouts++;
@@ -5628,7 +5800,17 @@ static void hdmi_capture_task(void *arg)
         if (loop_trace < 4) {
             ESP_LOGI(TAG, "loop:%" PRIu32 ":poll", loop_trace);
         }
+        const uint32_t phy_before = ctx.bridge.phy_resets;
+        const uint32_t analog_before = ctx.bridge.analog_restores;
         tc_poll_interrupts(&ctx.bridge);
+        if (phy_before != ctx.bridge.phy_resets ||
+            analog_before != ctx.bridge.analog_restores) {
+            hdmi_trace_record((hdmi_trace_event_t){
+                .event = "interruptRecovery", .fields = "phyResets,analogRestores",
+                .values = {ctx.bridge.phy_resets - phy_before,
+                           ctx.bridge.analog_restores - analog_before},
+            });
+        }
         if (loop_trace < 4) {
             ESP_LOGI(TAG, "loop:%" PRIu32 ":detect", loop_trace);
         }
@@ -5641,7 +5823,7 @@ static void hdmi_capture_task(void *arg)
             /* A signal whose timings stay out of range is a bad state of
              * the bridge as well; without a signal the HPD retry acts. */
             if (ret != ESP_ERR_INVALID_RESPONSE || !expect_video) {
-                hdmi_health_pause(&health);
+                trace_health_pause(&health);
             } else if (hdmi_health_check(&ctx, &health, &hpd_retry,
                                          &detected, false)) {
                 no_signal_count = 0;
@@ -5678,6 +5860,9 @@ static void hdmi_capture_task(void *arg)
                          hpd_retry.pulses, (now_us - wait_start_us) / 1000000,
                          sys_status, !!(sys_status & MASK_S_TMDS),
                          !!(sys_status & MASK_S_SYNC), TC_HPD_LOW_MIN_MS);
+                hdmi_trace_record((hdmi_trace_event_t){
+                    .event = "hpdPulse", .fields = "attempt", .values = {hpd_retry.pulses},
+                });
                 if (tc_set_hpd_output(&ctx.bridge, false) == ESP_OK) {
                     s_host_display_hidden_since_us = esp_timer_get_time();
                     host_display_advertised = false;
@@ -5705,7 +5890,7 @@ static void hdmi_capture_task(void *arg)
             }
         }
         if (!expect_video) {
-            hdmi_health_pause(&health);
+            trace_health_pause(&health);
         } else if (hdmi_health_check(&ctx, &health, &hpd_retry, &detected,
                                      any_candidate)) {
             continue;

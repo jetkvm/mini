@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "jetkvm_video.c" "jetkvm_video_helpers.c" "jetkvm_video_screenshot.c"
+    SRCS "jetkvm_video.c" "jetkvm_video_helpers.c" "jetkvm_video_screenshot.c" "hdmi_trace.c"
     INCLUDE_DIRS "include"
     REQUIRES
         device_api

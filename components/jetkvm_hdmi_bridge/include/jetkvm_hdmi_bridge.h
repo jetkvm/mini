@@ -109,6 +109,8 @@ typedef struct {
     const tc358743_capture_candidate_t *active_candidate;
     uint32_t fifo_level;
     const char *log_tag;
+    uint32_t phy_resets;
+    uint32_t analog_restores;
 } jetkvm_hdmi_bridge_t;
 
 /* Board bring-up, in this order. tc_hw_reset() needs the bus of
@@ -192,6 +194,18 @@ bool tc_wait_event(jetkvm_hdmi_bridge_t *ctx, uint32_t timeout_ms);
 bool tc_take_events(jetkvm_hdmi_bridge_t *ctx);
 
 /* Interrupt polling and diagnostic dumps (log only). */
+typedef struct {
+    uint8_t sys_int, clk_int, misc_int;
+    uint8_t hpd, analog;
+    uint8_t vi_status1, vi_status3;
+    uint32_t csi_error;
+} tc358743_trace_t;
+
+esp_err_t tc_trace_read(jetkvm_hdmi_bridge_t *ctx, tc358743_trace_t *trace);
+/* The ANA_CTL write of the DVI-to-HDMI interrupt, with the register value on
+ * both sides of it. ESP_ERR_NOT_SUPPORTED on the LT7911EXS. */
+esp_err_t tc_restore_analog(jetkvm_hdmi_bridge_t *ctx, uint32_t *before,
+                            uint32_t *after);
 void tc_poll_interrupts(jetkvm_hdmi_bridge_t *ctx);
 void tc_log_signal_status(jetkvm_hdmi_bridge_t *ctx);
 void tc_log_top_interrupts(jetkvm_hdmi_bridge_t *ctx);
