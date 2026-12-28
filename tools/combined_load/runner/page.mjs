@@ -65,6 +65,8 @@ export async function diagnostics(url) {
   return readDiagnostics(Buffer.from(await response.arrayBuffer()));
 }
 
+let publicCertificates;
+
 export async function trustCertificateOf(url) {
   const { protocol, hostname, port } = new URL(url);
   if (protocol !== 'https:') return false;
@@ -91,6 +93,7 @@ export async function trustCertificateOf(url) {
     throw new Error(`the certificate of ${hostname} names ${other.length ? other.join(', ') : 'no host'}: ` +
       'the tool trusts only a certificate that names the Mini');
   }
-  tls.setDefaultCACertificates([...tls.getCACertificates('default'), certificate.toString()]);
+  publicCertificates ??= tls.getCACertificates('default');
+  tls.setDefaultCACertificates([...publicCertificates, certificate.toString()]);
   return true;
 }

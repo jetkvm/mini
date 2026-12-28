@@ -2706,6 +2706,7 @@ async function selfSignedServer(san = 'DNS:jetkvm.local,IP:127.0.0.1') {
     const made = spawnSync('openssl', ['req', '-new', '-x509', '-noenc', '-days', '2', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
       '-keyout', path.join(directory, 'key.pem'), '-out', path.join(directory, 'cert.pem'), '-subj', '/CN=jetkvm.local/O=JetKVM',
       '-addext', 'basicConstraints=critical,CA:FALSE', '-addext', 'keyUsage=digitalSignature',
+      '-addext', 'subjectKeyIdentifier=none', '-addext', 'authorityKeyIdentifier=none',
       '-addext', `subjectAltName=${san}`], { stdio: ['ignore', 'ignore', 'pipe'] });
     assert.equal(made.status, 0, String(made.stderr));
     const server = https.createServer({ key: fs.readFileSync(path.join(directory, 'key.pem')), cert: fs.readFileSync(path.join(directory, 'cert.pem')) },
@@ -2745,6 +2746,26 @@ test('trustCertificateOf: the tool\'s requests accept the one self-signed certif
     assert.equal(await got(mini.url), 200);
     assert.equal(await fetched(other.url), 'DEPTH_ZERO_SELF_SIGNED_CERT');
     assert.equal(await got(`https://localhost:${mini.port}/`), 'ERR_TLS_CERT_ALTNAME_INVALID');
+  });
+
+test('trustCertificateOf: each new certificate of the Mini replaces the one before, which has the same names',
+  { skip: typeof tls.setDefaultCACertificates !== 'function' && 'this Node.js has no tls.setDefaultCACertificates' }, async t => {
+    const before = tls.getCACertificates('default');
+    const servers = await Promise.all(Array.from({ length: 8 }, () => selfSignedServer()));
+    t.after(() => {
+      tls.setDefaultCACertificates(before);
+      for (const server of servers) server.close();
+    });
+    const got = address => new Promise(resolve => {
+      https.get(address, { agent: false }, response => { response.resume(); resolve(response.statusCode); }).on('error', error => resolve(error.code));
+    });
+    const answers = [];
+    for (const server of servers) {
+      await trustCertificateOf(server.url);
+      answers.push(await got(server.url));
+    }
+    assert.deepEqual(answers, servers.map(() => 200));
+    assert.equal(await got(servers[0].url), 'DEPTH_ZERO_SELF_SIGNED_CERT');
   });
 
 const freePort = () => new Promise((resolve, reject) => {
