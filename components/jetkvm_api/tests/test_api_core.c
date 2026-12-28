@@ -130,6 +130,10 @@ static void test_stored_tokens_are_checked(void)
     damaged = tokens;
     damaged.tokens[0].role = JETKVM_API_ROLE_WEB_UI;
     assert(!jetkvm_api_tokens_valid(&damaged));
+    assert(jetkvm_api_tokens_add(&tokens, "ACME", "certificate", "", 0, false,
+                                 0, ID_B, hash) == NULL);
+    assert(tokens.tokens[1].role == JETKVM_API_ROLE_CERTIFICATE);
+    assert(jetkvm_api_tokens_valid(&tokens));
     damaged = tokens;
     damaged.tokens[0].id[4] = '\0';
     assert(!jetkvm_api_tokens_valid(&damaged));
@@ -210,6 +214,20 @@ static void test_method_roles(void)
     assert(jetkvm_api_role_parse("webui") == JETKVM_API_ROLE_NONE);
     assert(jetkvm_api_role_parse("Admin") == JETKVM_API_ROLE_NONE);
     assert(jetkvm_api_role_parse("admin") == JETKVM_API_ROLE_ADMIN);
+    assert(jetkvm_api_role_parse("certificate") == JETKVM_API_ROLE_CERTIFICATE);
+    assert(strcmp(jetkvm_api_role_name(JETKVM_API_ROLE_CERTIFICATE), "certificate") == 0);
+    assert(!refused(JETKVM_API_ROLE_CERTIFICATE, "getTLSState", &error));
+    assert(!refused(JETKVM_API_ROLE_CERTIFICATE, "setTLSState", &error));
+    assert(!refused(JETKVM_API_ROLE_ADMIN, "getTLSState", &error));
+    assert(!refused(JETKVM_API_ROLE_ADMIN, "setTLSState", &error));
+    assert(refused(JETKVM_API_ROLE_VIEW, "getTLSState", &error));
+    assert(refused(JETKVM_API_ROLE_CONTROL, "setTLSState", &error));
+    assert(refused(JETKVM_API_ROLE_CERTIFICATE, "ping", &error));
+    assert(refused(JETKVM_API_ROLE_CERTIFICATE, "keyboardReport", &error));
+    assert(refused(JETKVM_API_ROLE_CERTIFICATE, "getNetworkSettings", &error));
+    assert(refused(JETKVM_API_ROLE_CERTIFICATE, "factoryReset", &error));
+    assert(refused(JETKVM_API_ROLE_CERTIFICATE, "createApiToken", &error));
+    assert(refused(JETKVM_API_ROLE_CERTIFICATE, "futureMethod", &error));
 }
 
 static void test_person_input_hold(void)

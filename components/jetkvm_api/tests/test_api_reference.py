@@ -23,6 +23,7 @@ def sections() -> str:
     listed = {
         "View": names(core, "s_view_methods"),
         "Control": names(core, "s_input_methods") + names(core, "s_control_methods"),
+        "Certificate": names(core, "s_certificate_methods"),
         "Web UI only": names(core, "s_web_ui_methods"),
     }
     # JetKVM has methods that the Mini does not have; a role table that names
@@ -31,10 +32,10 @@ def sections() -> str:
                for role, found in listed.items()}
     taken = set().union(*by_role.values())
     by_role["Admin"] = sorted(methods - taken, key=str.lower)
-    for role in ("View", "Control", "Web UI only"):
+    for role in ("View", "Control", "Certificate", "Web UI only"):
         assert by_role[role], f"no method has the role {role}"
     lines = []
-    for role in ("View", "Control", "Admin", "Web UI only"):
+    for role in ("View", "Control", "Admin", "Certificate", "Web UI only"):
         lines += [f"### {role}", "", ", ".join(f"`{name}`" for name in by_role[role]), ""]
     return "\n".join(lines)
 

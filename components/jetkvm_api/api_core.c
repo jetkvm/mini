@@ -17,6 +17,7 @@ static const char *const s_role_names[] = {
     [JETKVM_API_ROLE_VIEW] = "view",
     [JETKVM_API_ROLE_CONTROL] = "control",
     [JETKVM_API_ROLE_ADMIN] = "admin",
+    [JETKVM_API_ROLE_CERTIFICATE] = "certificate",
 };
 
 static const char *const s_view_methods[] = {
@@ -38,6 +39,10 @@ static const char *const s_control_methods[] = {
     "sendWOLMagicPacket", "checkMountUrl", "mountWithHTTP",
     "mountWithStorage", "startStorageDownload", "cancelStorageDownload",
     "getWakeOnLanDevices", "getKeyboardMacros",
+};
+
+static const char *const s_certificate_methods[] = {
+    "getTLSState", "setTLSState",
 };
 
 /* setUsbDebuggingState opens the USB Serial/JTAG port, which reads and
@@ -64,7 +69,7 @@ jetkvm_api_role_t jetkvm_api_role_parse(const char *name)
     for (size_t role = JETKVM_API_ROLE_VIEW; name != NULL &&
                                              role < ARRAY_SIZE(s_role_names);
          ++role) {
-        if (strcmp(s_role_names[role], name) == 0) {
+        if (s_role_names[role] && strcmp(s_role_names[role], name) == 0) {
             return (jetkvm_api_role_t)role;
         }
     }
@@ -73,12 +78,15 @@ jetkvm_api_role_t jetkvm_api_role_parse(const char *name)
 
 const char *jetkvm_api_role_name(jetkvm_api_role_t role)
 {
-    return role >= JETKVM_API_ROLE_VIEW && role <= JETKVM_API_ROLE_ADMIN ?
-        s_role_names[role] : "";
+    return role >= JETKVM_API_ROLE_VIEW && role < ARRAY_SIZE(s_role_names) &&
+        s_role_names[role] ? s_role_names[role] : "";
 }
 
 bool jetkvm_api_role_allows(jetkvm_api_role_t role, jetkvm_api_role_t need)
 {
+    if (need == JETKVM_API_ROLE_CERTIFICATE) {
+        return role == JETKVM_API_ROLE_ADMIN || role == need;
+    }
     return need >= JETKVM_API_ROLE_VIEW && need <= JETKVM_API_ROLE_ADMIN &&
            role >= need && role <= JETKVM_API_ROLE_ADMIN;
 }
@@ -94,6 +102,9 @@ jetkvm_api_role_t jetkvm_api_method_role(const char *method)
     if (listed(s_input_methods, ARRAY_SIZE(s_input_methods), method) ||
         listed(s_control_methods, ARRAY_SIZE(s_control_methods), method)) {
         return JETKVM_API_ROLE_CONTROL;
+    }
+    if (listed(s_certificate_methods, ARRAY_SIZE(s_certificate_methods), method)) {
+        return JETKVM_API_ROLE_CERTIFICATE;
     }
     if (listed(s_web_ui_methods, ARRAY_SIZE(s_web_ui_methods), method)) {
         return JETKVM_API_ROLE_WEB_UI;
@@ -201,8 +212,7 @@ bool jetkvm_api_tokens_valid(const jetkvm_api_tokens_t *tokens)
             !terminated(token->name, sizeof(token->name)) ||
             token->name[0] == '\0' ||
             !terminated(token->client, sizeof(token->client)) ||
-            token->role < JETKVM_API_ROLE_VIEW ||
-            token->role > JETKVM_API_ROLE_ADMIN ||
+            jetkvm_api_role_name((jetkvm_api_role_t)token->role)[0] == '\0' ||
             token->last_used_at < 0 || token->expires_at < 0) {
             return false;
         }

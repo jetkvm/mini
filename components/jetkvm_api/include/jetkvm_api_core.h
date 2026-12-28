@@ -40,6 +40,8 @@ typedef enum {
     JETKVM_API_ROLE_ADMIN,
     /* A method of the web UI only: no token role allows it. */
     JETKVM_API_ROLE_WEB_UI,
+    /* Independent token role; keep stored role values unchanged. */
+    JETKVM_API_ROLE_CERTIFICATE,
 } jetkvm_api_role_t;
 
 typedef struct {

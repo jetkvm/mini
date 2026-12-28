@@ -119,15 +119,18 @@ The role of the token sets the tools that the agent gets.
 
 ## Roles
 
-Each token has one role. A role includes the methods of the roles before it.
+Each token has one role. Control includes View, and Admin includes all token roles. Certificate is independent of View and Control.
 
 | Role | The token can |
 |---|---|
 | View | Read the state of the Mini and of the connected computer. |
 | Control | Operate the connected computer: keyboard, mouse, wake, disk images, and the clipboard. |
 | Admin | Change the settings of the Mini, update it, and reset it. |
+| Certificate | Read TLS state and install a custom HTTPS certificate and private key. No other access. |
 
-A method that is not in the View or Control list needs the Admin role.
+A method that is not in the View, Control or Certificate list needs the Admin role (except web UI-only methods).
+
+Certificate tokens only work with `/api/rpc`. They may call `getTLSState` (which never returns the private key) and `setTLSState` with exactly `{"state":{"mode":"custom","certificate":"<PEM certificate chain>","privateKey":"<PEM private key>"}}` as params. Both certificate and key must be nonempty; existing TLS validation applies. Disabling HTTPS, switching to self-signed mode and changing other TLS settings require Admin. Use HTTPS with certificate verification for automation; HTTP sends the token and private key in clear text. Certificate tokens cannot be created while an OTA image is awaiting confirmation or its validity cannot be established; retry after the update has been confirmed. Revoke Certificate tokens before downgrading to firmware that does not support this role.
 
 Some methods work only in the web UI. No token can call them through `/api/rpc` or `call_method`. Thus no token can create or revoke tokens, turn API access on, take or release control, or turn on USB debugging.
 
@@ -208,7 +211,11 @@ components/jetkvm_api/tests/test_api_reference.py --update
 
 ### Admin
 
-`checkUpdateComponents`, `connectWifiNetwork`, `deleteStorageFile`, `deregisterDevice`, `downloadToStorage`, `factoryReset`, `formatStorage`, `getAudioConfig`, `getAutoUpdateState`, `getBacklightSettings`, `getCameraState`, `getDevChannelState`, `getDisplayRotation`, `getDisplaySchedule`, `getDisplayScheduleTimezones`, `getEDID`, `getEDIDPresets`, `getExtraHostnames`, `getForce1080p60Capture`, `getHostDisplayIdleMode`, `getJigglerConfig`, `getKeyboardLayoutData`, `getKeyboardLayouts`, `getLocalAuthSessionTimeout`, `getMacAddressSettings`, `getMicrophoneState`, `getMqttSettings`, `getMqttStatus`, `getNetworkSettings`, `getNetworkState`, `getOsServicesSettings`, `getPublicIPAddresses`, `getStorageState`, `getStreamQualityFactor`, `getSupportedVideoCodecs`, `getTailscaleConfig`, `getTailscaleControlURL`, `getTailscaleStatus`, `getTimezones`, `getTLSState`, `getUpdateApiUrl`, `getUpdateStatus`, `getUsbConfig`, `getUsbDebuggingState`, `getUsbDevices`, `getUsbPointerType`, `getVideoCodecPreference`, `getVideoLogStatus`, `getVideoSleepMode`, `getWifiAccessPoint`, `getWifiSettings`, `getWireguardSettings`, `getWireguardStatus`, `guestFileDrop`, `guestUpdateStart`, `isUpdatePending`, `logoutTailscale`, `parseWireguardConfig`, `reboot`, `removeWifiNetwork`, `renewDHCPLease`, `saveWifiNetwork`, `scanWifiNetworks`, `setAudioConfig`, `setAutoUpdateState`, `setBacklightSettings`, `setCloudUrl`, `setDevChannelState`, `setDisplayRotation`, `setDisplaySchedule`, `setEDID`, `setExtraHostnames`, `setForce1080p60Capture`, `setHostDisplayIdleMode`, `setJigglerConfig`, `setKeyboardLayout`, `setKeyboardMacros`, `setKeyboardTargetSystem`, `setLocalAuthSessionTimeout`, `setMacAddressSettings`, `setMqttSettings`, `setNetworkSettings`, `setOsServicesSettings`, `setStreamQualityFactor`, `setTailscaleConfig`, `setTailscaleControlURL`, `setTLSState`, `setUpdateApiUrl`, `setUsbConfig`, `setUsbDevices`, `setUsbDeviceState`, `setUsbEmulationState`, `setUsbPointerType`, `setVideoCodecPreference`, `setVideoSleepMode`, `setWakeOnLanDevices`, `setWifiAccessPoint`, `setWifiBand`, `setWireguardSettings`, `startStorageFileUpload`, `testMqttConnection`, `testTfCardOut`, `tryUpdate`, `tryUpdateComponents`
+`checkUpdateComponents`, `connectWifiNetwork`, `deleteStorageFile`, `deregisterDevice`, `downloadToStorage`, `factoryReset`, `formatStorage`, `getAudioConfig`, `getAutoUpdateState`, `getBacklightSettings`, `getCameraState`, `getDevChannelState`, `getDisplayRotation`, `getDisplaySchedule`, `getDisplayScheduleTimezones`, `getEDID`, `getEDIDPresets`, `getExtraHostnames`, `getForce1080p60Capture`, `getHostDisplayIdleMode`, `getJigglerConfig`, `getKeyboardLayoutData`, `getKeyboardLayouts`, `getLocalAuthSessionTimeout`, `getMacAddressSettings`, `getMicrophoneState`, `getMqttSettings`, `getMqttStatus`, `getNetworkSettings`, `getNetworkState`, `getOsServicesSettings`, `getPublicIPAddresses`, `getStorageState`, `getStreamQualityFactor`, `getSupportedVideoCodecs`, `getTailscaleConfig`, `getTailscaleControlURL`, `getTailscaleStatus`, `getTimezones`, `getUpdateApiUrl`, `getUpdateStatus`, `getUsbConfig`, `getUsbDebuggingState`, `getUsbDevices`, `getUsbPointerType`, `getVideoCodecPreference`, `getVideoLogStatus`, `getVideoSleepMode`, `getWifiAccessPoint`, `getWifiSettings`, `getWireguardSettings`, `getWireguardStatus`, `guestFileDrop`, `guestUpdateStart`, `isUpdatePending`, `logoutTailscale`, `parseWireguardConfig`, `reboot`, `removeWifiNetwork`, `renewDHCPLease`, `saveWifiNetwork`, `scanWifiNetworks`, `setAudioConfig`, `setAutoUpdateState`, `setBacklightSettings`, `setCloudUrl`, `setDevChannelState`, `setDisplayRotation`, `setDisplaySchedule`, `setEDID`, `setExtraHostnames`, `setForce1080p60Capture`, `setHostDisplayIdleMode`, `setJigglerConfig`, `setKeyboardLayout`, `setKeyboardMacros`, `setKeyboardTargetSystem`, `setLocalAuthSessionTimeout`, `setMacAddressSettings`, `setMqttSettings`, `setNetworkSettings`, `setOsServicesSettings`, `setStreamQualityFactor`, `setTailscaleConfig`, `setTailscaleControlURL`, `setUpdateApiUrl`, `setUsbConfig`, `setUsbDevices`, `setUsbDeviceState`, `setUsbEmulationState`, `setUsbPointerType`, `setVideoCodecPreference`, `setVideoSleepMode`, `setWakeOnLanDevices`, `setWifiAccessPoint`, `setWifiBand`, `setWireguardSettings`, `startStorageFileUpload`, `testMqttConnection`, `testTfCardOut`, `tryUpdate`, `tryUpdateComponents`
+
+### Certificate
+
+`getTLSState`, `setTLSState`
 
 ### Web UI only
 
