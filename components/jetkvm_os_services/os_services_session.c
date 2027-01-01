@@ -2265,6 +2265,10 @@ static void video_apply_settings(osvc_session_t *s,
     } else if (resized) {
         /* The sender hears of the new size once the display is up. */
         s->video_config_enabled = false;
+        if (s->video_paused) {
+            s->video_width = now->width;
+            s->video_height = now->height;
+        }
         if (!video_present(s)) {
             fault_service(s, OSVC_SERVICE_VIDEO, VIDEO_NOT_PRESENTED);
         }

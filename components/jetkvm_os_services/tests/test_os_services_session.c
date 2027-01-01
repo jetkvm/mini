@@ -3765,6 +3765,7 @@ static void test_video_ends_while_paused(void)
     settings.height = 720U;
     osvc_session_apply_settings(&s_session, &settings);
     assert(g_fake_video.presents == 2U && g_fake_video.present_width == 1280U);
+    assert(s_session.video_width == 1280U && s_session.video_height == 720U);
     osvc_session_display_status(&s_session, true, true);
     expect_no_message();
     g_fake_video.no_session = false;

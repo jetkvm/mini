@@ -530,11 +530,20 @@ static void test_guest_screenshot_waits_for_the_stream(void)
            JETKVM_VIDEO_SCREENSHOT_INVALID_REGION);
     assert(fake_ticks == 60000U && shot.source_width == 1280U);
 
+    /* The 30 seconds start at the end of a call. */
+    s_osvc.snapshot.active = true;
+    fake_ticks += 2U * SNAPSHOT_KEEP_MS;
+    assert(platform_video_wanted(NULL));
+    s_osvc.snapshot.active = false;
     fake_ticks += SNAPSHOT_KEEP_MS - 1U;
     assert(platform_video_wanted(NULL));
     fake_ticks += 1U;
     assert(!platform_video_wanted(NULL));
     fake_delayed = NULL;
+    assert(guest_screenshot(&(jetkvm_video_screenshot_request_t){
+                                .sizes_only = true}, &shot) ==
+           JETKVM_VIDEO_SCREENSHOT_OK);
+    assert(!platform_video_wanted(NULL));
     s_has_session = true;
 }
 

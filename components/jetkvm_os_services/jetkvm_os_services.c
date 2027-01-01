@@ -1055,13 +1055,15 @@ static jetkvm_video_screenshot_result_t snapshot_outcome(
     return JETKVM_VIDEO_SCREENSHOT_OK;
 }
 
-static screen_t keep_stream(void)
+static screen_t read_screen(bool keep_stream)
 {
     snapshot_call_t *call = &s_osvc.snapshot;
-    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
-    call->keep = true;
-    call->kept_at = xTaskGetTickCount();
-    xSemaphoreGiveRecursive(call->lock);
+    if (keep_stream) {
+        xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+        call->keep = true;
+        call->kept_at = xTaskGetTickCount();
+        xSemaphoreGiveRecursive(call->lock);
+    }
     xSemaphoreTake(s_osvc.view_lock, portMAX_DELAY);
     const screen_t screen = s_osvc.screen;
     xSemaphoreGive(s_osvc.view_lock);
@@ -1076,7 +1078,7 @@ static jetkvm_video_screenshot_result_t guest_screenshot(
     if (!started()) {
         return JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING;
     }
-    screen_t screen = keep_stream();
+    screen_t screen = read_screen(!request->sizes_only);
     /* The session's timeouts end this: a stream that does not start again
      * gives way to HDMI. The size can change with the new stream. */
     while (screen.idle && !request->sizes_only) {
@@ -1084,7 +1086,7 @@ static jetkvm_video_screenshot_result_t guest_screenshot(
             return JETKVM_VIDEO_SCREENSHOT_SESSION_START;
         }
         vTaskDelay(pdMS_TO_TICKS(SNAPSHOT_WAIT_SLICE_MS));
-        screen = keep_stream();
+        screen = read_screen(true);
     }
     if (!screen.showing) {
         return JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING;
@@ -1817,8 +1819,10 @@ static bool platform_video_wanted(void *ctx)
     (void)ctx;
     snapshot_call_t *call = &s_osvc.snapshot;
     xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
-    if (call->keep && xTaskGetTickCount() - call->kept_at >=
-                          pdMS_TO_TICKS(SNAPSHOT_KEEP_MS)) {
+    const TickType_t now = xTaskGetTickCount();
+    if (call->active) {
+        call->kept_at = now;
+    } else if (now - call->kept_at >= pdMS_TO_TICKS(SNAPSHOT_KEEP_MS)) {
         call->keep = false;
     }
     const bool snapshot = call->keep;
