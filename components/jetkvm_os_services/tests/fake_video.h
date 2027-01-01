@@ -89,6 +89,8 @@ typedef struct {
     size_t snapshot_done_count;
     /* now_us() is the platform's now_ms() * 1000 plus this. */
     int64_t us_offset;
+    /* No browser session: video_wanted() is false. */
+    bool no_session;
     int64_t (*now_ms)(void *ctx);
     void *clock_ctx;
 } fake_video_t;

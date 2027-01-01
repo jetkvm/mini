@@ -190,6 +190,8 @@ void webrtc_transport_cancel_cpu_access_unit(
     *reservation = (webrtc_transport_au_reservation_t){0};
 }
 void webrtc_transport_note_video_gap(void) {}
+static bool s_has_session = true;
+bool webrtc_transport_has_session(void) { return s_has_session; }
 uint32_t jetkvm_video_quality_get_permille(void) { return 0U; }
 bool webrtc_transport_guest_bitrate(uint32_t ceiling_bps, bool adaptive,
                                     uint32_t *target_bps, uint32_t *sent_bps,

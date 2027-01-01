@@ -146,6 +146,12 @@ static void video_network(void *ctx, uint32_t ceiling_kbps,
     }
 }
 
+static bool video_wanted(void *ctx)
+{
+    (void)ctx;
+    return !g_fake_video.no_session;
+}
+
 static bool snapshot_data(void *ctx, uint32_t request_id, const uint8_t *data,
                           size_t length)
 {
@@ -198,6 +204,7 @@ void fake_video_attach(osvc_platform_t *platform)
     platform->keyframe_wanted = keyframe_wanted;
     platform->keyframe_done = keyframe_done;
     platform->video_network = video_network;
+    platform->video_wanted = video_wanted;
     platform->snapshot_data = snapshot_data;
     platform->snapshot_done = snapshot_done;
 }

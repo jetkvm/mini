@@ -94,6 +94,8 @@ _Static_assert(WRITE_TIMEOUT_MS + OSVC_TERMINAL_OUTPUT_HOLD_MS < CLIPBOARD_WAIT_
 /* A screenshot waits this long past the session's own timeout of its
  * snapshot, which does not run while terminal output is held. */
 #define SNAPSHOT_SLACK_MS 2500U
+/* More when the sender must first start a paused stream. */
+#define SNAPSHOT_WAKE_MS 8000U
 #define SNAPSHOT_WAIT_SLICE_MS 100U
 /* The sender reads the screen elements for this long at most, and a
  * result waits a little longer for them, also for an answer behind held
@@ -180,6 +182,7 @@ typedef struct {
 /* The service video stream that a screenshot shows. */
 typedef struct {
     bool showing;
+    bool idle;
     bool snapshots;
     uint16_t width;
     uint16_t height;
@@ -946,7 +949,8 @@ static void start_snapshot(void)
 {
     snapshot_call_t *call = &s_osvc.snapshot;
     xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
-    if (call->active && !call->finished && call->request_id == 0U) {
+    if (call->active && !call->finished && call->request_id == 0U &&
+        !osvc_session_video_idle(s_osvc.session)) {
         osvc_session_t *session = s_osvc.session;
         /* What is open belongs to a call that stopped waiting. */
         osvc_session_snapshot_cancel(session, session->snapshot.request_id);
@@ -1127,7 +1131,7 @@ static jetkvm_video_screenshot_result_t guest_screenshot(
     send_command(COMMAND_SNAPSHOT);
     const TickType_t wait = pdMS_TO_TICKS(
         (uint32_t)request->settle_ms + OSVC_SNAPSHOT_TIMEOUT_MS +
-        SNAPSHOT_SLACK_MS);
+        SNAPSHOT_SLACK_MS + (screen.idle ? SNAPSHOT_WAKE_MS : 0U));
     const TickType_t start = xTaskGetTickCount();
     bool paused = false;
     while (xSemaphoreTake(call->done, pdMS_TO_TICKS(SNAPSHOT_WAIT_SLICE_MS)) !=
@@ -1785,6 +1789,16 @@ static void platform_frame_cancel(void *ctx, size_t written)
     webrtc_transport_cancel_cpu_access_unit(&s_video.lease, written);
 }
 
+static bool platform_video_wanted(void *ctx)
+{
+    (void)ctx;
+    snapshot_call_t *call = &s_osvc.snapshot;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    const bool snapshot = call->active && !call->finished;
+    xSemaphoreGiveRecursive(call->lock);
+    return snapshot || webrtc_transport_has_session();
+}
+
 static void platform_video_gap(void *ctx)
 {
     (void)ctx;
@@ -1877,8 +1891,10 @@ static void publish_stats(void)
     }
     const osvc_session_t *session = s_osvc.session;
     const screen_t screen = {
-        .showing = session->video_source == OSVC_SOURCE_GUEST &&
-                   session->video_stream_started,
+        .showing = (session->video_source == OSVC_SOURCE_GUEST &&
+                    session->video_stream_started) ||
+                   osvc_session_video_idle(session),
+        .idle = osvc_session_video_idle(session),
         .snapshots = osvc_session_snapshot_available(session),
         .width = (uint16_t)session->video_width,
         .height = (uint16_t)session->video_height,
@@ -2088,6 +2104,8 @@ static void service_task(void *arg)
             return_capture_buffers();
         }
         osvc_session_tick(s_osvc.session);
+        /* A screenshot that waits for a paused stream. */
+        start_snapshot();
         relay_local_terminals();
         if (osvc_relay_service(s_osvc.session)) {
             s_osvc.view_dirty = true;
@@ -2188,6 +2206,7 @@ esp_err_t jetkvm_os_services_init(void)
         .keyframe_wanted = platform_keyframe_wanted,
         .keyframe_done = platform_keyframe_done,
         .video_network = platform_video_network,
+        .video_wanted = platform_video_wanted,
         .snapshot_data = platform_snapshot_data,
         .snapshot_done = platform_snapshot_done,
         .accessibility_record = platform_accessibility_record,

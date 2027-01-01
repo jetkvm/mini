@@ -53,6 +53,7 @@ static bool send_message(osvc_session_t *s, uint16_t service, uint16_t kind,
 static void video_restore(osvc_session_t *s);
 static void video_refund_switch(osvc_session_t *s);
 static void frame_release(osvc_session_t *s);
+static bool video_accepting(const osvc_session_t *s);
 
 static const uint8_t s_hello_envelope[OSVC_ENVELOPE_LEN] = {
     OSVC_SERVICE_SESSION, 0x00, OSVC_SESSION_HELLO, 0x00,
@@ -305,6 +306,8 @@ static void clear_video(osvc_session_t *s)
     s->video_period_sent_us = 0U;
     s->video_sender_enabled = false;
     s->video_disable_pending = false;
+    s->video_paused = false;
+    s->video_resuming = false;
     s->video_stream_started = false;
     s->video_reset_pending = false;
     s->video_error[0] = '\0';
@@ -1314,6 +1317,9 @@ static void set_source(osvc_session_t *s, osvc_video_source_t source)
 {
     s->video_source = source;
     s->video_source_ms = now_ms(s);
+    if (source == OSVC_SOURCE_GUEST && s->video_shown_ms == 0) {
+        s->video_shown_ms = s->video_source_ms;
+    }
     notify_state(s);
 }
 
@@ -1370,15 +1376,23 @@ static bool take_keyframe_request(osvc_session_t *s, int64_t now)
     return s->video_keyframe_generation != 0U;
 }
 
+/* The frames and the keyframe request of the stream that ends. */
+static void video_end_frames(osvc_session_t *s)
+{
+    frame_release(s);
+    give_back_keyframe(s, false);
+    s->video_stream_started = false;
+    s->video_reset_pending = false;
+}
+
 /* Frames stop; the platform's stream ends if the KVM owned it. An open
  * snapshot ends with the stream that it asked about. */
 static void video_stop_stream(osvc_session_t *s)
 {
     fail_snapshot(s);
-    frame_release(s);
-    give_back_keyframe(s, false);
-    s->video_stream_started = false;
-    s->video_reset_pending = false;
+    video_end_frames(s);
+    s->video_paused = false;
+    s->video_resuming = false;
     if (s->video_source == OSVC_SOURCE_SWITCHING_TO_GUEST ||
         s->video_source == OSVC_SOURCE_GUEST) {
         s->platform.video_stopped(s->platform.ctx);
@@ -1455,6 +1469,58 @@ static bool video_present(osvc_session_t *s)
                                        s->settings.height, serial);
 }
 
+/* Each switch and each viewer after a pause starts at the static targets. */
+static void video_rate_restart(osvc_session_t *s)
+{
+    uint32_t kbps;
+    uint32_t fps;
+    video_targets(&s->settings, &kbps, &fps);
+    video_rate_reset(s, kbps, now_ms(s));
+}
+
+/* Pause between viewers: the sender stops capture, and the KVM display and
+ * the platform's mode stay, so a viewer finds the same source. */
+static void video_pause(osvc_session_t *s, int64_t now)
+{
+    video_end_frames(s);
+    s->video_paused = true;
+    s->video_paused_ms = now;
+    (void)send_video_config(s, false);
+    notify_state(s);
+}
+
+/* video.config with enabled 1 follows from osvc_session_display_status(). */
+static void video_resume(osvc_session_t *s)
+{
+    s->video_paused = false;
+    s->video_resuming = true;
+    video_rate_restart(s);
+    set_source(s, OSVC_SOURCE_SWITCHING_TO_GUEST);
+}
+
+static void video_follow_viewers(osvc_session_t *s, int64_t now)
+{
+    if (s->platform.video_wanted == NULL ||
+        s->platform.video_wanted(s->platform.ctx)) {
+        s->video_wanted_ms = now;
+    }
+    const bool wanted = now - s->video_wanted_ms < OSVC_VIDEO_IDLE_MS;
+    if (!s->video_paused) {
+        if (!wanted && video_accepting(s) && s->video_config_enabled &&
+            s->snapshot.request_id == 0U) {
+            video_pause(s, now);
+        }
+    } else if (!s->video_sender_enabled) {
+        /* A disabled status that came after the next video.config would end
+         * the new stream, so the sender confirms the stop first. */
+        if (wanted) {
+            video_resume(s);
+        }
+    } else if (now - s->video_paused_ms >= OSVC_VIDEO_DISABLE_TIMEOUT_MS) {
+        video_restore(s);
+    }
+}
+
 /* Switch to service video: stop hardware capture and present the display;
  * video.config with enabled 1 follows once it is presented. */
 static void video_start_switch(osvc_session_t *s)
@@ -1463,11 +1529,8 @@ static void video_start_switch(osvc_session_t *s)
     if (recovery_allow(&s->video_recovery, now_ms(s))) {
         s->video_switch_refunded = false;
         s->video_counters.switches++;
-        /* Each switch starts at the static targets. */
-        uint32_t kbps;
-        uint32_t fps;
-        video_targets(&s->settings, &kbps, &fps);
-        video_rate_reset(s, kbps, now_ms(s));
+        s->video_shown_ms = 0;
+        video_rate_restart(s);
         if (video_present(s)) {
             s->video_restoring = false;
             s->video_config_enabled = false;
@@ -1510,8 +1573,9 @@ static void video_update(osvc_session_t *s)
     default:
         /* Before the display is presented, the answer waits for it. */
         s->video_switch_wanted = false;
-        if (s->video_answer_pending && s->video_config_enabled) {
-            (void)send_video_config(s, true);
+        if (s->video_answer_pending &&
+            (s->video_config_enabled || s->video_paused)) {
+            (void)send_video_config(s, s->video_config_enabled);
         }
         break;
     }
@@ -1532,7 +1596,8 @@ void osvc_session_display_status(osvc_session_t *s, bool presented,
     case OSVC_SOURCE_GUEST:
         if (!owned) {
             fault_service(s, OSVC_SERVICE_VIDEO, VIDEO_NOT_PRESENTED);
-        } else if (presented && !s->video_config_enabled) {
+        } else if (presented && !s->video_config_enabled &&
+                   !s->video_paused) {
             (void)send_video_config(s, true);
         }
         break;
@@ -1730,6 +1795,7 @@ static void video_start_stream(osvc_session_t *s, uint32_t width,
     s->video_fps = fps;
     s->video_frame_capacity = capacity;
     s->video_stream_started = true;
+    s->video_resuming = false;
     s->video_pts_restart = true;
     s->video_sent_capture_valid = false;
     /* The new stream's first keyframe crosses before the targets change. */
@@ -1755,8 +1821,10 @@ static void handle_enabled_status(osvc_session_t *s, const uint8_t *payload)
     }
     if (s->video_source == OSVC_SOURCE_SWITCHING_TO_GUEST &&
         s->video_config_enabled) {
+        /* The viewer that the stream starts for can leave before it does. */
+        s->video_wanted_ms = now_ms(s);
         set_source(s, OSVC_SOURCE_GUEST);
-    } else if (s->video_source != OSVC_SOURCE_GUEST) {
+    } else if (s->video_source != OSVC_SOURCE_GUEST || s->video_paused) {
         /* Stale: the KVM has asked the sender to stop. */
         return;
     }
@@ -1777,6 +1845,9 @@ static void handle_enabled_status(osvc_session_t *s, const uint8_t *payload)
 static void handle_disabled_status(osvc_session_t *s, const uint8_t *payload)
 {
     s->video_sender_enabled = false;
+    if (s->video_paused) {
+        return;
+    }
     if (!s->video_disable_pending && s->video_source != OSVC_SOURCE_GUEST &&
         !(s->video_source == OSVC_SOURCE_SWITCHING_TO_GUEST &&
           s->video_config_enabled)) {
@@ -2627,7 +2698,7 @@ static void video_tick(osvc_session_t *s, int64_t now)
 {
     const int64_t elapsed = now - s->video_source_ms;
     if (s->video_source == OSVC_SOURCE_GUEST &&
-        elapsed >= OSVC_VIDEO_RETRY_SHOWN_MS) {
+        now - s->video_shown_ms >= OSVC_VIDEO_RETRY_SHOWN_MS) {
         video_refund_switch(s);
     }
     if (s->video_source == OSVC_SOURCE_SWITCHING_TO_GUEST &&
@@ -2657,6 +2728,9 @@ static void video_tick(osvc_session_t *s, int64_t now)
         if (video_sender_period(s) != s->video_period_sent_us) {
             send_video_schedule(s, 0);
         }
+    }
+    if (s->video_source == OSVC_SOURCE_GUEST) {
+        video_follow_viewers(s, now);
     }
 }
 
@@ -3286,6 +3360,11 @@ bool osvc_session_snapshot_available(const osvc_session_t *s)
            (s->video_codec_flags & OSVC_VIDEO_FLAG_SNAPSHOT) != 0U &&
            s->platform.snapshot_data != NULL &&
            s->platform.snapshot_done != NULL;
+}
+
+bool osvc_session_video_idle(const osvc_session_t *s)
+{
+    return s->video_paused || s->video_resuming;
 }
 
 uint32_t osvc_session_snapshot_request(osvc_session_t *s,

@@ -3417,6 +3417,15 @@ esp_err_t webrtc_transport_set_guest_mode(uint16_t width, uint16_t height,
                        ESP_ERR_NOT_SUPPORTED;
 }
 
+bool webrtc_transport_has_session(void)
+{
+    transport_ctx_t *ctx = &s_ctx;
+    portENTER_CRITICAL(&ctx->lock);
+    const bool active = ctx->started && ctx->session_active;
+    portEXIT_CRITICAL(&ctx->lock);
+    return active;
+}
+
 void webrtc_transport_note_video_gap(void)
 {
     transport_ctx_t *ctx = &s_ctx;
