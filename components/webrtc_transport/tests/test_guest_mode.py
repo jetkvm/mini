@@ -22,6 +22,7 @@ def function(signature):
     return source[start:pos]
 
 functions = '\n'.join(function(s) for s in (
+    'static bool media_open_locked(',
     'static bool supported_mode(',
     'static bool fail_sync_idr_locked(',
     'static void flush_ready_slots_locked(',
@@ -57,7 +58,7 @@ typedef struct {
     int lock;
     au_slot_t slots[2];
     bool started, mode_valid, guest_mode, waiting_for_sync, peer_connected,
-         video_switching;
+         video_switching, viewer_open;
     void *peer;
     uint16_t width, height, fps;
     uint16_t refused_width, refused_height, refused_fps;

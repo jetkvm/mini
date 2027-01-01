@@ -7,6 +7,7 @@ import re
 
 component = Path(__file__).resolve().parents[1]
 source = (component / "webrtc_transport.c").read_text()
+viewer = (component / "include/webrtc_viewer.h").read_text()
 wrappers = (component / "network_timing_wrappers.c").read_text()
 
 
@@ -46,9 +47,11 @@ typedef enum {AU_SLOT_FREE, AU_SLOT_FILLING, AU_SLOT_READY, AU_SLOT_SENDING} sta
 typedef struct {
     state_t state;
     uint64_t order;
+    size_t size;
     uint32_t generation;
     bool keyframe, has_idr, has_sps, has_pps;
 } au_slot_t;
+/* VIEWER FORMAT */
 typedef struct { int32_t lost; uint32_t sequence; unsigned reports; } webrtc_bitrate_controller_t;
 static void webrtc_bitrate_loss(webrtc_bitrate_controller_t *c, int32_t lost, uint32_t sequence)
 {c->lost = lost; c->sequence = sequence; c->reports++;}
@@ -62,6 +65,8 @@ typedef struct {
     bool mode_valid, guest_mode;
     bool closing_peer, rebuild_requested, video_paused;
     void *peer, *task;
+    bool viewer_open;
+    webrtc_viewer_format_t viewer_format;
     uint32_t video_ssrc, video_ssrc_generation, last_pli_generation;
     uint32_t sync_idr_pending_generation, fps;
     int64_t last_pli_request_us;
@@ -71,7 +76,7 @@ typedef struct {
     struct {bool waiting_for_sync_frame;
             bool peer_connected;
             int peer_state;
-            uint32_t peer_connects;
+            uint32_t peer_connects, access_units_replaced;
             uint32_t sync_idr_pending_generation, sync_idr_requests;
             uint32_t video_rtcp_loss_reports, video_rtcp_highest_sequence;
             int32_t video_rtcp_cumulative_lost;} stats;
@@ -98,16 +103,20 @@ srtp_err_status_t __real_srtp_unprotect_rtcp(
     if (decrypt_result) return decrypt_result;
     memcpy(out, in, len); *out_len = len; return 0;
 }
-'''
+'''.replace('/* VIEWER FORMAT */',
+           re.search(r"typedef enum \{[^}]*\} webrtc_viewer_format_t;", viewer, re.S)[0])
 functions = "\n".join(function(source, signature) for signature in (
+    "static bool independent_frames_locked(",
     "static bool slot_needs_reference_sync(",
     "static void request_video_recovery_locked(",
     "static void handle_video_pli(",
     "void webrtc_transport_on_rtcp(",
     "static int reserve_slot_locked(",
     "static bool service_video_locked(",
+    "static int take_newest_slot_locked(",
     "static int take_next_ready_slot(",
     "static webrtc_transport_peer_state_t map_peer_state(",
+    "static void media_connected_locked(",
     "static int peer_on_state(",
 ))
 functions += function(wrappers, "srtp_err_status_t __wrap_srtp_unprotect_rtcp(")
@@ -148,6 +157,23 @@ int main(void)
     assert(take_next_ready_slot(&q, true) == 1);
     q.slots[1].state = AU_SLOT_FREE;
     q.guest_mode = false;
+
+    /* JPEGs for a viewer: a new one replaces the oldest that waits, the
+     * newest is sent, and the one on its way stays. */
+    q.viewer_open = true;
+    q.viewer_format = WEBRTC_VIEWER_FORMAT_JPEG;
+    q.slots[0] = (au_slot_t){.state=AU_SLOT_READY, .order=9};
+    q.slots[1] = (au_slot_t){.state=AU_SLOT_READY, .order=8};
+    assert(reserve_slot_locked(&q) == 1 && q.stats.access_units_replaced == 1);
+    assert(take_next_ready_slot(&q, false) == 0 && q.slots[0].state == AU_SLOT_SENDING);
+    assert(q.slots[1].state == AU_SLOT_FREE && q.stats.access_units_replaced == 2);
+    q.slots[1] = (au_slot_t){.state=AU_SLOT_FILLING, .order=10};
+    assert(reserve_slot_locked(&q) == -1 && take_next_ready_slot(&q, false) == -1);
+    q.viewer_format = WEBRTC_VIEWER_FORMAT_H264;
+    q.slots[0].state = q.slots[1].state = AU_SLOT_READY;
+    assert(reserve_slot_locked(&q) == -1);
+    q.viewer_open = false;
+    q.slots[0].state = q.slots[1].state = AU_SLOT_FREE;
 
     q.active_peer_generation = q.last_sent_au_generation = 7;
     q.last_sent_au_order = 10;
