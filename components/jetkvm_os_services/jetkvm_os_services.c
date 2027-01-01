@@ -223,6 +223,8 @@ typedef struct {
     uint32_t request_id;
     /* Why no request went out. */
     osvc_snapshot_status_t refused;
+    /* The stream paused after the caller read the screen. */
+    bool idle;
     uint8_t *jpeg;
     size_t capacity;
     size_t length;
@@ -957,8 +959,11 @@ static void start_snapshot(void)
         osvc_session_t *session = s_osvc.session;
         /* What is open belongs to a call that stopped waiting. */
         osvc_session_snapshot_cancel(session, session->snapshot.request_id);
-        const uint32_t id = osvc_session_snapshot_request(
-            session, &call->params, &call->refused);
+        call->idle = osvc_session_video_idle(session);
+        const uint32_t id =
+            call->idle ? 0U :
+                         osvc_session_snapshot_request(
+                             session, &call->params, &call->refused);
         if (id != 0U) {
             call->request_id = id;
         } else {
@@ -1145,6 +1150,7 @@ static jetkvm_video_screenshot_result_t guest_screenshot(
     };
     call->request_id = 0U;
     call->refused = OSVC_SNAPSHOT_FAILED;
+    call->idle = false;
     call->jpeg = jpeg;
     call->capacity = JETKVM_VIDEO_GUEST_SCREENSHOT_MAX_BYTES;
     call->length = 0U;
@@ -1177,10 +1183,15 @@ static jetkvm_video_screenshot_result_t guest_screenshot(
     const jetkvm_video_screenshot_result_t result =
         paused ? JETKVM_VIDEO_SCREENSHOT_SESSION_START :
                  snapshot_outcome(call, screenshot);
+    const bool again = !paused && call->idle;
     jpeg = call->jpeg;
     call->jpeg = NULL;
     xSemaphoreGiveRecursive(call->lock);
     heap_caps_free(jpeg);
+    if (again) {
+        vTaskDelay(pdMS_TO_TICKS(SNAPSHOT_WAIT_SLICE_MS));
+        return guest_screenshot(request, screenshot);
+    }
     return result;
 }
 

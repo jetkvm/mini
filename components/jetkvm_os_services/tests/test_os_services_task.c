@@ -513,6 +513,35 @@ static void stream_starts(void)
     }
 }
 
+static BaseType_t snapshot_taken(SemaphoreHandle_t s, TickType_t wait)
+{
+    handle_commands();
+    return s_osvc.snapshot.finished ? pdTRUE : pdFALSE;
+}
+
+static void paused_stream_starts(void)
+{
+    s_osvc.session->video_paused = false;
+    s_osvc.screen.width = 1280U;
+}
+
+static void test_guest_screenshot_starts_again_when_the_stream_paused(void)
+{
+    const jetkvm_video_screenshot_request_t past = {
+        .crop_x = 1000U, .crop_width = 681U, .crop_height = 10U};
+    jetkvm_video_screenshot_t shot = {0};
+    s_osvc.screen = (screen_t){.showing = true, .snapshots = true,
+                               .width = 1920U, .height = 1080U};
+    s_osvc.session->video_paused = true;
+    fake_timed_take = snapshot_taken;
+    fake_delayed = paused_stream_starts;
+    assert(guest_screenshot(&past, &shot) ==
+           JETKVM_VIDEO_SCREENSHOT_INVALID_REGION);
+    assert(!s_osvc.session->video_paused && !s_osvc.snapshot.active);
+    fake_timed_take = NULL;
+    fake_delayed = NULL;
+}
+
 static void test_guest_screenshot_waits_for_the_stream(void)
 {
     const jetkvm_video_screenshot_request_t past = {
@@ -774,6 +803,7 @@ int main(void)
     test_video_state_reports_the_target_os();
     test_guest_screenshot();
     test_guest_screenshot_waits_for_the_stream();
+    test_guest_screenshot_starts_again_when_the_stream_paused();
     test_screen_elements();
     test_screen_elements_behind_held_output();
     test_schedule_shifts_between_passes();
