@@ -1482,6 +1482,7 @@ static void video_rate_restart(osvc_session_t *s)
 static void video_pause(osvc_session_t *s, int64_t now)
 {
     video_end_frames(s);
+    s->parameter_sets_length = 0U;
     s->video_paused = true;
     s->video_paused_ms = now;
     (void)send_video_config(s, false);

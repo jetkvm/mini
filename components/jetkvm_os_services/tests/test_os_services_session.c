@@ -3670,6 +3670,7 @@ static void video_show_paused(void)
     expect_no_message();
     assert(s_session.video_source == OSVC_SOURCE_GUEST &&
            osvc_session_video_idle(&s_session));
+    assert(s_session.parameter_sets_length == 0U);
     assert(g_fake_video.presents == 1U && g_fake_video.restores == 0U &&
            g_fake_video.stopped == 0U);
 }

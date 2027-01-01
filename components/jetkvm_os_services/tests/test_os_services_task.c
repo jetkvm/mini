@@ -503,7 +503,6 @@ static void test_video_state_reports_the_target_os(void)
     assert(jetkvm_os_services_target_os() == NULL);
 }
 
-/* After a minute the stream starts again, at another size. */
 static void stream_starts(void)
 {
     assert(platform_video_wanted(NULL));
