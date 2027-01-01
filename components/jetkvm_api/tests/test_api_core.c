@@ -515,6 +515,41 @@ static void test_stream_returns_the_output_when_it_stops(void)
     assert(strcmp(text, "echo of ls\nresult\n") == 0);
 }
 
+static size_t queries(const char *data, size_t *matched)
+{
+    return jetkvm_api_cursor_queries((const uint8_t *)data, strlen(data),
+                                     matched);
+}
+
+static void test_cursor_queries(void)
+{
+    size_t matched = 0U;
+    assert(queries("\x1b[?9001h\x1b[?1004h\x1b[6n", &matched) == 1U);
+    assert(queries("\x1b[6n\x1b[6n\x1b[6", &matched) == 2U);
+    assert(queries("n", &matched) == 1U);
+    assert(queries("n [6n \x1b[6m \x1b[16n", &matched) == 0U);
+    assert(queries("\x1b\x1b[6n", &matched) == 1U);
+}
+
+/* The Windows console sends control sequences at once, and PowerShell
+ * prints its prompt later than the quiet time. */
+static void test_stream_waits_for_text_after_control_sequences(void)
+{
+    uint8_t unread[2048];
+    char text[JETKVM_API_STREAM_TEXT_CAPACITY];
+    jetkvm_api_stream_t stream;
+    jetkvm_api_stream_start(&stream, unread, sizeof(unread) / 2U, 0);
+
+    jetkvm_api_stream_begin(&stream, true, 0);
+    stream_write(&stream, "\x1b[?9001h\x1b[6", 10);
+    stream_write(&stream, "n", 20);
+    assert(jetkvm_api_stream_wait_ms(&stream, 1000) == 4000);
+    stream_write(&stream, "\x1b[HPS C:\\> ", 1000);
+    assert(jetkvm_api_stream_wait_ms(&stream, 1000) == 300);
+    jetkvm_api_stream_take(&stream, 1300, text, sizeof(text));
+    assert(strcmp(text, "PS C:\\> ") == 0);
+}
+
 static void test_stream_stops_at_the_maximum_wait_while_output_arrives(void)
 {
     uint8_t unread[2048];
@@ -760,6 +795,8 @@ int main(void)
     test_action_text();
     test_terminal_text();
     test_stream_returns_the_output_when_it_stops();
+    test_cursor_queries();
+    test_stream_waits_for_text_after_control_sequences();
     test_stream_stops_at_the_maximum_wait_while_output_arrives();
     test_stream_keeps_the_newest_output_past_its_limit();
     test_stream_read_without_input_returns_only_new_output();

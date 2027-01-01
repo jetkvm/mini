@@ -39,6 +39,7 @@ static EXT_RAM_BSS_ATTR struct {
     jetkvm_api_identity_t owner;
     uint32_t calls;
     jetkvm_api_stream_t stream;
+    size_t query_matched;
     uint8_t unread[2U * JETKVM_API_STREAM_UNREAD_BYTES];
 } s_terminal;
 
@@ -58,12 +59,20 @@ void webrtc_transport_api_terminal_output(uint32_t terminal,
 {
     xSemaphoreTake(s_terminal.lock, portMAX_DELAY);
     const bool known = s_terminal.exists && s_terminal.terminal == terminal;
+    size_t queries = 0U;
     if (known) {
         jetkvm_api_stream_write(&s_terminal.stream, data, length, now_ms());
+        queries = jetkvm_api_cursor_queries(data, length,
+                                            &s_terminal.query_matched);
     }
     xSemaphoreGive(s_terminal.lock);
     if (known) {
         xSemaphoreGive(s_terminal.wake);
+    }
+    for (; queries > 0U; --queries) {
+        s_terminal.host.input(terminal,
+                              (const uint8_t *)JETKVM_API_CURSOR_REPLY,
+                              sizeof(JETKVM_API_CURSOR_REPLY) - 1U);
     }
 }
 
@@ -216,6 +225,7 @@ bool api_terminal_call(const api_call_t *call, const char *input, char **text,
         }
         jetkvm_api_stream_start(&s_terminal.stream, s_terminal.unread,
                                 JETKVM_API_STREAM_UNREAD_BYTES, now_ms());
+        s_terminal.query_matched = 0U;
         s_terminal.terminal = terminal;
         s_terminal.exists = true;
         if (!esp_timer_is_active(s_terminal.watch)) {

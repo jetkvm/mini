@@ -799,6 +799,25 @@ size_t jetkvm_api_terminal_text(const uint8_t *input, size_t size,
     return used;
 }
 
+size_t jetkvm_api_cursor_queries(const uint8_t *data, size_t length,
+                                 size_t *matched)
+{
+    static const uint8_t query[] = {0x1bU, '[', '6', 'n'};
+    size_t queries = 0U;
+    for (size_t i = 0U; i < length; ++i) {
+        if (data[i] == query[*matched]) {
+            (*matched)++;
+        } else {
+            *matched = data[i] == query[0] ? 1U : 0U;
+        }
+        if (*matched == sizeof(query)) {
+            *matched = 0U;
+            queries++;
+        }
+    }
+    return queries;
+}
+
 static size_t stream_append(char *text, size_t capacity, size_t used,
                             const char *format, ...)
 {
@@ -890,7 +909,13 @@ void jetkvm_api_stream_write(jetkvm_api_stream_t *stream, const uint8_t *data,
     }
     memcpy(stream->unread + stream->used, data, length);
     stream->used += length;
-    stream->fresh = true;
+    if (!stream->fresh) {
+        char text[2];
+        size_t consumed = 0U;
+        stream->fresh = jetkvm_api_terminal_text(stream->unread, stream->used,
+                                                 text, sizeof(text),
+                                                 &consumed) > 0U;
+    }
     stream->last_output_ms = now_ms;
 }
 
