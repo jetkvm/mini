@@ -257,7 +257,6 @@ typedef struct {
     /* The start of unread that the last call could not turn into text. */
     size_t held;
     bool dropped;
-    /* Text arrived, and not only control sequences. */
     bool fresh;
     bool ended;
     /* A call returned the end of the session. */

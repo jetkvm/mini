@@ -548,6 +548,10 @@ static void test_stream_waits_for_text_after_control_sequences(void)
     assert(jetkvm_api_stream_wait_ms(&stream, 1000) == 300);
     jetkvm_api_stream_take(&stream, 1300, text, sizeof(text));
     assert(strcmp(text, "PS C:\\> ") == 0);
+
+    stream_write(&stream, "\x1b[?25h", 2000);
+    jetkvm_api_stream_begin(&stream, false, 3000);
+    assert(jetkvm_api_stream_wait_ms(&stream, 3000) == 5000);
 }
 
 static void test_stream_stops_at_the_maximum_wait_while_output_arrives(void)
