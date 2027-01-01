@@ -53,6 +53,7 @@
 #include "jetkvm_memory_policy.h"
 #include "jetkvm_mqtt.h"
 #include "jetkvm_tailscale.h"
+#include "jetkvm_vnc.h"
 #include "jetkvm_wireguard.h"
 #include "jetkvm_oidc.h"
 #include "jetkvm_ota.h"
@@ -209,6 +210,16 @@ static void mdns_advertise(void)
     if (jetkvm_network_settings_get(&network, NULL)) mdns_network_changed(&network);
     mdns_setup_changed();
     jetkvm_mdns_start();
+}
+
+static void vnc_start(void)
+{
+    char name[sizeof("JetKVM ()") + JETKVM_DEVICE_ID_CAPACITY] = "JetKVM";
+    char device_id[JETKVM_DEVICE_ID_CAPACITY];
+    if (jetkvm_device_state_get_id(device_id, sizeof(device_id)) == ESP_OK)
+        snprintf(name, sizeof(name), "JetKVM (%s)", device_id);
+    const esp_err_t error = jetkvm_vnc_start(name);
+    if (error != ESP_OK) ESP_LOGW(TAG, "VNC server unavailable: %s", esp_err_to_name(error));
 }
 
 #define P4_STAGED_DIAGNOSTIC 0
@@ -1523,6 +1534,7 @@ void app_main(void)
     };
     jetkvm_control_set_default_storage_download_context(
         &storage_download_context);
+    vnc_start();
     ESP_ERROR_CHECK(webrtc_transport_start());
     mdns_advertise();
     if (s_cloud_oidc_validator) {

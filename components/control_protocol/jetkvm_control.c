@@ -86,6 +86,11 @@ void jetkvm_control_set_default_session_timeout_context(const jetkvm_session_tim
 {
     s_default_session_timeout = context ? *context : (jetkvm_session_timeout_context_t){0};
 }
+jetkvm_vnc_context_t s_default_vnc;
+void jetkvm_control_set_default_vnc_context(const jetkvm_vnc_context_t *context)
+{
+    s_default_vnc = context ? *context : (jetkvm_vnc_context_t){0};
+}
 jetkvm_tailscale_context_t s_default_tailscale;
 void jetkvm_control_set_default_tailscale_context(const jetkvm_tailscale_context_t *context)
 {
@@ -294,6 +299,9 @@ static const rpc_method_t s_rpc_methods[] = {
     { "setExtraHostnames", rpc_set_extra_hostnames },
     { "getLocalAuthSessionTimeout", rpc_get_local_auth_session_timeout },
     { "setLocalAuthSessionTimeout", rpc_set_local_auth_session_timeout },
+    { "getVNCState", rpc_get_vnc_state },
+    { "setVNCEnabled", rpc_set_vnc_enabled },
+    { "setVNCPassword", rpc_set_vnc_password },
     { "getBacklightSettings", rpc_get_backlight_settings },
     { "setBacklightSettings", rpc_set_backlight_settings },
     { "getDisplayRotation", rpc_get_display_rotation },

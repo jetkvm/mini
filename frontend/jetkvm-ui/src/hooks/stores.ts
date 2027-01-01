@@ -933,6 +933,13 @@ export interface TailscaleStatus {
   loggedIn?: boolean;
 }
 
+export interface VncState {
+  enabled: boolean;
+  port: number;
+  vncPassword: boolean;
+  error?: string;
+}
+
 export interface LocalAccess {
   enabled: boolean;
   remoteSession: boolean;

@@ -341,7 +341,8 @@ static esp_err_t session_create_with_role(
     if (!session_id || !generation ||
         (role != WEBRTC_TRANSPORT_SESSION_LOCAL_CONTROLLING &&
          role != WEBRTC_TRANSPORT_SESSION_LOCAL_CONTROLLED &&
-         role != WEBRTC_TRANSPORT_SESSION_CLOUD_CONTROLLED) ||
+         role != WEBRTC_TRANSPORT_SESSION_CLOUD_CONTROLLED &&
+         role != WEBRTC_TRANSPORT_SESSION_VIEWER) ||
         (role == WEBRTC_TRANSPORT_SESSION_CLOUD_CONTROLLED &&
          !cloud_signal_cb)) {
         return ESP_ERR_INVALID_ARG;
@@ -425,6 +426,35 @@ esp_err_t webrtc_transport_websocket_session_create(uint32_t access_epoch, uint3
         true, NULL, NULL, NULL, NULL, session_id, generation);
     jetkvm_access_unlock();
     return err;
+}
+
+esp_err_t webrtc_viewer_open(uint32_t *session_id)
+{
+    uint32_t generation;
+    return session_create_with_role(WEBRTC_TRANSPORT_SESSION_VIEWER, 0, false,
+                                    NULL, NULL, NULL, NULL, session_id, &generation);
+}
+
+void webrtc_viewer_close(uint32_t session_id)
+{
+    webrtc_transport_session_close(session_id);
+}
+
+bool webrtc_viewer_get_state(uint32_t session_id, webrtc_viewer_state_t *state)
+{
+    transport_ctx_t *ctx = webrtc_transport_context();
+    portENTER_CRITICAL(&ctx->lock);
+    const bool active = ctx->started && ctx->session_active &&
+        ctx->session_role == WEBRTC_TRANSPORT_SESSION_VIEWER &&
+        ctx->session_id == session_id;
+    *state = (webrtc_viewer_state_t) {
+        .hid_generation = active ? ctx->active_hid_generation : 0,
+        .mode_valid = ctx->mode_valid,
+        .width = ctx->width,
+        .height = ctx->height,
+    };
+    portEXIT_CRITICAL(&ctx->lock);
+    return active;
 }
 
 static bool (*s_tunnel_address)(uint8_t ipv4[4]);
@@ -793,6 +823,7 @@ void webrtc_transport_revoke_local(void)
     uint32_t hid_generation = 0;
     portENTER_CRITICAL(&ctx->lock);
     if (ctx->session_active && ctx->session_role != WEBRTC_TRANSPORT_SESSION_CLOUD_CONTROLLED &&
+        ctx->session_role != WEBRTC_TRANSPORT_SESSION_VIEWER &&
         !jetkvm_access_epoch_valid(ctx->local_access_epoch)) {
         hid_generation = ctx->active_peer_generation;
         ctx->session_active = false;

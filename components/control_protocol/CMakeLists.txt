@@ -9,6 +9,7 @@ idf_component_register(
          "rpc_tls.c"
          "rpc_extra_hostnames.c"
          "rpc_session_timeout.c"
+         "rpc_vnc.c"
          "rpc_tailscale.c"
          "rpc_wireguard.c"
          "rpc_local_access.c"

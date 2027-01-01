@@ -1,0 +1,1138 @@
+{
+  "generated_at": "2027-01-01T23:55:13.491303Z",
+  "en_json": "localization/messages/en.json",
+  "total_string_keys": 1910,
+  "duplicate_groups": [
+    {
+      "normalized_value": "custom",
+      "original_value": "Custom",
+      "keys": [
+        "access_provider_custom",
+        "access_tls_custom",
+        "mouse_jiggler_custom",
+        "mqtt_port_custom",
+        "network_domain_custom",
+        "network_time_sync_custom",
+        "tailscale_control_server_custom",
+        "usb_config_custom",
+        "usb_device_custom",
+        "video_edid_custom"
+      ],
+      "count": 10
+    },
+    {
+      "normalized_value": "off",
+      "original_value": "Off",
+      "keys": [
+        "access_session_timeout_off",
+        "hardware_display_brightness_off",
+        "host_media_status_off",
+        "mouse_jiggler_disabled",
+        "mouse_scroll_off",
+        "wifi_ap_status_off",
+        "wireguard_status_off"
+      ],
+      "count": 7
+    },
+    {
+      "normalized_value": "password",
+      "original_value": "Password",
+      "keys": [
+        "access_authentication_mode_title",
+        "auth_mode_local_password",
+        "login_password_label",
+        "mqtt_password_label",
+        "vnc_password_title",
+        "wifi_ap_password",
+        "wifi_networks_password"
+      ],
+      "count": 7
+    },
+    {
+      "normalized_value": "auto",
+      "original_value": "Auto",
+      "keys": [
+        "locale_auto",
+        "mqtt_port_auto",
+        "network_mdns_auto",
+        "video_codec_auto",
+        "video_quality_auto",
+        "wake_on_lan_add_device_broadcast_auto"
+      ],
+      "count": 6
+    },
+    {
+      "normalized_value": "connected",
+      "original_value": "Connected",
+      "keys": [
+        "mqtt_status_connected",
+        "peer_connection_connected",
+        "tailscale_connected",
+        "usb_state_connected",
+        "wifi_networks_connected_badge",
+        "wireguard_status_connected"
+      ],
+      "count": 6
+    },
+    {
+      "normalized_value": "save",
+      "original_value": "Save",
+      "keys": [
+        "jiggler_save_jiggler_config",
+        "network_save_settings",
+        "serial_console_command_save",
+        "tailscale_save",
+        "vnc_save_password",
+        "wireguard_save_button"
+      ],
+      "count": 6
+    },
+    {
+      "normalized_value": "turn on",
+      "original_value": "Turn on",
+      "keys": [
+        "access_tls_tailscale_turn_on",
+        "advanced_enable_usb_emulation",
+        "advanced_loopback_warning_confirm",
+        "diagnosis_action_turn_on",
+        "usb_device_turn_on",
+        "wifi_ap_turn_on"
+      ],
+      "count": 6
+    },
+    {
+      "normalized_value": "connecting",
+      "original_value": "Connecting",
+      "keys": [
+        "peer_connection_connecting",
+        "peer_connection_new",
+        "tailscale_connecting",
+        "usb_state_connecting",
+        "wireguard_status_connecting"
+      ],
+      "count": 5
+    },
+    {
+      "normalized_value": "video",
+      "original_value": "Video",
+      "keys": [
+        "connection_stats_video",
+        "info_guest_video",
+        "os_services_video_section_title",
+        "settings_video",
+        "video_title"
+      ],
+      "count": 5
+    },
+    {
+      "normalized_value": "advanced",
+      "original_value": "Advanced",
+      "keys": [
+        "advanced_title",
+        "mqtt_section_advanced",
+        "settings_advanced",
+        "tailscale_advanced"
+      ],
+      "count": 4
+    },
+    {
+      "normalized_value": "change password",
+      "original_value": "Change password",
+      "keys": [
+        "access_change_password_title",
+        "local_auth_change_local_device_password_title",
+        "local_auth_update_password_button",
+        "wifi_networks_change_password"
+      ],
+      "count": 4
+    },
+    {
+      "normalized_value": "connection",
+      "original_value": "Connection",
+      "keys": [
+        "action_bar_connection_stats",
+        "connection_stats_connection",
+        "mqtt_section_connection",
+        "serial_console_section_connection"
+      ],
+      "count": 4
+    },
+    {
+      "normalized_value": "default",
+      "original_value": "Default",
+      "keys": [
+        "keyboard_theme_default",
+        "mqtt_topic_default",
+        "network_mac_source_default",
+        "tailscale_control_server_default"
+      ],
+      "count": 4
+    },
+    {
+      "normalized_value": "disabled",
+      "original_value": "Disabled",
+      "keys": [
+        "access_tls_disabled",
+        "network_ipv6_mode_disabled",
+        "network_ll_dp_disabled",
+        "network_mdns_disabled"
+      ],
+      "count": 4
+    },
+    {
+      "normalized_value": "keyboard",
+      "original_value": "Keyboard",
+      "keys": [
+        "action_bar_group_keyboard",
+        "keyboard_title",
+        "settings_keyboard",
+        "usb_device_enable_keyboard_title"
+      ],
+      "count": 4
+    },
+    {
+      "normalized_value": "set a password",
+      "original_value": "Set a Password",
+      "keys": [
+        "auth_mode_local_password_set",
+        "local_auth_create_title",
+        "welcome_password_title",
+        "wireguard_set_password"
+      ],
+      "count": 4
+    },
+    {
+      "normalized_value": "turn off",
+      "original_value": "Turn off",
+      "keys": [
+        "access_local_access_dialog_confirm",
+        "advanced_disable_usb_emulation",
+        "usb_device_turn_off",
+        "wifi_ap_turn_off"
+      ],
+      "count": 4
+    },
+    {
+      "normalized_value": "address",
+      "original_value": "Address",
+      "keys": [
+        "ipv6_address_label",
+        "vnc_address",
+        "wifi_ap_address"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "apply",
+      "original_value": "Apply",
+      "keys": [
+        "network_save_settings_confirm",
+        "usb_config_update_identifiers",
+        "usb_device_update_classes"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "device name",
+      "original_value": "Device Name",
+      "keys": [
+        "register_device_name_label",
+        "rename_device_new_name_label",
+        "wake_on_lan_add_device_device_name"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "disconnected",
+      "original_value": "Disconnected",
+      "keys": [
+        "mqtt_status_disconnected",
+        "peer_connection_disconnected",
+        "usb_state_disconnected"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "enter your current password",
+      "original_value": "Enter your current password",
+      "keys": [
+        "local_auth_enter_current_password_placeholder",
+        "local_auth_error_enter_current_password",
+        "local_auth_error_enter_old_password"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "general",
+      "original_value": "General",
+      "keys": [
+        "general_title",
+        "network_tab_general",
+        "settings_general"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "high",
+      "original_value": "High",
+      "keys": [
+        "hardware_display_brightness_high",
+        "mouse_scroll_high",
+        "video_quality_high"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "hostname",
+      "original_value": "Hostname",
+      "keys": [
+        "dhcp_lease_hostname",
+        "network_hostname_title",
+        "tailscale_hostname"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "low",
+      "original_value": "Low",
+      "keys": [
+        "hardware_display_brightness_low",
+        "mouse_scroll_low",
+        "video_quality_low"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "mac address",
+      "original_value": "MAC address",
+      "keys": [
+        "network_mac_address_title",
+        "network_mac_source_title",
+        "wake_on_lan_add_device_mac_address"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "macros",
+      "original_value": "Macros",
+      "keys": [
+        "macros_title",
+        "mqtt_keyboard_macros_title",
+        "settings_keyboard_macros"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "medium",
+      "original_value": "Medium",
+      "keys": [
+        "hardware_display_brightness_medium",
+        "mouse_scroll_medium",
+        "video_quality_medium"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "os services",
+      "original_value": "OS Services",
+      "keys": [
+        "info_os_services",
+        "os_services_title",
+        "settings_os_services"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "plex media server",
+      "original_value": "Plex Media Server",
+      "keys": [
+        "register_device_name_placeholder",
+        "rename_device_new_name_placeholder",
+        "wake_on_lan_add_device_example_device_name"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "power",
+      "original_value": "Power",
+      "keys": [
+        "action_bar_group_power",
+        "atx_power_control_power_button",
+        "dc_power_control_power"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "reset",
+      "original_value": "Reset",
+      "keys": [
+        "advanced_factory_reset_button",
+        "atx_power_control_reset_button",
+        "video_reset_to_default"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "serial console",
+      "original_value": "Serial console",
+      "keys": [
+        "extension_serial_console",
+        "serial_console",
+        "usb_device_enable_serial_console_title"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "set password",
+      "original_value": "Set password",
+      "keys": [
+        "access_enable_password",
+        "auth_mode_local_password_set_button",
+        "local_auth_create_secure_button"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "system",
+      "original_value": "System",
+      "keys": [
+        "advanced_version_update_target_system",
+        "appearance_theme_system",
+        "general_update_system_type"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "terminal",
+      "original_value": "Terminal",
+      "keys": [
+        "action_bar_terminal",
+        "guest_terminal",
+        "os_services_feature_terminal_title"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "{value}x",
+      "original_value": "{value}x",
+      "keys": [
+        "video_brightness_description",
+        "video_contrast_description",
+        "video_saturation_description"
+      ],
+      "count": 3
+    },
+    {
+      "normalized_value": "0x1234",
+      "original_value": "0x1234",
+      "keys": [
+        "usb_config_product_id_placeholder",
+        "usb_config_vendor_id_placeholder"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "1 hour",
+      "original_value": "1 hour",
+      "keys": [
+        "access_session_timeout_1_hour",
+        "hardware_time_1_hour"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "add new device",
+      "original_value": "Add New Device",
+      "keys": [
+        "wake_on_lan_device_list_add_new_device",
+        "wake_on_lan_empty_add_new_device"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "app",
+      "original_value": "App",
+      "keys": [
+        "advanced_version_update_target_app",
+        "general_update_application_type"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "appearance",
+      "original_value": "Appearance",
+      "keys": [
+        "appearance_title",
+        "settings_appearance"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "as set on your broker.",
+      "original_value": "As set on your broker.",
+      "keys": [
+        "mqtt_password_description",
+        "mqtt_username_description"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "at least 8 characters",
+      "original_value": "At least 8 characters",
+      "keys": [
+        "local_auth_create_new_password_placeholder",
+        "local_auth_enter_new_password_placeholder"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "audio & camera",
+      "original_value": "Audio & camera",
+      "keys": [
+        "action_bar_host_media",
+        "host_media_title"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "automatic",
+      "original_value": "Automatic",
+      "keys": [
+        "os_services_capture_auto",
+        "wifi_band_auto"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "bitrate",
+      "original_value": "Bitrate",
+      "keys": [
+        "connection_stats_bitrate",
+        "info_bitrate"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "camera",
+      "original_value": "Camera",
+      "keys": [
+        "host_media_camera",
+        "usb_device_enable_camera_title"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "cancel",
+      "original_value": "Cancel",
+      "keys": [
+        "cancel",
+        "tailscale_cancel"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "change",
+      "original_value": "Change",
+      "keys": [
+        "access_change_password_button",
+        "vnc_change_password"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "check for updates",
+      "original_value": "Check for updates",
+      "keys": [
+        "diagnosis_action_check_updates",
+        "general_check_for_updates"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "clipboard",
+      "original_value": "Clipboard",
+      "keys": [
+        "info_guest_clipboard",
+        "os_services_clipboard_section_title"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "codec",
+      "original_value": "Codec",
+      "keys": [
+        "info_codec",
+        "video_codec_title"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "connect",
+      "original_value": "Connect",
+      "keys": [
+        "wifi_networks_connect",
+        "wireguard_connect"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "copy text",
+      "original_value": "Copy text",
+      "keys": [
+        "action_bar_copy_text",
+        "ocr_copy_text"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "delete",
+      "original_value": "Delete",
+      "keys": [
+        "delete",
+        "serial_console_button_editor_delete"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "delete macro",
+      "original_value": "Delete macro",
+      "keys": [
+        "macros_confirm_delete_title",
+        "macros_delete_macro"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "domain",
+      "original_value": "Domain",
+      "keys": [
+        "dhcp_lease_domain",
+        "network_domain_title"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "download",
+      "original_value": "Download",
+      "keys": [
+        "advanced_download_diagnostics_button",
+        "mount_button_start_download"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "edit",
+      "original_value": "Edit",
+      "keys": [
+        "macros_edit_button",
+        "wireguard_edit"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "enable tailscale",
+      "original_value": "Enable Tailscale",
+      "keys": [
+        "tailscale_enable",
+        "tailscale_enable_title"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "enter a password",
+      "original_value": "Enter a password",
+      "keys": [
+        "auth_mode_local_password_set_label",
+        "local_auth_error_enter_password"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "frequency band",
+      "original_value": "Frequency band",
+      "keys": [
+        "wifi_band_label",
+        "wifi_band_title"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "gateway",
+      "original_value": "Gateway",
+      "keys": [
+        "dhcp_lease_gateway",
+        "ipv6_gateway"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "hardware",
+      "original_value": "Hardware",
+      "keys": [
+        "hardware_title",
+        "settings_hardware"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "hide",
+      "original_value": "Hide",
+      "keys": [
+        "hide",
+        "serial_console_show_newline_tag_hide"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "ipv4",
+      "original_value": "IPv4",
+      "keys": [
+        "network_ipv4_mode_title",
+        "tailscale_ipv4"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "ipv6",
+      "original_value": "IPv6",
+      "keys": [
+        "network_ipv6_mode_title",
+        "tailscale_ipv6"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "ipv6 details",
+      "original_value": "IPv6 details",
+      "keys": [
+        "ipv6_information",
+        "network_ipv6_information"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "jetkvm cloud",
+      "original_value": "JetKVM Cloud",
+      "keys": [
+        "access_provider_jetkvm",
+        "welcome_remote_cloud_title"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "keys",
+      "original_value": "Keys",
+      "keys": [
+        "info_keys",
+        "macro_step_keys_label"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "log in",
+      "original_value": "Log in",
+      "keys": [
+        "auth_login_action",
+        "log_in"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "log out",
+      "original_value": "Log out",
+      "keys": [
+        "log_out",
+        "tailscale_logout"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "microphone",
+      "original_value": "Microphone",
+      "keys": [
+        "host_media_microphone",
+        "usb_device_enable_microphone_title"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "mouse",
+      "original_value": "Mouse",
+      "keys": [
+        "mouse_title",
+        "settings_mouse"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "mtu",
+      "original_value": "MTU",
+      "keys": [
+        "dhcp_lease_maximum_transfer_unit",
+        "wireguard_mtu_label"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "n/a",
+      "original_value": "N/A",
+      "keys": [
+        "not_applicable",
+        "not_available"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "network",
+      "original_value": "Network",
+      "keys": [
+        "network_title",
+        "settings_network"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "never",
+      "original_value": "Never",
+      "keys": [
+        "hardware_time_never",
+        "wireguard_never"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "new command",
+      "original_value": "New command",
+      "keys": [
+        "serial_console_button_editor_label_placeholder",
+        "serial_console_command_new"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "new macro",
+      "original_value": "New macro",
+      "keys": [
+        "macros_add_new",
+        "macros_add_new_macro"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "new password",
+      "original_value": "New password",
+      "keys": [
+        "local_auth_create_new_password_label",
+        "local_auth_new_password_label"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "no password",
+      "original_value": "No Password",
+      "keys": [
+        "auth_mode_local_no_password",
+        "wireguard_no_password_title"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "not connected",
+      "original_value": "Not connected",
+      "keys": [
+        "os_services_away_title",
+        "wireguard_peer_not_connected"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "not now",
+      "original_value": "Not now",
+      "keys": [
+        "local_auth_create_not_now_button",
+        "welcome_not_now"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "ntp servers",
+      "original_value": "NTP servers",
+      "keys": [
+        "network_time_sync_user_ntp_servers_label",
+        "ntp_servers"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "on",
+      "original_value": "On",
+      "keys": [
+        "host_media_status_on",
+        "info_paste_enabled"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "open",
+      "original_value": "Open",
+      "keys": [
+        "access_tls_tailscale_open",
+        "extension_usb_serial_console_open"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "packet loss",
+      "original_value": "Packet loss",
+      "keys": [
+        "connection_quality_check_packet_loss",
+        "connection_stats_packet_loss"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "password and https",
+      "original_value": "Password and HTTPS",
+      "keys": [
+        "access_title",
+        "settings_access"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "power off",
+      "original_value": "Power Off",
+      "keys": [
+        "dc_power_control_power_off_button",
+        "dc_power_control_power_off_state"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "power on",
+      "original_value": "Power On",
+      "keys": [
+        "dc_power_control_power_on_button",
+        "dc_power_control_power_on_state"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "public key",
+      "original_value": "Public key",
+      "keys": [
+        "advanced_ssh_public_key_label",
+        "wireguard_peer_public_key_label"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "reboot",
+      "original_value": "Reboot",
+      "keys": [
+        "general_reboot_device",
+        "general_reboot_yes_button"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "refresh",
+      "original_value": "Refresh",
+      "keys": [
+        "public_ip_card_refresh",
+        "tailscale_refresh"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "remote access",
+      "original_value": "Remote access",
+      "keys": [
+        "os_services_access_title",
+        "remote_access_title"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "remove",
+      "original_value": "Remove",
+      "keys": [
+        "wifi_networks_remove",
+        "wireguard_remove"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "remove password",
+      "original_value": "Remove password",
+      "keys": [
+        "access_disable_protection",
+        "local_auth_disable_protection_button"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "renew lease",
+      "original_value": "Renew lease",
+      "keys": [
+        "dhcp_lease_renew",
+        "network_dhcp_lease_renew_confirm"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "reset configuration",
+      "original_value": "Reset Configuration",
+      "keys": [
+        "advanced_reset_config_title",
+        "advanced_version_update_reset_config_label"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "restart",
+      "original_value": "Restart",
+      "keys": [
+        "advanced_usb_debugging_confirm",
+        "diagnosis_action_restart"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "restore default",
+      "original_value": "Restore default",
+      "keys": [
+        "usb_config_restore_default",
+        "usb_device_restore_default"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "resume",
+      "original_value": "Resume",
+      "keys": [
+        "mount_resume_upload",
+        "serial_console_resume"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "round-trip time",
+      "original_value": "Round-trip time",
+      "keys": [
+        "connection_quality_check_round_trip",
+        "connection_stats_round_trip_time"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "settings",
+      "original_value": "Settings",
+      "keys": [
+        "action_bar_settings",
+        "serial_console_settings"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "ssh access",
+      "original_value": "SSH access",
+      "keys": [
+        "advanced_loopback_warning_ssh",
+        "advanced_ssh_access_title"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "static",
+      "original_value": "Static",
+      "keys": [
+        "network_ipv4_mode_static",
+        "network_ipv6_mode_static"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "tailscale",
+      "original_value": "Tailscale",
+      "keys": [
+        "access_tls_tailscale",
+        "tailscale_title"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "the connection to the kvm closed. try again.",
+      "original_value": "The connection to the KVM closed. Try again.",
+      "keys": [
+        "access_adopt_connection_lost",
+        "os_services_install_connection_lost"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "time zone",
+      "original_value": "Time zone",
+      "keys": [
+        "hardware_display_schedule_timezone_title",
+        "jiggler_timezone_label"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "usb",
+      "original_value": "USB",
+      "keys": [
+        "info_usb_state",
+        "usb"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "virtual keyboard",
+      "original_value": "Virtual keyboard",
+      "keys": [
+        "action_bar_virtual_keyboard",
+        "virtual_keyboard_header"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "virtual media",
+      "original_value": "Virtual media",
+      "keys": [
+        "action_bar_virtual_media",
+        "mount_virtual_media"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "wake",
+      "original_value": "Wake",
+      "keys": [
+        "diagnosis_action_wake",
+        "wake_on_lan_device_list_wake"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "wake on lan",
+      "original_value": "Wake on LAN",
+      "keys": [
+        "action_bar_wake_on_lan",
+        "wake_on_lan"
+      ],
+      "count": 2
+    },
+    {
+      "normalized_value": "wireguard",
+      "original_value": "WireGuard",
+      "keys": [
+        "wireguard_enable_title",
+        "wireguard_title"
+      ],
+      "count": 2
+    }
+  ],
+  "duplicate_count": 117
+}

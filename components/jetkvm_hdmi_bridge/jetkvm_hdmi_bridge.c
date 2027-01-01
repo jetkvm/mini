@@ -659,6 +659,16 @@ esp_err_t tc_set_yuv422_output(jetkvm_hdmi_bridge_t *ctx)
     return tc_update_bits(ctx, CONFCTL, ~MASK_YCBCRFMT, MASK_YCBCRFMT_422_8_BIT);
 }
 
+esp_err_t tc_set_yuv_full_range(jetkvm_hdmi_bridge_t *ctx, bool full)
+{
+    if (s_chip == BRIDGE_LT7911EXS) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    return tc_update_bits(ctx, VI_REP, ~MASK_VOUT_COLOR_SEL,
+                          full ? MASK_VOUT_COLOR_601_YCBCR_FULL :
+                                 MASK_VOUT_COLOR_601_YCBCR_LIMITED);
+}
+
 esp_err_t tc_set_colorbar_output(jetkvm_hdmi_bridge_t *ctx)
 {
     if (s_chip == BRIDGE_LT7911EXS) {

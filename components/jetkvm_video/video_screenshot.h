@@ -15,6 +15,8 @@ typedef struct {
     const uint8_t *pixels;
     uint16_t width;
     uint16_t height;
+    /* The bridge sends full-range colour (a JPEG viewer is connected). */
+    bool full_range;
     int8_t buffer_index;
     dma_cache_fastpath_handle_t fastpath;
     /* DMA memory of the capture pool that no frame uses until
