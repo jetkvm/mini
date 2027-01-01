@@ -914,8 +914,8 @@ uint32_t osvc_session_clipboard_request(osvc_session_t *session,
  */
 bool osvc_session_snapshot_available(const osvc_session_t *session);
 
-/* The stream is paused for want of a viewer, or starts again after a pause:
- * a snapshot must wait for it. */
+/* No viewer wants the stream, or it has not started again yet. The session
+ * refuses a snapshot until it has. */
 bool osvc_session_video_idle(const osvc_session_t *session);
 
 /* Sends video.snapshot. Returns the request ID, or 0 with *status saying why

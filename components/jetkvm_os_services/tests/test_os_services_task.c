@@ -503,6 +503,41 @@ static void test_video_state_reports_the_target_os(void)
     assert(jetkvm_os_services_target_os() == NULL);
 }
 
+/* After a minute the stream starts again, at another size. */
+static void stream_starts(void)
+{
+    assert(platform_video_wanted(NULL));
+    if (fake_ticks >= 60000U) {
+        s_osvc.screen.idle = false;
+        s_osvc.screen.width = 1280U;
+        s_osvc.screen.height = 720U;
+    }
+}
+
+static void test_guest_screenshot_waits_for_the_stream(void)
+{
+    const jetkvm_video_screenshot_request_t past = {
+        .crop_x = 1000U, .crop_width = 681U, .crop_height = 10U};
+    jetkvm_video_screenshot_t shot = {0};
+    fake_ticks = 0U;
+    fake_delayed = stream_starts;
+    s_has_session = false;
+    assert(!platform_video_wanted(NULL));
+    s_osvc.screen = (screen_t){.showing = true, .idle = true,
+                               .snapshots = true, .width = 1920U,
+                               .height = 1080U};
+    assert(guest_screenshot(&past, &shot) ==
+           JETKVM_VIDEO_SCREENSHOT_INVALID_REGION);
+    assert(fake_ticks == 60000U && shot.source_width == 1280U);
+
+    fake_ticks += SNAPSHOT_KEEP_MS - 1U;
+    assert(platform_video_wanted(NULL));
+    fake_ticks += 1U;
+    assert(!platform_video_wanted(NULL));
+    fake_delayed = NULL;
+    s_has_session = true;
+}
+
 /* A screenshot while OS Services sends the video: what the provider answers
  * without a request, and how an answer becomes the result. */
 static void test_guest_screenshot(void)
@@ -730,6 +765,7 @@ int main(void)
     test_sender_fits_the_event();
     test_video_state_reports_the_target_os();
     test_guest_screenshot();
+    test_guest_screenshot_waits_for_the_stream();
     test_screen_elements();
     test_screen_elements_behind_held_output();
     test_schedule_shifts_between_passes();

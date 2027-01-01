@@ -3743,7 +3743,6 @@ static void test_video_resume_waits_for_the_stop(void)
            !osvc_session_video_idle(&s_session));
 }
 
-/* What ends service video also ends it while the stream is paused. */
 static void test_video_ends_while_paused(void)
 {
     osvc_settings_t settings = settings_1080p();

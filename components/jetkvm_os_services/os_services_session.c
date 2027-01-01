@@ -1376,7 +1376,6 @@ static bool take_keyframe_request(osvc_session_t *s, int64_t now)
     return s->video_keyframe_generation != 0U;
 }
 
-/* The frames and the keyframe request of the stream that ends. */
 static void video_end_frames(osvc_session_t *s)
 {
     frame_release(s);

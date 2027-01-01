@@ -94,8 +94,9 @@ _Static_assert(WRITE_TIMEOUT_MS + OSVC_TERMINAL_OUTPUT_HOLD_MS < CLIPBOARD_WAIT_
 /* A screenshot waits this long past the session's own timeout of its
  * snapshot, which does not run while terminal output is held. */
 #define SNAPSHOT_SLACK_MS 2500U
-/* More when the sender must first start a paused stream. */
-#define SNAPSHOT_WAKE_MS 8000U
+/* Each screenshot keeps the stream for the next one, as jetkvm_video.h
+ * states for the HDMI capture. */
+#define SNAPSHOT_KEEP_MS 30000U
 #define SNAPSHOT_WAIT_SLICE_MS 100U
 /* The sender reads the screen elements for this long at most, and a
  * result waits a little longer for them, also for an answer behind held
@@ -215,6 +216,9 @@ typedef struct {
     SemaphoreHandle_t done;
     bool active;
     bool finished;
+    /* The stream is wanted until SNAPSHOT_KEEP_MS after kept_at. */
+    bool keep;
+    TickType_t kept_at;
     osvc_snapshot_params_t params;
     uint32_t request_id;
     /* Why no request went out. */
@@ -949,8 +953,7 @@ static void start_snapshot(void)
 {
     snapshot_call_t *call = &s_osvc.snapshot;
     xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
-    if (call->active && !call->finished && call->request_id == 0U &&
-        !osvc_session_video_idle(s_osvc.session)) {
+    if (call->active && !call->finished && call->request_id == 0U) {
         osvc_session_t *session = s_osvc.session;
         /* What is open belongs to a call that stopped waiting. */
         osvc_session_snapshot_cancel(session, session->snapshot.request_id);
@@ -1052,6 +1055,19 @@ static jetkvm_video_screenshot_result_t snapshot_outcome(
     return JETKVM_VIDEO_SCREENSHOT_OK;
 }
 
+static screen_t keep_stream(void)
+{
+    snapshot_call_t *call = &s_osvc.snapshot;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    call->keep = true;
+    call->kept_at = xTaskGetTickCount();
+    xSemaphoreGiveRecursive(call->lock);
+    xSemaphoreTake(s_osvc.view_lock, portMAX_DELAY);
+    const screen_t screen = s_osvc.screen;
+    xSemaphoreGive(s_osvc.view_lock);
+    return screen;
+}
+
 /* jetkvm_video_guest_screenshot_t, on the caller's task. */
 static jetkvm_video_screenshot_result_t guest_screenshot(
     const jetkvm_video_screenshot_request_t *request,
@@ -1060,9 +1076,16 @@ static jetkvm_video_screenshot_result_t guest_screenshot(
     if (!started()) {
         return JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING;
     }
-    xSemaphoreTake(s_osvc.view_lock, portMAX_DELAY);
-    const screen_t screen = s_osvc.screen;
-    xSemaphoreGive(s_osvc.view_lock);
+    screen_t screen = keep_stream();
+    /* The session's timeouts end this: a stream that does not start again
+     * gives way to HDMI. The size can change with the new stream. */
+    while (screen.idle && !request->sizes_only) {
+        if (jetkvm_video_screenshot_paused()) {
+            return JETKVM_VIDEO_SCREENSHOT_SESSION_START;
+        }
+        vTaskDelay(pdMS_TO_TICKS(SNAPSHOT_WAIT_SLICE_MS));
+        screen = keep_stream();
+    }
     if (!screen.showing) {
         return JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING;
     }
@@ -1131,7 +1154,7 @@ static jetkvm_video_screenshot_result_t guest_screenshot(
     send_command(COMMAND_SNAPSHOT);
     const TickType_t wait = pdMS_TO_TICKS(
         (uint32_t)request->settle_ms + OSVC_SNAPSHOT_TIMEOUT_MS +
-        SNAPSHOT_SLACK_MS + (screen.idle ? SNAPSHOT_WAKE_MS : 0U));
+        SNAPSHOT_SLACK_MS);
     const TickType_t start = xTaskGetTickCount();
     bool paused = false;
     while (xSemaphoreTake(call->done, pdMS_TO_TICKS(SNAPSHOT_WAIT_SLICE_MS)) !=
@@ -1794,7 +1817,11 @@ static bool platform_video_wanted(void *ctx)
     (void)ctx;
     snapshot_call_t *call = &s_osvc.snapshot;
     xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
-    const bool snapshot = call->active && !call->finished;
+    if (call->keep && xTaskGetTickCount() - call->kept_at >=
+                          pdMS_TO_TICKS(SNAPSHOT_KEEP_MS)) {
+        call->keep = false;
+    }
+    const bool snapshot = call->keep;
     xSemaphoreGiveRecursive(call->lock);
     return snapshot || webrtc_transport_has_session();
 }
@@ -2104,8 +2131,6 @@ static void service_task(void *arg)
             return_capture_buffers();
         }
         osvc_session_tick(s_osvc.session);
-        /* A screenshot that waits for a paused stream. */
-        start_snapshot();
         relay_local_terminals();
         if (osvc_relay_service(s_osvc.session)) {
             s_osvc.view_dirty = true;
