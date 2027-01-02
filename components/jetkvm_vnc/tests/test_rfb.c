@@ -350,6 +350,15 @@ static void test_keys(void)
         (void)key("en-US", false, 'a' + i);
     }
     assert(s_keyboard.held_count == 0);
+
+    for (uint32_t i = 0; i < RFB_HELD_KEYS_MAX; ++i) {
+        (void)key("en-US", true, 'a' + i);
+    }
+    assert(key("en-US", true, 'q') == 0 && key("en-US", false, 'q') == 0);
+    for (uint32_t i = 0; i < RFB_HELD_KEYS_MAX - 1U; ++i) {
+        (void)key("en-US", false, 'a' + i);
+    }
+    expect(0, 0, 0x13);
 }
 
 int main(void)

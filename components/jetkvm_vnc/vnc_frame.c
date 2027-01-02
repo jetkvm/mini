@@ -391,6 +391,13 @@ void vnc_frame_close(void)
 void vnc_frame_configure(rfb_mode_t mode, const rfb_pixel_format_t *format, bool zrle)
 {
     lock();
+    /* Later H.264 pictures refer to the one that waits. */
+    if (mode == RFB_MODE_H264 && s_frame.mode == RFB_MODE_H264) {
+        s_frame.format = *format;
+        s_frame.zrle = zrle;
+        unlock();
+        return;
+    }
     while (s_frame.state == FILLING) {
         s_frame.stale = true;
         unlock();

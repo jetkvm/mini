@@ -438,6 +438,7 @@ typedef struct {
     /* JPEG viewers expect the full-range colour of JFIF, H.264 is described
      * as limited-range. Written by the capture task. */
     volatile bool full_range_output;
+    volatile uint32_t range_changed_ms;
     uint8_t viewer_jpeg_reduction;
     esp_h264_raw_format_t h264_pic_type;
     uint32_t h264_sync_idr_generation;
@@ -2349,6 +2350,7 @@ static void IRAM_ATTR csi_release_consumed_buffer_from_isr(app_ctx_t *ctx, int8_
 
 #define VIEWER_JPEG_REDUCTION_STEP 10U
 #define VIEWER_JPEG_QUALITY_MIN    10U
+#define RANGE_CHANGE_SETTLE_MS     200U
 
 static void viewer_encode_jpeg(app_ctx_t *ctx, const uint8_t *pixels,
                                uint32_t capture_sequence,
@@ -2369,7 +2371,7 @@ static void viewer_encode_jpeg(app_ctx_t *ctx, const uint8_t *pixels,
         (uint8_t)reduced, output.data, output.capacity, &size);
     const int64_t end_us = esp_timer_get_time();
     if (error != ESP_OK) {
-        webrtc_transport_cancel_access_unit(&output);
+        webrtc_transport_cancel_cpu_access_unit(&output, VIDEO_JPEG_HEADER_BYTES);
         ctx->metrics.encode_failures++;
         if (error == ESP_ERR_INVALID_STATE && reduced > VIEWER_JPEG_QUALITY_MIN) {
             ctx->viewer_jpeg_reduction += VIEWER_JPEG_REDUCTION_STEP;
@@ -3068,6 +3070,12 @@ static void screenshot_release_capture(void *arg, int8_t buffer_index)
 FORCE_INLINE_ATTR bool screenshot_offer_capture(app_ctx_t *ctx,
                                                 int8_t buffer_index)
 {
+    /* A frame that waits for the encoder can have the range before the
+     * change. */
+    if ((uint32_t)(esp_timer_get_time() / 1000) - ctx->range_changed_ms <
+        RANGE_CHANGE_SETTLE_MS) {
+        return false;
+    }
     /* A ring of fewer slots than the pool leaves the last slot unused and
      * unregistered. A ring of all slots has frames smaller than 1080p, and
      * the rest of this slot after its frame is unused. A rebuild that
@@ -5324,11 +5332,13 @@ static void viewer_color_range_sync(app_ctx_t *ctx)
     if (full == ctx->full_range_output || tc_bridge_is_lt7911exs()) {
         return;
     }
+    ctx->range_changed_ms = (uint32_t)(esp_timer_get_time() / 1000);
     const esp_err_t error = tc_set_yuv_full_range(&ctx->bridge, full);
     if (error != ESP_OK) {
         ESP_LOGW(TAG, "colour range change failed: %s", esp_err_to_name(error));
         return;
     }
+    ctx->range_changed_ms = (uint32_t)(esp_timer_get_time() / 1000);
     ctx->full_range_output = full;
 }
 

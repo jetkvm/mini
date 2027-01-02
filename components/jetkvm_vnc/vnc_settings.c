@@ -11,12 +11,14 @@
 #include "vnc_server.h"
 
 #define NVS_NAMESPACE "jk_vnc"
+#define NVS_KEY "settings"
 
 static const char *TAG = "vnc";
 static const char s_storage_error[] = "failed to save the VNC settings";
 
+/* One NVS entry, so that a failed save leaves the old settings whole. */
 typedef struct {
-    bool enabled;
+    uint8_t enabled;
     char password[RFB_PASSWORD_MAX + 1U];
 } settings_t;
 
@@ -31,13 +33,12 @@ static void load(settings_t *settings)
     if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) {
         return;
     }
-    size_t size = sizeof(settings->password);
-    uint8_t enabled = 0;
-    if (nvs_get_str(handle, "password", settings->password, &size) != ESP_OK ||
+    size_t size = sizeof(*settings);
+    if (nvs_get_blob(handle, NVS_KEY, settings, &size) != ESP_OK ||
+        size != sizeof(*settings) ||
+        settings->password[RFB_PASSWORD_MAX] != '\0' ||
         !rfb_password_valid(settings->password)) {
-        memset(settings->password, 0, sizeof(settings->password));
-    } else if (nvs_get_u8(handle, "enabled", &enabled) == ESP_OK) {
-        settings->enabled = enabled != 0U;
+        *settings = (settings_t) {0};
     }
     nvs_close(handle);
 }
@@ -49,10 +50,7 @@ static esp_err_t store(const settings_t *settings)
     if (error != ESP_OK) {
         return error;
     }
-    error = nvs_set_str(handle, "password", settings->password);
-    if (error == ESP_OK) {
-        error = nvs_set_u8(handle, "enabled", settings->enabled);
-    }
+    error = nvs_set_blob(handle, NVS_KEY, settings, sizeof(*settings));
     if (error == ESP_OK) {
         error = nvs_commit(handle);
     }
@@ -120,14 +118,11 @@ esp_err_t jetkvm_vnc_start(const char *name)
     s_lock = xSemaphoreCreateMutexStatic(&s_lock_memory);
     load(&s_settings);
     const esp_err_t error = vnc_server_start(name);
-    if (error != ESP_OK) {
-        return error;
-    }
     vnc_server_configure(s_settings.enabled, s_settings.password);
     jetkvm_control_set_default_vnc_context(&(jetkvm_vnc_context_t) {
         .get_state = get_state,
         .set_enabled = set_enabled,
         .set_password = set_password,
     });
-    return ESP_OK;
+    return error;
 }

@@ -36,8 +36,8 @@ static jetkvm_keyboard_led_state_t s_leds;
 static bool s_admits = true;
 static int64_t s_clock_offset_us;
 static jetkvm_vnc_context_t s_rpc;
-static char s_stored_password[16];
-static int s_stored_enabled = -1;
+static uint8_t s_stored[16];
+static size_t s_stored_size;
 static bool s_storage_fails;
 
 int64_t esp_timer_get_time(void)
@@ -87,32 +87,26 @@ esp_err_t nvs_open(const char *name, int mode, nvs_handle_t *handle)
 }
 void nvs_close(nvs_handle_t handle) { (void)handle; }
 esp_err_t nvs_commit(nvs_handle_t handle) { (void)handle; return ESP_OK; }
-esp_err_t nvs_get_str(nvs_handle_t handle, const char *key, char *value, size_t *size)
+esp_err_t nvs_get_blob(nvs_handle_t handle, const char *key, void *value, size_t *size)
 {
-    (void)handle;
-    assert(strcmp(key, "password") == 0 && strlen(s_stored_password) < *size);
-    strcpy(value, s_stored_password);
+    (void)handle, (void)key;
+    if (s_stored_size == 0U) {
+        return ESP_FAIL;
+    }
+    assert(s_stored_size <= *size);
+    memcpy(value, s_stored, s_stored_size);
+    *size = s_stored_size;
     return ESP_OK;
 }
-esp_err_t nvs_set_str(nvs_handle_t handle, const char *key, const char *value)
+esp_err_t nvs_set_blob(nvs_handle_t handle, const char *key, const void *value, size_t size)
 {
     (void)handle, (void)key;
     if (s_storage_fails) {
         return ESP_FAIL;
     }
-    strcpy(s_stored_password, value);
-    return ESP_OK;
-}
-esp_err_t nvs_get_u8(nvs_handle_t handle, const char *key, uint8_t *value)
-{
-    (void)handle, (void)key;
-    *value = s_stored_enabled > 0;
-    return s_stored_enabled < 0 ? ESP_FAIL : ESP_OK;
-}
-esp_err_t nvs_set_u8(nvs_handle_t handle, const char *key, uint8_t value)
-{
-    (void)handle, (void)key;
-    s_stored_enabled = value;
+    assert(size <= sizeof(s_stored));
+    memcpy(s_stored, value, size);
+    s_stored_size = size;
     return ESP_OK;
 }
 
@@ -342,11 +336,24 @@ static bool offer(const void *data, size_t size, uint16_t width, uint16_t height
         .keyframe = start, .stream_start = start}, s_callbacks.ctx);
 }
 
-static size_t wait_events(size_t count)
+static size_t event_count(void)
 {
-    WAIT_FOR(__atomic_load_n(&s_event_count, __ATOMIC_SEQ_CST) >= count);
+    pthread_mutex_lock(&s_lock);
+    const size_t count = s_event_count;
+    pthread_mutex_unlock(&s_lock);
     return count;
 }
+
+static jetkvm_hidrpc_event_t event_at(size_t index)
+{
+    pthread_mutex_lock(&s_lock);
+    assert(index < s_event_count);
+    const jetkvm_hidrpc_event_t event = s_events[index];
+    pthread_mutex_unlock(&s_lock);
+    return event;
+}
+
+static void wait_events(size_t count) { WAIT_FOR(event_count() >= count); }
 
 static void clear_events(void)
 {
@@ -371,7 +378,7 @@ static void test_settings(void)
     assert(s_rpc.set_enabled(true, NULL) == NULL);
     s_rpc.get_state(&state, NULL);
     assert(state.enabled && state.password_set);
-    assert(strcmp(s_stored_password, "secret") == 0 && s_stored_enabled == 1);
+    assert(s_stored[0] == 1U && strcmp((const char *)s_stored + 1, "secret") == 0);
 }
 
 static void test_password(void)
@@ -422,6 +429,14 @@ static void test_h264(void)
     expect_rectangle(fd, 1920, 1080, 50);
     take(fd, bytes, 14);
     assert(memcmp(bytes + 8, "bigger", 6) == 0);
+
+    ask(fd, true);
+    wait_ready();
+    assert(offer("kept", 4, 1920, 1080, false, false));
+    ENCODINGS(fd, 50, 7, -24, -223);
+    expect_rectangle(fd, 1920, 1080, 50);
+    take(fd, bytes, 12);
+    assert(memcmp(bytes + 8, "kept", 4) == 0);
 
     static uint8_t large[CONFIG_WEBRTC_TRANSPORT_MAX_AU_BYTES];
     static uint8_t received[sizeof(large)];
@@ -572,13 +587,13 @@ static void test_input(void)
     GIVE(fd, 4, 1, 0, 0, 0, 0, 0, 'a');
     GIVE(fd, 4, 0, 0, 0, 0, 0, 0, 'a');
     wait_events(1);
-    WAIT_FOR(s_events[s_event_count - 1U].data.keyboard.keys[0] == 0);
-    assert(s_events[0].type == JETKVM_HIDRPC_EVENT_KEYBOARD_REPORT);
+    WAIT_FOR(event_at(event_count() - 1U).data.keyboard.keys[0] == 0);
+    assert(event_at(0).type == JETKVM_HIDRPC_EVENT_KEYBOARD_REPORT);
     usleep(20000);
     clear_events();
     GIVE(fd, 255, 0, 0, 1, 0, 0, 0, 'z', 0, 0, 0, 0x15);
     wait_events(1);
-    assert(s_events[0].data.keyboard.keys[0] == 0x1c);
+    assert(event_at(0).data.keyboard.keys[0] == 0x1c);
     GIVE(fd, 255, 0, 0, 0, 0, 0, 0, 'z', 0, 0, 0, 0x15);
     wait_events(2);
     clear_events();
@@ -588,15 +603,15 @@ static void test_input(void)
     GIVE(fd, 'y', 'z', 248, 0, 0, 0, 0, 0, 0, 0, 2, 1, 1, 5, 4);
     GIVE(fd, 0, MODE_WIDTH - 1, 0, 0);
     wait_events(1);
-    assert(s_events[0].type == JETKVM_HIDRPC_EVENT_ABS_MOUSE_REPORT);
-    assert(s_events[0].data.abs_mouse.x == 32767 && s_events[0].data.abs_mouse.y == 0);
-    assert(s_events[0].data.abs_mouse.buttons == 2);
+    assert(event_at(0).type == JETKVM_HIDRPC_EVENT_ABS_MOUSE_REPORT);
+    assert(event_at(0).data.abs_mouse.x == 32767 && event_at(0).data.abs_mouse.y == 0);
+    assert(event_at(0).data.abs_mouse.buttons == 2);
     GIVE(fd, 5, 0x10, 0, 0, 0, MODE_HEIGHT);
     wait_events(3);
-    assert(s_events[1].data.abs_mouse.x == 0 && s_events[1].data.abs_mouse.y == 32767);
-    assert(s_events[1].data.abs_mouse.buttons == 0);
-    assert(s_events[2].type == JETKVM_HIDRPC_EVENT_WHEEL_REPORT);
-    assert(s_events[2].data.wheel.wheel_y == -1 && s_events[2].data.wheel.wheel_x == 0);
+    assert(event_at(1).data.abs_mouse.x == 0 && event_at(1).data.abs_mouse.y == 32767);
+    assert(event_at(1).data.abs_mouse.buttons == 0);
+    assert(event_at(2).type == JETKVM_HIDRPC_EVENT_WHEEL_REPORT);
+    assert(event_at(2).data.wheel.wheel_y == -1 && event_at(2).data.wheel.wheel_x == 0);
     close(fd);
     WAIT_FOR(session() == 0);
 }
@@ -660,7 +675,7 @@ static void test_sessions(void)
     assert(s_rpc.set_password("", NULL) == NULL);
     jetkvm_vnc_state_t state;
     s_rpc.get_state(&state, NULL);
-    assert(!state.enabled && !state.password_set && s_stored_enabled == 0);
+    assert(!state.enabled && !state.password_set && s_stored[0] == 0U);
 }
 
 static bool ready_after_asking(int fd)

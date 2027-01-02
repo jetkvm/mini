@@ -13,6 +13,9 @@
 /* The encoder reads whole MCUs: eight lines past a frame of 1080. */
 #define VIDEO_JPEG_TAIL_BYTES(width_) ((size_t)(width_) * 3U / 2U * 8U)
 
+/* More than the header that the driver writes with the CPU. */
+#define VIDEO_JPEG_HEADER_BYTES 4096U
+
 /* Created at the first call and kept. Its calls may come from any task: the
  * driver runs one at a time. */
 esp_err_t video_jpeg_engine(jpeg_encoder_handle_t *engine);

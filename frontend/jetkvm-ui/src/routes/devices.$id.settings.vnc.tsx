@@ -19,7 +19,7 @@ const valueText = "text-sm leading-5 text-ink-muted md:text-[13px]";
 
 export default function SettingsVncRoute() {
   const { state, unavailable, refresh, apply, send } = useVncState();
-  const deviceAddress = useNetworkStateStore(network => network.ipv4_address);
+  const deviceAddress = useNetworkStateStore(network => network.ipv4_addresses?.[0]);
   const [busy, setBusy] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [form, setForm] = useState<"enable" | "change" | null>(null);

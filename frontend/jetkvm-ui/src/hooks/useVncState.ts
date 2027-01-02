@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRTCStore, type VncState } from "@hooks/stores";
 import { type JsonRpcRequest, useJsonRpc } from "@hooks/useJsonRpc";
 
+const POLL_MS = 3000;
+
 export function useVncState() {
   const channel = useRTCStore(store => store.rpcDataChannel);
   const [state, setState] = useState<VncState | null>(null);
@@ -45,6 +47,13 @@ export function useVncState() {
   }, [channel]);
 
   useEffect(refresh, [refresh]);
+
+  const enabled = state?.enabled ?? false;
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = setInterval(refresh, POLL_MS);
+    return () => clearInterval(timer);
+  }, [enabled, refresh]);
 
   return { state, unavailable, refresh, apply, send };
 }

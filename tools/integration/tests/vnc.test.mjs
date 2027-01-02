@@ -11,6 +11,9 @@ import { VIEWERS, vncServer } from '../lib/vnc.mjs';
 const KEYSYM_J = 0x6a;
 const KEY_J = 36;
 const BTN_RIGHT = 0x111;
+const REL_WHEEL = 8;
+// The hardware encodes whole MCUs of a captured line.
+const JPEG_WIDTH_ALIGN = 16;
 // Of 255, for the mean of each colour. The range of the colours differs by
 // more than this when limited range is taken for full range.
 const MEAN_TOLERANCE = 4;
@@ -65,18 +68,19 @@ test('each kind of VNC viewer gets the screen, in the colours of a screenshot', 
       return viewer.stats();
     }, now => now.error !== null || now.updates >= 10, 40);
     assert.equal(stats.error, null, `${kind}: ${stats.error}`);
-    assert.equal(stats.encoding, kind);
+    const encoding = kind === 'jpeg' && width % JPEG_WIDTH_ALIGN !== 0 ? 'zrle' : kind;
+    assert.equal(stats.encoding, encoding);
     assert.deepEqual([stats.width, stats.height], [width, height], `${kind}: the size of the screen`);
     if (kind === 'h264') {
       assert.equal(stats.resets, 1, 'the H.264 stream starts once');
     } else {
       await sleep(5000);
       const picture = viewer.picture();
-      if (kind === 'jpeg') assert.deepEqual(jpegSize(picture), { width, height });
+      if (encoding === 'jpeg') assert.deepEqual(jpegSize(picture), { width, height });
       const shot = await token.screenshot();
       assert.equal(shot.status, 200, `a screenshot beside a ${kind} viewer`);
       const expected = await meanColor(mini, shot.bytes, true);
-      const got = await meanColor(mini, picture, kind === 'jpeg');
+      const got = await meanColor(mini, picture, encoding === 'jpeg');
       t.diagnostic(`${kind}: mean colour ${got.map(Math.round)}, in a screenshot ${expected.map(Math.round)}`);
       got.forEach((mean, i) => assert.ok(Math.abs(mean - expected[i]) <= MEAN_TOLERANCE, `${kind}: mean colour ${got}, in a screenshot ${expected}`));
     }
@@ -115,23 +119,29 @@ test('a VNC viewer and the web UI end each other, and the keys and the mouse of 
     await host.clear('/events/keyboard');
     viewer.key(KEYSYM_J, true);
     viewer.key(KEYSYM_J, false);
-    return until(() => host.get('/events/keyboard'), events => events.filter(event => event.code === KEY_J).length === 2, 3);
+    return until(() => host.get('/events/keyboard'), events =>
+      events.filter(event => event.code === KEY_J).map(event => event.type).join() === 'key_press,key_release', 3);
   }, () => true, 30);
+  let moves = 0;
   await until(async () => {
     await host.clear('/events/mouse');
+    viewer.pointer(100 + (moves++ % 2) * 50, 100, 0);
     viewer.pointer(100, 100, 4);
     viewer.pointer(100, 100, 0);
     viewer.pointer(100, 100, 0x10);
     viewer.pointer(100, 100, 0);
     return until(() => host.get('/events/mouse'), events =>
-      events.filter(event => event.type === 'mouse_button' && event.code === BTN_RIGHT).length === 2, 3);
+      events.filter(event => event.type === 'mouse_button' && event.code === BTN_RIGHT).map(event => event.value).join() === '1,0' &&
+      events.some(event => event.type === 'mouse_move_abs') &&
+      events.some(event => event.type === 'mouse_move_rel' && event.code === REL_WHEEL && event.value < 0), 3);
   }, () => true, 30);
 
   await mini.open();
   await until(async () => viewer.stats(), now => now.connected === false, 10);
   await until(mini.frames, count => count > 0, 30);
   await assert.rejects(server.connect(VIEWERS.jpeg, { password: 'wrong' }), /Wrong password/);
-  await until(mini.frames, count => count > 0, 5);
+  const before = await mini.frames();
+  await until(mini.frames, count => count > before, 15);
 
   viewer = await server.connect(VIEWERS.jpeg);
   await mini.open();

@@ -139,6 +139,7 @@ typedef struct {
 
 static const char *TAG = "vnc";
 static const char s_listen_error[] = "port 5900 cannot be opened";
+static const char s_start_error[] = "not enough memory";
 
 static struct {
     SemaphoreHandle_t lock;
@@ -163,6 +164,9 @@ static struct {
 
 static void wake(void)
 {
+    if (s_server == NULL) {
+        return;
+    }
     const uint64_t one = 1;
     (void)write(s_server->wake_fd, &one, sizeof(one));
 }
@@ -358,7 +362,7 @@ static bool submit(const jetkvm_hidrpc_event_t *event)
             jetkvm_hid_input_submit_event(viewer->state.hid_generation, event);
         if (result != JETKVM_HID_INPUT_SUBMIT_QUEUE_FULL &&
             result != JETKVM_HID_INPUT_SUBMIT_BACKPRESSURE) {
-            return true;
+            return result == JETKVM_HID_INPUT_SUBMIT_ACCEPTED;
         }
         vTaskDelay(1);
     }
@@ -981,7 +985,7 @@ void vnc_server_configure(bool enabled, const char *password)
 const char *vnc_server_error(void)
 {
     xSemaphoreTake(s_config.lock, portMAX_DELAY);
-    const char *error = s_config.error;
+    const char *error = s_server == NULL ? s_start_error : s_config.error;
     xSemaphoreGive(s_config.lock);
     return error;
 }
@@ -990,7 +994,7 @@ esp_err_t vnc_server_start(const char *name)
 {
     s_config.lock = xSemaphoreCreateMutexStatic(&s_config.lock_memory);
     const esp_vfs_eventfd_config_t eventfd_config = {.max_fds = 1};
-    const esp_err_t error = esp_vfs_eventfd_register(&eventfd_config);
+    esp_err_t error = esp_vfs_eventfd_register(&eventfd_config);
     if (error != ESP_OK && error != ESP_ERR_INVALID_STATE) {
         return error;
     }
@@ -1004,15 +1008,19 @@ esp_err_t vnc_server_start(const char *name)
     }
     strlcpy(s_server->name, name, sizeof(s_server->name));
     s_server->wake_fd = eventfd(0, 0);
-    if (s_server->wake_fd < 0) {
-        return ESP_ERR_NO_MEM;
+    error = s_server->wake_fd >= 0 ? vnc_frame_init(wake) : ESP_ERR_NO_MEM;
+    if (error == ESP_OK &&
+        xTaskCreatePinnedToCoreWithCaps(server_task, "vnc", TASK_STACK_BYTES, NULL,
+                                        TASK_PRIORITY, &s_server->task, TASK_CORE,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        error = ESP_ERR_NO_MEM;
     }
-    const esp_err_t frame_error = vnc_frame_init(wake);
-    if (frame_error != ESP_OK) {
-        return frame_error;
+    if (error != ESP_OK) {
+        if (s_server->wake_fd >= 0) {
+            (void)close(s_server->wake_fd);
+        }
+        heap_caps_free(s_server);
+        s_server = NULL;
     }
-    return xTaskCreatePinnedToCoreWithCaps(server_task, "vnc", TASK_STACK_BYTES, NULL,
-                                           TASK_PRIORITY, &s_server->task, TASK_CORE,
-                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS ?
-           ESP_OK : ESP_ERR_NO_MEM;
+    return error;
 }

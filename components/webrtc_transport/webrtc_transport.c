@@ -842,7 +842,8 @@ static bool finish_access_unit(
     uint32_t generation = reservation->generation;
     uint32_t telemetry_epoch = slot->telemetry_epoch;
     uint64_t order = reservation->token;
-    if (valid_payload && ctx->started && ctx->session_active &&
+    if (valid_payload && (!jpeg || independent_frames_locked(ctx)) &&
+        ctx->started && ctx->session_active &&
         ctx->mode_valid && !ctx->video_paused &&
         generation == ctx->generation &&
         slot->video_epoch == ctx->video_epoch &&

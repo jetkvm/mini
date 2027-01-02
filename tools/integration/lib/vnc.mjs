@@ -139,13 +139,7 @@ function inflater() {
   };
 }
 
-/**
- * Signs in and asks for picture after picture. Returns { stats, picture, key,
- * pointer, close }. stats() has { connected, updates, bytes, encoding, width,
- * height, resets, error }; picture() is the last JPEG, or the screen as 3-byte
- * pixels (blue first) of a ZRLE or raw viewer. `decode: false` reads pictures
- * without a check of their content, to measure the rate.
- */
+// The pixels of a ZRLE or raw viewer have 3 bytes, blue first.
 export async function connectViewer({ host, port = 5900, password, encodings, decode = true }) {
   const socket = net.connect({ host, port });
   socket.setNoDelay(true);
@@ -295,18 +289,21 @@ export async function connectViewer({ host, port = 5900, password, encodings, de
   };
 }
 
-/** Turns VNC on with a password of this run. restore() needs an open session. */
 export async function vncServer(mini) {
   const before = await mini.rpc('getVNCState');
   if (before.vncPassword) throw new Error('the Mini has a VNC password that this test cannot put back; remove it first');
   const password = crypto.randomBytes(6).toString('base64url');
   await mini.rpc('setVNCPassword', { password });
-  const state = await mini.rpc('setVNCEnabled', { enabled: true });
+  const restore = () => mini.rpc('setVNCPassword', { password: '' });
+  const state = await mini.rpc('setVNCEnabled', { enabled: true }).catch(async error => {
+    await restore();
+    throw error;
+  });
   const host = new URL(mini.url).hostname.replace(/^\[|\]$/g, '');
   return {
     state,
     password,
     connect: (encodings, options) => connectViewer({ host, port: state.port, password, encodings, ...options }),
-    restore: () => mini.rpc('setVNCPassword', { password: '' }),
+    restore,
   };
 }

@@ -191,6 +191,16 @@ static void drop(rfb_keyboard_t *keyboard, size_t index)
     --keyboard->held_count;
 }
 
+static bool has_room(const rfb_keyboard_t *keyboard, uint8_t usage)
+{
+    for (size_t i = 0; i < keyboard->held_count; ++i) {
+        if (keyboard->held[i].usage == usage) {
+            return true;
+        }
+    }
+    return keyboard->held_count < RFB_HELD_KEYS_MAX;
+}
+
 static size_t set_key(rfb_keyboard_t *keyboard, bool down, rfb_held_key_t key,
                       rfb_key_report_t *reports)
 {
@@ -262,7 +272,7 @@ size_t rfb_keyboard_keysym(rfb_keyboard_t *keyboard, bool down, uint32_t keysym,
     if (!down) {
         return release_typed(keyboard, keysym, count == 1U ? strokes[0].key : 0U, reports);
     }
-    if (count == 1U) {
+    if (count == 1U && has_room(keyboard, strokes[0].key)) {
         return set_key(keyboard, true, (rfb_held_key_t) {
             .usage = strokes[0].key, .typed = true,
             .modifier = strokes[0].modifier, .keysym = keysym}, reports);
