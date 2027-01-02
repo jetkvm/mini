@@ -139,7 +139,7 @@ typedef struct {
 
 static const char *TAG = "vnc";
 static const char s_listen_error[] = "port 5900 cannot be opened";
-static const char s_start_error[] = "not enough memory";
+static const char s_start_error[] = "not enough resources";
 
 static struct {
     SemaphoreHandle_t lock;

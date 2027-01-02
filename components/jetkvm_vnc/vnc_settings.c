@@ -51,6 +51,11 @@ static esp_err_t store(const settings_t *settings)
         return error;
     }
     error = nvs_set_blob(handle, NVS_KEY, settings, sizeof(*settings));
+    if (error == ESP_ERR_NVS_REMOVE_FAILED) {
+        /* The new value is written, and NVS removes the old one at its next
+         * start. */
+        error = ESP_OK;
+    }
     if (error == ESP_OK) {
         error = nvs_commit(handle);
     }

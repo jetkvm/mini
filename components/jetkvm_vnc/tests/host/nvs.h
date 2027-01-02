@@ -5,6 +5,8 @@
 
 #include "esp_err.h"
 
+#define ESP_ERR_NVS_REMOVE_FAILED 0x1108
+
 typedef int nvs_handle_t;
 enum { NVS_READONLY, NVS_READWRITE };
 esp_err_t nvs_open(const char *name, int mode, nvs_handle_t *handle);

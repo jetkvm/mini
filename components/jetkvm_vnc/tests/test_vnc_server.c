@@ -39,6 +39,7 @@ static jetkvm_vnc_context_t s_rpc;
 static uint8_t s_stored[16];
 static size_t s_stored_size;
 static bool s_storage_fails;
+static bool s_storage_removal_fails;
 
 int64_t esp_timer_get_time(void)
 {
@@ -107,7 +108,7 @@ esp_err_t nvs_set_blob(nvs_handle_t handle, const char *key, const void *value, 
     assert(size <= sizeof(s_stored));
     memcpy(s_stored, value, size);
     s_stored_size = size;
-    return ESP_OK;
+    return s_storage_removal_fails ? ESP_ERR_NVS_REMOVE_FAILED : ESP_OK;
 }
 
 bool jetkvm_access_admits_socket(int fd) { (void)fd; return __atomic_load_n(&s_admits, __ATOMIC_SEQ_CST); }
@@ -374,7 +375,11 @@ static void test_settings(void)
     s_rpc.get_state(&state, NULL);
     assert(!state.password_set);
     s_storage_fails = false;
+    s_storage_removal_fails = true;
     assert(s_rpc.set_password("secret", NULL) == NULL);
+    s_rpc.get_state(&state, NULL);
+    assert(state.password_set);
+    s_storage_removal_fails = false;
     assert(s_rpc.set_enabled(true, NULL) == NULL);
     s_rpc.get_state(&state, NULL);
     assert(state.enabled && state.password_set);

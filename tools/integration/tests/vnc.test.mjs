@@ -12,6 +12,7 @@ const KEYSYM_J = 0x6a;
 const KEY_J = 36;
 const BTN_RIGHT = 0x111;
 const REL_WHEEL = 8;
+const ABSOLUTE_MAX = 32767;
 // The hardware encodes whole MCUs of a captured line.
 const JPEG_WIDTH_ALIGN = 16;
 // Of 255, for the mean of each colour. The range of the colours differs by
@@ -122,17 +123,18 @@ test('a VNC viewer and the web UI end each other, and the keys and the mouse of 
     return until(() => host.get('/events/keyboard'), events =>
       events.filter(event => event.code === KEY_J).map(event => event.type).join() === 'key_press,key_release', 3);
   }, () => true, 30);
-  let moves = 0;
   await until(async () => {
     await host.clear('/events/mouse');
-    viewer.pointer(100 + (moves++ % 2) * 50, 100, 0);
+    const { width, height } = viewer.stats();
+    const position = [width, height].map(size => Math.floor(100 * ABSOLUTE_MAX / (size - 1)));
+    viewer.pointer(150, 150, 0);
     viewer.pointer(100, 100, 4);
     viewer.pointer(100, 100, 0);
     viewer.pointer(100, 100, 0x10);
     viewer.pointer(100, 100, 0);
     return until(() => host.get('/events/mouse'), events =>
       events.filter(event => event.type === 'mouse_button' && event.code === BTN_RIGHT).map(event => event.value).join() === '1,0' &&
-      events.some(event => event.type === 'mouse_move_abs') &&
+      events.filter(event => event.type === 'mouse_move_abs').map(event => [event.x, event.y]).at(-1)?.join() === position.join() &&
       events.some(event => event.type === 'mouse_move_rel' && event.code === REL_WHEEL && event.value < 0), 3);
   }, () => true, 30);
 
