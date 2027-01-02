@@ -254,7 +254,16 @@ static void viewer_pixels(const webrtc_viewer_pixels_t *pixels, void *ctx)
         ++rectangles;
     }
     rfb_put_update(memory->bytes, rectangles);
+    if (rectangles == 0U) {
+        /* A scan can take longer than a frame, and the encode task has a
+         * higher priority on the same core. Without a pause, a still screen
+         * keeps the server task from running. */
+        vnc_frame_request(false);
+    }
     finish(0, rectangles != 0U ? size : 0U, pixels->width, pixels->height, 0);
+    if (rectangles == 0U) {
+        s_wake();
+    }
 }
 
 typedef struct {
