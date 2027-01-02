@@ -601,6 +601,7 @@ static void key_code_name(const char *part, const char *lower,
 
 bool jetkvm_api_key_combination(const char *combination,
                                 jetkvm_api_key_usage_fn key_usage,
+                                jetkvm_api_character_key_fn character_key,
                                 uint8_t *modifier, uint8_t keys[6],
                                 char *reason, size_t reason_capacity)
 {
@@ -648,7 +649,9 @@ bool jetkvm_api_key_combination(const char *combination,
             char code[KEY_NAME_CAPACITY];
             uint8_t usage = 0U;
             key_code_name(part, lower, code);
-            if (!key_usage(code, &usage) || usage == 0U) {
+            const bool on_layout =
+                lower[1] == '\0' && character_key(lower[0], &usage);
+            if (!on_layout && (!key_usage(code, &usage) || usage == 0U)) {
                 snprintf(reason, reason_capacity, "unknown key: %s", part);
                 return false;
             }

@@ -209,8 +209,10 @@ bool jetkvm_api_region_parse(const char *text, jetkvm_api_region_t *region);
  * "KeyA". false, with the reason as a sentence, when it names no such
  * combination. */
 typedef bool (*jetkvm_api_key_usage_fn)(const char *name, uint8_t *usage);
+typedef bool (*jetkvm_api_character_key_fn)(char character, uint8_t *usage);
 bool jetkvm_api_key_combination(const char *combination,
                                 jetkvm_api_key_usage_fn key_usage,
+                                jetkvm_api_character_key_fn character_key,
                                 uint8_t *modifier, uint8_t keys[6],
                                 char *reason, size_t reason_capacity);
 

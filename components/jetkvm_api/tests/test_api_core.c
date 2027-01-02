@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "jetkvm_api_core.h"
+#include "jetkvm_keyboard_layout.h"
 
 static const int64_t NOW = 1800000000;
 
@@ -369,11 +370,21 @@ static bool key_usage(const char *name, uint8_t *usage)
     return false;
 }
 
+static const char *s_layout = "en-US";
+
+static bool character_key(char character, uint8_t *usage)
+{
+    return jetkvm_keyboard_layout_key(
+        jetkvm_keyboard_layout_on_system(jetkvm_keyboard_layout_find(s_layout),
+                                         JETKVM_KEYBOARD_SYSTEM_WINDOWS),
+        (uint32_t)character, usage);
+}
+
 static bool combination(const char *text, uint8_t *modifier, uint8_t keys[6])
 {
     char reason[96];
-    return jetkvm_api_key_combination(text, key_usage, modifier, keys, reason,
-                                      sizeof(reason));
+    return jetkvm_api_key_combination(text, key_usage, character_key, modifier,
+                                      keys, reason, sizeof(reason));
 }
 
 static void test_key_combinations(void)
@@ -398,17 +409,43 @@ static void test_key_combinations(void)
     assert(keys[0] == 0x04 && keys[1] == 0x05 && keys[2] == 0x06);
 
     char reason[96];
-    assert(!jetkvm_api_key_combination("ctrl+", key_usage, &modifier, keys,
-                                       reason, sizeof(reason)));
-    assert(strstr(reason, "must name a key") != NULL);
-    assert(!jetkvm_api_key_combination("", key_usage, &modifier, keys, reason,
+    assert(!jetkvm_api_key_combination("ctrl+", key_usage, character_key,
+                                       &modifier, keys, reason,
                                        sizeof(reason)));
-    assert(!jetkvm_api_key_combination("ctrl+hyper", key_usage, &modifier,
-                                       keys, reason, sizeof(reason)));
+    assert(strstr(reason, "must name a key") != NULL);
+    assert(!jetkvm_api_key_combination("", key_usage, character_key,
+                                       &modifier, keys, reason,
+                                       sizeof(reason)));
+    assert(!jetkvm_api_key_combination("ctrl+hyper", key_usage, character_key,
+                                       &modifier, keys, reason,
+                                       sizeof(reason)));
     assert(strcmp(reason, "unknown key: hyper") == 0);
-    assert(!jetkvm_api_key_combination("a+b+c+d+e+f+g", key_usage, &modifier,
-                                       keys, reason, sizeof(reason)));
+    assert(!jetkvm_api_key_combination("a+b+c+d+e+f+g", key_usage, character_key,
+                                       &modifier, keys, reason,
+                                       sizeof(reason)));
     assert(strstr(reason, "at most 6 keys") != NULL);
+}
+
+static uint8_t key_on(const char *layout, const char *text)
+{
+    uint8_t modifier;
+    uint8_t keys[6];
+    s_layout = layout;
+    assert(combination(text, &modifier, keys));
+    s_layout = "en-US";
+    return keys[0];
+}
+
+static void test_key_combinations_follow_the_layout(void)
+{
+    assert(key_on("en-US", "ctrl+z") == 0x1d);
+    assert(key_on("fr-FR", "ctrl+z") == 0x1a);
+    assert(key_on("fr-FR", "Ctrl+A") == 0x14);
+    assert(key_on("fr-FR", "ctrl+1") == 0x1e);
+    assert(key_on("fr-FR", "enter") == 0x28);
+    assert(key_on("de-DE", "ctrl+z") == 0x1c);
+    assert(key_on("de-DE", "ctrl+-") == 0x38);
+    assert(key_on("ru-RU", "ctrl+c") == 0x06);
 }
 
 static void test_action_text(void)
@@ -796,6 +833,7 @@ int main(void)
     test_screen_view_area();
     test_region_text();
     test_key_combinations();
+    test_key_combinations_follow_the_layout();
     test_action_text();
     test_terminal_text();
     test_stream_returns_the_output_when_it_stops();
