@@ -31,6 +31,14 @@ static inline uint32_t clamp8(int32_t value)
     return value < 0 ? 0U : value > 255 ? 255U : (uint32_t)value;
 }
 
+static inline uint32_t to_rgb(int32_t red, int32_t green, int32_t blue)
+{
+    if (((red | green | blue) & ~255) != 0) {
+        return clamp8(red) << 16 | clamp8(green) << 8 | clamp8(blue);
+    }
+    return (uint32_t)red << 16 | (uint32_t)green << 8 | (uint32_t)blue;
+}
+
 void rfb_tile_rgb(const uint8_t *pixels, size_t stride, unsigned x, unsigned y,
                   unsigned width, unsigned height, uint32_t *rgb)
 {
@@ -47,8 +55,7 @@ void rfb_tile_rgb(const uint8_t *pixels, size_t stride, unsigned x, unsigned y,
             const int32_t blue = 516 * d + 128;
             for (unsigned i = 0; i < 2U && column + i < width; ++i) {
                 const int32_t c = 298 * ((int32_t)luma[i] - 16);
-                *rgb++ = clamp8((c + red) >> 8) << 16 | clamp8((c + green) >> 8) << 8 |
-                         clamp8((c + blue) >> 8);
+                *rgb++ = to_rgb((c + red) >> 8, (c + green) >> 8, (c + blue) >> 8);
             }
             u += 3;
             v += 3;
@@ -61,6 +68,9 @@ typedef struct {
     const rfb_pixel_format_t *format;
     unsigned bytes;
     unsigned skip;
+    /* Each output byte is one channel, at this shift of 0x00RRGGBB. */
+    bool whole_channels;
+    uint8_t shifts[4];
 } writer_t;
 
 static uint32_t to_client(const rfb_pixel_format_t *format, uint32_t rgb)
@@ -77,14 +87,70 @@ static uint32_t to_client(const rfb_pixel_format_t *format, uint32_t rgb)
            blue * format->blue_max / 255U << format->blue_shift;
 }
 
-static inline uint8_t *put_pixel(const writer_t *writer, uint8_t *output, uint32_t rgb)
+static unsigned byte_shift(const writer_t *writer, unsigned byte)
+{
+    const unsigned at = writer->skip + byte;
+    return 8U * (writer->format->big_endian ?
+        writer->format->bits_per_pixel / 8U - 1U - at : at);
+}
+
+static uint8_t *put_pixel(const writer_t *writer, uint8_t *output, uint32_t rgb)
+{
+    const uint32_t value = to_client(writer->format, rgb);
+    for (unsigned i = 0; i < writer->bytes; ++i) {
+        *output++ = (uint8_t)(value >> byte_shift(writer, i));
+    }
+    return output;
+}
+
+static void find_channels(writer_t *writer)
 {
     const rfb_pixel_format_t *format = writer->format;
-    const uint32_t value = to_client(format, rgb);
-    const unsigned whole = format->bits_per_pixel / 8U;
+    if (writer->bytes < 3U || format->red_max != 255U || format->green_max != 255U ||
+        format->blue_max != 255U ||
+        ((format->red_shift | format->green_shift | format->blue_shift) & 7U) != 0U ||
+        format->red_shift == format->green_shift || format->red_shift == format->blue_shift ||
+        format->green_shift == format->blue_shift) {
+        return;
+    }
     for (unsigned i = 0; i < writer->bytes; ++i) {
-        const unsigned at = writer->skip + i;
-        *output++ = (uint8_t)(value >> 8U * (format->big_endian ? whole - 1U - at : at));
+        const unsigned shift = byte_shift(writer, i);
+        writer->shifts[i] = shift == format->red_shift ? 16U :
+                            shift == format->green_shift ? 8U :
+                            shift == format->blue_shift ? 0U : 24U;
+    }
+    writer->whole_channels = true;
+}
+
+static uint8_t *put_pixels(const writer_t *writer, uint8_t *output, const uint32_t *rgb,
+                           size_t pixels)
+{
+    const uint32_t *const end = rgb + pixels;
+    if (!writer->whole_channels) {
+        while (rgb < end) {
+            output = put_pixel(writer, output, *rgb++);
+        }
+        return output;
+    }
+    const unsigned first = writer->shifts[0];
+    const unsigned second = writer->shifts[1];
+    const unsigned third = writer->shifts[2];
+    const unsigned fourth = writer->shifts[3];
+    if (writer->bytes == 3U) {
+        for (; rgb < end; output += 3) {
+            const uint32_t color = *rgb++;
+            output[0] = (uint8_t)(color >> first);
+            output[1] = (uint8_t)(color >> second);
+            output[2] = (uint8_t)(color >> third);
+        }
+        return output;
+    }
+    for (; rgb < end; output += 4) {
+        const uint32_t color = *rgb++;
+        output[0] = (uint8_t)(color >> first);
+        output[1] = (uint8_t)(color >> second);
+        output[2] = (uint8_t)(color >> third);
+        output[3] = (uint8_t)(color >> fourth);
     }
     return output;
 }
@@ -181,8 +247,10 @@ static uint8_t *put_zrle_tile(const uint32_t *rgb, unsigned width, unsigned heig
                               const rfb_pixel_format_t *format, rfb_palette_t *palette,
                               uint8_t *output)
 {
-    const writer_t writer = cpixel_writer(format);
+    writer_t writer = cpixel_writer(format);
+    find_channels(&writer);
     const size_t pixels = (size_t)width * height;
+    const size_t raw = pixels * writer.bytes;
     memset(palette->slot_index, 0xff, sizeof(palette->slot_index));
     palette->count = 0;
     size_t plain_rle = 0;
@@ -194,12 +262,14 @@ static uint8_t *put_zrle_tile(const uint32_t *rgb, unsigned width, unsigned heig
         plain_rle += writer.bytes + length_bytes;
         palette_rle += end - at == 1U ? 1U : 1U + length_bytes;
         at = end;
+        if (palette->count > RFB_PALETTE_MAX && plain_rle >= raw) {
+            break;
+        }
     }
     if (palette->count == 1U) {
         *output++ = 1;
         return put_pixel(&writer, output, rgb[0]);
     }
-    const size_t raw = pixels * writer.bytes;
     const size_t colors = (size_t)palette->count * writer.bytes;
     size_t best = raw < plain_rle ? raw : plain_rle;
     if (palette->count <= PACKED_PALETTE_MAX) {
@@ -242,10 +312,7 @@ static uint8_t *put_zrle_tile(const uint32_t *rgb, unsigned width, unsigned heig
         return output;
     }
     *output++ = 0;
-    for (size_t at = 0; at < pixels; ++at) {
-        output = put_pixel(&writer, output, rgb[at]);
-    }
-    return output;
+    return put_pixels(&writer, output, rgb, pixels);
 }
 
 size_t rfb_tile_encode(const uint32_t *rgb, unsigned x, unsigned y, unsigned width,
@@ -256,10 +323,9 @@ size_t rfb_tile_encode(const uint32_t *rgb, unsigned x, unsigned y, unsigned wid
                                     (uint16_t)height,
                                     zrle ? RFB_ENCODING_ZRLE : RFB_ENCODING_RAW);
     if (!zrle) {
-        const writer_t writer = {.format = format, .bytes = format->bits_per_pixel / 8U};
-        for (size_t i = 0; i < (size_t)width * height; ++i) {
-            at = put_pixel(&writer, at, rgb[i]);
-        }
+        writer_t writer = {.format = format, .bytes = format->bits_per_pixel / 8U};
+        find_channels(&writer);
+        at = put_pixels(&writer, at, rgb, (size_t)width * height);
         return (size_t)(at - output);
     }
     uint8_t *const length = at;

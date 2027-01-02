@@ -19,7 +19,7 @@
                    ((1200U + RFB_TILE_SIZE - 1U) / RFB_TILE_SIZE))
 /* The encode task holds a capture buffer for this long at most, and the
  * tiles that are left wait for the next frame. */
-#define TILES_BUDGET_US 20000
+#define TILES_BUDGET_US 40000
 #define PLACEHOLDER_BACKGROUND 0x111317U
 #define PLACEHOLDER_FOREGROUND 0xa1a7b3U
 #define GLYPH_COLUMNS 5U
