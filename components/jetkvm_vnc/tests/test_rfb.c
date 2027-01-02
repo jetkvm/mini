@@ -359,6 +359,19 @@ static void test_keys(void)
         (void)key("en-US", false, 'a' + i);
     }
     expect(0, 0, 0x13);
+
+    for (uint32_t i = 0; i < RFB_HELD_KEYS_MAX; ++i) {
+        (void)key("en-US", true, 'a' + i);
+    }
+    assert(key("en-US", true, 'q') == 0);
+    (void)key("en-US", false, 'a');
+    (void)key("en-US", true, 'q');
+    assert(s_keyboard.held_count == RFB_HELD_KEYS_MAX);
+    (void)key("en-US", false, 'q');
+    for (uint32_t i = 1; i < RFB_HELD_KEYS_MAX; ++i) {
+        (void)key("en-US", false, 'a' + i);
+    }
+    assert(s_keyboard.held_count == 0);
 }
 
 int main(void)

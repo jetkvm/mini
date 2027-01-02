@@ -35,11 +35,11 @@ export default function SettingsVncRoute() {
           notifications.error(
             m.vnc_update_failed({ error: typeof data === "string" ? data : message }),
           );
-          refresh();
+          void refresh();
           return;
         }
         apply(resp.result as VncState);
-        refresh();
+        void refresh();
         onSuccess?.();
       });
       if (!sent) setBusy(null);

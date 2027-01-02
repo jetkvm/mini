@@ -272,12 +272,12 @@ size_t rfb_keyboard_keysym(rfb_keyboard_t *keyboard, bool down, uint32_t keysym,
     if (!down) {
         return release_typed(keyboard, keysym, count == 1U ? strokes[0].key : 0U, reports);
     }
+    (void)take_tapped(keyboard, keysym);
     if (count == 1U && has_room(keyboard, strokes[0].key)) {
         return set_key(keyboard, true, (rfb_held_key_t) {
             .usage = strokes[0].key, .typed = true,
             .modifier = strokes[0].modifier, .keysym = keysym}, reports);
     }
-    (void)take_tapped(keyboard, keysym);
     keyboard->tapped[keyboard->next_tapped] = keysym;
     keyboard->next_tapped = (uint8_t)((keyboard->next_tapped + 1U) % RFB_TAPPED_KEYSYMS_MAX);
     size_t sent = 0;

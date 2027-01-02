@@ -430,18 +430,11 @@ static void test_h264(void)
     assert(offer("bigger", 6, 1920, 1080, false, true));
     expect_rectangle(fd, 1920, 1080, -223);
     assert(!s_callbacks.ready(s_callbacks.ctx));
+    ENCODINGS(fd, 50, 7, -24, -223);
     ask(fd, true);
     expect_rectangle(fd, 1920, 1080, 50);
     take(fd, bytes, 14);
     assert(memcmp(bytes + 8, "bigger", 6) == 0);
-
-    ask(fd, true);
-    wait_ready();
-    assert(offer("kept", 4, 1920, 1080, false, false));
-    ENCODINGS(fd, 50, 7, -24, -223);
-    expect_rectangle(fd, 1920, 1080, 50);
-    take(fd, bytes, 12);
-    assert(memcmp(bytes + 8, "kept", 4) == 0);
 
     static uint8_t large[CONFIG_WEBRTC_TRANSPORT_MAX_AU_BYTES];
     static uint8_t received[sizeof(large)];

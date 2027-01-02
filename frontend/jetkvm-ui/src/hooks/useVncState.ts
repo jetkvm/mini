@@ -17,23 +17,22 @@ export function useVncState() {
     setUnavailable(false);
     setState(payload.params as VncState);
   }, []);
-  const { send } = useJsonRpc(onEvent);
+  const { send, request } = useJsonRpc(onEvent);
 
-  const refresh = useCallback(() => {
-    const request = ++revision.current;
-    void send("getVNCState", {}, resp => {
-      if (revision.current !== request) return;
-      if ("error" in resp) {
-        if (resp.error.code === -32601) {
-          setUnavailable(true);
-          setState(null);
-        }
-        return;
+  const refresh = useCallback(async () => {
+    const current = ++revision.current;
+    const resp = await request("getVNCState", {});
+    if (revision.current !== current || typeof resp === "string") return;
+    if ("error" in resp) {
+      if (resp.error.code === -32601) {
+        setUnavailable(true);
+        setState(null);
       }
-      setUnavailable(false);
-      setState(resp.result as VncState);
-    });
-  }, [send]);
+      return;
+    }
+    setUnavailable(false);
+    setState(resp.result as VncState);
+  }, [request]);
 
   const apply = useCallback((next: VncState) => {
     revision.current++;
@@ -46,13 +45,26 @@ export function useVncState() {
     setUnavailable(false);
   }, [channel]);
 
-  useEffect(refresh, [refresh]);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
 
   const enabled = state?.enabled ?? false;
   useEffect(() => {
     if (!enabled) return;
-    const timer = setInterval(refresh, POLL_MS);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const wait = () => {
+      timer = setTimeout(async () => {
+        await refresh();
+        if (!stopped) wait();
+      }, POLL_MS);
+    };
+    wait();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [enabled, refresh]);
 
   return { state, unavailable, refresh, apply, send };
