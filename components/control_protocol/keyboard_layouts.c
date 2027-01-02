@@ -197,6 +197,18 @@ size_t jetkvm_keyboard_layout_strokes(
     return count;
 }
 
+bool jetkvm_keyboard_layout_key(const jetkvm_keyboard_layout_t *layout,
+                                uint32_t character, uint8_t *key)
+{
+    jetkvm_keyboard_stroke_t strokes[JETKVM_KEYBOARD_STROKES_MAX];
+    if (jetkvm_keyboard_layout_strokes(layout, character, strokes) != 1U ||
+        strokes[0].modifier != 0U) {
+        return false;
+    }
+    *key = strokes[0].key;
+    return true;
+}
+
 static size_t utf8_decode(const uint8_t *text, size_t size,
                           uint32_t *codepoint)
 {

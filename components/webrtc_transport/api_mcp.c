@@ -732,6 +732,14 @@ static bool tool_type_text(tool_run_t *run)
                         (unsigned)characters, layout_name);
 }
 
+static bool layout_character_key(char character, uint8_t *usage)
+{
+    const jetkvm_keyboard_layout_t *layout =
+        jetkvm_control_typing_layout(NULL, NULL);
+    return layout &&
+           jetkvm_keyboard_layout_key(layout, (uint32_t)character, usage);
+}
+
 static bool key_steps(tool_run_t *run, const char *combination,
                       jetkvm_hidrpc_macro_step_t steps[2])
 {
@@ -740,6 +748,7 @@ static bool key_steps(tool_run_t *run, const char *combination,
     steps[1] = (jetkvm_hidrpc_macro_step_t) { .delay_ms = MCP_KEY_DELAY_MS };
     if (!jetkvm_api_key_combination(combination,
                                     jetkvm_control_keyboard_key_usage,
+                                    layout_character_key,
                                     &steps[0].modifier, steps[0].keys, reason,
                                     sizeof(reason))) {
         return fail(run, "%s", reason);
