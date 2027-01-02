@@ -113,7 +113,6 @@ static size_t read_length(const uint8_t **at)
     return length + *(*at)++;
 }
 
-/* Decodes one ZRLE rectangle of a little-endian format. */
 static unsigned decode(const uint8_t *data, size_t size, bool first, unsigned width,
                        unsigned height, unsigned bytes, uint32_t *pixels)
 {
@@ -326,7 +325,6 @@ static void test_keys(void)
     assert(key("de-DE", false, '^') == 0);
     assert(key("en-US", true, 0xfe52) == 0 && key("en-US", false, 0xfe52) == 0);
 
-    /* EuroSign and a Unicode keysym of the same character. */
     assert(key("de-DE", true, 0x20ac) == 1);
     expect(0, 0x40, 0x08);
     assert(key("de-DE", false, 0x10020ac) == 1);

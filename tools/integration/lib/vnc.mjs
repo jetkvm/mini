@@ -1,4 +1,3 @@
-// A VNC viewer (RFB 3.8) that checks what it gets.
 import crypto from 'node:crypto';
 import net from 'node:net';
 import zlib from 'node:zlib';
@@ -12,7 +11,6 @@ const QUALITY_8 = -24;
 const TIGHT_JPEG = 0x90;
 const CONNECT_TIMEOUT_MS = 15_000;
 
-// What each kind of viewer asks for, in its order.
 export const VIEWERS = {
   h264: [H264, TIGHT, QUALITY_8, DESKTOP_SIZE],
   jpeg: [TIGHT, ZRLE, QUALITY_8, DESKTOP_SIZE],
@@ -120,7 +118,6 @@ function zrleTile(data, start, width, height, put) {
   return at - start;
 }
 
-// The whole output of a zlib stream that goes on in the next rectangle.
 function inflater() {
   const stream = zlib.createInflate();
   let failure = null;

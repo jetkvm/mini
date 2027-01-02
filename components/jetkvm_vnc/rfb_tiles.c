@@ -60,7 +60,6 @@ void rfb_tile_rgb(const uint8_t *pixels, size_t stride, unsigned x, unsigned y,
 typedef struct {
     const rfb_pixel_format_t *format;
     unsigned bytes;
-    /* The first of the sent bytes in the pixel's memory order. */
     unsigned skip;
 } writer_t;
 

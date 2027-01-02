@@ -107,7 +107,6 @@ static uint32_t keysym_character(uint32_t keysym)
     return low < count && s_keysym_characters[low][0] == keysym ? s_keysym_characters[low][1] : 0U;
 }
 
-/* Characters of the keyboard layouts that Caps Lock changes. */
 static bool has_case(uint32_t c)
 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||

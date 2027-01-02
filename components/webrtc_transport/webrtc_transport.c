@@ -198,13 +198,11 @@ static bool supported_mode(uint16_t width, uint16_t height, uint16_t fps)
            fps >= 23 && fps <= 61 && (uint32_t)width * height * fps <= pixel_rate_max;
 }
 
-/* A WebRTC peer or a viewer (webrtc_viewer.h) takes the frames. */
 static bool media_open_locked(const transport_ctx_t *ctx)
 {
     return ctx->peer != NULL || ctx->viewer_open;
 }
 
-/* Each access unit is a JPEG that needs no other one. */
 static bool independent_frames_locked(const transport_ctx_t *ctx)
 {
     return ctx->viewer_open && ctx->viewer_format == WEBRTC_VIEWER_FORMAT_JPEG;
@@ -687,7 +685,6 @@ static bool service_video_locked(const transport_ctx_t *ctx)
     return ctx->mode_valid && ctx->guest_mode;
 }
 
-/* The newest waiting frame; the older ones are dropped. */
 static int take_newest_slot_locked(transport_ctx_t *ctx)
 {
     int newest = -1;

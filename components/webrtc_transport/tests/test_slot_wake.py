@@ -212,8 +212,6 @@ int main(void)
     assert(sends == 0 && s_ctx.stats.access_units_waiting_for_sync == 1);
     assert(s_ctx.slots[0].state == AU_SLOT_FREE && notified == 1 && !s_ctx.slot_waiter);
 
-    /* A viewer outside WebRTC: a frame waits until the viewer is ready for
-     * it, and a frame that it refuses counts as a failed send. */
     reset();
     fill_both_and_wait();
     s_ctx.peer = NULL;

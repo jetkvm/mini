@@ -50,7 +50,6 @@ static struct {
     state_t state;
     bool requested;
     bool unsupported;
-    /* The picture that is being filled has an old form. */
     bool stale;
     bool refresh;
     rfb_mode_t mode;
@@ -64,7 +63,6 @@ static struct {
     size_t size;
     uint16_t width;
     uint16_t height;
-    /* The JPEG that the viewer has, still in memory; 0 for none. */
     size_t jpeg_size;
     uint16_t tiles_width;
     uint16_t tiles_height;
@@ -111,7 +109,6 @@ static void finish(size_t start, size_t size, uint16_t width, uint16_t height,
     }
 }
 
-/* True when the caller may fill the picture, and must call finish(). */
 static bool begin_locked(void)
 {
     if (s_frame.memory == NULL || s_frame.state != EMPTY) {
@@ -203,7 +200,6 @@ static tile_t tile_at(unsigned index, uint16_t width, uint16_t height)
     };
 }
 
-/* Appends memory->rgb; only while FILLING. */
 static size_t append_tile(memory_t *memory, const tile_t *tile, size_t size)
 {
     return size + rfb_tile_encode(memory->rgb, tile->x, tile->y, tile->width, tile->height,

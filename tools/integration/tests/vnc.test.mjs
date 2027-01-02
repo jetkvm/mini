@@ -15,7 +15,6 @@ const BTN_RIGHT = 0x111;
 // more than this when limited range is taken for full range.
 const MEAN_TOLERANCE = 4;
 
-// The mean red, green and blue of a JPEG, or of 3-byte pixels, blue first.
 async function meanColor(mini, picture, encoded) {
   if (!encoded) {
     const sums = [0, 0, 0];
@@ -35,7 +34,6 @@ async function meanColor(mini, picture, encoded) {
   }, picture.toString('base64'));
 }
 
-// Each kind of viewer ends the session before it, as the Mini has one.
 test('each kind of VNC viewer gets the screen, in the colours of a screenshot', { timeout: 240_000 }, async t => {
   const mini = await connect();
   let server = null;
@@ -72,7 +70,6 @@ test('each kind of VNC viewer gets the screen, in the colours of a screenshot', 
     if (kind === 'h264') {
       assert.equal(stats.resets, 1, 'the H.264 stream starts once');
     } else {
-      // All tiles of the screen are there after this.
       await sleep(5000);
       const picture = viewer.picture();
       if (kind === 'jpeg') assert.deepEqual(jpegSize(picture), { width, height });

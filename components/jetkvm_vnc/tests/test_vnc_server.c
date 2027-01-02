@@ -1,5 +1,3 @@
-/* The server with its real sockets and task. Fakes stand for the session,
- * the video and the HID queue. */
 #undef NDEBUG
 #include <assert.h>
 #include <errno.h>
@@ -425,7 +423,6 @@ static void test_h264(void)
     take(fd, bytes, 14);
     assert(memcmp(bytes + 8, "bigger", 6) == 0);
 
-    /* The largest frame, through the socket's buffer many times. */
     static uint8_t large[CONFIG_WEBRTC_TRANSPORT_MAX_AU_BYTES];
     static uint8_t received[sizeof(large)];
     for (size_t i = 0; i < sizeof(large); ++i) {
@@ -465,7 +462,6 @@ static void test_jpeg(void)
         ask(fd, false);
         usleep(50000);
     }
-    /* Without DesktopSize, another size ends the connection. */
     assert(offer("jpeg2", 5, 64, 64, true, false));
     expect_closed(fd);
     WAIT_FOR(session() == 0);
@@ -519,7 +515,6 @@ static void test_pixels(void)
     offer_pixels();
     assert(read_tiles(fd, false, RFB_ENCODING_ZRLE, 0) == 1);
 
-    /* A new pixel format sends the whole picture in it. */
     ENCODINGS(fd, 0, -223);
     GIVE(fd, 0, 0, 0, 0, 16, 16, 0, 1, 0, 31, 0, 63, 0, 31, 11, 5, 0, 0, 0, 0);
     ask(fd, true);
@@ -527,7 +522,6 @@ static void test_pixels(void)
     offer_pixels();
     assert(read_tiles(fd, false, RFB_ENCODING_RAW, 2) == 4);
 
-    /* No signal: the placeholder, once, and then the picture again. */
     set_state(false, 0, 0);
     ask(fd, true);
     advance(1100000);
@@ -538,7 +532,6 @@ static void test_pixels(void)
     offer_pixels();
     assert(read_tiles(fd, false, RFB_ENCODING_RAW, 2) == 4);
 
-    /* H.264 from OS Services, which this viewer does not take. */
     ask(fd, true);
     wait_ready();
     assert(offer("h264", 4, 1920, 1080, false, true));
@@ -576,7 +569,6 @@ static void test_input(void)
     s_refusals = 30;
     pthread_mutex_unlock(&s_lock);
 
-    /* The queue is full for longer than one try: the release still arrives. */
     GIVE(fd, 4, 1, 0, 0, 0, 0, 0, 'a');
     GIVE(fd, 4, 0, 0, 0, 0, 0, 0, 'a');
     wait_events(1);
@@ -591,7 +583,6 @@ static void test_input(void)
     wait_events(2);
     clear_events();
 
-    /* A cut text and a fence between two events, in pieces. */
     GIVE(fd, 6, 0, 0, 0, 0, 0, 0, 3, 'x');
     usleep(20000);
     GIVE(fd, 'y', 'z', 248, 0, 0, 0, 0, 0, 0, 0, 2, 1, 1, 5, 4);
@@ -612,7 +603,6 @@ static void test_input(void)
 
 static void test_sessions(void)
 {
-    /* Connections that do not sign in make place for new ones. */
     int idle[5];
     for (size_t i = 0; i < 5U; ++i) {
         idle[i] = dial();
@@ -627,7 +617,6 @@ static void test_sessions(void)
     expect_closed(first);
     assert(session() != 0);
 
-    /* A browser takes over. */
     pthread_mutex_lock(&s_lock);
     s_session = 1000;
     pthread_mutex_unlock(&s_lock);

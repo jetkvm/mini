@@ -12,7 +12,6 @@
 typedef enum {
     VNC_PLACEHOLDER_NONE = 0,
     VNC_PLACEHOLDER_NO_SIGNAL,
-    /* OS Services sends H.264, which the viewer does not take. */
     VNC_PLACEHOLDER_NEEDS_H264,
 } vnc_placeholder_t;
 
@@ -31,16 +30,13 @@ esp_err_t vnc_frame_open(void);
 void vnc_frame_close(void);
 /* Drops a waiting picture; the next ones have this form. */
 void vnc_frame_configure(rfb_mode_t mode, const rfb_pixel_format_t *format, bool zrle);
-/* The viewer waits for an update. */
 void vnc_frame_request(bool requested);
-/* The next picture is a whole one. */
 void vnc_frame_refresh(void);
 /* True once a picture waits. It stays until vnc_frame_done(), or until
  * vnc_frame_configure() if it is not being sent. */
 bool vnc_frame_take(vnc_update_t *update);
 void vnc_frame_sending(void);
 void vnc_frame_done(void);
-/* The video is H.264 only, and the viewer does not take it. */
 bool vnc_frame_unsupported(void);
 /* Draws tiles of the placeholder from *tile on and moves it past them.
  * Returns false while the picture is in use. */

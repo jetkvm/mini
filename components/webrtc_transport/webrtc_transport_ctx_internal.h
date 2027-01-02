@@ -160,7 +160,6 @@ typedef struct {
     uint32_t mode_teardown_waiters;
     bool closing_peer;
     bool peer_connected;
-    /* The open session has no esp_peer; webrtc_viewer.h takes its frames. */
     bool viewer_open;
     webrtc_viewer_format_t viewer_format;
     uint8_t viewer_quality;

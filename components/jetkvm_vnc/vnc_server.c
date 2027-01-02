@@ -88,7 +88,6 @@ typedef enum {
     STATE_INIT,
     STATE_WAIT_MODE,
     STATE_RUNNING,
-    /* Closes once its output is sent. */
     STATE_FINISHING,
 } state_t;
 
@@ -134,7 +133,6 @@ typedef struct {
     rfb_keyboard_t keyboard;
     jetkvm_hidrpc_event_t pointer;
     uint8_t buttons;
-    /* The HID queue refused the last state. */
     bool keyboard_unsent;
     bool pointer_unsent;
 } viewer_t;
@@ -158,7 +156,6 @@ static struct {
     char name[NAME_BYTES];
     int64_t listen_us;
     int64_t access_us;
-    /* A wrong password delays the next check, on every connection. */
     int64_t check_us;
     connection_t connections[CONNECTIONS];
     viewer_t viewer;
@@ -298,7 +295,6 @@ static void become_viewer(connection_t *connection, int64_t now)
     ESP_LOGI(TAG, "viewer connected");
 }
 
-/* Returns false when the input holds no whole message of the handshake. */
 static bool read_handshake(connection_t *connection, int64_t now)
 {
     switch (connection->state) {
@@ -481,7 +477,6 @@ static size_t message_size(const uint8_t *input, size_t size)
     }
 }
 
-/* Returns false when the input holds no whole message. */
 static bool read_message(connection_t *connection)
 {
     viewer_t *viewer = &s_server->viewer;
@@ -594,7 +589,6 @@ static void receive(connection_t *connection, int64_t now)
     process_input(connection, now);
 }
 
-/* Sends what the socket takes. Returns false when the connection broke. */
 static bool send_some(connection_t *connection, const uint8_t *data, size_t size,
                       size_t *sent, int64_t now)
 {
@@ -790,7 +784,6 @@ static void update_connection(connection_t *connection, int64_t now)
     }
 }
 
-/* NULL when each connection is the viewer's or has passed the password. */
 static connection_t *connection_to_use(void)
 {
     connection_t *oldest = NULL;

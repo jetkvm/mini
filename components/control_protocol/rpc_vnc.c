@@ -1,7 +1,5 @@
 #include "control_protocol_internal.h"
 
-/* Upstream's getVNCState. The one viewer ends each browser session, so that
- * no browser can see one in the list. */
 static cJSON *state_json(void)
 {
     jetkvm_vnc_state_t state = {0};

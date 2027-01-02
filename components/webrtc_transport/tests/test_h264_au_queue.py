@@ -158,8 +158,6 @@ int main(void)
     q.slots[1].state = AU_SLOT_FREE;
     q.guest_mode = false;
 
-    /* JPEGs for a viewer: a new one replaces the oldest that waits, the
-     * newest is sent, and the one on its way stays. */
     q.viewer_open = true;
     q.viewer_format = WEBRTC_VIEWER_FORMAT_JPEG;
     q.slots[0] = (au_slot_t){.state=AU_SLOT_READY, .order=9};

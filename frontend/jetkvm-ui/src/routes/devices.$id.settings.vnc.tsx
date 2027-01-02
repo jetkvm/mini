@@ -22,7 +22,6 @@ export default function SettingsVncRoute() {
   const deviceAddress = useNetworkStateStore(network => network.ipv4_address);
   const [busy, setBusy] = useState<string | null>(null);
   const [password, setPassword] = useState("");
-  // "enable" is the form that the switch opens when no password is set yet.
   const [form, setForm] = useState<"enable" | "change" | null>(null);
   const isBusy = busy !== null;
 

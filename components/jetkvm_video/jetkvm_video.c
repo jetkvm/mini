@@ -438,7 +438,6 @@ typedef struct {
     /* JPEG viewers expect the full-range colour of JFIF, H.264 is described
      * as limited-range. Written by the capture task. */
     volatile bool full_range_output;
-    /* Encode task: lowered while the JPEGs do not fit their buffer. */
     uint8_t viewer_jpeg_reduction;
     esp_h264_raw_format_t h264_pic_type;
     uint32_t h264_sync_idr_generation;
@@ -2422,7 +2421,6 @@ static void viewer_offer_pixels(app_ctx_t *ctx, const uint8_t *pixels,
     }
 }
 
-/* True when a viewer outside WebRTC takes the frame, instead of H.264. */
 static bool viewer_take_frame(app_ctx_t *ctx, int8_t buffer_index,
                               const direct_h264_slot_t *job)
 {
