@@ -350,6 +350,10 @@ apply_managed_component_patch(patches/tinyusb-0.19.0-video-probe-while-streaming
 # without its first packet. The patch makes the driver try the microframe after
 # that.
 apply_managed_component_patch(patches/tinyusb-0.19.0-dwc2-iso-in-retry.patch)
+# A late USB interrupt found the end of a control request and the next SETUP
+# together and reported them in the reverse order. EP0 then stayed out of step
+# and answered nothing until the host gave up after 5 s.
+apply_managed_component_patch(patches/tinyusb-0.19.0-dwc2-ep0-in-before-out.patch)
 apply_managed_component_patch(patches/esp_tinyusb-2.2.1-custom-msc-backend.patch)
 # A ninth string descriptor, for the configuration name (iConfiguration).
 apply_managed_component_patch(patches/esp_tinyusb-2.2.1-nine-strings.patch)

@@ -1,0 +1,30 @@
+diff --git a/managed_components/espressif__tinyusb/src/portable/synopsys/dwc2/dcd_dwc2.c b/managed_components/espressif__tinyusb/src/portable/synopsys/dwc2/dcd_dwc2.c
+--- a/managed_components/espressif__tinyusb/src/portable/synopsys/dwc2/dcd_dwc2.c
++++ b/managed_components/espressif__tinyusb/src/portable/synopsys/dwc2/dcd_dwc2.c
+@@ -1178,18 +1178,20 @@
+   }
+ #endif
+ 
++  // IN endpoint interrupt handling, before OUT: when this interrupt is late, the
++  // end of an EP0 IN stage and the host's next packet on EP0 OUT (the status
++  // stage or a new SETUP) are both pending, and the IN stage came first.
++  if (gintsts & GINTSTS_IEPINT) {
++    // IEPINT bit read-only, clear using DIEPINTn
++    handle_ep_irq(rhport, TUSB_DIR_IN);
++  }
++
+   // OUT endpoint interrupt handling.
+   if (gintsts & GINTSTS_OEPINT) {
+     // OEPINT is read-only, clear using DOEPINTn
+     handle_ep_irq(rhport, TUSB_DIR_OUT);
+   }
+ 
+-  // IN endpoint interrupt handling.
+-  if (gintsts & GINTSTS_IEPINT) {
+-    // IEPINT bit read-only, clear using DIEPINTn
+-    handle_ep_irq(rhport, TUSB_DIR_IN);
+-  }
+-
+   // Incomplete isochronous IN transfer interrupt handling.
+   if (gintsts & GINTSTS_IISOIXFR) {
+     dwc2->gintsts = GINTSTS_IISOIXFR;
