@@ -206,10 +206,8 @@ bool jetkvm_api_region_parse(const char *text, jetkvm_api_region_t *region);
 
 /* A key combination such as "ctrl+alt+delete" as a modifier byte and up to
  * six keys. key_usage gives the USB usage of a web key code name such as
- * "KeyA". character_key gives the key that types a character without a
- * modifier on the layout of the computer; without one, the character keeps
- * its US position. false, with the reason as a sentence, when it names no
- * such combination. */
+ * "KeyA". false, with the reason as a sentence, when it names no such
+ * combination. */
 typedef bool (*jetkvm_api_key_usage_fn)(const char *name, uint8_t *usage);
 typedef bool (*jetkvm_api_character_key_fn)(char character, uint8_t *usage);
 bool jetkvm_api_key_combination(const char *combination,

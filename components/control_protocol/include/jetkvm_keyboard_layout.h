@@ -47,7 +47,6 @@ size_t jetkvm_keyboard_layout_strokes(
     const jetkvm_keyboard_layout_t *layout, uint32_t character,
     jetkvm_keyboard_stroke_t strokes[JETKVM_KEYBOARD_STROKES_MAX]);
 
-/* The key that types the character without a modifier. */
 bool jetkvm_keyboard_layout_key(const jetkvm_keyboard_layout_t *layout,
                                 uint32_t character, uint8_t *key);
 
