@@ -32,7 +32,9 @@
 #define CONNECTIONS 3U
 #define TASK_STACK_BYTES 6144U
 #define TASK_PRIORITY 5U
-#define TASK_CORE 0
+/* The network tasks fill core 0 while a JPEG viewer is connected through a
+ * VPN, and the web server then waits for seconds. */
+#define TASK_CORE 1
 
 #define INPUT_BYTES 512U
 #define OUTPUT_BYTES 256U
