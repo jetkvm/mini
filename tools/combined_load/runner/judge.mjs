@@ -9,6 +9,7 @@ import { CHANGE_FINISH_SECONDS, SETTLE_CAP_SECONDS, settledAt } from './driver.m
 import { hostInputAt } from './hid_times.mjs';
 import { HOST_NAMES } from './hosts.mjs';
 import { settingLines } from './settings.mjs';
+import { VNC_VARIABLES } from './vnc.mjs';
 
 // The tasks whose heap blocks belong to one feature, and the variables that turn the feature on.
 // A task name that ends in * is the start of a name. Tasks that several features use are in no list.
@@ -22,6 +23,7 @@ export const MEMORY_FEATURES = {
   osServices: { switches: ['osServices'], tasks: ['os_services', 'osvc_update', 'jk_guest_rpc'] },
   storage: { switches: ['upload', 'httpMountDisk', 'httpMountCdrom', 'httpsMountDisk', 'tfMountDisk', 'tfMountCdrom'],
     tasks: ['http_upload', 'tf_upload_write', 'usb_msc_read', 'jk_media_rpc'] },
+  vnc: { switches: VNC_VARIABLES, tasks: ['vnc'] },
   update: { switches: ['updateCheck', 'ota'], tasks: ['jk_update_rpc', 'jetkvm_ota'] },
 };
 const keptMeasure = feature => `${feature}MemoryKeptBytes`;
@@ -101,6 +103,16 @@ const measures = {
     const load = sample.loads?.wireguard;
     if (load?.onTunnel === false) return 0;
     return load && load.connected !== null ? Number(load.connected) : undefined;
+  },
+  vncConnected: sample => {
+    const [, load] = vnc(sample);
+    return load ? Number(load.connected) : undefined;
+  },
+  vncBytesPerSecond: (sample, previous) => perSecond(sample, previous, 'bytes', vnc(sample)[1], previous?.loads?.[vnc(sample)[0]]),
+  vncPicturesPerSecond: (sample, previous) => perSecond(sample, previous, 'updates', vnc(sample)[1], previous?.loads?.[vnc(sample)[0]]),
+  vncKeysLost: (sample, previous, lastDevice, last) => {
+    const [name, load] = vnc(sample);
+    return increase(load?.keysLost, last.loads[name]?.keysLost);
   },
   adoptMs: (sample, previous, lastDevice, last) => {
     const now = sample.loads?.cloud;
@@ -394,6 +406,8 @@ function restartingAt(samples) {
 }
 
 const IMAGE_READ_OWNERS = ['https-media-range', 'https-media-connect'];
+
+const vnc = sample => Object.entries(sample.loads ?? {}).find(([name, load]) => VNC_VARIABLES.includes(name) && load) ?? [];
 
 function transfers(sample, last) {
   const name = sample.loads?.osFilesSmall ? 'osFilesSmall' : 'osFiles';
@@ -1146,7 +1160,7 @@ const describeState = state => Object.entries(state).filter(([, value]) => value
   .map(([name, value]) => (value === true ? name : `${name}=${value}`)).join(' + ') || 'idle';
 
 const SLOWEST_CHANGES = 3;
-const SPEED_MEASURES = ['terminalBytesPerSecond', 'fileBytesPerSecond', 'mountReadBytesPerSecond', 'uploadBytesPerSecond'];
+const SPEED_MEASURES = ['terminalBytesPerSecond', 'fileBytesPerSecond', 'mountReadBytesPerSecond', 'uploadBytesPerSecond', 'vncBytesPerSecond'];
 
 function usabilityLines({ glitches }, at) {
   if (!glitches.length) return ['USABILITY  no glitch'];

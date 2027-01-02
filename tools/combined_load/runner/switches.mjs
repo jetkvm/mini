@@ -20,13 +20,14 @@ import { packetLossSwitch } from './packet_loss.mjs';
 import { diagnostics as readDiagnostics, pageCall, pageRpc, trustCertificateOf } from './page.mjs';
 import { signDetached, testReleaseKey } from './release_signature.mjs';
 import { cdromDrive, setDefaults } from './settings.mjs';
-import { SOCKET_EVENTS, firstFrame, peerConnections, signalingSockets, takeoverSwitch } from './takeover.mjs';
+import { SOCKET_EVENTS, USE_HERE_SHOWN_MS, firstFrame, peerConnections, signalingSockets, takeoverSwitch } from './takeover.mjs';
 import { tailscaleSwitch } from './tailscale.mjs';
+import { vncSwitch } from './vnc.mjs';
 import { wireguardSwitch } from './wireguard.mjs';
 
 export const VARIABLES = ['https', 'video', 'tailscale', 'wireguard', 'mqtt', 'cloud', 'osServices', 'osVideo', 'osTerminal', 'osTerminalLight', 'osFiles', 'osFilesSmall', 'osClipboard', 'hid',
   'slowKeys', 'qualityChange', 'audio', 'microphone', 'camera', 'noisePicture', 'httpMountCdrom', 'httpMountDisk', 'httpsMountDisk', 'tfMountCdrom', 'tfMountDisk', 'updateCheck',
-  'upload', 'hostModeChange', 'usbEmulation', 'senderRestart', 'packetLoss', 'takeover', 'ota'];
+  'upload', 'hostModeChange', 'hostMode60', 'usbEmulation', 'senderRestart', 'packetLoss', 'takeover', 'vncH264', 'vncJpeg', 'vncZrle', 'ota'];
 export const MOUNTS = ['httpMountCdrom', 'httpMountDisk', 'httpsMountDisk', 'tfMountCdrom', 'tfMountDisk'];
 
 const IMAGE = imageBytes(1, 8);
@@ -354,6 +355,7 @@ export function updateCheckSwitch(check, pauseMs = () => UPDATE_CHECK_PAUSE_MS) 
 }
 
 const OTHER_SIZE = { width: 1280, height: 720 };
+const MODE_60 = { ...OTHER_SIZE, hz: 60 };
 
 export function parseSize(output) {
   const [width, height, hz] = output.trim().split(/\s+/).map(Number);
@@ -480,6 +482,7 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
   let keyWatch = null;
   let keyWatchAt = 0;
   let keyReceivedAt = 0;
+  const keyListeners = new Set();
   let pressing = false;
   const watchKeys = () => {
     keyWatch = spawn('ssh', onHost(host.watchKeys), { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -497,11 +500,20 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
         if (what.startsWith('p')) {
           keys.received++;
           keyReceivedAt = keyWatchAt;
+          for (const listener of keyListeners) listener(Number(what.slice(1)), keyWatchAt);
         } else if (what.startsWith('m')) {
           keys.mouseReceived++;
         }
       }
     });
+  };
+  const keysWatched = async () => {
+    if (!keyWatch) watchKeys();
+    const start = Date.now();
+    while (Date.now() - keyWatchAt > 2000) {
+      if (Date.now() - start > 10_000) throw new Error(`${remoteHost} does not report its key presses`);
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
   };
   const startMouse = () => page.evaluate(moveHand, [MOVE_PERIOD_MS, HAND_MOVES_MS, HAND_RESTS_MS, MOUSE_PLACES, MOUSE_Y]);
   const click = (usage, takeMoves) => page.evaluate(([usage, takeMoves]) => {
@@ -646,12 +658,7 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
 
     hid: {
       on: async () => {
-        if (!keyWatch) watchKeys();
-        const start = Date.now();
-        while (Date.now() - keyWatchAt > 2000) {
-          if (Date.now() - start > 10_000) throw new Error(`${remoteHost} does not report its key presses`);
-          await new Promise(resolve => setTimeout(resolve, 100));
-        }
+        await keysWatched();
         Object.assign(keys, newKeys());
         sends.length = 0;
         keySends.length = 0;
@@ -845,37 +852,42 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
     sample: () => (upload ? { bytesSent: upload.request?.socket?.bytesWritten ?? 0, error: upload.error } : null),
   };
 
-  let hostMode = null;      // { from, to }, from prepare()
-  let hostModeSet = false;  // this run has set the other mode
   const setHostMode = size => hostExec(host.displayMode(size), 60_000);
-  switches.hostModeChange = {
-    prepare: async () => {
-      if (!host.displayMode) {
-        throw new Error(`the tool sets no display mode on a ${host.system} host; run with --without=hostModeChange`);
-      }
-      hostMode = otherMode(parseSize(await setHostMode()));
-      return { hostMode };
-    },
-    on: async () => {
-      hostModeSet = true;
-      await setHostMode(hostMode.to);
-    },
-    off: async () => {
-      if (!hostModeSet) return;
-      await setHostMode(hostMode.from);
-      hostModeSet = false;
-    },
-    isOn: async () => {
-      if (!hostMode) return false;
-      if (upload) return hostModeSet;
-      const now = await rpc('getVideoState').catch(() => null);
-      if (!now?.ready) return null;
-      const has = size => now.width === size.width && now.height === size.height;
-      return has(hostMode.to) ? true : has(hostMode.from) ? false : null;
-    },
-    works: () => (upload ? true : switches.video.works(true)),
-    sample: () => (hostModeSet ? { ...hostMode.to } : null),
+  const hostModeSwitch = (name, wanted) => {
+    let hostMode = null;      // { from, to }, from prepare()
+    let hostModeSet = false;  // this run has set the other mode
+    return {
+      prepare: async () => {
+        if (!host.displayMode) {
+          throw new Error(`the tool sets no display mode on a ${host.system} host; run with --without=${name}`);
+        }
+        hostMode = { ...otherMode(parseSize(await setHostMode())), to: wanted };
+        return { [name === 'hostModeChange' ? 'hostMode' : name]: hostMode };
+      },
+      on: async () => {
+        hostModeSet = true;
+        await setHostMode(hostMode.to);
+      },
+      off: async () => {
+        if (!hostModeSet) return;
+        await setHostMode(hostMode.from);
+        hostModeSet = false;
+      },
+      isOn: async () => {
+        if (!hostMode) return false;
+        if (upload) return hostModeSet;
+        const now = await rpc('getVideoState').catch(() => null);
+        if (!now?.ready) return null;
+        const has = size => now.width === size.width && now.height === size.height;
+        if (has(hostMode.from)) return false;
+        return has(hostMode.to) && !(Math.abs(now.fps - hostMode.to.hz) > 1) ? true : null;
+      },
+      works: () => (upload ? true : switches.video.works(true)),
+      sample: () => (hostModeSet ? { ...hostMode.to } : null),
+    };
   };
+  switches.hostModeChange = hostModeSwitch('hostModeChange', OTHER_SIZE);
+  switches.hostMode60 = hostModeSwitch('hostMode60', MODE_60);
 
   switches.updateCheck = updateCheckSwitch(() => rpc('getUpdateStatus', {}, 10_000),
     () => (mounted ? UPDATE_CHECK_PAUSE_MS : UPDATE_CHECK_SERIES_PAUSE_MS));
@@ -1002,6 +1014,25 @@ export async function createSwitches({ page, url, remoteHost, firmwareFile, clou
       return video !== true ? video : sound;
     },
   });
+
+  const vnc = kind => vncSwitch({
+    kind, rpc,
+    pageUrl: () => page.url(),
+    watchKeys: async listener => {
+      await keysWatched();
+      keyListeners.add(listener);
+      return () => keyListeners.delete(listener);
+    },
+    useHere: async () => {
+      const shown = await useHereButton().waitFor({ state: 'visible', timeout: USE_HERE_SHOWN_MS }).then(() => true, () => false);
+      if (shown) await useHereButton().click({ timeout: 5000 });
+    },
+    picturePaused: async () => Boolean((await stats())?.videoPausedBy?.includes('upload')),
+    videoWorks: async () => (await switches.video.isOn() ? switches.video.works(true) : 'the page has no video after the viewer'),
+  });
+  switches.vncH264 = vnc('h264');
+  switches.vncJpeg = vnc('jpeg');
+  switches.vncZrle = vnc('zrle');
 
   const diagnostics = () => readDiagnostics(url);
 
