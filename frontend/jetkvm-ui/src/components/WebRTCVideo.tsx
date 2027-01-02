@@ -916,12 +916,12 @@ export default function WebRTCVideo({
           return;
         }
         if (isRelativeMouseMode || locked) {
-          dragInProgressRef.current = e.buttons !== 0;
+          dragInProgressRef.current = sample.buttons !== 0;
           relMouseMoveHandler(sample);
           return;
         }
         if ("pointerType" in e && e.pointerType === "touch") return;
-        dragInProgressRef.current = e.buttons !== 0;
+        dragInProgressRef.current = sample.buttons !== 0;
         absoluteMotion(sample);
       };
 
@@ -939,8 +939,6 @@ export default function WebRTCVideo({
         mode: mouseMode,
         localControl: isOnDevice && !watching,
       });
-      videoElmRefValue.addEventListener("pointerdown", mouseHandler, { signal });
-      videoElmRefValue.addEventListener("pointerup", mouseHandler, { signal });
       videoElmRefValue.addEventListener("wheel", wheelHandler, {
         signal,
         passive: true,
