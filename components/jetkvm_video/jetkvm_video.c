@@ -67,6 +67,7 @@
 #include "hdmi_bridge_fault.h"
 #include "hdmi_health.h"
 #include "webrtc_transport.h"
+#include "webrtc_viewer.h"
 
 #define TC_CSI_YUV422_DATA_TYPE    0x1e
 #define TC_CSI_USE_RAW_DATA_TYPE   0
