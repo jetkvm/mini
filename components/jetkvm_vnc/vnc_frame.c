@@ -152,6 +152,7 @@ static bool viewer_frame(const webrtc_viewer_frame_t *frame, void *ctx)
         s_frame.jpeg_size == frame->size && s_frame.width == frame->width &&
         s_frame.height == frame->height;
     s_frame.refresh = false;
+    s_frame.tiles_width = 0;
     unlock();
 
     if (unchanged && memcmp(data, frame->data, frame->size) == 0) {

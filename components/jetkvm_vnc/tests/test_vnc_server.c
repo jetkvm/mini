@@ -558,6 +558,32 @@ static void test_pixels(void)
     WAIT_FOR(session() == 0);
 }
 
+static void test_pixels_after_jpeg(void)
+{
+    const int fd = view("RFB 003.008\n");
+    ENCODINGS(fd, 7, 16, -26);
+    WAIT_FOR(format_is(WEBRTC_VIEWER_FORMAT_JPEG));
+    ask(fd, false);
+    wait_ready();
+    offer_pixels();
+    assert(read_tiles(fd, true, RFB_ENCODING_ZRLE, 0) == 4);
+
+    ask(fd, true);
+    wait_ready();
+    assert(offer("jpeg1", 5, MODE_WIDTH, MODE_HEIGHT, true, false));
+    expect_rectangle(fd, MODE_WIDTH, MODE_HEIGHT, 7);
+    uint8_t bytes[7];
+    take(fd, bytes, sizeof(bytes));
+
+    ask(fd, true);
+    wait_ready();
+    offer_pixels();
+    assert(read_tiles(fd, false, RFB_ENCODING_ZRLE, 0) == 4);
+    GIVE(fd, 99);
+    expect_closed(fd);
+    WAIT_FOR(session() == 0);
+}
+
 static void test_input(void)
 {
     const int fd = view("RFB 003.008\n");
@@ -725,6 +751,7 @@ int main(void)
     test_h264();
     test_jpeg();
     test_pixels();
+    test_pixels_after_jpeg();
     test_input();
     test_stall();
     test_sessions();
