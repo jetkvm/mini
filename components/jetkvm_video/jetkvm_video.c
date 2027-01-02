@@ -61,11 +61,13 @@
 #include "jetkvm_video_quality.h"
 #include "jetkvm_video_tuning.h"
 #include "video_encode_totals.h"
+#include "video_jpeg.h"
 #include "video_screenshot.h"
 #include "hdmi_hpd_retry.h"
 #include "hdmi_bridge_fault.h"
 #include "hdmi_health.h"
 #include "webrtc_transport.h"
+#include "webrtc_viewer.h"
 
 #define TC_CSI_YUV422_DATA_TYPE    0x1e
 #define TC_CSI_USE_RAW_DATA_TYPE   0
@@ -92,6 +94,9 @@
  * change uses the first slots it needs and never frees or requests them. */
 #define VIDEO_POOL_CAPTURE_SLOTS    CSI_FRAME_BUFFER_COUNT_DIRECT_HIGH_RATE
 #define VIDEO_POOL_CAPTURE_SLOT_BYTES (FRAME_WIDTH_MAX * FRAME_HEIGHT_MAX * 3 / 2)
+/* The JPEG encoder reads past a 1080-line frame, into the start of the next
+ * slot. */
+#define VIDEO_POOL_CAPTURE_TAIL_BYTES VIDEO_JPEG_TAIL_BYTES(FRAME_WIDTH_MAX)
 #define CSI_BUFFER_INVALID_INDEX    0xff
 #define DIRECT_H264_INVALID_INDEX  (-1)
 #define DIRECT_H264_DRAIN_MS       3000
@@ -201,6 +206,9 @@ _Static_assert(CSI_FRAME_BUFFER_COUNT == VIDEO_POOL_CAPTURE_SLOTS &&
                CSI_FRAME_BUFFER_COUNT_DIRECT_1080P30 <= VIDEO_POOL_CAPTURE_SLOTS &&
                CSI_FRAME_BUFFER_COUNT_COMPACT_1080P30 <= VIDEO_POOL_CAPTURE_SLOTS,
                "every capture mode must fit the video pool");
+_Static_assert(CSI_FRAME_BUFFER_COUNT_DIRECT_1080P30 < VIDEO_POOL_CAPTURE_SLOTS &&
+               CSI_FRAME_BUFFER_COUNT_COMPACT_1080P30 < VIDEO_POOL_CAPTURE_SLOTS,
+               "a pool slot must follow the last 1080-line frame");
 _Static_assert(TC_CSI_OUTPUT_YUV_COLOR == CAM_CTLR_COLOR_YUV420,
                "the pool slot holds one direct-capture YUV420 frame");
 
@@ -430,6 +438,11 @@ typedef struct {
     bool h264_mode_refused;
     /* s_force_1080p60 as the capture task last applied it. */
     bool high_rate_capture;
+    /* JPEG viewers expect the full-range colour of JFIF, H.264 is described
+     * as limited-range. Written by the capture task. */
+    volatile bool full_range_output;
+    volatile uint32_t range_changed_ms;
+    uint8_t viewer_jpeg_reduction;
     esp_h264_raw_format_t h264_pic_type;
     uint32_t h264_sync_idr_generation;
     direct_h264_slot_t direct_h264_slots[CSI_FRAME_BUFFER_COUNT];
@@ -2338,6 +2351,136 @@ static void IRAM_ATTR csi_release_consumed_buffer_from_isr(app_ctx_t *ctx, int8_
     portEXIT_CRITICAL_ISR(&s_csi_buffer_mux);
 }
 
+#define VIEWER_JPEG_REDUCTION_STEP 10U
+#define VIEWER_JPEG_QUALITY_MIN    10U
+#define RANGE_CHANGE_SETTLE_MS     200U
+
+/* A still screen must give equal JPEGs, which vnc_frame.c drops. The slot
+ * after the last one of the ring has no frame, so it gets the first lines of
+ * this one. */
+static bool viewer_fill_jpeg_tail(app_ctx_t *ctx, const uint8_t *pixels,
+                                  uint8_t buffer_index)
+{
+    const size_t frame_bytes = (size_t)ctx->h264_width * ctx->h264_height * 3U / 2U;
+    const uint8_t next = buffer_index + 1U;
+    if (frame_bytes + VIDEO_POOL_CAPTURE_TAIL_BYTES <= VIDEO_POOL_CAPTURE_SLOT_BYTES ||
+        next < ctx->capture_buffer_count) {
+        return true;
+    }
+    if (next >= VIDEO_POOL_CAPTURE_SLOTS) {
+        return false;
+    }
+    const dma_cache_fastpath_handle_t fastpath = ctx->capture_cache_fastpaths[buffer_index];
+    if (dma_cache_fastpath_cpu_acquire(fastpath) != ESP_OK) {
+        return false;
+    }
+    memcpy(ctx->capture_buffers[next], pixels, VIDEO_POOL_CAPTURE_TAIL_BYTES);
+    const esp_err_t written = esp_cache_msync(ctx->capture_buffers[next],
+                                              VIDEO_POOL_CAPTURE_TAIL_BYTES,
+                                              ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+    return dma_cache_fastpath_device_rearm(fastpath) == ESP_OK && written == ESP_OK;
+}
+
+static void viewer_encode_jpeg(app_ctx_t *ctx, const uint8_t *pixels,
+                               uint32_t capture_sequence,
+                               int64_t capture_timestamp_us, uint8_t quality)
+{
+    webrtc_transport_au_reservation_t output = {0};
+    if (!webrtc_transport_reserve_access_unit(
+            ctx->h264_width, ctx->h264_height, ctx->h264_fps, &output)) {
+        ctx->metrics.encode_output_skips++;
+        return;
+    }
+    const unsigned reduced = quality > ctx->viewer_jpeg_reduction + VIEWER_JPEG_QUALITY_MIN ?
+        (unsigned)quality - ctx->viewer_jpeg_reduction : VIEWER_JPEG_QUALITY_MIN;
+    size_t size = 0;
+    const int64_t start_us = esp_timer_get_time();
+    const esp_err_t error = video_jpeg_encode_capture(
+        pixels, ctx->capture_buffer_capacity, ctx->h264_width, ctx->h264_height,
+        (uint8_t)reduced, output.data, output.capacity, &size);
+    const int64_t end_us = esp_timer_get_time();
+    if (error != ESP_OK) {
+        webrtc_transport_cancel_cpu_access_unit(&output, VIDEO_JPEG_HEADER_BYTES);
+        ctx->metrics.encode_failures++;
+        if (error == ESP_ERR_INVALID_STATE && reduced > VIEWER_JPEG_QUALITY_MIN) {
+            ctx->viewer_jpeg_reduction += VIEWER_JPEG_REDUCTION_STEP;
+        }
+        return;
+    }
+    if (ctx->viewer_jpeg_reduction > 0U && size < output.capacity / 2U) {
+        ctx->viewer_jpeg_reduction -= VIEWER_JPEG_REDUCTION_STEP;
+    }
+    const app_h264_frame_meta_t meta = {
+        .capture_sequence = capture_sequence,
+        .capture_timestamp_us = capture_timestamp_us,
+        .capture_eof_timestamp_us = capture_timestamp_us,
+        .encode_start_timestamp_us = start_us,
+        .encode_done_timestamp_us = end_us,
+        .rtp_timestamp_90khz =
+            (uint32_t)(((uint64_t)capture_timestamp_us * 9U) / 100U),
+        .width = ctx->h264_width,
+        .height = ctx->h264_height,
+        .fps = ctx->h264_fps,
+        .keyframe = true,
+        .jpeg = true,
+    };
+    (void)webrtc_transport_commit_access_unit(&output, size, &meta);
+}
+
+static void viewer_offer_pixels(app_ctx_t *ctx, const uint8_t *pixels,
+                                int8_t buffer_index)
+{
+    if (webrtc_transport_set_mode(ctx->h264_width, ctx->h264_height,
+                                  ctx->h264_fps) != ESP_OK) {
+        return;
+    }
+    const dma_cache_fastpath_handle_t fastpath =
+        ctx->capture_cache_fastpaths[(uint8_t)buffer_index];
+    esp_err_t error = dma_cache_fastpath_cpu_acquire(fastpath);
+    if (error == ESP_OK) {
+        webrtc_viewer_offer_pixels(&(webrtc_viewer_pixels_t) {
+            .data = pixels,
+            .stride = (size_t)ctx->h264_width * 3U / 2U,
+            .width = ctx->h264_width,
+            .height = ctx->h264_height,
+        });
+        error = dma_cache_fastpath_device_rearm(fastpath);
+    }
+    if (error != ESP_OK) {
+        ESP_LOGW(TAG, "capture buffer %d fast path handover failed: %s",
+                 buffer_index, esp_err_to_name(error));
+    }
+}
+
+static bool viewer_takes_jpeg(const app_ctx_t *ctx, webrtc_viewer_format_t format)
+{
+    return format == WEBRTC_VIEWER_FORMAT_JPEG &&
+           ctx->h264_width % VIDEO_JPEG_WIDTH_ALIGN == 0U;
+}
+
+static bool viewer_take_frame(app_ctx_t *ctx, int8_t buffer_index,
+                              const direct_h264_slot_t *job)
+{
+    uint8_t quality;
+    const webrtc_viewer_format_t format = webrtc_viewer_format(&quality);
+    if (format == WEBRTC_VIEWER_FORMAT_H264 || !job->capture_complete ||
+        ctx->h264_pic_type != ESP_H264_RAW_FMT_O_UYY_E_VYY ||
+        jetkvm_video_guest_owns_display()) {
+        return false;
+    }
+    const uint8_t *pixels =
+        (const uint8_t *)ctx->capture_buffers[(uint8_t)buffer_index];
+    if (viewer_takes_jpeg(ctx, format)) {
+        if (viewer_fill_jpeg_tail(ctx, pixels, (uint8_t)buffer_index)) {
+            viewer_encode_jpeg(ctx, pixels, job->capture_sequence,
+                               job->csi_dma_eof_timestamp_us, quality);
+        }
+    } else {
+        viewer_offer_pixels(ctx, pixels, buffer_index);
+    }
+    return true;
+}
+
 static void h264_pipeline_encode_one(app_ctx_t *ctx,
                                      uint8_t *raw_buffer,
                                      size_t raw_size,
@@ -2956,13 +3099,26 @@ static void screenshot_release_capture(void *arg, int8_t buffer_index)
 }
 
 FORCE_INLINE_ATTR bool screenshot_offer_capture(app_ctx_t *ctx,
-                                                int8_t buffer_index)
+                                                int8_t buffer_index,
+                                                int64_t captured_us)
 {
+    /* The range is read before the time of its change, so a change in
+     * between refuses the frame. A frame can wait for the encoder past the
+     * change, so its own capture time decides. */
+    const bool full_range = ctx->full_range_output;
+    const int64_t now_us = esp_timer_get_time();
+    const uint32_t since_change_ms =
+        (uint32_t)(now_us / 1000) - ctx->range_changed_ms;
+    const uint32_t frame_age_ms =
+        (uint32_t)((now_us - captured_us) / 1000) + 1U;
+    if (since_change_ms < frame_age_ms + RANGE_CHANGE_SETTLE_MS) {
+        return false;
+    }
     /* A ring of fewer slots than the pool leaves the last slot unused and
-     * unregistered. A ring of all slots has frames smaller than 1080p, and
-     * the rest of this slot after its frame is unused. A rebuild that
-     * changes the ring first waits for the screenshot to release its
-     * buffer. */
+     * unregistered, except for the tail that viewer_fill_jpeg_tail() writes.
+     * A ring of all slots has frames smaller than 1080p, and the rest of this
+     * slot after its frame is unused. A rebuild that changes the ring first
+     * waits for the screenshot to release its buffer. */
     const bool spare = ctx->capture_buffer_count < VIDEO_POOL_CAPTURE_SLOTS;
     const size_t frame_bytes =
         (size_t)ctx->capture_width * ctx->capture_height * 3U / 2U;
@@ -2971,12 +3127,15 @@ FORCE_INLINE_ATTR bool screenshot_offer_capture(app_ctx_t *ctx,
         .pixels = ctx->capture_buffers[(uint8_t)buffer_index],
         .width = ctx->capture_width,
         .height = ctx->capture_height,
+        .full_range = full_range,
         .buffer_index = buffer_index,
         .fastpath = ctx->capture_cache_fastpaths[(uint8_t)buffer_index],
         .scratch = spare ?
-            ctx->capture_buffers[VIDEO_POOL_CAPTURE_SLOTS - 1U] :
+            (uint8_t *)ctx->capture_buffers[VIDEO_POOL_CAPTURE_SLOTS - 1U] +
+                VIDEO_POOL_CAPTURE_TAIL_BYTES :
             slot + frame_bytes,
-        .scratch_bytes = spare ? ctx->capture_buffers_capacity :
+        .scratch_bytes = spare ?
+            ctx->capture_buffers_capacity - VIDEO_POOL_CAPTURE_TAIL_BYTES :
             (frame_bytes < ctx->capture_buffers_capacity ?
                 ctx->capture_buffers_capacity - frame_bytes : 0U),
         .scratch_in_buffer = !spare,
@@ -3027,7 +3186,8 @@ static void direct_h264_pipeline_encode_task(void *arg)
                                      ctx->direct_h264_ready_index >= 0;
                 portEXIT_CRITICAL(&s_direct_h264_pipeline_mux);
                 bool preview_owned = job.capture_complete && !job.cancelled &&
-                    (screenshot_offer_capture(ctx, buffer_index) ||
+                    (screenshot_offer_capture(ctx, buffer_index,
+                                              job.csi_dma_eof_timestamp_us) ||
                      screen_preview_pipeline_submit(ctx, buffer_index,
                                                     job.capture_sequence,
                                                     raw_size));
@@ -3134,14 +3294,16 @@ static void direct_h264_pipeline_encode_task(void *arg)
             size_t raw_size = h264_raw_frame_size(ctx->h264_width,
                                                   ctx->h264_height,
                                                   ctx->h264_pic_type);
-            h264_pipeline_encode_one(
-                ctx, (uint8_t *)ctx->capture_buffers[(uint8_t)buffer_index],
-                raw_size, job.capture_sequence,
-                overlap_job ? job.csi_dma_start_timestamp_us :
-                              job.csi_dma_eof_timestamp_us,
-                overlap_job ? "direct-overlap" : "direct",
-                overlap_job ? buffer_index : DIRECT_H264_INVALID_INDEX,
-                job.generation);
+            if (!viewer_take_frame(ctx, buffer_index, &job)) {
+                h264_pipeline_encode_one(
+                    ctx, (uint8_t *)ctx->capture_buffers[(uint8_t)buffer_index],
+                    raw_size, job.capture_sequence,
+                    overlap_job ? job.csi_dma_start_timestamp_us :
+                                  job.csi_dma_eof_timestamp_us,
+                    overlap_job ? "direct-overlap" : "direct",
+                    overlap_job ? buffer_index : DIRECT_H264_INVALID_INDEX,
+                    job.generation);
+            }
 
             /* H.264 mode is deliberately exclusive: once the synchronous
              * encoder is done, return the source directly to CSI, or to a
@@ -3154,7 +3316,9 @@ static void direct_h264_pipeline_encode_task(void *arg)
             bool another_ready = ctx->direct_h264_active &&
                                      ctx->direct_h264_ready_index >= 0;
             portEXIT_CRITICAL(&s_direct_h264_pipeline_mux);
-            if (overlap_job || !screenshot_offer_capture(ctx, buffer_index)) {
+            if (overlap_job ||
+                !screenshot_offer_capture(ctx, buffer_index,
+                                          job.csi_dma_eof_timestamp_us)) {
                 csi_release_consumed_buffer(ctx, buffer_index);
             }
             if (!another_ready) {
@@ -4664,6 +4828,7 @@ static esp_err_t tc_start_streaming(app_ctx_t *ctx, const tc358743_timings_t *ti
         ESP_RETURN_ON_ERROR(tc_set_rgb888_output(&ctx->bridge), TAG, "set_rgb888_output failed");
     } else {
         ESP_RETURN_ON_ERROR(tc_set_yuv422_output(&ctx->bridge), TAG, "set_yuv422_output failed");
+        ctx->full_range_output = false;
     }
     ESP_LOGI(TAG, "st:fmt");
     vTaskDelay(pdMS_TO_TICKS(10));
@@ -5203,6 +5368,23 @@ static bool hdmi_health_check(app_ctx_t *ctx, hdmi_health_t *health,
     return true;
 }
 
+static void viewer_color_range_sync(app_ctx_t *ctx)
+{
+    uint8_t quality;
+    const bool full = viewer_takes_jpeg(ctx, webrtc_viewer_format(&quality));
+    if (full == ctx->full_range_output || tc_bridge_is_lt7911exs()) {
+        return;
+    }
+    ctx->range_changed_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    const esp_err_t error = tc_set_yuv_full_range(&ctx->bridge, full);
+    if (error != ESP_OK) {
+        ESP_LOGW(TAG, "colour range change failed: %s", esp_err_to_name(error));
+        return;
+    }
+    ctx->range_changed_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    ctx->full_range_output = full;
+}
+
 static void hdmi_capture_task(void *arg)
 {
     (void)arg;
@@ -5534,6 +5716,7 @@ static void hdmi_capture_task(void *arg)
                 no_signal_count = 0;
                 continue;
             }
+            viewer_color_range_sync(&ctx);
             int64_t now_us = esp_timer_get_time();
             if (tc_take_events(&ctx.bridge)) {
                 next_active_timing_check_us = now_us;
@@ -5749,15 +5932,19 @@ esp_err_t jetkvm_video_reserve_buffers(void)
     if (ret != ESP_OK) {
         return ret;
     }
+    if (VIDEO_POOL_CAPTURE_SLOT_BYTES % alignment != 0U) {
+        return ESP_ERR_INVALID_SIZE;
+    }
     /* DMA-capable PSRAM. Not zeroed: CSI overwrites each frame it hands on. */
+    uint8_t *const slots = heap_caps_aligned_alloc(
+        alignment, VIDEO_POOL_CAPTURE_SLOTS * VIDEO_POOL_CAPTURE_SLOT_BYTES,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+    if (slots == NULL) {
+        ret = ESP_ERR_NO_MEM;
+        goto fail;
+    }
     for (size_t i = 0; i < VIDEO_POOL_CAPTURE_SLOTS; i++) {
-        s_video_pool.capture[i] = heap_caps_aligned_alloc(
-            alignment, VIDEO_POOL_CAPTURE_SLOT_BYTES,
-            MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
-        if (s_video_pool.capture[i] == NULL) {
-            ret = ESP_ERR_NO_MEM;
-            goto fail;
-        }
+        s_video_pool.capture[i] = slots + i * VIDEO_POOL_CAPTURE_SLOT_BYTES;
     }
     /* The DB of the largest encode resolution serves every smaller mode. */
     s_video_pool.h264_db = esp_h264_aligned_malloc(
@@ -5784,9 +5971,7 @@ esp_err_t jetkvm_video_reserve_buffers(void)
 
 fail:
     heap_caps_free(s_video_pool.h264_db);
-    for (size_t i = 0; i < VIDEO_POOL_CAPTURE_SLOTS; i++) {
-        heap_caps_free(s_video_pool.capture[i]);
-    }
+    heap_caps_free(s_video_pool.capture[0]);
     memset(&s_video_pool, 0, sizeof(s_video_pool));
     ESP_LOGE(TAG, "video pool allocation failed: %s", esp_err_to_name(ret));
     return ret;

@@ -35,6 +35,8 @@ typedef enum {
     WEBRTC_TRANSPORT_SESSION_CLOUD_CONTROLLED,
     /** Local WebSocket path: Chrome creates an offer and the device answers. */
     WEBRTC_TRANSPORT_SESSION_LOCAL_CONTROLLED,
+    /** No WebRTC peer: frames go to the callbacks of webrtc_viewer.h. */
+    WEBRTC_TRANSPORT_SESSION_VIEWER,
 } webrtc_transport_session_role_t;
 
 /** Outbound signaling produced by a CLOUD_CONTROLLED session. */
@@ -579,6 +581,8 @@ typedef struct {
     uint16_t height;
     uint16_t fps;
     bool keyframe;
+    /** The access unit is one JPEG, for webrtc_viewer.h. */
+    bool jpeg;
     /** encode_start_timestamp_us precedes capture_eof_timestamp_us. */
     bool encode_overlapped_capture;
 } app_h264_frame_meta_t;

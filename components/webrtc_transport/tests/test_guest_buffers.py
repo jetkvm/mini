@@ -12,6 +12,7 @@ component = Path(__file__).resolve().parents[1]
 source = (component / 'webrtc_transport.c').read_text()
 header = (component / 'include/webrtc_transport.h').read_text()
 internal = (component / 'webrtc_transport_ctx_internal.h').read_text()
+viewer = (component / 'include/webrtc_viewer.h').read_text()
 
 def function(signature):
     start = source.index(signature)
@@ -26,6 +27,7 @@ def structure(text, name):
     return re.search(r'typedef struct \{(?:(?!typedef struct).)*?\} '+name+r';', text, re.S)[0]
 
 functions = '\n'.join(function(s) for s in (
+    'static bool independent_frames_locked(',
     'static int reserve_slot_locked(',
     'static bool reservation_matches_locked(',
     'static esp_err_t lease_access_unit(',
@@ -38,6 +40,7 @@ functions = '\n'.join(function(s) for s in (
 stat_fields = sorted(set(re.findall(r'ctx->stats\.(\w+)', functions)) - {'stage_age'})
 types = '\n'.join([
     re.search(r'typedef enum \{[^}]+\} au_slot_state_t;', internal)[0],
+    re.search(r'typedef enum \{[^}]*\} webrtc_viewer_format_t;', viewer, re.S)[0],
     structure(internal, 'au_slot_t'),
     structure(header, 'webrtc_transport_au_reservation_t'),
 ])
@@ -68,6 +71,8 @@ static int lock_depth;
 typedef struct {
     int lock;
     au_slot_t slots[2];
+    bool viewer_open;
+    webrtc_viewer_format_t viewer_format;
     bool started, session_active, mode_valid, video_paused;
     uint16_t width, height, fps;
     uint32_t generation, video_epoch, submitters;

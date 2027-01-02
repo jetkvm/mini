@@ -37,6 +37,7 @@ typedef struct { au_slot_state_t state; } au_slot_t;
 typedef struct {
  int lock;
  bool started, mode_valid, rebuild_requested, closing_peer, rpc_data_channel_open;
+ bool viewer_open;
  bool rpc_terminal_video_event_pending;
  uint32_t mode_teardown_waiters, outbound_count, active_peer_generation, submitters;
  uint32_t generation, active_peer_session, rpc_terminal_video_session_id;
@@ -106,6 +107,7 @@ int main(void) {
 with tempfile.TemporaryDirectory() as directory:
     p = Path(directory)
     (p/'test.c').write_text(stub + delay + '\n'.join(function(s) for s in (
+        'static bool media_open_locked(',
         'static bool video_quiet_locked(',
         'static bool peer_released_locked(',
         'static esp_err_t wait_for_teardown(',

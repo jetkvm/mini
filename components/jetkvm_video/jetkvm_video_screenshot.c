@@ -11,7 +11,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "driver/jpeg_encode.h"
 #include "driver/ppa.h"
 #include "esp_attr.h"
 #include "esp_cache.h"
@@ -23,6 +22,7 @@
 #include "dma_cache_fastpath.h"
 #include "jetkvm_memory_policy.h"
 #include "jetkvm_video.h"
+#include "video_jpeg.h"
 #include "video_screenshot.h"
 #include "video_screenshot_geometry.h"
 
@@ -34,7 +34,6 @@
 #define SCREENSHOT_JPEG_RETRY_QUALITY 50U
 #define SCREENSHOT_JPEG_MAX_BYTES (512U * 1024U)
 #define SCREENSHOT_JPEG_HEADER_BYTES (4U * 1024U)
-#define SCREENSHOT_JPEG_TIMEOUT_MS 500
 
 _Static_assert(JETKVM_VIDEO_SCREENSHOT_MAX_WIDTH == VIDEO_SCREENSHOT_MAX_WIDTH &&
                    JETKVM_VIDEO_SCREENSHOT_MAX_HEIGHT ==
@@ -63,7 +62,6 @@ static SemaphoreHandle_t s_call_mutex;
 static SemaphoreHandle_t s_frame_signal;
 /* Under s_call_mutex. */
 static ppa_client_handle_t s_ppa;
-static jpeg_encoder_handle_t s_jpeg;
 static uint8_t *s_means;
 static const jetkvm_video_screenshot_settle_t *s_means_owner;
 
@@ -292,7 +290,8 @@ static esp_err_t screenshot_scale(const video_screenshot_frame_t *frame,
             .block_offset_x = plan->source_x,
             .block_offset_y = plan->source_y,
             .srm_cm = PPA_SRM_COLOR_MODE_YUV420,
-            .yuv_range = PPA_COLOR_RANGE_LIMIT,
+            .yuv_range = frame->full_range ? PPA_COLOR_RANGE_FULL :
+                                             PPA_COLOR_RANGE_LIMIT,
             .yuv_std = PPA_COLOR_CONV_STD_RGB_YUV_BT709,
         },
         .out = {
@@ -323,18 +322,11 @@ static jetkvm_video_screenshot_result_t screenshot_encode(
     const video_screenshot_plan_t *plan, uint8_t *picture,
     jetkvm_video_screenshot_t *screenshot, uint32_t *quality)
 {
-    if (s_jpeg == NULL) {
-        const jpeg_encode_engine_cfg_t config = {
-            .timeout_ms = SCREENSHOT_JPEG_TIMEOUT_MS,
-        };
-        esp_err_t error = jpeg_new_encoder_engine(&config, &s_jpeg);
-        if (error != ESP_OK) {
-            s_jpeg = NULL;
-            ESP_LOGE(TAG, "JPEG encoder unavailable: %s",
-                     esp_err_to_name(error));
-            return error == ESP_ERR_NO_MEM ? JETKVM_VIDEO_SCREENSHOT_NO_MEMORY :
-                                             JETKVM_VIDEO_SCREENSHOT_FAILED;
-        }
+    jpeg_encoder_handle_t engine;
+    const esp_err_t engine_error = video_jpeg_engine(&engine);
+    if (engine_error != ESP_OK) {
+        return engine_error == ESP_ERR_NO_MEM ? JETKVM_VIDEO_SCREENSHOT_NO_MEMORY :
+                                                JETKVM_VIDEO_SCREENSHOT_FAILED;
     }
     const size_t raw_bytes = (size_t)plan->encode_width *
                              plan->encode_height * 3U / 2U;
@@ -370,7 +362,7 @@ static jetkvm_video_screenshot_result_t screenshot_encode(
             .image_quality = qualities[i],
         };
         *quality = qualities[i];
-        error = jpeg_encoder_process(s_jpeg, &config, picture,
+        error = jpeg_encoder_process(engine, &config, picture,
                                      (uint32_t)raw_bytes, jpeg,
                                      (uint32_t)capacity, &jpeg_size);
         /* ESP_ERR_INVALID_STATE: the output did not fit. */

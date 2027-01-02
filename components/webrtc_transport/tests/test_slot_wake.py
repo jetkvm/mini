@@ -11,6 +11,7 @@ component = Path(__file__).resolve().parents[1]
 source = (component / 'webrtc_transport.c').read_text()
 header = (component / 'include/webrtc_transport.h').read_text()
 internal = (component / 'webrtc_transport_ctx_internal.h').read_text()
+viewer = (component / 'include/webrtc_viewer.h').read_text()
 
 def function(signature):
     start = source.index(signature)
@@ -25,8 +26,11 @@ def structure(text, name):
     return re.search(r'typedef struct \{(?:(?!typedef struct).)*?\} '+name+r';', text, re.S)[0]
 
 functions = '\n'.join(function(s) for s in (
+    'static bool media_open_locked(',
+    'static bool independent_frames_locked(',
     'static int reserve_slot_locked(',
     'static bool service_video_locked(',
+    'static int take_newest_slot_locked(',
     'static int take_next_ready_slot(',
     'static TaskHandle_t free_sending_slot_locked(',
     'static void release_sending_slot(',
@@ -35,12 +39,14 @@ functions = '\n'.join(function(s) for s in (
     'esp_err_t webrtc_transport_reserve_guest_access_unit(',
     'void webrtc_transport_cancel_access_unit(',
     'static bool slot_is_decodable_sync(',
+    'static int send_to_viewer(',
     'static void send_next_access_unit(',
 ))
 special = {'stage_age', 'au_take_wait', 'video_send_by_size'}
 stat_fields = sorted(set(re.findall(r'ctx->stats\.(\w+)', functions)) - special)
 types = '\n'.join([
     re.search(r'typedef enum \{[^}]+\} au_slot_state_t;', internal)[0],
+    viewer[viewer.index('typedef enum {'):viewer.index('typedef struct {\n    /* Generation')],
     structure(internal, 'au_slot_t'),
     structure(internal, 'active_send_trace_t'),
     structure(header, 'webrtc_transport_send_cost_t'),
@@ -61,6 +67,7 @@ preamble = r'''
 #define ESP_ERR_INVALID_STATE 0x103
 #define ESP_CACHE_MSYNC_FLAG_DIR_C2M 4
 #define ESP_PEER_ERR_NONE 0
+#define ESP_PEER_ERR_FAIL (-1)
 #define ESP_PEER_ERR_WOULD_BLOCK (-9)
 #define ESP_LOGI(...) ((void)0)
 #define ESP_LOGW(...) ((void)0)
@@ -80,6 +87,8 @@ typedef struct { uint32_t pts; uint8_t *data; int size; } esp_peer_video_frame_t
 typedef struct {
     int lock;
     au_slot_t slots[2];
+    bool viewer_open;
+    webrtc_viewer_format_t viewer_format;
     bool started, session_active, mode_valid, video_paused, guest_mode;
     bool peer_connected, waiting_for_sync, sending_video;
     void *peer;
@@ -97,6 +106,7 @@ typedef struct {
     } stats;
 } transport_ctx_t;
 static transport_ctx_t s_ctx;
+static webrtc_viewer_callbacks_t s_viewer;
 static void notify_peer_task(transport_ctx_t *ctx) {(void)ctx; assert(!lock_depth);}
 static int64_t esp_timer_get_time(void) {return 2000;}
 static esp_err_t esp_cache_msync(void *data, size_t size, int flags)
@@ -163,6 +173,12 @@ static void fill_both_and_wait(void)
     assert(webrtc_transport_reserve_guest_access_unit(1920, 1080, 60, &none) == ESP_ERR_NO_MEM);
     assert(!none.data && s_ctx.slot_waiter == &s_task && notified == 0);
 }
+static bool viewer_is_ready, viewer_takes;
+static webrtc_viewer_frame_t taken;
+static bool viewer_ready(void *ctx) {(void)ctx; assert(!lock_depth); return viewer_is_ready;}
+static bool viewer_frame(const webrtc_viewer_frame_t *frame, void *ctx)
+{(void)ctx; assert(!lock_depth); taken = *frame; return viewer_takes;}
+
 int main(void)
 {
     /* A sent frame frees its slot and wakes the waiting task once. */
@@ -195,6 +211,24 @@ int main(void)
     send_next_access_unit(&s_ctx, false);
     assert(sends == 0 && s_ctx.stats.access_units_waiting_for_sync == 1);
     assert(s_ctx.slots[0].state == AU_SLOT_FREE && notified == 1 && !s_ctx.slot_waiter);
+
+    reset();
+    fill_both_and_wait();
+    s_ctx.peer = NULL;
+    s_ctx.viewer_open = viewer_takes = true;
+    s_viewer = (webrtc_viewer_callbacks_t) {.ready = viewer_ready, .frame = viewer_frame};
+    s_ctx.slots[0].width = 1920;
+    s_ctx.slots[0].height = 1080;
+    send_next_access_unit(&s_ctx, false);
+    assert(!taken.data && s_ctx.slots[0].state == AU_SLOT_READY && notified == 0);
+    viewer_is_ready = true;
+    send_next_access_unit(&s_ctx, false);
+    assert(taken.data == s_ctx.slots[0].data && taken.width == 1920 && taken.height == 1080);
+    assert(!taken.jpeg && !taken.stream_start && sends == 0);
+    assert(s_ctx.stats.access_units_sent == 1 && notified == 1);
+    viewer_takes = false;
+    send_next_access_unit(&s_ctx, false);
+    assert(s_ctx.stats.access_units_sent == 1 && s_ctx.slots[1].state == AU_SLOT_FREE);
 
     assert(!lock_depth);
     puts("slot wake: a sent, failed or dropped frame wakes the task waiting for a slot: OK");

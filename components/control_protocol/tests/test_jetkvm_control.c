@@ -1473,6 +1473,54 @@ static void test_session_timeout_contract(void)
     puts("Session timeout RPCs and local activity: OK");
 }
 
+static jetkvm_vnc_state_t vnc_state = {.port = 5900};
+static void vnc_get_state(jetkvm_vnc_state_t *state, void *ctx)
+{
+    assert(ctx == &vnc_state);
+    *state = vnc_state;
+}
+static const char *vnc_set_enabled(bool enabled, void *ctx)
+{
+    assert(ctx == &vnc_state);
+    if (enabled && !vnc_state.password_set) return "set a VNC password first";
+    vnc_state.enabled = enabled;
+    return NULL;
+}
+static const char *vnc_set_password(const char *password, void *ctx)
+{
+    assert(ctx == &vnc_state);
+    vnc_state.password_set = password[0] != '\0';
+    return NULL;
+}
+static void test_vnc_contract(void)
+{
+    jetkvm_control_context_t none = {0};
+    expect_rpc_context(&none, "{\"jsonrpc\":\"2.0\",\"method\":\"getVNCState\",\"id\":1}",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}");
+    jetkvm_control_set_default_vnc_context(&(jetkvm_vnc_context_t){
+        .get_state = vnc_get_state, .set_enabled = vnc_set_enabled,
+        .set_password = vnc_set_password, .ctx = &vnc_state});
+    expect_rpc_context(&none, "{\"jsonrpc\":\"2.0\",\"method\":\"getVNCState\",\"params\":{},\"id\":2}",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"enabled\":false,\"port\":5900,"
+        "\"vncPassword\":false,\"maxViewers\":1,\"viewers\":[]}}");
+    expect_rpc_context(&none, "{\"jsonrpc\":\"2.0\",\"method\":\"setVNCEnabled\",\"params\":{\"enabled\":true},\"id\":3}",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32603,\"message\":\"Internal error\","
+        "\"data\":\"set a VNC password first\"}}");
+    expect_rpc_context(&none, "{\"jsonrpc\":\"2.0\",\"method\":\"setVNCPassword\",\"params\":{\"password\":\"secret\"},\"id\":4}",
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"enabled\":false,\"port\":5900,"
+        "\"vncPassword\":true,\"maxViewers\":1,\"viewers\":[]}}");
+    vnc_state.error = "port 5900 cannot be opened";
+    expect_rpc_context(&none, "{\"jsonrpc\":\"2.0\",\"method\":\"setVNCEnabled\",\"params\":{\"enabled\":true},\"id\":5}",
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"enabled\":true,\"port\":5900,"
+        "\"vncPassword\":true,\"maxViewers\":1,\"viewers\":[],\"error\":\"port 5900 cannot be opened\"}}");
+    expect_rpc_context(&none, "{\"jsonrpc\":\"2.0\",\"method\":\"setVNCEnabled\",\"params\":{\"enabled\":1},\"id\":6}",
+        "{\"jsonrpc\":\"2.0\",\"id\":6,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
+    expect_rpc_context(&none, "{\"jsonrpc\":\"2.0\",\"method\":\"setVNCPassword\",\"params\":{},\"id\":7}",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
+    jetkvm_control_set_default_vnc_context(NULL);
+    puts("VNC RPCs: OK");
+}
+
 static bool stored_local_access = true, local_access_storage_fails, cloud_up, lose_cloud_on_store,
     turn_on_fails;
 static const jetkvm_control_context_t *turn_off_during_deregister;
@@ -3118,6 +3166,7 @@ int main(void)
     test_tls_contract();
     test_extra_hostnames_contract();
     test_session_timeout_contract();
+    test_vnc_contract();
     test_local_access_contract();
     test_board_capabilities();
     test_audio_contract();

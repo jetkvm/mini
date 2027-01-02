@@ -133,6 +133,8 @@ esp_err_t tc_set_pll(jetkvm_hdmi_bridge_t *ctx, uint32_t refclk_hz,
 esp_err_t tc_set_csi(jetkvm_hdmi_bridge_t *ctx,
                      const tc358743_csi_preset_t *preset);
 esp_err_t tc_set_yuv422_output(jetkvm_hdmi_bridge_t *ctx);
+/* Full or limited-range BT.601, for a running YCbCr output. */
+esp_err_t tc_set_yuv_full_range(jetkvm_hdmi_bridge_t *ctx, bool full);
 esp_err_t tc_set_colorbar_output(jetkvm_hdmi_bridge_t *ctx);
 esp_err_t tc_set_rgb888_output(jetkvm_hdmi_bridge_t *ctx);
 /* FIFOCTL for a YCbCr 4:2:2 line of that width, pixel clock and total CSI

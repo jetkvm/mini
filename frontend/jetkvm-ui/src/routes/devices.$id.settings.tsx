@@ -7,6 +7,7 @@ import { BugIcon as DeveloperOpenIcon } from "@solar-icons/react/bold/bug";
 import { Code2Icon as AgentsOpenIcon } from "@solar-icons/react/bold/code-2";
 import { GlobalIcon as NetworkOpenIcon } from "@solar-icons/react/bold/global";
 import { LockIcon as AccessOpenIcon } from "@solar-icons/react/bold/lock";
+import { MonitorSmartphoneIcon as VncOpenIcon } from "@solar-icons/react/bold/monitor-smartphone";
 import { ShieldNetworkIcon as RemoteOpenIcon } from "@solar-icons/react/bold/shield-network";
 import { StationMinimalisticIcon as MqttOpenIcon } from "@solar-icons/react/bold/station-minimalistic";
 import { Sun2Icon as HardwareOpenIcon } from "@solar-icons/react/bold/sun-2";
@@ -19,6 +20,7 @@ import { GlobalIcon as NetworkIcon } from "@solar-icons/react/linear/global";
 import { KeyboardIcon } from "@solar-icons/react/linear/keyboard";
 import { LockIcon as AccessIcon } from "@solar-icons/react/linear/lock";
 import { MonitorIcon as VideoIcon } from "@solar-icons/react/linear/monitor";
+import { MonitorSmartphoneIcon as VncIcon } from "@solar-icons/react/linear/monitor-smartphone";
 import { ShieldNetworkIcon as RemoteIcon } from "@solar-icons/react/linear/shield-network";
 import { StationMinimalisticIcon as MqttIcon } from "@solar-icons/react/linear/station-minimalistic";
 import { Sun2Icon as HardwareIcon } from "@solar-icons/react/linear/sun-2";
@@ -145,6 +147,7 @@ export default function SettingsRoute() {
         icon: RemoteIcon,
         openIcon: RemoteOpenIcon,
       },
+      { to: "vnc", label: m.vnc_title(), icon: VncIcon, openIcon: VncOpenIcon },
       {
         to: "agents",
         label: "Agents and API",

@@ -251,6 +251,7 @@
 #define VI_REP                      0x8576
 #define MASK_VOUT_COLOR_SEL         0xe0
 #define MASK_VOUT_COLOR_RGB_FULL    0x00
+#define MASK_VOUT_COLOR_601_YCBCR_FULL 0x40
 #define MASK_VOUT_COLOR_601_YCBCR_LIMITED 0x60
 #define VI_MUTE                     0x857f
 #define MASK_AUTO_MUTE              0xc0
