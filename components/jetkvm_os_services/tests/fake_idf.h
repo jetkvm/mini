@@ -106,9 +106,18 @@ BaseType_t xTaskCreatePinnedToCoreWithCaps(TaskFunction_t entry,
                                            UBaseType_t caps);
 void xTaskNotifyGive(TaskHandle_t task);
 uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t wait);
+static TickType_t fake_ticks;
 static inline TickType_t xTaskGetTickCount(void)
 {
-    return 0U;
+    return fake_ticks;
+}
+static void (*fake_delayed)(void);
+static inline void vTaskDelay(TickType_t ticks)
+{
+    fake_ticks += ticks;
+    if (fake_delayed != NULL) {
+        fake_delayed();
+    }
 }
 
 /* One thread: every lock is free and nothing waits. */

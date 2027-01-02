@@ -94,6 +94,9 @@ _Static_assert(WRITE_TIMEOUT_MS + OSVC_TERMINAL_OUTPUT_HOLD_MS < CLIPBOARD_WAIT_
 /* A screenshot waits this long past the session's own timeout of its
  * snapshot, which does not run while terminal output is held. */
 #define SNAPSHOT_SLACK_MS 2500U
+/* Each screenshot keeps the stream for the next one, as jetkvm_video.h
+ * states for the HDMI capture. */
+#define SNAPSHOT_KEEP_MS 30000U
 #define SNAPSHOT_WAIT_SLICE_MS 100U
 /* The sender reads the screen elements for this long at most, and a
  * result waits a little longer for them, also for an answer behind held
@@ -180,6 +183,7 @@ typedef struct {
 /* The service video stream that a screenshot shows. */
 typedef struct {
     bool showing;
+    bool idle;
     bool snapshots;
     uint16_t width;
     uint16_t height;
@@ -212,10 +216,15 @@ typedef struct {
     SemaphoreHandle_t done;
     bool active;
     bool finished;
+    /* The stream is wanted until SNAPSHOT_KEEP_MS after kept_at. */
+    bool keep;
+    TickType_t kept_at;
     osvc_snapshot_params_t params;
     uint32_t request_id;
     /* Why no request went out. */
     osvc_snapshot_status_t refused;
+    /* The stream paused after the caller read the screen. */
+    bool idle;
     uint8_t *jpeg;
     size_t capacity;
     size_t length;
@@ -950,8 +959,11 @@ static void start_snapshot(void)
         osvc_session_t *session = s_osvc.session;
         /* What is open belongs to a call that stopped waiting. */
         osvc_session_snapshot_cancel(session, session->snapshot.request_id);
-        const uint32_t id = osvc_session_snapshot_request(
-            session, &call->params, &call->refused);
+        call->idle = osvc_session_video_idle(session);
+        const uint32_t id =
+            call->idle ? 0U :
+                         osvc_session_snapshot_request(
+                             session, &call->params, &call->refused);
         if (id != 0U) {
             call->request_id = id;
         } else {
@@ -1048,6 +1060,21 @@ static jetkvm_video_screenshot_result_t snapshot_outcome(
     return JETKVM_VIDEO_SCREENSHOT_OK;
 }
 
+static screen_t read_screen(bool keep_stream)
+{
+    snapshot_call_t *call = &s_osvc.snapshot;
+    if (keep_stream) {
+        xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+        call->keep = true;
+        call->kept_at = xTaskGetTickCount();
+        xSemaphoreGiveRecursive(call->lock);
+    }
+    xSemaphoreTake(s_osvc.view_lock, portMAX_DELAY);
+    const screen_t screen = s_osvc.screen;
+    xSemaphoreGive(s_osvc.view_lock);
+    return screen;
+}
+
 /* jetkvm_video_guest_screenshot_t, on the caller's task. */
 static jetkvm_video_screenshot_result_t guest_screenshot(
     const jetkvm_video_screenshot_request_t *request,
@@ -1056,9 +1083,16 @@ static jetkvm_video_screenshot_result_t guest_screenshot(
     if (!started()) {
         return JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING;
     }
-    xSemaphoreTake(s_osvc.view_lock, portMAX_DELAY);
-    const screen_t screen = s_osvc.screen;
-    xSemaphoreGive(s_osvc.view_lock);
+    screen_t screen = read_screen(!request->sizes_only);
+    /* The session's timeouts end this: a stream that does not start again
+     * gives way to HDMI. The size can change with the new stream. */
+    while (screen.idle && !request->sizes_only) {
+        if (jetkvm_video_screenshot_paused()) {
+            return JETKVM_VIDEO_SCREENSHOT_SESSION_START;
+        }
+        vTaskDelay(pdMS_TO_TICKS(SNAPSHOT_WAIT_SLICE_MS));
+        screen = read_screen(true);
+    }
     if (!screen.showing) {
         return JETKVM_VIDEO_SCREENSHOT_GUEST_SWITCHING;
     }
@@ -1116,6 +1150,7 @@ static jetkvm_video_screenshot_result_t guest_screenshot(
     };
     call->request_id = 0U;
     call->refused = OSVC_SNAPSHOT_FAILED;
+    call->idle = false;
     call->jpeg = jpeg;
     call->capacity = JETKVM_VIDEO_GUEST_SCREENSHOT_MAX_BYTES;
     call->length = 0U;
@@ -1148,10 +1183,15 @@ static jetkvm_video_screenshot_result_t guest_screenshot(
     const jetkvm_video_screenshot_result_t result =
         paused ? JETKVM_VIDEO_SCREENSHOT_SESSION_START :
                  snapshot_outcome(call, screenshot);
+    const bool again = !paused && call->idle;
     jpeg = call->jpeg;
     call->jpeg = NULL;
     xSemaphoreGiveRecursive(call->lock);
     heap_caps_free(jpeg);
+    if (again) {
+        vTaskDelay(pdMS_TO_TICKS(SNAPSHOT_WAIT_SLICE_MS));
+        return guest_screenshot(request, screenshot);
+    }
     return result;
 }
 
@@ -1785,6 +1825,22 @@ static void platform_frame_cancel(void *ctx, size_t written)
     webrtc_transport_cancel_cpu_access_unit(&s_video.lease, written);
 }
 
+static bool platform_video_wanted(void *ctx)
+{
+    (void)ctx;
+    snapshot_call_t *call = &s_osvc.snapshot;
+    xSemaphoreTakeRecursive(call->lock, portMAX_DELAY);
+    const TickType_t now = xTaskGetTickCount();
+    if (call->active) {
+        call->kept_at = now;
+    } else if (now - call->kept_at >= pdMS_TO_TICKS(SNAPSHOT_KEEP_MS)) {
+        call->keep = false;
+    }
+    const bool snapshot = call->keep;
+    xSemaphoreGiveRecursive(call->lock);
+    return snapshot || webrtc_transport_has_session();
+}
+
 static void platform_video_gap(void *ctx)
 {
     (void)ctx;
@@ -1877,8 +1933,10 @@ static void publish_stats(void)
     }
     const osvc_session_t *session = s_osvc.session;
     const screen_t screen = {
-        .showing = session->video_source == OSVC_SOURCE_GUEST &&
-                   session->video_stream_started,
+        .showing = (session->video_source == OSVC_SOURCE_GUEST &&
+                    session->video_stream_started) ||
+                   osvc_session_video_idle(session),
+        .idle = osvc_session_video_idle(session),
         .snapshots = osvc_session_snapshot_available(session),
         .width = (uint16_t)session->video_width,
         .height = (uint16_t)session->video_height,
@@ -2188,6 +2246,7 @@ esp_err_t jetkvm_os_services_init(void)
         .keyframe_wanted = platform_keyframe_wanted,
         .keyframe_done = platform_keyframe_done,
         .video_network = platform_video_network,
+        .video_wanted = platform_video_wanted,
         .snapshot_data = platform_snapshot_data,
         .snapshot_done = platform_snapshot_done,
         .accessibility_record = platform_accessibility_record,

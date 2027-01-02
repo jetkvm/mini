@@ -190,6 +190,8 @@ void webrtc_transport_cancel_cpu_access_unit(
     *reservation = (webrtc_transport_au_reservation_t){0};
 }
 void webrtc_transport_note_video_gap(void) {}
+static bool s_has_session = true;
+bool webrtc_transport_has_session(void) { return s_has_session; }
 uint32_t jetkvm_video_quality_get_permille(void) { return 0U; }
 bool webrtc_transport_guest_bitrate(uint32_t ceiling_bps, bool adaptive,
                                     uint32_t *target_bps, uint32_t *sent_bps,
@@ -501,6 +503,78 @@ static void test_video_state_reports_the_target_os(void)
     assert(jetkvm_os_services_target_os() == NULL);
 }
 
+static void stream_starts(void)
+{
+    assert(platform_video_wanted(NULL));
+    if (fake_ticks >= 60000U) {
+        s_osvc.screen.idle = false;
+        s_osvc.screen.width = 1280U;
+        s_osvc.screen.height = 720U;
+    }
+}
+
+static BaseType_t snapshot_taken(SemaphoreHandle_t s, TickType_t wait)
+{
+    handle_commands();
+    return s_osvc.snapshot.finished ? pdTRUE : pdFALSE;
+}
+
+static void paused_stream_starts(void)
+{
+    s_osvc.session->video_paused = false;
+    s_osvc.screen.width = 1280U;
+}
+
+static void test_guest_screenshot_starts_again_when_the_stream_paused(void)
+{
+    const jetkvm_video_screenshot_request_t past = {
+        .crop_x = 1000U, .crop_width = 681U, .crop_height = 10U};
+    jetkvm_video_screenshot_t shot = {0};
+    s_osvc.screen = (screen_t){.showing = true, .snapshots = true,
+                               .width = 1920U, .height = 1080U};
+    s_osvc.session->video_paused = true;
+    fake_timed_take = snapshot_taken;
+    fake_delayed = paused_stream_starts;
+    assert(guest_screenshot(&past, &shot) ==
+           JETKVM_VIDEO_SCREENSHOT_INVALID_REGION);
+    assert(!s_osvc.session->video_paused && !s_osvc.snapshot.active);
+    fake_timed_take = NULL;
+    fake_delayed = NULL;
+}
+
+static void test_guest_screenshot_waits_for_the_stream(void)
+{
+    const jetkvm_video_screenshot_request_t past = {
+        .crop_x = 1000U, .crop_width = 681U, .crop_height = 10U};
+    jetkvm_video_screenshot_t shot = {0};
+    fake_ticks = 0U;
+    fake_delayed = stream_starts;
+    s_has_session = false;
+    assert(!platform_video_wanted(NULL));
+    s_osvc.screen = (screen_t){.showing = true, .idle = true,
+                               .snapshots = true, .width = 1920U,
+                               .height = 1080U};
+    assert(guest_screenshot(&past, &shot) ==
+           JETKVM_VIDEO_SCREENSHOT_INVALID_REGION);
+    assert(fake_ticks == 60000U && shot.source_width == 1280U);
+
+    /* The 30 seconds start at the end of a call. */
+    s_osvc.snapshot.active = true;
+    fake_ticks += 2U * SNAPSHOT_KEEP_MS;
+    assert(platform_video_wanted(NULL));
+    s_osvc.snapshot.active = false;
+    fake_ticks += SNAPSHOT_KEEP_MS - 1U;
+    assert(platform_video_wanted(NULL));
+    fake_ticks += 1U;
+    assert(!platform_video_wanted(NULL));
+    fake_delayed = NULL;
+    assert(guest_screenshot(&(jetkvm_video_screenshot_request_t){
+                                .sizes_only = true}, &shot) ==
+           JETKVM_VIDEO_SCREENSHOT_OK);
+    assert(!platform_video_wanted(NULL));
+    s_has_session = true;
+}
+
 /* A screenshot while OS Services sends the video: what the provider answers
  * without a request, and how an answer becomes the result. */
 static void test_guest_screenshot(void)
@@ -728,6 +802,8 @@ int main(void)
     test_sender_fits_the_event();
     test_video_state_reports_the_target_os();
     test_guest_screenshot();
+    test_guest_screenshot_waits_for_the_stream();
+    test_guest_screenshot_starts_again_when_the_stream_paused();
     test_screen_elements();
     test_screen_elements_behind_held_output();
     test_schedule_shifts_between_passes();

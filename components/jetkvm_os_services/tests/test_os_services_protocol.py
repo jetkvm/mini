@@ -1324,7 +1324,8 @@ class FakeVideo(ctypes.Structure):
         ("snapshot_length", ctypes.c_size_t), ("snapshot_data_calls", ctypes.c_uint),
         ("snapshot_done_ids", ctypes.c_uint32 * 64), ("snapshot_done", SnapshotImage * 64),
         ("snapshot_done_count", ctypes.c_size_t),
-        ("us_offset", ctypes.c_int64), ("now_ms", ctypes.c_void_p),
+        ("us_offset", ctypes.c_int64), ("no_session", ctypes.c_bool),
+        ("now_ms", ctypes.c_void_p),
         ("clock_ctx", ctypes.c_void_p)]
 
 

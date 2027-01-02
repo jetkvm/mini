@@ -661,6 +661,9 @@ void webrtc_transport_cancel_cpu_access_unit(
  * for a sync IDR (webrtc_transport_take_sync_idr_request). */
 void webrtc_transport_note_video_gap(void);
 
+/** A browser holds the WebRTC session, also while it still connects. */
+bool webrtc_transport_has_session(void);
+
 /** While set, the video state reports no error without a mode: the source is
  * changing. The caller reports the change (video_state_changed). */
 void webrtc_transport_set_video_switching(bool switching);

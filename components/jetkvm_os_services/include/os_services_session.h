@@ -77,6 +77,9 @@ extern "C" {
 /* After video.config with enabled 0, the KVM waits this long for the
  * disabled video.status before it removes its display anyway. */
 #define OSVC_VIDEO_DISABLE_TIMEOUT_MS 15000
+/* Capture stops this long after the last viewer, which covers the gap
+ * between a viewer and its replacement. */
+#define OSVC_VIDEO_IDLE_MS 1000
 /* A change of the capture display restarts the sender's stream, so +5 V
  * from the target's HDMI output counts as gone only after this long. */
 #define OSVC_HDMI_ABSENT_MS 3000
@@ -390,6 +393,9 @@ typedef struct {
      * stay static. */
     void (*video_network)(void *ctx, uint32_t ceiling_kbps,
                           osvc_video_network_t *network);
+    /* A viewer or a snapshot needs the stream; asked on every tick while
+     * service video is shown. Without it the stream never pauses. */
+    bool (*video_wanted)(void *ctx);
 
     /* Video snapshots; both or neither. snapshot_data() takes the next bytes
      * of the JPEG of an OK answer, in order; false when the platform cannot
@@ -671,6 +677,13 @@ typedef struct osvc_session {
     /* video.config with enabled 0 went out while the KVM showed service
      * video; the KVM display stays until the disabled status. */
     bool video_disable_pending;
+    /* The sender was told to stop because no viewer wants the stream; the
+     * KVM display stays presented. */
+    bool video_paused;
+    /* A viewer came back and the next stream has not started yet. */
+    bool video_resuming;
+    int64_t video_wanted_ms;
+    int64_t video_paused_ms;
     /* An enabled status started a stream; frames are shown. */
     bool video_stream_started;
     /* The next frame starts a coded sequence (stream_reset 1). */
@@ -739,6 +752,8 @@ typedef struct osvc_session {
      * clock and the counters. */
     osvc_video_source_t video_source;
     int64_t video_source_ms;
+    /* When the current switch first showed service video; 0 before. */
+    int64_t video_shown_ms;
     /* display_restore() went out; the platform has not confirmed it. */
     bool video_restoring;
     /* The platform holds display handovers (osvc_session_display_held). */
@@ -898,6 +913,10 @@ uint32_t osvc_session_clipboard_request(osvc_session_t *session,
  * takes the images.
  */
 bool osvc_session_snapshot_available(const osvc_session_t *session);
+
+/* No viewer wants the stream, or it has not started again yet. The session
+ * refuses a snapshot until it has. */
+bool osvc_session_video_idle(const osvc_session_t *session);
 
 /* Sends video.snapshot. Returns the request ID, or 0 with *status saying why
  * no request went out: Unavailable without a sender that answers, Busy while

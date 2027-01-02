@@ -3657,6 +3657,128 @@ static void test_video_timers(void)
     }
 }
 
+/* The stream paused: the sender confirmed the stop, the display stays. */
+static void video_show_paused(void)
+{
+    video_show();
+    g_fake_video.no_session = true;
+    video_wait(OSVC_VIDEO_IDLE_MS);
+    expect_video_config(false, 1920U, 1080U, OSVC_VIDEO_KBPS_1080P, 60U);
+    video_status(false, false, 0U, 0U, 0U, 0U);
+    osvc_session_display_status(&s_session, true, true);
+    video_wait(60000);
+    expect_no_message();
+    assert(s_session.video_source == OSVC_SOURCE_GUEST &&
+           osvc_session_video_idle(&s_session));
+    assert(s_session.parameter_sets_length == 0U);
+    assert(g_fake_video.presents == 1U && g_fake_video.restores == 0U &&
+           g_fake_video.stopped == 0U);
+}
+
+/* A viewer after a pause: video.config, and the sender's next stream. */
+static void video_viewer_returns(void)
+{
+    g_fake_video.no_session = false;
+    video_wait(100);
+    osvc_session_display_status(&s_session, true, true);
+    expect_video_config(true, 1920U, 1080U, OSVC_VIDEO_KBPS_1080P, 60U);
+    osvc_session_display_status(&s_session, true, true);
+    expect_no_message();
+    video_status(true, true, 1920U, 1080U, 30U, 0U);
+    assert(s_session.video_source == OSVC_SOURCE_GUEST &&
+           !osvc_session_video_idle(&s_session));
+    const size_t frames = g_fake_video.frame_count;
+    (void)send_frame(9000000U, KEY | SETS, true, true, 100U);
+    assert(g_fake_video.frame_count == frames + 1U);
+}
+
+static void test_video_pauses_between_viewers(void)
+{
+    /* A viewer that another one replaces within the second. */
+    video_show();
+    g_fake_video.no_session = true;
+    video_wait(OSVC_VIDEO_IDLE_MS - 100);
+    g_fake_video.no_session = false;
+    video_wait(5000);
+    expect_no_message();
+
+    video_show_paused();
+    for (unsigned i = 0U; i < 4U; ++i) {
+        video_viewer_returns();
+        g_fake_video.no_session = true;
+        video_wait(OSVC_VIDEO_IDLE_MS);
+        expect_video_config(false, 1920U, 1080U, OSVC_VIDEO_KBPS_1080P, 60U);
+        video_status(false, false, 0U, 0U, 0U, 0U);
+    }
+    assert(g_fake_video.presents == 1U && g_fake_video.restores == 0U &&
+           !s_session.video_recovery.blocked);
+}
+
+/* A viewer that returns before the sender confirmed the stop waits for the
+ * confirmation; a status and frames from before the stop do not count. */
+static void test_video_resume_waits_for_the_stop(void)
+{
+    video_show();
+    g_fake_video.no_session = true;
+    video_wait(OSVC_VIDEO_IDLE_MS);
+    expect_video_config(false, 1920U, 1080U, OSVC_VIDEO_KBPS_1080P, 60U);
+    g_fake_video.no_session = false;
+    video_wait(500);
+    video_status(true, false, 1920U, 1080U, 30U, 0U);
+    (void)send_frame(1033333U, 0U, false, false, 30U);
+    osvc_session_display_status(&s_session, true, true);
+    expect_no_message();
+    assert(g_fake_video.frame_count == 1U && g_fake_video.streams == 1U);
+    video_status(false, false, 0U, 0U, 0U, 0U);
+    video_viewer_returns();
+
+    /* No confirmation: back to HDMI, as when the user turns video off. */
+    video_show();
+    g_fake_video.no_session = true;
+    video_wait(OSVC_VIDEO_IDLE_MS);
+    video_wait(OSVC_VIDEO_DISABLE_TIMEOUT_MS - 100);
+    assert(g_fake_video.restores == 0U);
+    video_wait(100);
+    assert(g_fake_video.restores == 1U &&
+           s_session.video_source == OSVC_SOURCE_SWITCHING_TO_PHYSICAL &&
+           !osvc_session_video_idle(&s_session));
+}
+
+static void test_video_ends_while_paused(void)
+{
+    osvc_settings_t settings = settings_1080p();
+    settings.video_enabled = false;
+    video_show_paused();
+    osvc_session_apply_settings(&s_session, &settings);
+    assert(g_fake_video.restores == 1U && g_fake_video.stopped == 1U);
+    osvc_session_display_status(&s_session, false, false);
+    assert(s_session.video_source == OSVC_SOURCE_PHYSICAL);
+
+    video_show_paused();
+    osvc_session_end(&s_session, "test");
+    assert(g_fake_video.restores == 1U &&
+           !osvc_session_video_idle(&s_session));
+
+    /* A new size reaches the sender with the next viewer. */
+    video_show_paused();
+    settings = settings_1080p();
+    settings.width = 1280U;
+    settings.height = 720U;
+    osvc_session_apply_settings(&s_session, &settings);
+    assert(g_fake_video.presents == 2U && g_fake_video.present_width == 1280U);
+    assert(s_session.video_width == 1280U && s_session.video_height == 720U);
+    osvc_session_display_status(&s_session, true, true);
+    expect_no_message();
+    g_fake_video.no_session = false;
+    video_wait(100);
+    osvc_session_display_status(&s_session, true, true);
+    expect_video_config(true, 1280U, 720U, OSVC_VIDEO_KBPS_720P, 60U);
+
+    /* The sender cannot start again: HDMI after the switch timeout. */
+    video_wait(OSVC_VIDEO_SWITCH_TIMEOUT_MS);
+    assert(g_fake_video.restores == 1U);
+}
+
 /* A firmware install holds display handovers. A registration meanwhile is
  * answered at once with video disabled, the switch outlasts the install,
  * its timeout starts again when the hold ends, and video starts once the
@@ -5376,6 +5498,9 @@ int main(void)
     test_video_keyframe_request_rate();
     test_video_backpressure_and_gap();
     test_video_timers();
+    test_video_pauses_between_viewers();
+    test_video_resume_waits_for_the_stop();
+    test_video_ends_while_paused();
     test_video_registration_while_display_held();
     test_video_retry_budget();
     test_video_retry_budget_shown();
