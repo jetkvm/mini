@@ -25,6 +25,8 @@
 #include "jetkvm_access.h"
 #include "jetkvm_memory_policy.h"
 #include "jetkvm_virtual_media.h"
+#include "lwip/api.h"
+#include "lwip/priv/sockets_priv.h"
 #include "lwip/sockets.h"
 #include "sdkconfig.h"
 #include "soc/emac_reg.h"
@@ -829,11 +831,9 @@ static bool allocate_upload_buffers(uint8_t **allocations, bool fallback_to_psra
  * that admission charges, and free PSRAM no longer has them. Nor has it the
  * headers, pbuf and heap block of each frame, 137 to 146 B on the Ethernet
  * board. FIONREAD needs CONFIG_LWIP_SO_RCVBUF. */
-static size_t queued_request_psram(httpd_req_t *request)
+static size_t queued_bytes_psram(int queued)
 {
-    int queued = 0;
-    const int fd = httpd_req_to_sockfd(request);
-    if (fd < 0 || lwip_ioctl(fd, FIONREAD, &queued) != 0 || queued <= 0) {
+    if (queued <= 0) {
         return 0U;
     }
     const size_t frames =
@@ -842,6 +842,33 @@ static size_t queued_request_psram(httpd_req_t *request)
         (size_t)queued + frames * UPLOAD_QUEUED_FRAME_OVERHEAD;
     return allocated < JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES ?
         allocated : JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES;
+}
+
+static size_t queued_request_psram(httpd_req_t *request)
+{
+    int queued = 0;
+    const int fd = httpd_req_to_sockfd(request);
+    if (fd < 0 || lwip_ioctl(fd, FIONREAD, &queued) != 0) {
+        return 0U;
+    }
+    return queued_bytes_psram(queued);
+}
+
+/* queued_request_psram() for another task while the upload's task reads the
+ * socket. FIONREAD also looks at the frame that a read has left over, which
+ * the upload's task can free at that moment, so this takes only lwIP's count
+ * of the queue. The socket stays open until the upload has released its
+ * reservation, and the policy does not call this after that. */
+static size_t queued_upload_psram(const void *context)
+{
+    const struct lwip_sock *sock =
+        lwip_socket_dbg_get_socket((int)(intptr_t)context);
+    if (sock == NULL || sock->conn == NULL) {
+        return 0U;
+    }
+    int queued;
+    SYS_ARCH_GET(sock->conn->recv_avail, queued);
+    return queued_bytes_psram(queued);
 }
 
 static void (*s_close_idle_tls)(uint32_t timeout_ms);
@@ -1109,11 +1136,16 @@ static esp_err_t upload_handler_sync(httpd_req_t *request, uint32_t access_epoch
     const jetkvm_memory_policy_request_t ingress_lease = {
         /* lwIP materializes this advertised window incrementally. Retain
          * physical PSRAM headroom until the request has drained even though
-         * the two writer buffers above are already visible to heap_caps. */
+         * the two writer buffers above are already visible to heap_caps.
+         * The part of the window that waits in the receive queue is gone from
+         * free PSRAM too. */
         .internal_bytes = UPLOAD_LINK_RESERVE_BYTES,
         .dma_bytes = UPLOAD_LINK_RESERVE_BYTES,
         .psram_bytes = JETKVM_MEMORY_HTTP_TCP_RECEIVE_MAX_BYTES,
         .psram_largest_block = 2U * 1024U,
+        .psram_allocated_now = queued_upload_psram,
+        .psram_allocated_context =
+            (const void *)(intptr_t)httpd_req_to_sockfd(request),
         .storage_ingress_bytes =
             JETKVM_MEMORY_HTTP_INGRESS_MAX_BYTES,
     };

@@ -187,7 +187,7 @@ class UploadAllocationTests(unittest.TestCase):
             "UPLOAD_SOURCE", Path(__file__).parents[1] / "jetkvm_virtual_media_http.c")).read_text()
         test_source = Path(cls.temp.name) / "allocation.c"
         test_source.write_text(MODEL + "\n".join(function(source, name) for name in (
-            "allocate_upload_buffers", "queued_request_psram", "reserve_upload_memory",
+            "allocate_upload_buffers", "queued_bytes_psram", "queued_request_psram", "reserve_upload_memory",
             "allocate_upload_buffers_with_fallback")) + SCENARIOS)
         cls.binaries = []
         # The shipped pipeline shares one 48 KiB internal allocation (with 256 KiB
