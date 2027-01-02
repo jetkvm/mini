@@ -4,8 +4,11 @@ interface Size {
 }
 
 export function isWholeMultiple(video: Size, box: Size, devicePixelRatio: number) {
-  const scale = devicePixelRatio * Math.min(box.width / video.width, box.height / video.height);
-  const multiple = Math.round(scale);
-  // The browser rounds clientWidth and clientHeight, which can put the scale slightly off.
-  return multiple > 1 && Math.abs(scale - multiple) * video.width < 1;
+  const heightLimits = box.height / video.height < box.width / video.width;
+  const source = heightLimits ? video.height : video.width;
+  const shown = (heightLimits ? box.height : box.width) * devicePixelRatio;
+  const multiple = Math.round(shown / source);
+  // The browser rounds clientWidth and clientHeight, each by up to half a CSS pixel. The 0.01 covers
+  // the floating-point error at exactly half a pixel.
+  return multiple > 1 && Math.abs(shown - multiple * source) < devicePixelRatio / 2 + 0.01;
 }
