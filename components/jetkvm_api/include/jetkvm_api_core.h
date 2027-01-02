@@ -227,6 +227,15 @@ size_t jetkvm_api_terminal_text(const uint8_t *input, size_t size,
                                 char *output, size_t capacity,
                                 size_t *consumed);
 
+#define JETKVM_API_CURSOR_REPLY "\x1b[1;1R"
+
+/* Returns how many cursor position queries, ESC [ 6 n, end in data.
+ * *matched carries a query that two reads cut, and starts at 0. The pseudo
+ * console of Windows sends one when it starts, and runs nothing until the
+ * terminal replies. */
+size_t jetkvm_api_cursor_queries(const uint8_t *data, size_t length,
+                                 size_t *matched);
+
 /* The output of a terminal between the calls of the tool that reads it
  * (JetKVM's api_stream.go). A call sends its input, then returns the output
  * that arrives until the output stops for QUIET_MS, MAX_WAIT_MS at most.

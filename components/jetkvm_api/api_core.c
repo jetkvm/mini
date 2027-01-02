@@ -799,6 +799,25 @@ size_t jetkvm_api_terminal_text(const uint8_t *input, size_t size,
     return used;
 }
 
+size_t jetkvm_api_cursor_queries(const uint8_t *data, size_t length,
+                                 size_t *matched)
+{
+    static const uint8_t query[] = {0x1bU, '[', '6', 'n'};
+    size_t queries = 0U;
+    for (size_t i = 0U; i < length; ++i) {
+        if (data[i] == query[*matched]) {
+            (*matched)++;
+        } else {
+            *matched = data[i] == query[0] ? 1U : 0U;
+        }
+        if (*matched == sizeof(query)) {
+            *matched = 0U;
+            queries++;
+        }
+    }
+    return queries;
+}
+
 static size_t stream_append(char *text, size_t capacity, size_t used,
                             const char *format, ...)
 {
@@ -874,6 +893,14 @@ void jetkvm_api_stream_start(jetkvm_api_stream_t *stream, uint8_t *unread,
     stream->last_use_ms = now_ms;
 }
 
+static bool stream_has_text(const jetkvm_api_stream_t *stream)
+{
+    char text[2];
+    size_t consumed = 0U;
+    return jetkvm_api_terminal_text(stream->unread, stream->used, text,
+                                    sizeof(text), &consumed) > 0U;
+}
+
 void jetkvm_api_stream_write(jetkvm_api_stream_t *stream, const uint8_t *data,
                              size_t length, int64_t now_ms)
 {
@@ -890,7 +917,7 @@ void jetkvm_api_stream_write(jetkvm_api_stream_t *stream, const uint8_t *data,
     }
     memcpy(stream->unread + stream->used, data, length);
     stream->used += length;
-    stream->fresh = true;
+    stream->fresh = stream->fresh || stream_has_text(stream);
     stream->last_output_ms = now_ms;
 }
 
@@ -915,7 +942,8 @@ void jetkvm_api_stream_begin(jetkvm_api_stream_t *stream, bool has_input,
                              int64_t now_ms)
 {
     stream->last_use_ms = now_ms;
-    stream->fresh = !has_input && stream->used > stream->held;
+    stream->fresh = !has_input && stream->used > stream->held &&
+                    stream_has_text(stream);
     stream->deadline_ms = now_ms + JETKVM_API_STREAM_MAX_WAIT_MS;
 }
 
