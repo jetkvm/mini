@@ -94,8 +94,8 @@
  * change uses the first slots it needs and never frees or requests them. */
 #define VIDEO_POOL_CAPTURE_SLOTS    CSI_FRAME_BUFFER_COUNT_DIRECT_HIGH_RATE
 #define VIDEO_POOL_CAPTURE_SLOT_BYTES (FRAME_WIDTH_MAX * FRAME_HEIGHT_MAX * 3 / 2)
-/* The JPEG encoder reads past a 1080-line frame into a tail that holds no
- * other data. */
+/* The JPEG encoder reads past a 1080-line frame, into the start of the next
+ * slot. */
 #define VIDEO_POOL_CAPTURE_TAIL_BYTES VIDEO_JPEG_TAIL_BYTES(FRAME_WIDTH_MAX)
 #define CSI_BUFFER_INVALID_INDEX    0xff
 #define DIRECT_H264_INVALID_INDEX  (-1)
@@ -206,6 +206,9 @@ _Static_assert(CSI_FRAME_BUFFER_COUNT == VIDEO_POOL_CAPTURE_SLOTS &&
                CSI_FRAME_BUFFER_COUNT_DIRECT_1080P30 <= VIDEO_POOL_CAPTURE_SLOTS &&
                CSI_FRAME_BUFFER_COUNT_COMPACT_1080P30 <= VIDEO_POOL_CAPTURE_SLOTS,
                "every capture mode must fit the video pool");
+_Static_assert(CSI_FRAME_BUFFER_COUNT_DIRECT_1080P30 < VIDEO_POOL_CAPTURE_SLOTS &&
+               CSI_FRAME_BUFFER_COUNT_COMPACT_1080P30 < VIDEO_POOL_CAPTURE_SLOTS,
+               "a pool slot must follow the last 1080-line frame");
 _Static_assert(TC_CSI_OUTPUT_YUV_COLOR == CAM_CTLR_COLOR_YUV420,
                "the pool slot holds one direct-capture YUV420 frame");
 
@@ -2352,6 +2355,32 @@ static void IRAM_ATTR csi_release_consumed_buffer_from_isr(app_ctx_t *ctx, int8_
 #define VIEWER_JPEG_QUALITY_MIN    10U
 #define RANGE_CHANGE_SETTLE_MS     200U
 
+/* A still screen must give equal JPEGs, which vnc_frame.c drops. The slot
+ * after the last one of the ring has no frame, so it gets the first lines of
+ * this one. */
+static bool viewer_fill_jpeg_tail(app_ctx_t *ctx, const uint8_t *pixels,
+                                  uint8_t buffer_index)
+{
+    const size_t frame_bytes = (size_t)ctx->h264_width * ctx->h264_height * 3U / 2U;
+    const uint8_t next = buffer_index + 1U;
+    if (frame_bytes + VIDEO_POOL_CAPTURE_TAIL_BYTES <= VIDEO_POOL_CAPTURE_SLOT_BYTES ||
+        next < ctx->capture_buffer_count) {
+        return true;
+    }
+    if (next >= VIDEO_POOL_CAPTURE_SLOTS) {
+        return false;
+    }
+    const dma_cache_fastpath_handle_t fastpath = ctx->capture_cache_fastpaths[buffer_index];
+    if (dma_cache_fastpath_cpu_acquire(fastpath) != ESP_OK) {
+        return false;
+    }
+    memcpy(ctx->capture_buffers[next], pixels, VIDEO_POOL_CAPTURE_TAIL_BYTES);
+    const esp_err_t written = esp_cache_msync(ctx->capture_buffers[next],
+                                              VIDEO_POOL_CAPTURE_TAIL_BYTES,
+                                              ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+    return dma_cache_fastpath_device_rearm(fastpath) == ESP_OK && written == ESP_OK;
+}
+
 static void viewer_encode_jpeg(app_ctx_t *ctx, const uint8_t *pixels,
                                uint32_t capture_sequence,
                                int64_t capture_timestamp_us, uint8_t quality)
@@ -2442,8 +2471,10 @@ static bool viewer_take_frame(app_ctx_t *ctx, int8_t buffer_index,
     const uint8_t *pixels =
         (const uint8_t *)ctx->capture_buffers[(uint8_t)buffer_index];
     if (viewer_takes_jpeg(ctx, format)) {
-        viewer_encode_jpeg(ctx, pixels, job->capture_sequence,
-                           job->csi_dma_eof_timestamp_us, quality);
+        if (viewer_fill_jpeg_tail(ctx, pixels, (uint8_t)buffer_index)) {
+            viewer_encode_jpeg(ctx, pixels, job->capture_sequence,
+                               job->csi_dma_eof_timestamp_us, quality);
+        }
     } else {
         viewer_offer_pixels(ctx, pixels, buffer_index);
     }
@@ -3084,10 +3115,10 @@ FORCE_INLINE_ATTR bool screenshot_offer_capture(app_ctx_t *ctx,
         return false;
     }
     /* A ring of fewer slots than the pool leaves the last slot unused and
-     * unregistered. A ring of all slots has frames smaller than 1080p, and
-     * the rest of this slot after its frame is unused. A rebuild that
-     * changes the ring first waits for the screenshot to release its
-     * buffer. */
+     * unregistered, except for the tail that viewer_fill_jpeg_tail() writes.
+     * A ring of all slots has frames smaller than 1080p, and the rest of this
+     * slot after its frame is unused. A rebuild that changes the ring first
+     * waits for the screenshot to release its buffer. */
     const bool spare = ctx->capture_buffer_count < VIDEO_POOL_CAPTURE_SLOTS;
     const size_t frame_bytes =
         (size_t)ctx->capture_width * ctx->capture_height * 3U / 2U;
@@ -3100,9 +3131,11 @@ FORCE_INLINE_ATTR bool screenshot_offer_capture(app_ctx_t *ctx,
         .buffer_index = buffer_index,
         .fastpath = ctx->capture_cache_fastpaths[(uint8_t)buffer_index],
         .scratch = spare ?
-            ctx->capture_buffers[VIDEO_POOL_CAPTURE_SLOTS - 1U] :
+            (uint8_t *)ctx->capture_buffers[VIDEO_POOL_CAPTURE_SLOTS - 1U] +
+                VIDEO_POOL_CAPTURE_TAIL_BYTES :
             slot + frame_bytes,
-        .scratch_bytes = spare ? ctx->capture_buffers_capacity :
+        .scratch_bytes = spare ?
+            ctx->capture_buffers_capacity - VIDEO_POOL_CAPTURE_TAIL_BYTES :
             (frame_bytes < ctx->capture_buffers_capacity ?
                 ctx->capture_buffers_capacity - frame_bytes : 0U),
         .scratch_in_buffer = !spare,
@@ -5899,24 +5932,19 @@ esp_err_t jetkvm_video_reserve_buffers(void)
     if (ret != ESP_OK) {
         return ret;
     }
+    if (VIDEO_POOL_CAPTURE_SLOT_BYTES % alignment != 0U) {
+        return ESP_ERR_INVALID_SIZE;
+    }
     /* DMA-capable PSRAM. Not zeroed: CSI overwrites each frame it hands on. */
+    uint8_t *const slots = heap_caps_aligned_alloc(
+        alignment, VIDEO_POOL_CAPTURE_SLOTS * VIDEO_POOL_CAPTURE_SLOT_BYTES,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+    if (slots == NULL) {
+        ret = ESP_ERR_NO_MEM;
+        goto fail;
+    }
     for (size_t i = 0; i < VIDEO_POOL_CAPTURE_SLOTS; i++) {
-        s_video_pool.capture[i] = heap_caps_aligned_alloc(
-            alignment, VIDEO_POOL_CAPTURE_SLOT_BYTES + VIDEO_POOL_CAPTURE_TAIL_BYTES,
-            MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
-        if (s_video_pool.capture[i] == NULL) {
-            ret = ESP_ERR_NO_MEM;
-            goto fail;
-        }
-        uint8_t *const tail = (uint8_t *)s_video_pool.capture[i] +
-                              VIDEO_POOL_CAPTURE_SLOT_BYTES;
-        memset(tail, 0x80, VIDEO_POOL_CAPTURE_TAIL_BYTES);
-        ret = esp_cache_msync(tail, VIDEO_POOL_CAPTURE_TAIL_BYTES,
-                              ESP_CACHE_MSYNC_FLAG_DIR_C2M |
-                                  ESP_CACHE_MSYNC_FLAG_UNALIGNED);
-        if (ret != ESP_OK) {
-            goto fail;
-        }
+        s_video_pool.capture[i] = slots + i * VIDEO_POOL_CAPTURE_SLOT_BYTES;
     }
     /* The DB of the largest encode resolution serves every smaller mode. */
     s_video_pool.h264_db = esp_h264_aligned_malloc(
@@ -5943,9 +5971,7 @@ esp_err_t jetkvm_video_reserve_buffers(void)
 
 fail:
     heap_caps_free(s_video_pool.h264_db);
-    for (size_t i = 0; i < VIDEO_POOL_CAPTURE_SLOTS; i++) {
-        heap_caps_free(s_video_pool.capture[i]);
-    }
+    heap_caps_free(s_video_pool.capture[0]);
     memset(&s_video_pool, 0, sizeof(s_video_pool));
     ESP_LOGE(TAG, "video pool allocation failed: %s", esp_err_to_name(ret));
     return ret;
