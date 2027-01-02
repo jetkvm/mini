@@ -25,6 +25,8 @@ typedef struct {
     uint32_t generation;
     const char *owner;
     jetkvm_memory_policy_request_t request;
+    /* Of request.psram_bytes, from the last read_free_and_held_psram(). */
+    size_t psram_allocated;
     /* TLS only: the owner's record, the free bytes at the admission, the
      * least free bytes that watch_held_tls() has seen since, and everything
      * that was reserved during the hold: what was held at the admission,
@@ -631,6 +633,40 @@ size_t jetkvm_memory_policy_get_tls_admissions(
 }
 
 
+static size_t held_psram_allocated(const reservation_slot_t *slot)
+{
+    if (!slot->active || slot->request.psram_allocated_now == NULL) {
+        return 0U;
+    }
+    const size_t allocated = slot->request.psram_allocated_now(
+        slot->request.psram_allocated_context);
+    return allocated < slot->request.psram_bytes ?
+        allocated : slot->request.psram_bytes;
+}
+
+/* Caller holds s_reservation_mutex. Free PSRAM no longer has what the owners
+ * of the held reservations have allocated, so that part must not be charged
+ * again. An owner can free some of it between the reading of free PSRAM and
+ * the reading of its part, and then both would count it: the parts are read
+ * before and after free PSRAM, and the smaller value counts. */
+static size_t read_free_and_held_psram(void)
+{
+    for (size_t i = 0U; i < JETKVM_MEMORY_RESERVATION_SLOTS; ++i) {
+        reservation_slot_t *slot = &s_reservations[i];
+        slot->psram_allocated = held_psram_allocated(slot);
+    }
+    const size_t psram_free = heap_caps_get_free_size(
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    for (size_t i = 0U; i < JETKVM_MEMORY_RESERVATION_SLOTS; ++i) {
+        reservation_slot_t *slot = &s_reservations[i];
+        const size_t allocated = held_psram_allocated(slot);
+        if (allocated < slot->psram_allocated) {
+            slot->psram_allocated = allocated;
+        }
+    }
+    return psram_free;
+}
+
 /* The PSRAM floor after pending tickets, and the largest block for both. */
 static bool psram_fits(
     const jetkvm_memory_policy_snapshot_t *memory,
@@ -730,8 +766,7 @@ static bool reserve_with_domain(
             MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
         .dma_largest = (uint32_t)heap_caps_get_largest_free_block(
             MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
-        .psram_free = (uint32_t)heap_caps_get_free_size(
-            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+        .psram_free = (uint32_t)read_free_and_held_psram(),
         .psram_largest = (uint32_t)heap_caps_get_largest_free_block(
             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
     };
@@ -759,7 +794,7 @@ static bool reserve_with_domain(
         }
         reserved_internal += slot->request.internal_bytes;
         reserved_dma += slot->request.dma_bytes;
-        reserved_psram += slot->request.psram_bytes;
+        reserved_psram += slot->request.psram_bytes - slot->psram_allocated;
         reserved_storage_ingress +=
             slot->request.storage_ingress_bytes;
         if (slot->request.internal_largest_block >

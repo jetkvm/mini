@@ -25,7 +25,7 @@ def function(name):
 logic = '\n'.join(function(name) for name in (
     'has_projected_floor', 'projected_headroom', 'record_tls_admission',
     'watch_held_tls', 'watch_sample', 'watch_run_locked', 'clamp_u32',
-    'request_shape_valid', 'psram_fits', 'request_fits',
+    'request_shape_valid', 'held_psram_allocated', 'read_free_and_held_psram', 'psram_fits', 'request_fits',
     'video_rebuild_blocks', 'reserve_with_domain', 'jetkvm_memory_policy_reserve',
     'jetkvm_memory_policy_try_reserve_peer',
     'reserve_tls_with_domain', 'wait_reserve_tls_with_domain',
