@@ -17,6 +17,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "jetkvm_memory_owners.h"
+#include "lwip/tcpip.h"
 #include "multi_heap.h"
 
 typedef struct {
@@ -646,23 +647,27 @@ static size_t held_psram_allocated(const reservation_slot_t *slot)
 
 /* Caller holds s_reservation_mutex. Free PSRAM no longer has what the owners
  * of the held reservations have allocated, so that part must not be charged
- * again. An owner can free some of it between the reading of free PSRAM and
- * the reading of its part, and then both would count it: the parts are read
- * before and after free PSRAM, and the smaller value counts. */
+ * again. A part grows only with the lwIP core locked, so under that lock a part
+ * read after free PSRAM is no more than it was when free PSRAM was read: no
+ * byte counts both as free and as allocated. */
 static size_t read_free_and_held_psram(void)
 {
+    bool lock_core = false;
     for (size_t i = 0U; i < JETKVM_MEMORY_RESERVATION_SLOTS; ++i) {
-        reservation_slot_t *slot = &s_reservations[i];
-        slot->psram_allocated = held_psram_allocated(slot);
+        lock_core |= s_reservations[i].active &&
+                     s_reservations[i].request.psram_allocated_now != NULL;
+    }
+    if (lock_core) {
+        LOCK_TCPIP_CORE();
     }
     const size_t psram_free = heap_caps_get_free_size(
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     for (size_t i = 0U; i < JETKVM_MEMORY_RESERVATION_SLOTS; ++i) {
-        reservation_slot_t *slot = &s_reservations[i];
-        const size_t allocated = held_psram_allocated(slot);
-        if (allocated < slot->psram_allocated) {
-            slot->psram_allocated = allocated;
-        }
+        s_reservations[i].psram_allocated =
+            held_psram_allocated(&s_reservations[i]);
+    }
+    if (lock_core) {
+        UNLOCK_TCPIP_CORE();
     }
     return psram_free;
 }

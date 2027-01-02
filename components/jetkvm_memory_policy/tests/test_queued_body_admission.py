@@ -74,8 +74,10 @@ static jetkvm_memory_policy_snapshot_t memory;
 static int mutex_storage;
 static void *s_reservation_mutex = &mutex_storage;
 static bool held;
-static int queue, before_reading, after_reading;
+static bool core_locked;
+static int queue, arriving, step = 3, moves[3];
 static void frames_move(int bytes);
+static void next_reading(void);
 static reservation_slot_t s_reservations[JETKVM_MEMORY_RESERVATION_SLOTS];
 static uint32_t s_next_reservation_generation = 1;
 static struct { bool active; size_t working_set_bytes; } s_video_rebuild;
@@ -97,21 +99,32 @@ static size_t heap_caps_get_free_size(unsigned caps) {
     if (caps == (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)) return memory.internal_free;
     if (caps == (MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)) return memory.dma_free;
     assert(caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    const size_t free_bytes = memory.psram_free;
-    frames_move(after_reading);
-    return free_bytes;
+    next_reading();
+    return memory.psram_free;
 }
 /* Frames that lwIP queues (positive) or the upload reads (negative). */
 static void frames_move(int bytes) {
     queue += bytes;
     memory.psram_free -= bytes;
 }
+/* What the frames do before each reading of free PSRAM or the queue. lwIP
+ * queues frames only with its core locked, so those wait for the unlock. */
+static void next_reading(void) {
+    const int bytes = step < 3 ? moves[step++] : 0;
+    if (bytes > 0 && core_locked) arriving += bytes;
+    else frames_move(bytes);
+}
+static void LOCK_TCPIP_CORE(void) { assert(held && !core_locked); core_locked = true; }
+static void UNLOCK_TCPIP_CORE(void) {
+    assert(core_locked);
+    core_locked = false;
+    frames_move(arriving);
+    arriving = 0;
+}
 static size_t queue_now(const void *context) {
     assert(held && context == &queue);
-    const size_t bytes = (size_t)queue;
-    frames_move(before_reading);
-    before_reading = 0;
-    return bytes;
+    next_reading();
+    return (size_t)queue;
 }
 static size_t heap_caps_get_largest_free_block(unsigned caps) {
     if (caps == (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)) return memory.internal_largest;
@@ -143,7 +156,7 @@ static bool psram_fits_now(size_t size) {
 /* Whether a session of SESSION bytes fits while an upload holds the window,
  * with `fill` of it queued. At margin 0 free PSRAM holds the floor, the whole
  * window and the session exactly. */
-static bool psram_fits_beside_upload(int fill, int margin, int before, int after) {
+static bool psram_fits_beside_upload(int fill, int margin, int first, int second, int third) {
     jetkvm_memory_policy_reservation_t upload = {0};
     memory.psram_free = 32U * 1024U * 1024U;
     assert(upload_fits(0U, &upload));
@@ -155,14 +168,17 @@ static bool psram_fits_beside_upload(int fill, int margin, int before, int after
     queue = 0;
     memory.psram_free = JETKVM_MEMORY_PSRAM_ADMISSION_FLOOR_BYTES + WINDOW + SESSION + margin;
     frames_move(fill);
-    before_reading = before;
-    after_reading = after;
+    step = 0;
+    moves[0] = first;
+    moves[1] = second;
+    moves[2] = third;
     const jetkvm_memory_policy_request_t session = {
         .psram_bytes = SESSION, .psram_largest_block = 1048576,
     };
     jetkvm_memory_policy_reservation_t peer = {0};
     const bool fits = jetkvm_memory_policy_reserve("webrtc-peer", &session, &peer);
-    before_reading = after_reading = 0;
+    step = 3;
+    assert(!core_locked);
     jetkvm_memory_policy_release(&peer);
     jetkvm_memory_policy_release(&upload);
     return fits;
@@ -202,15 +218,17 @@ int main(void) {
      * both at an empty queue, the session fits at each fill of the queue,
      * and with one byte less it fits at none. */
     for (int fill = 0; fill <= (int)WINDOW; fill += (int)WINDOW / 8) {
-        assert(!psram_fits_beside_upload(fill, -1, 0, 0));
-        assert(psram_fits_beside_upload(fill, 0, 0, 0));
+        assert(!psram_fits_beside_upload(fill, -1, 0, 0, 0));
+        assert(psram_fits_beside_upload(fill, 0, 0, 0, 0));
     }
-    /* The upload reads frames just before or just after free PSRAM is read:
-     * those bytes do not count twice. */
-    assert(!psram_fits_beside_upload(QUEUED, -1, -4096, 0));
-    assert(!psram_fits_beside_upload(QUEUED, -1, 0, -4096));
+    /* Frames that the upload reads or lwIP queues around the readings, also
+     * the same number of both, do not count twice. */
+    for (int first = -4096; first <= 4096; first += 4096)
+        for (int second = -4096; second <= 4096; second += 4096)
+            for (int third = -4096; third <= 4096; third += 4096)
+                assert(!psram_fits_beside_upload(QUEUED, -1, first, second, third));
     /* More in the queue than the window does not add room. */
-    assert(!psram_fits_beside_upload((int)WINDOW + 4096, 0, 0, 0));
+    assert(!psram_fits_beside_upload((int)WINDOW + 4096, 0, 0, 0, 0));
     assert(!held);
     return 0;
 }

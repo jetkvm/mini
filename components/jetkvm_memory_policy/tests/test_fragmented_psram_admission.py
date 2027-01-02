@@ -72,6 +72,8 @@ typedef int esp_err_t;
 #define MALLOC_CAP_8BIT 2U
 #define MALLOC_CAP_DMA 4U
 #define MALLOC_CAP_SPIRAM 8U
+#define LOCK_TCPIP_CORE() ((void)0)
+#define UNLOCK_TCPIP_CORE() ((void)0)
 #define portMAX_DELAY UINT32_MAX
 #define pdTRUE 1
 #define ESP_LOGW(...) ((void)0)

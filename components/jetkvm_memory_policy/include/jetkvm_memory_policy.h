@@ -239,8 +239,11 @@ typedef struct {
      * while it holds it, as lwIP does with the receive queue of an upload.
      * Returns the part that is allocated now; a later request of another
      * owner is charged psram_bytes less this part. NULL charges all of
-     * psram_bytes. The policy calls it from the task of that other owner, and
-     * never after release(). It must not block or call the policy. */
+     * psram_bytes. The policy calls it from the task of that other owner with
+     * the lwIP core locked, and never after release(). The part may shrink at
+     * any time, but may grow only with the lwIP core locked. It must not
+     * block or call the policy, and a task that holds the lwIP core lock must
+     * not reserve memory. */
     size_t (*psram_allocated_now)(const void *context);
     const void *psram_allocated_context;
     /* Logical data already resident or allowed to materialize in the shared
