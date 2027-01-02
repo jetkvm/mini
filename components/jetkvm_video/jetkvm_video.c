@@ -3068,12 +3068,19 @@ static void screenshot_release_capture(void *arg, int8_t buffer_index)
 }
 
 FORCE_INLINE_ATTR bool screenshot_offer_capture(app_ctx_t *ctx,
-                                                int8_t buffer_index)
+                                                int8_t buffer_index,
+                                                int64_t captured_us)
 {
-    /* A frame that waits for the encoder can have the range before the
-     * change. */
-    if ((uint32_t)(esp_timer_get_time() / 1000) - ctx->range_changed_ms <
-        RANGE_CHANGE_SETTLE_MS) {
+    /* The range is read before the time of its change, so a change in
+     * between refuses the frame. A frame can wait for the encoder past the
+     * change, so its own capture time decides. */
+    const bool full_range = ctx->full_range_output;
+    const int64_t now_us = esp_timer_get_time();
+    const uint32_t since_change_ms =
+        (uint32_t)(now_us / 1000) - ctx->range_changed_ms;
+    const uint32_t frame_age_ms =
+        (uint32_t)((now_us - captured_us) / 1000) + 1U;
+    if (since_change_ms < frame_age_ms + RANGE_CHANGE_SETTLE_MS) {
         return false;
     }
     /* A ring of fewer slots than the pool leaves the last slot unused and
@@ -3089,7 +3096,7 @@ FORCE_INLINE_ATTR bool screenshot_offer_capture(app_ctx_t *ctx,
         .pixels = ctx->capture_buffers[(uint8_t)buffer_index],
         .width = ctx->capture_width,
         .height = ctx->capture_height,
-        .full_range = ctx->full_range_output,
+        .full_range = full_range,
         .buffer_index = buffer_index,
         .fastpath = ctx->capture_cache_fastpaths[(uint8_t)buffer_index],
         .scratch = spare ?
@@ -3146,7 +3153,8 @@ static void direct_h264_pipeline_encode_task(void *arg)
                                      ctx->direct_h264_ready_index >= 0;
                 portEXIT_CRITICAL(&s_direct_h264_pipeline_mux);
                 bool preview_owned = job.capture_complete && !job.cancelled &&
-                    (screenshot_offer_capture(ctx, buffer_index) ||
+                    (screenshot_offer_capture(ctx, buffer_index,
+                                              job.csi_dma_eof_timestamp_us) ||
                      screen_preview_pipeline_submit(ctx, buffer_index,
                                                     job.capture_sequence,
                                                     raw_size));
@@ -3275,7 +3283,9 @@ static void direct_h264_pipeline_encode_task(void *arg)
             bool another_ready = ctx->direct_h264_active &&
                                      ctx->direct_h264_ready_index >= 0;
             portEXIT_CRITICAL(&s_direct_h264_pipeline_mux);
-            if (overlap_job || !screenshot_offer_capture(ctx, buffer_index)) {
+            if (overlap_job ||
+                !screenshot_offer_capture(ctx, buffer_index,
+                                          job.csi_dma_eof_timestamp_us)) {
                 csi_release_consumed_buffer(ctx, buffer_index);
             }
             if (!another_ready) {
