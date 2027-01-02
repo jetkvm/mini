@@ -10,6 +10,7 @@ const DESKTOP_SIZE = -223;
 const QUALITY_8 = -24;
 const TIGHT_JPEG = 0x90;
 const CONNECT_TIMEOUT_MS = 15_000;
+const LISTEN_TIMEOUT_MS = 5000;
 
 export const VIEWERS = {
   h264: [H264, TIGHT, QUALITY_8, DESKTOP_SIZE],
@@ -303,7 +304,17 @@ export async function vncServer(mini) {
   return {
     state,
     password,
-    connect: (encodings, options) => connectViewer({ host, port: state.port, password, encodings, ...options }),
+    // setVNCEnabled answers before the Mini opens the port.
+    connect: async (encodings, options) => {
+      for (const end = Date.now() + LISTEN_TIMEOUT_MS;;) {
+        try {
+          return await connectViewer({ host, port: state.port, password, encodings, ...options });
+        } catch (error) {
+          if (!error.message.includes('ECONNREFUSED') || Date.now() >= end) throw error;
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+      }
+    },
     restore,
   };
 }
