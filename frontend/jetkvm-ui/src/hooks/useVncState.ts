@@ -49,9 +49,9 @@ export function useVncState() {
     void refresh();
   }, [refresh]);
 
-  const enabled = state?.enabled ?? false;
+  const polls = state ? state.enabled : !unavailable;
   useEffect(() => {
-    if (!enabled) return;
+    if (!polls) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
     const wait = () => {
@@ -65,7 +65,7 @@ export function useVncState() {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [enabled, refresh]);
+  }, [polls, refresh]);
 
   return { state, unavailable, refresh, apply, send };
 }
