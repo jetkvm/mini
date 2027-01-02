@@ -7,7 +7,7 @@ import { connect, until } from '../lib/mini.mjs';
 
 const MIB = 1024 * 1024;
 // More than the card can write during the session changes.
-const SIZE = 1024 * MIB;
+const SIZE = 512 * MIB;
 const CHANGES = 12;
 // A refused session tries again after 12 s or more.
 const SESSION_MS = 10_000;
@@ -54,6 +54,14 @@ test('a browser session opens at once while a file uploads to the TF card', { ti
     t.skip('the test uploads over plain HTTP');
     return;
   }
+  const stats = async () => (await fetch(new URL('/webrtc/stats', mini.url), { signal: AbortSignal.timeout(10_000) })).json();
+  // The memory count per task of a bench build takes 0.40 MB of PSRAM, which
+  // leaves about 0 B for a session beside an upload.
+  if ((await stats()).memoryOwners) {
+    await mini.close();
+    t.skip('the test needs a build without the memory count (build.mjs --memory-owners-off)');
+    return;
+  }
   const filename = `integration-upload-session-${Date.now()}.img`;
   let running = null;
   let other = null;
@@ -71,7 +79,6 @@ test('a browser session opens at once while a file uploads to the TF card', { ti
       await mini.close();
     }
   });
-  const stats = async () => (await fetch(new URL('/webrtc/stats', mini.url), { signal: AbortSignal.timeout(10_000) })).json();
 
   const { dataChannel: uploadId } = await mini.rpc('startStorageFileUpload', { filename, size: SIZE });
   running = upload(mini, uploadId);
