@@ -15,9 +15,10 @@ const REL_WHEEL = 8;
 const ABSOLUTE_MAX = 32767;
 // The hardware encodes whole MCUs of a captured line.
 const JPEG_WIDTH_ALIGN = 16;
-// Of 255, for the mean of each colour. The range of the colours differs by
-// more than this when limited range is taken for full range.
-const MEAN_TOLERANCE = 4;
+// Of 255, for the mean of each colour. The scaler of a screenshot darkens a
+// colour by up to 6. On a bright or a dark screen, limited range taken for full
+// range differs by 16 or more.
+const MEAN_TOLERANCE = 8;
 
 async function meanColor(mini, picture, encoded) {
   if (!encoded) {
