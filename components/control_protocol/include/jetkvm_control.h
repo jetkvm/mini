@@ -1283,6 +1283,24 @@ typedef struct {
     void *ctx;
 } jetkvm_session_timeout_context_t;
 void jetkvm_control_set_default_session_timeout_context(const jetkvm_session_timeout_context_t *context);
+
+/* The VNC server (getVNCState, setVNCEnabled, setVNCPassword). The setters
+ * return NULL, or why they did not store the value. An empty password also
+ * turns the server off. */
+typedef struct {
+    bool enabled;
+    bool password_set;
+    uint16_t port;
+    /* NULL, or why the enabled server does not run. */
+    const char *error;
+} jetkvm_vnc_state_t;
+typedef struct {
+    void (*get_state)(jetkvm_vnc_state_t *state, void *ctx);
+    const char *(*set_enabled)(bool enabled, void *ctx);
+    const char *(*set_password)(const char *password, void *ctx);
+    void *ctx;
+} jetkvm_vnc_context_t;
+void jetkvm_control_set_default_vnc_context(const jetkvm_vnc_context_t *context);
 /* Activity of a local login, as upstream counts it: an RPC call that changes
  * state (not get*, list*, check*, is* or ping), and HID input other than the
  * keepalive of a held key. */

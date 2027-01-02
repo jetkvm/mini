@@ -22,6 +22,7 @@ import { hidTimes, hostInputAt, hostKeys, hostMoves, keyAnswers, moveHand, parse
 import { BASE_TOPIC, mqttSwitch } from './mqtt.mjs';
 import { tailscaleSwitch } from './tailscale.mjs';
 import { wireguardSwitch } from './wireguard.mjs';
+import { VNC_KEY_PERIOD_MS, VNC_VARIABLES, vncSwitch } from './vnc.mjs';
 import { IMAGE_BLOCK_BYTES, blockChecksums, imageBytes, seededBytes, sha256 } from './content.mjs';
 import { HID_KEYS, PYTHON_CHECK_INPUT, hostFor } from './hosts.mjs';
 import { osServicesParts, startFiles, startTerminal, takeRoundTrips } from './os_services.mjs';
@@ -2319,6 +2320,115 @@ test('lists.jsonc defines short and full, with HTTPS folded into both, and vpnUp
   assert.ok(plain.every(step => (!step.state.tailscale && !step.state.wireguard) || (!step.state.camera && !step.state.microphone)));
 });
 
+test('beside a VNC viewer a list has only loads that run without the page, and no other switch changes while one is on', () => {
+  const withoutPage = ['https', 'video', 'tailscale', 'wireguard', 'mqtt', 'cloud', 'osServices', 'osVideo', 'upload', 'hostModeChange', 'hostMode60', ...MOUNTS];
+  const on = state => Object.keys(state).filter(name => state[name]).sort();
+  for (const [name, list] of Object.entries(readJsonc(path.join(here, '..', 'lists.jsonc')))) {
+    list.forEach(({ state }, index) => {
+      const viewers = VNC_VARIABLES.filter(variable => state[variable]);
+      if (!viewers.length) return;
+      assert.equal(viewers.length, 1, `${name} state ${index + 1}`);
+      assert.ok(state.video, `${name} state ${index + 1}`);
+      assert.deepEqual(on(state).filter(variable => !withoutPage.includes(variable) && !viewers.includes(variable)), [], `${name} state ${index + 1}`);
+      if (list[index + 1]?.state[viewers[0]]) assert.deepEqual(on(list[index + 1].state), on(state), `${name} state ${index + 2}`);
+    });
+  }
+});
+
+function vncParts(kind = 'jpeg') {
+  const calls = [];
+  const stats = { connected: true, error: null, encoding: kind, updates: 0, bytes: 0, width: 1920, height: 1080 };
+  const parts = { calls, stats, paused: false, clock: 1_000_000, seen: null, password: false };
+  parts.switch = vncSwitch({
+    kind,
+    rpc: async method => { calls.push(method); return { vncPassword: parts.password }; },
+    pageUrl: () => 'http://100.64.0.9/',
+    watchKeys: async listener => { parts.seen = listener; return () => { parts.seen = null; }; },
+    useHere: async () => { calls.push('use here'); },
+    picturePaused: async () => parts.paused,
+    videoWorks: async () => 'no video',
+    now: () => parts.clock,
+    serve: async ({ url }) => {
+      calls.push(`serve ${url}`);
+      return {
+        connect: async () => ({ stats: () => ({ ...stats }), key: (keysym, down) => calls.push(`${String.fromCharCode(keysym)} ${down}`), close: async () => { calls.push('close'); } }),
+        restore: async () => { calls.push('restore'); },
+      };
+    },
+  });
+  return parts;
+}
+
+test('a VNC switch connects its viewer to the address of the page, and its off gives the page its session back before it calls the Mini', async () => {
+  const parts = vncParts();
+  await parts.switch.off();
+  assert.deepEqual(parts.calls, []);
+  await parts.switch.on();
+  assert.equal(parts.switch.isOn(), true);
+  await parts.switch.off();
+  assert.equal(parts.switch.isOn(), false);
+  assert.equal(parts.seen, null);
+  assert.deepEqual(parts.calls, ['serve http://100.64.0.9/', 'close', 'use here', 'restore']);
+  assert.equal(await parts.switch.works(false), 'no video');
+
+  parts.password = true;
+  await assert.rejects(parts.switch.prepare(), /has a VNC password that a run cannot put back/);
+});
+
+test('a VNC viewer works when it gets its own kind of picture and the host sees its keys, and a key that the host does not see in 3 s is lost', async () => {
+  const parts = vncParts();
+  await parts.switch.on();
+  try {
+    assert.match(await parts.switch.works(true), /no picture in the last 3 s/);
+    parts.stats.bytes = 1000;
+    parts.stats.encoding = 'zrle';
+    assert.match(await parts.switch.works(true), /gets zrle pictures, not jpeg/);
+    parts.stats.encoding = 'jpeg';
+    assert.match(await parts.switch.works(true), /the host has seen no key/);
+    await until(() => parts.calls.includes('b true'), 20 * VNC_KEY_PERIOD_MS, 'no second key');
+    parts.seen(HID_KEYS[0].usage, parts.clock);
+    assert.equal(await parts.switch.works(true), true);
+    parts.clock += 3001;
+    assert.ok(parts.switch.sample().keysLost >= 1);
+    assert.match(await parts.switch.works(true), /no picture in the last 3 s/);
+    parts.paused = true;
+    assert.equal(await parts.switch.works(true), true);
+    Object.assign(parts, { paused: false });
+    Object.assign(parts.stats, { connected: false, error: 'the Mini closed the VNC connection' });
+    assert.match(await parts.switch.works(true), /no connection: the Mini closed the VNC connection/);
+  } finally {
+    await parts.switch.off();
+  }
+});
+
+test('on both boards a VNC viewer that loses its connection, its picture or a key fails, and the browser without video beside it does not', () => {
+  const walk = (criteria, edit, state = {}) => {
+    const all = { video: true, vncJpeg: true, ...state };
+    const rows = recording(12, all).map((row, second) => {
+      const vncJpeg = { connected: true, updates: second * 30, bytes: second * 1_000_000, keysLost: 0 };
+      edit(vncJpeg, second);
+      return { ...row, device: { ...row.device, guestVideo: { source: 'physical' }, videoPausedBy: state.upload ? ['upload'] : [], audioPausedBy: state.upload ? ['upload'] : [] },
+        browser: { connectionState: 'closed', video: { framesDecoded: 100, timestamp: 1 } }, loads: { ...row.loads, vncJpeg } };
+    });
+    return judge(rows, criteria);
+  };
+  const vncOnly = verdict => verdict.failures.map(failure => failure.measure).filter(measure => measure.startsWith('vnc') || measure === 'framesPerSecond');
+  for (const board of ['ethernet', 'wifi']) {
+    const criteria = readJsonc(path.join(here, '..', board, 'criteria.jsonc'));
+    const good = walk(criteria, () => {});
+    assert.deepEqual(vncOnly(good), [], board);
+    assert.deepEqual(good.undecided, [], board);
+    assert.equal(good.speeds.find(speed => speed.measure === 'vncBytesPerSecond').median, 1_000_000);
+    assert.deepEqual(vncOnly(walk(criteria, (load, second) => { load.connected = second < 6; })), ['vncConnected'], board);
+    assert.deepEqual(vncOnly(walk(criteria, load => { load.bytes = 5; })), ['vncBytesPerSecond'], board);
+    assert.deepEqual(vncOnly(walk(criteria, (load, second) => { load.keysLost = second < 6 ? 0 : 1; })), ['vncKeysLost'], board);
+  }
+  const wifi = readJsonc(path.join(here, '..', 'wifi', 'criteria.jsonc'));
+  const paused = walk(wifi, load => { Object.assign(load, { bytes: 5, updates: 1 }); }, { upload: true });
+  const glitches = paused.usability.glitches.map(glitch => glitch.measure).filter(measure => measure !== 'uploadBytesPerSecond');
+  assert.deepEqual([vncOnly(paused), paused.undecided, glitches], [[], [], []]);
+});
+
 function tlsMini({ mode = 'disabled', capabilities = ['tls'], methods = true } = {}) {
   const mini = { mode, calls: [], secure: false, trusted: 0, reloads: [] };
   const rpc = async (method, params) => {
@@ -2516,7 +2626,7 @@ test('full has every two things a user can have at once together, and with each 
   for (const state of states) {
     const active = Object.keys(state).filter(name => state[name]);
     if (state.upload) {
-      assert.deepEqual(active.filter(name => !['https', 'video', 'mqtt', 'upload', 'osServices', 'osVideo', 'audio', 'hostModeChange'].includes(name)), []);
+      assert.deepEqual(active.filter(name => !['https', 'video', 'mqtt', 'upload', 'osServices', 'osVideo', 'audio', 'hostModeChange', 'vncH264'].includes(name)), []);
     }
     if (state.audio) assert.deepEqual(active.filter(name => mounts.includes(name) || name === 'ota'), []);
     if (state.ota) assert.deepEqual(active.filter(name => ['osClipboard', 'hid'].includes(name)), []);
@@ -3081,7 +3191,7 @@ test('--without leaves out the states of the named variables and keeps the rest 
   const trimmed = withoutVariables(full, ['ota', 'upload']);
   assert.equal(trimmed.some(step => step.state.ota || step.state.upload), false);
   assert.deepEqual(trimmed, full.filter(step => !step.state.ota && !step.state.upload));
-  assert.equal(trimmed.length, full.length - 6);
+  assert.equal(trimmed.length, full.length - 7);
   assert.deepEqual(withoutVariables(full, []), full);
 });
 

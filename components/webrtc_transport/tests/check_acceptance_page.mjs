@@ -332,7 +332,7 @@ if (pollBody.includes('while (outbound_pop(ctx')) {
 }
 const peerTaskBody = extractCFunction(transportSource, 'peer_task');
 for (const required of [
-  '!ctx->peer && !ctx->rebuild_requested',
+  '!media_open_locked(ctx) && !ctx->rebuild_requested',
   'session_id = ctx->session_id',
   'generation = ctx->generation',
   'width = ctx->width', 'height = ctx->height', 'fps = ctx->fps',

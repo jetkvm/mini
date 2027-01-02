@@ -35,6 +35,7 @@
 #include "rpc_events.h"
 #include "signaling_budget.h"
 #include "webrtc_transport.h"
+#include "webrtc_viewer.h"
 #include "webrtc_transport_private.h"
 
 #define SIGNAL_QUEUE_DEPTH WEBRTC_SIGNAL_QUEUE_DEPTH
@@ -60,6 +61,8 @@ typedef struct {
     size_t size;
     /* CPU-copy prefix of data to clean before it is lent to DMA. */
     size_t cpu_dirty_bytes;
+    uint16_t width;
+    uint16_t height;
     uint32_t pts_90khz;
     uint32_t generation;
     uint32_t video_epoch;
@@ -76,6 +79,7 @@ typedef struct {
     bool has_idr;
     bool has_sps;
     bool has_pps;
+    bool jpeg;
     au_slot_state_t state;
 } au_slot_t;
 
@@ -156,6 +160,9 @@ typedef struct {
     uint32_t mode_teardown_waiters;
     bool closing_peer;
     bool peer_connected;
+    bool viewer_open;
+    webrtc_viewer_format_t viewer_format;
+    uint8_t viewer_quality;
     webrtc_bitrate_controller_t bitrate_controller;
     bool rpc_data_channel_open;
     bool hidrpc_data_channel_open;

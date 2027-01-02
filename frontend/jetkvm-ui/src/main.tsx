@@ -58,6 +58,7 @@ const SettingsRemoteRoute = lazy(() => import("@routes/devices.$id.settings.remo
 const SettingsCloudRoute = lazy(() => import("@routes/devices.$id.settings.cloud"));
 const SettingsWireguardRoute = lazy(() => import("@routes/devices.$id.settings.wireguard"));
 const SettingsTailscaleRoute = lazy(() => import("@routes/devices.$id.settings.tailscale"));
+const SettingsVncRoute = lazy(() => import("@routes/devices.$id.settings.vnc"));
 const SettingsAgentsRoute = lazy(() => import("@routes/devices.$id.settings.agents"));
 const SettingsAppearanceRoute = lazy(() => import("@routes/devices.$id.settings.appearance"));
 const SettingsGeneralIndexRoute = lazy(() => import("@routes/devices.$id.settings.general._index"));
@@ -250,6 +251,10 @@ const getDeviceRoute = (r: Omit<RouteObject, "children" | "index">): RouteObject
         {
           path: "tailscale",
           element: <SettingsTailscaleRoute />,
+        },
+        {
+          path: "vnc",
+          element: <SettingsVncRoute />,
         },
         {
           path: "agents",

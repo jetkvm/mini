@@ -42,7 +42,8 @@ assert re.search(r"ulTaskNotifyTake\(pdTRUE, pdMS_TO_TICKS\(10\)\);\s*(/\*.*?\*/
 assert re.search(r"record_peer_pass\(&ctx->stats\.peer_pass,\s*"
                  r"phase_us\[WEBRTC_PEER_PHASE_COUNT\] - woke_us\);", TRANSPORT)
 # Only the packets of esp_peer_send_video() name the video SSRC.
-assert re.search(r"ctx->sending_video = true;\s*int ret = esp_peer_send_video\(ctx->peer, &frame\);"
+assert re.search(r"ctx->sending_video = true;\s*int ret = viewer \? send_to_viewer\(slot, decodable_sync\) :"
+                 r"\s*esp_peer_send_video\(ctx->peer, &frame\);"
                  r"\s*ctx->sending_video = false;", TRANSPORT)
 
 pass_type = re.search(r"typedef struct \{[^{}]*\} webrtc_transport_peer_pass_t;", HEADER)[0]

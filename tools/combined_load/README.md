@@ -21,13 +21,13 @@ With `--release-layout-image`, which needs `--install`, `vpnUpload` runs on that
 
 `--without=ota` skips the update; `--without=upload,tfMountCdrom,tfMountDisk` suits a Mini without a TF card; `--without=https` runs the HTTPS states over HTTP instead, and without the camera and the microphone where Tailscale or WireGuard is on: the browser shares them only on a secure page, and over HTTP it treats only the Mini's LAN address as one. Set `JETKVM_SENDER_URL` and `JETKVM_SENDER_SHA256` to test your own OS Services sender build.
 
-Requirements: the Mini in no-password mode with a TF card (1.1 GiB free), and with the USB devices microphone and camera on (the lists have them). The tool moves only the absolute mouse, so the absolute mouse must be on and the mouse mode absolute, as they are by default. A host reachable over SSH (`JETKVM_REMOTE_HOST` or `JETKVM_COMBINED_LOAD_HOST`) with a signed-in desktop, `curl`, `python3` and Chrome; on the machine running the tool, Chrome, `frontend/jetkvm-ui/node_modules`, `docker buildx`, OpenSSL 3 and, for HTTPS states, Node.js 22.19+ or 24.5+ (`tls.setDefaultCACertificates`). `runner/hosts.mjs` has the per-OS host details.
+Requirements: the Mini in no-password mode with a TF card (1.1 GiB free), and with the USB devices microphone and camera on (the lists have them). No VNC password may be set on it, because a run cannot put it back. The tool moves only the absolute mouse, so the absolute mouse must be on and the mouse mode absolute, as they are by default. A host reachable over SSH (`JETKVM_REMOTE_HOST` or `JETKVM_COMBINED_LOAD_HOST`) with a signed-in desktop, `curl`, `python3` and Chrome; on the machine running the tool, Chrome, `frontend/jetkvm-ui/node_modules`, `docker buildx`, OpenSSL 3 and, for HTTPS states, Node.js 22.19+ or 24.5+ (`tls.setDefaultCACertificates`). `runner/hosts.mjs` has the per-OS host details.
 
 ## Lists
 
 `lists.jsonc` defines three lists:
 
-- `short` (default): 7 packed states covering peak contention across HDMI, `osVideo`, cloud, MQTT, OS Services, HID, mounts, audio, packet loss, upload, Tailscale, WireGuard, and HTTPS (no OTA), and a video call (`video`, `hid`, `audio`, `microphone`, `camera`). Two short states with only video come before and after the WireGuard state, because a VPN change loads the page from another address and ends the loads that run in the page. It ends with everything off for 135 s, so that the memory that each feature keeps is judged.
+- `short` (default): packed states covering peak contention across HDMI, `osVideo`, cloud, MQTT, OS Services, HID, mounts, audio, packet loss, upload, Tailscale, WireGuard, and HTTPS (no OTA), VNC viewers, and a video call (`video`, `hid`, `audio`, `microphone`, `camera`). Two short states with only video come before and after the WireGuard state, because a VPN change loads the page from another address and ends the loads that run in the page. It ends with everything off for 135 s, so that the memory that each feature keeps is judged.
 - `full`: many combinations of two or more features, beside both HDMI and `osVideo`. It does not have every pair of features, for example `mqtt` or `cloud` with a VPN. First half runs over HTTP (including the `tlsReserveMin` update-check series and takeover); second half turns HTTPS (`self-signed` on port 443) on from the Tailscale and WireGuard blocks through the final OTA.
 - `vpnUpload`: an image upload with Tailscale on and one with WireGuard on, with the camera on in the USB devices. An upload needs 5.56 MB of free PSRAM. The memory count per task of a bench build takes 0.40 MB, and with Tailscale on the Mini then refuses the upload. So this list runs on a build without the count, which has the memory layout of a release.
 
@@ -36,6 +36,14 @@ The Tailscale states need the machine running the tool to be in the Mini's tailn
 The WireGuard states need Linux, Go and `sudo` without a password on the machine running the tool, which starts a WireGuard server of its own (`tools/wireguard_peer`) on an unused UDP port that the Mini must reach. Without them, the tool leaves these states out. Tailscale and WireGuard are never on at the same time, because the Mini refuses it.
 
 Give the Mini's HTTP address in `JETKVM_URL` (the lists enable HTTPS themselves). A Mini with a custom certificate is refused; a Mini without the `tls` capability falls back to HTTP. After a run, HTTPS mode is Disabled.
+
+## VNC
+
+`vncH264`, `vncJpeg` and `vncZrle` turn the Mini's VNC server on with a password of the run and connect one viewer that takes that encoding. The Mini has one remote user at a time, so the viewer ends the session of the tool's page. The page keeps its address, and when the viewer goes off it takes its session back with "Use Here". Beside a viewer a state can have only loads that do not run in the page or call the Mini through it, and nothing else changes while one is on; the unit tests check this. With Tailscale or WireGuard on, the viewer connects to the Mini's address in the VPN, so its picture shows that the VPN carries data.
+
+The viewer presses a key four times a second. The walk fails when the viewer loses its connection, gets no data for more than 5 s, or the host does not see one of its keys within 3 s. On the Wi-Fi Mini an upload pauses all video, and the walk fails if a viewer gets a picture then. Only the H.264 viewer has states with `osVideo`, because the other encodings show a notice instead of the sender's picture.
+
+`hostMode60` sets the host's display to 1280x720 at 60 Hz, the Mini's only mode above 30 Hz. Like `hostModeChange`, it needs a Linux or Windows host.
 
 ## Camera and microphone
 

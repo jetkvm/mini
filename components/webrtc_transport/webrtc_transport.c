@@ -151,6 +151,7 @@ transport_ctx_t *webrtc_transport_context(void)
 }
 
 static void peer_task(void *arg);
+static webrtc_viewer_callbacks_t s_viewer;
 static bool receive_rest_after_key(transport_ctx_t *ctx, bool refused,
                                    uint32_t attempts_left,
                                    int64_t *keyboard_us);
@@ -197,6 +198,16 @@ static bool supported_mode(uint16_t width, uint16_t height, uint16_t fps)
            fps >= 23 && fps <= 61 && (uint32_t)width * height * fps <= pixel_rate_max;
 }
 
+static bool media_open_locked(const transport_ctx_t *ctx)
+{
+    return ctx->peer != NULL || ctx->viewer_open;
+}
+
+static bool independent_frames_locked(const transport_ctx_t *ctx)
+{
+    return ctx->viewer_open && ctx->viewer_format == WEBRTC_VIEWER_FORMAT_JPEG;
+}
+
 static bool fail_sync_idr_locked(transport_ctx_t *ctx, uint32_t generation,
                                  bool requeue)
 {
@@ -216,7 +227,7 @@ static bool fail_sync_idr_locked(transport_ctx_t *ctx, uint32_t generation,
     }
     ctx->stats.sync_idr_failures++;
     if (requeue && ctx->started && ctx->peer_connected &&
-        ctx->waiting_for_sync && ctx->peer &&
+        ctx->waiting_for_sync && media_open_locked(ctx) &&
         generation == ctx->active_peer_generation) {
         ctx->sync_idr_pending_generation = generation;
         ctx->stats.sync_idr_pending_generation = generation;
@@ -504,6 +515,11 @@ static bool starts_with_annexb(const uint8_t *data, size_t size)
                     (size >= 3 && data[0] == 0 && data[1] == 0 && data[2] == 1));
 }
 
+static bool starts_with_jpeg(const uint8_t *data, size_t size)
+{
+    return data && size >= 4 && data[0] == 0xff && data[1] == 0xd8;
+}
+
 static void inspect_annexb(const uint8_t *data, size_t size,
                            bool *has_idr, bool *has_sps, bool *has_pps)
 {
@@ -646,7 +662,20 @@ static int reserve_slot_locked(transport_ctx_t *ctx)
             return (int)i;
         }
     }
-    return -1;
+    if (!independent_frames_locked(ctx)) {
+        return -1;
+    }
+    int oldest = -1;
+    for (size_t i = 0; i < CONFIG_WEBRTC_TRANSPORT_AU_SLOTS; ++i) {
+        if (ctx->slots[i].state == AU_SLOT_READY &&
+            (oldest < 0 || ctx->slots[i].order < ctx->slots[oldest].order)) {
+            oldest = (int)i;
+        }
+    }
+    if (oldest >= 0) {
+        ctx->stats.access_units_replaced++;
+    }
+    return oldest;
 }
 
 /* The video is service video. guest_mode outlives its mode, so a cleared
@@ -654,6 +683,29 @@ static int reserve_slot_locked(transport_ctx_t *ctx)
 static bool service_video_locked(const transport_ctx_t *ctx)
 {
     return ctx->mode_valid && ctx->guest_mode;
+}
+
+static int take_newest_slot_locked(transport_ctx_t *ctx)
+{
+    int newest = -1;
+    for (size_t i = 0; i < CONFIG_WEBRTC_TRANSPORT_AU_SLOTS; ++i) {
+        if (ctx->slots[i].state == AU_SLOT_READY &&
+            (newest < 0 || ctx->slots[i].order > ctx->slots[newest].order)) {
+            newest = (int)i;
+        }
+    }
+    if (newest < 0) {
+        return -1;
+    }
+    ctx->slots[newest].state = AU_SLOT_SENDING;
+    for (size_t i = 0; i < CONFIG_WEBRTC_TRANSPORT_AU_SLOTS; ++i) {
+        if (ctx->slots[i].state == AU_SLOT_READY) {
+            ctx->slots[i].state = AU_SLOT_FREE;
+            ctx->slots[i].size = 0;
+            ctx->stats.access_units_replaced++;
+        }
+    }
+    return newest;
 }
 
 /* between_steps: take the frame only when it cannot wait and its send is
@@ -664,6 +716,11 @@ static int take_next_ready_slot(transport_ctx_t *ctx, bool between_steps)
     int selected = -1;
     uint64_t oldest_order = UINT64_MAX;
     portENTER_CRITICAL(&ctx->lock);
+    if (independent_frames_locked(ctx)) {
+        selected = take_newest_slot_locked(ctx);
+        portEXIT_CRITICAL(&ctx->lock);
+        return selected;
+    }
     for (size_t i = 0; i < CONFIG_WEBRTC_TRANSPORT_AU_SLOTS; ++i) {
         if ((ctx->slots[i].state == AU_SLOT_READY ||
              ctx->slots[i].state == AU_SLOT_FILLING) &&
@@ -768,7 +825,10 @@ static bool finish_access_unit(
     transport_ctx_t *ctx = &s_ctx;
     bool has_idr = false, has_sps = false, has_pps = false;
     bool trace_available = meta && meta->capture_eof_timestamp_us > 0;
-    if (valid_payload && keyframe) {
+    const bool jpeg = meta && meta->jpeg;
+    if (jpeg) {
+        has_idr = has_sps = has_pps = true;
+    } else if (valid_payload && keyframe) {
         inspect_annexb(reservation->data, size, &has_idr, &has_sps, &has_pps);
     }
     int64_t au_copy_ready_us = trace_available ? esp_timer_get_time() : 0;
@@ -782,13 +842,16 @@ static bool finish_access_unit(
     uint32_t generation = reservation->generation;
     uint32_t telemetry_epoch = slot->telemetry_epoch;
     uint64_t order = reservation->token;
-    if (valid_payload && ctx->started && ctx->session_active &&
+    if (valid_payload && (!jpeg || independent_frames_locked(ctx)) &&
+        ctx->started && ctx->session_active &&
         ctx->mode_valid && !ctx->video_paused &&
         generation == ctx->generation &&
         slot->video_epoch == ctx->video_epoch &&
         (!meta || (meta->width == ctx->width && meta->height == ctx->height &&
                    meta->fps == ctx->fps))) {
         slot->size = size;
+        slot->width = ctx->width;
+        slot->height = ctx->height;
         slot->pts_90khz = pts_90khz;
         slot->generation = generation;
         slot->telemetry_epoch = trace_available ? telemetry_epoch : 0;
@@ -809,6 +872,10 @@ static bool finish_access_unit(
         slot->has_idr = has_idr;
         slot->has_sps = has_sps;
         slot->has_pps = has_pps;
+        slot->jpeg = jpeg;
+        if (jpeg) {
+            slot->sync_idr_generation = generation;
+        }
         uint32_t sync_idr_generation = meta ? meta->sync_idr_generation : 0;
         if (sync_idr_generation != 0 && slot->keyframe && slot->has_idr &&
             slot->has_sps && slot->has_pps && ctx->waiting_for_sync &&
@@ -1003,7 +1070,8 @@ bool webrtc_transport_commit_access_unit(
     }
     bool oversize = size > reservation->capacity;
     bool valid_payload = meta && !oversize &&
-                         starts_with_annexb(reservation->data, size);
+                         (meta->jpeg ? starts_with_jpeg(reservation->data, size) :
+                                       starts_with_annexb(reservation->data, size));
     if (!valid_payload) {
         portENTER_CRITICAL(&ctx->lock);
         if (oversize) {
@@ -1408,6 +1476,21 @@ bool webrtc_transport_guest_bitrate(uint32_t ceiling_bps, bool adaptive,
     return evaluated;
 }
 
+static void media_connected_locked(transport_ctx_t *ctx)
+{
+    ctx->stats.peer_connects++;
+    ctx->waiting_for_sync = true;
+    ctx->stats.waiting_for_sync_frame = true;
+    uint32_t peer_generation = ctx->active_peer_generation;
+    if (peer_generation != 0 &&
+        peer_generation != ctx->sync_idr_last_requested_generation) {
+        ctx->sync_idr_last_requested_generation = peer_generation;
+        ctx->sync_idr_pending_generation = peer_generation;
+        ctx->stats.sync_idr_pending_generation = peer_generation;
+        ctx->stats.sync_idr_requests++;
+    }
+}
+
 static int peer_on_state(esp_peer_state_t state, void *arg)
 {
     transport_ctx_t *ctx = arg;
@@ -1440,17 +1523,7 @@ static int peer_on_state(esp_peer_state_t state, void *arg)
     portENTER_CRITICAL(&ctx->lock);
     ctx->stats.peer_state = map_peer_state(state);
     if (connected && !ctx->peer_connected) {
-        ctx->stats.peer_connects++;
-        ctx->waiting_for_sync = true;
-        ctx->stats.waiting_for_sync_frame = true;
-        uint32_t peer_generation = ctx->active_peer_generation;
-        if (peer_generation != 0 &&
-            peer_generation != ctx->sync_idr_last_requested_generation) {
-            ctx->sync_idr_last_requested_generation = peer_generation;
-            ctx->sync_idr_pending_generation = peer_generation;
-            ctx->stats.sync_idr_pending_generation = peer_generation;
-            ctx->stats.sync_idr_requests++;
-        }
+        media_connected_locked(ctx);
         ctx->peer_tls_release_pending = true;
     }
     ctx->peer_connected = connected;
@@ -1670,6 +1743,7 @@ static void close_peer(transport_ctx_t *ctx)
     portENTER_CRITICAL(&ctx->lock);
     peer = ctx->peer;
     ctx->peer = NULL;
+    ctx->viewer_open = false;
     peer_growth_reservation = ctx->peer_growth_reservation;
     memset(&ctx->peer_growth_reservation, 0,
            sizeof(ctx->peer_growth_reservation));
@@ -2073,6 +2147,42 @@ fail:
     return fail_result;
 }
 
+static esp_err_t open_viewer(transport_ctx_t *ctx, uint32_t session_id,
+                             uint32_t generation)
+{
+    const bool hid_armed =
+        jetkvm_hid_input_set_active_generation(generation) == ESP_OK;
+    portENTER_CRITICAL(&ctx->lock);
+    const bool current = ctx->started && !ctx->stop_requested &&
+        !ctx->rebuild_requested && ctx->session_active &&
+        ctx->session_id == session_id && ctx->generation == generation &&
+        ctx->session_role == WEBRTC_TRANSPORT_SESSION_VIEWER &&
+        !ctx->mode_teardown_waiters;
+    if (current) {
+        ctx->viewer_open = true;
+        ctx->active_peer_session = session_id;
+        ctx->active_peer_generation = generation;
+        ctx->active_peer_role = WEBRTC_TRANSPORT_SESSION_VIEWER;
+        if (hid_armed) {
+            ctx->active_hid_generation = generation;
+            ctx->stats.hidrpc_active_generation = generation;
+        }
+        media_connected_locked(ctx);
+        ctx->peer_connected = true;
+        ctx->stats.peer_connected = true;
+        ctx->stats.peer_state = WEBRTC_TRANSPORT_PEER_CONNECTED;
+    }
+    portEXIT_CRITICAL(&ctx->lock);
+    if (!current) {
+        if (hid_armed) {
+            hid_input_invalidate_generation(generation, "viewer not opened");
+        }
+        return ESP_ERR_INVALID_STATE;
+    }
+    ESP_LOGI(TAG, "viewer session generation=%" PRIu32, generation);
+    return ESP_OK;
+}
+
 static void apply_controlled_remote_offer(
     transport_ctx_t *ctx, esp_peer_handle_t peer,
     const inbound_signal_t *signal, bool playout_delay_requested)
@@ -2295,13 +2405,30 @@ static void record_send_intervals_locked(transport_ctx_t *ctx, uint32_t generati
     ctx->last_sent_start_us = send_start_us;
 }
 
+static int send_to_viewer(const au_slot_t *slot, bool stream_start)
+{
+    const webrtc_viewer_frame_t frame = {
+        .data = slot->data,
+        .size = slot->size,
+        .width = slot->width,
+        .height = slot->height,
+        .jpeg = slot->jpeg,
+        .keyframe = slot->keyframe && slot->has_idr && slot->has_sps &&
+                    slot->has_pps,
+        .stream_start = stream_start,
+    };
+    return s_viewer.frame(&frame, s_viewer.ctx) ? ESP_PEER_ERR_NONE :
+                                                  ESP_PEER_ERR_FAIL;
+}
+
 static void send_next_access_unit(transport_ctx_t *ctx, bool between_steps)
 {
     bool connected = false;
     portENTER_CRITICAL(&ctx->lock);
-    connected = ctx->peer_connected && ctx->peer;
+    connected = ctx->peer_connected && media_open_locked(ctx);
+    const bool viewer = ctx->viewer_open;
     portEXIT_CRITICAL(&ctx->lock);
-    if (!connected) {
+    if (!connected || (viewer && !s_viewer.ready(s_viewer.ctx))) {
         return;
     }
 
@@ -2386,7 +2513,8 @@ static void send_next_access_unit(transport_ctx_t *ctx, bool between_steps)
     webrtc_network_timing_snapshot(&cost_before, &unused_stage_age);
     const int64_t send_video_start_us = esp_timer_get_time();
     ctx->sending_video = true;
-    int ret = esp_peer_send_video(ctx->peer, &frame);
+    int ret = viewer ? send_to_viewer(slot, decodable_sync) :
+                       esp_peer_send_video(ctx->peer, &frame);
     ctx->sending_video = false;
     int64_t send_video_return_us = esp_timer_get_time();
     jetkvm_virtual_media_note_video_frame();
@@ -2465,6 +2593,7 @@ static void expire_stale_session(transport_ctx_t *ctx, int64_t now_us)
     portENTER_CRITICAL(&ctx->lock);
     bool expired = ctx->session_active &&
         ctx->session_role != WEBRTC_TRANSPORT_SESSION_CLOUD_CONTROLLED &&
+        ctx->session_role != WEBRTC_TRANSPORT_SESSION_VIEWER &&
         !jetkvm_access_epoch_valid(ctx->local_access_epoch);
     portEXIT_CRITICAL(&ctx->lock);
     if (expired) webrtc_transport_revoke_local();
@@ -2626,7 +2755,7 @@ static void send_pending_audio(transport_ctx_t *ctx)
     bool connected;
     bool paused;
     portENTER_CRITICAL(&ctx->lock);
-    connected = ctx->peer_connected;
+    connected = ctx->peer_connected && ctx->peer;
     paused = (ctx->video_pause_sources & WEBRTC_AUDIO_PAUSE_SOURCES) != 0;
     portEXIT_CRITICAL(&ctx->lock);
     /* The audio worker encodes only while a peer takes its frames. A hold
@@ -2765,7 +2894,7 @@ static void peer_task(void *arg)
         portENTER_CRITICAL(&ctx->lock);
         /* A peer opened while the video owner waits for a mode teardown
          * would compete with the next mode's memory admission. */
-        can_open = !ctx->peer && !ctx->rebuild_requested &&
+        can_open = !media_open_locked(ctx) && !ctx->rebuild_requested &&
                    ctx->session_active && !ctx->mode_teardown_waiters &&
                    now_us >= ctx->reconnect_not_before_us;
         session_id = ctx->session_id;
@@ -2781,8 +2910,9 @@ static void peer_task(void *arg)
         role = ctx->session_role;
         portEXIT_CRITICAL(&ctx->lock);
         if (can_open) {
-            esp_err_t open_ret = open_peer(
-                ctx, session_id, generation, width, height, fps, role);
+            esp_err_t open_ret = role == WEBRTC_TRANSPORT_SESSION_VIEWER ?
+                open_viewer(ctx, session_id, generation) :
+                open_peer(ctx, session_id, generation, width, height, fps, role);
             /* A video transaction is normal scheduling backpressure. Leave
              * the session intact and retry on the next peer-task iteration. */
             if (open_ret != ESP_OK && open_ret != ESP_ERR_NOT_FINISHED) {
@@ -3362,7 +3492,7 @@ static esp_err_t apply_mode(uint16_t width, uint16_t height, uint16_t fps,
         ctx->stats.height = height;
         ctx->stats.fps = fps;
         next_video_epoch_locked(ctx);
-        if (ctx->peer_connected && ctx->peer &&
+        if (ctx->peer_connected && media_open_locked(ctx) &&
             ctx->active_peer_generation != 0) {
             ctx->sync_idr_pending_generation = ctx->active_peer_generation;
             ctx->stats.sync_idr_pending_generation =
@@ -3421,7 +3551,7 @@ void webrtc_transport_note_video_gap(void)
 {
     transport_ctx_t *ctx = &s_ctx;
     portENTER_CRITICAL(&ctx->lock);
-    if (ctx->started && ctx->peer_connected && ctx->peer &&
+    if (ctx->started && ctx->peer_connected && media_open_locked(ctx) &&
         ctx->active_peer_generation != 0) {
         /* The lost frame's order: the P frame after a sync IDR that is
          * already queued then asks for a new one instead of being sent. */
@@ -3466,6 +3596,64 @@ void webrtc_transport_clear_mode(void)
     }
 }
 
+void webrtc_viewer_set_callbacks(const webrtc_viewer_callbacks_t *callbacks)
+{
+    s_viewer = *callbacks;
+}
+
+void webrtc_viewer_set_format(uint32_t session_id, webrtc_viewer_format_t format,
+                              uint8_t quality)
+{
+    transport_ctx_t *ctx = &s_ctx;
+    portENTER_CRITICAL(&ctx->lock);
+    if (ctx->started && ctx->session_active &&
+        ctx->session_role == WEBRTC_TRANSPORT_SESSION_VIEWER &&
+        ctx->session_id == session_id) {
+        ctx->viewer_quality = quality;
+        if (ctx->viewer_format != format) {
+            ctx->viewer_format = format;
+            /* A frame of the old format that is still being encoded belongs
+             * to the old epoch and is not published. */
+            next_video_epoch_locked(ctx);
+            if (ctx->viewer_open) {
+                ctx->sync_idr_pending_generation = ctx->active_peer_generation;
+                ctx->stats.sync_idr_pending_generation =
+                    ctx->active_peer_generation;
+                ctx->stats.sync_idr_requests++;
+            }
+        }
+    }
+    portEXIT_CRITICAL(&ctx->lock);
+}
+
+void webrtc_viewer_wake(void)
+{
+    notify_peer_task(&s_ctx);
+}
+
+webrtc_viewer_format_t webrtc_viewer_format(uint8_t *quality)
+{
+    transport_ctx_t *ctx = &s_ctx;
+    portENTER_CRITICAL(&ctx->lock);
+    const webrtc_viewer_format_t format = ctx->viewer_open ?
+        ctx->viewer_format : WEBRTC_VIEWER_FORMAT_H264;
+    *quality = ctx->viewer_quality;
+    portEXIT_CRITICAL(&ctx->lock);
+    return format;
+}
+
+void webrtc_viewer_offer_pixels(const webrtc_viewer_pixels_t *pixels)
+{
+    transport_ctx_t *ctx = &s_ctx;
+    portENTER_CRITICAL(&ctx->lock);
+    const bool wanted = ctx->viewer_open && ctx->mode_valid &&
+                        !ctx->video_paused && !ctx->rebuild_requested;
+    portEXIT_CRITICAL(&ctx->lock);
+    if (wanted) {
+        s_viewer.pixels(pixels, s_viewer.ctx);
+    }
+}
+
 /* No access unit is being filled by the encoder or packetized by the peer. */
 static bool video_quiet_locked(const transport_ctx_t *ctx)
 {
@@ -3485,7 +3673,7 @@ static bool video_quiet_locked(const transport_ctx_t *ctx)
 static bool peer_released_locked(const transport_ctx_t *ctx)
 {
     return ctx->outbound_count == 0 && !ctx->rebuild_requested &&
-           !ctx->closing_peer && !ctx->peer &&
+           !ctx->closing_peer && !media_open_locked(ctx) &&
            ctx->active_peer_generation == 0;
 }
 
@@ -3668,7 +3856,7 @@ esp_err_t webrtc_transport_set_video_paused_by(
                 ctx->sync_idr_committed_generation;
             (void)fail_sync_idr_locked(ctx, active_sync_idr, false);
             flush_ready_slots_locked(ctx);
-        } else if (ctx->peer_connected && ctx->peer &&
+        } else if (ctx->peer_connected && media_open_locked(ctx) &&
                    ctx->active_peer_generation != 0) {
             ctx->waiting_for_sync = true;
             ctx->stats.waiting_for_sync_frame = true;
@@ -3710,7 +3898,7 @@ bool webrtc_transport_take_sync_idr_request(uint32_t *peer_generation)
     }
     bool valid = generation != 0 && ctx->started && !ctx->video_paused &&
                  ctx->peer_connected &&
-                 ctx->waiting_for_sync && ctx->peer &&
+                 ctx->waiting_for_sync && media_open_locked(ctx) &&
                  generation == ctx->active_peer_generation &&
                  ctx->sync_idr_inflight_generation == 0 &&
                  ctx->sync_idr_committed_generation == 0 && !sync_au_ready;
@@ -3724,7 +3912,7 @@ bool webrtc_transport_take_sync_idr_request(uint32_t *peer_generation)
         taken = true;
     } else if (generation != 0 &&
                (!ctx->started || !ctx->peer_connected ||
-                !ctx->waiting_for_sync || !ctx->peer ||
+                !ctx->waiting_for_sync || !media_open_locked(ctx) ||
                 generation != ctx->active_peer_generation)) {
         /* Teardown or connection loss can invalidate the request before the
          * encoder owner observes it.  Such a token was requested but never
