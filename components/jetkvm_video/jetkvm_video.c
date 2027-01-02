@@ -2421,6 +2421,12 @@ static void viewer_offer_pixels(app_ctx_t *ctx, const uint8_t *pixels,
     }
 }
 
+static bool viewer_takes_jpeg(const app_ctx_t *ctx, webrtc_viewer_format_t format)
+{
+    return format == WEBRTC_VIEWER_FORMAT_JPEG &&
+           ctx->h264_width % VIDEO_JPEG_WIDTH_ALIGN == 0U;
+}
+
 static bool viewer_take_frame(app_ctx_t *ctx, int8_t buffer_index,
                               const direct_h264_slot_t *job)
 {
@@ -2433,8 +2439,7 @@ static bool viewer_take_frame(app_ctx_t *ctx, int8_t buffer_index,
     }
     const uint8_t *pixels =
         (const uint8_t *)ctx->capture_buffers[(uint8_t)buffer_index];
-    if (format == WEBRTC_VIEWER_FORMAT_JPEG &&
-        ctx->h264_width % VIDEO_JPEG_WIDTH_ALIGN == 0U) {
+    if (viewer_takes_jpeg(ctx, format)) {
         viewer_encode_jpeg(ctx, pixels, job->capture_sequence,
                            job->csi_dma_eof_timestamp_us, quality);
     } else {
@@ -5315,7 +5320,7 @@ static bool hdmi_health_check(app_ctx_t *ctx, hdmi_health_t *health,
 static void viewer_color_range_sync(app_ctx_t *ctx)
 {
     uint8_t quality;
-    const bool full = webrtc_viewer_format(&quality) == WEBRTC_VIEWER_FORMAT_JPEG;
+    const bool full = viewer_takes_jpeg(ctx, webrtc_viewer_format(&quality));
     if (full == ctx->full_range_output || tc_bridge_is_lt7911exs()) {
         return;
     }
