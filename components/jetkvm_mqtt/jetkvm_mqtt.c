@@ -49,6 +49,9 @@
 /* The stack of the task that stores the jiggler's state in NVS for the
  * client's task, in internal RAM while the command runs. */
 #define MQTT_JIGGLER_TASK_STACK 4096U
+/* The restart task publishes the offline status on its own stack, through
+ * the TLS write when the broker uses TLS. */
+#define MQTT_REBOOT_TASK_STACK 4096U
 #define MQTT_CLIENT_BUFFER_BYTES 2048
 #define MQTT_OUTBOX_LIMIT_BYTES (64U * 1024U)
 #define MQTT_STATUS_INTERVAL_MS 15000U
@@ -1446,7 +1449,7 @@ static void handle_reboot_command(void)
         return;
     }
     BaseType_t created = xTaskCreate(
-        mqtt_reboot_task, "mqtt_reboot", 2048U, NULL,
+        mqtt_reboot_task, "mqtt_reboot", MQTT_REBOOT_TASK_STACK, NULL,
         tskIDLE_PRIORITY + 1U, NULL);
     if (created != pdPASS) {
         xSemaphoreTake(s_mqtt.lock, portMAX_DELAY);
