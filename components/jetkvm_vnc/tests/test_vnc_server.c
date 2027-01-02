@@ -674,6 +674,35 @@ static void test_sessions(void)
     assert(!state.enabled && !state.password_set && s_stored_enabled == 0);
 }
 
+static bool ready_after_asking(int fd)
+{
+    for (unsigned i = 0; i < 30U; ++i) {
+        ask(fd, true);
+        usleep(10000);
+        if (s_callbacks.ready(s_callbacks.ctx)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void test_stall(void)
+{
+    static const uint8_t large[CONFIG_WEBRTC_TRANSPORT_MAX_AU_BYTES];
+    const int fd = view("RFB 003.008\n");
+    ENCODINGS(fd, 50);
+    WAIT_FOR(format_is(WEBRTC_VIEWER_FORMAT_H264));
+    unsigned sent = 0;
+    while (ready_after_asking(fd)) {
+        assert(offer(large, sizeof(large), MODE_WIDTH, MODE_HEIGHT, false, sent == 0U));
+        assert(++sent < 200U);
+    }
+    assert(sent > 1U && session() != 0);
+    advance(10100000);
+    WAIT_FOR(session() == 0);
+    close(fd);
+}
+
 static int free_port(void)
 {
     const int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -695,6 +724,7 @@ int main(void)
     test_jpeg();
     test_pixels();
     test_input();
+    test_stall();
     test_sessions();
     puts("VNC server: OK");
     fflush(stdout);
